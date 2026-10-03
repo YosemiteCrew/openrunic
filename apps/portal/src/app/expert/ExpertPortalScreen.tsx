@@ -111,19 +111,7 @@ export function ExpertPortalScreen({ api = getPortalApi() }: Readonly<ExpertPort
                       </p>
                     ) : null}
                     {editing === item.field ? (
-                      <form
-                        className="expert-form"
-                        onSubmit={(event) => {
-                          event.preventDefault();
-                          void run(() => api.proposeExpertProfileValue(item.field, value)).then(
-                            (saved) => {
-                              if (!saved) return;
-                              setEditing(null);
-                              setValue('');
-                            }
-                          );
-                        }}
-                      >
+                      <div className="expert-form">
                         <label htmlFor={`expert-${item.field}`}>
                           {t('portal.expert.profile.newValue')}
                         </label>
@@ -133,10 +121,24 @@ export function ExpertPortalScreen({ api = getPortalApi() }: Readonly<ExpertPort
                           value={value}
                           onChange={(event) => setValue(event.target.value)}
                         />
-                        <Button disabled={busy} type="submit">
+                        <Button
+                          disabled={busy}
+                          onClick={async () => {
+                            try {
+                              const saved = await run(() =>
+                                api.proposeExpertProfileValue(item.field, value)
+                              );
+                              if (!saved) return;
+                              setEditing(null);
+                              setValue('');
+                            } catch {
+                              setActionFailed(true);
+                            }
+                          }}
+                        >
                           {t('portal.expert.profile.submit')}
                         </Button>
-                      </form>
+                      </div>
                     ) : (
                       <Button
                         variant="secondary"
@@ -189,15 +191,18 @@ export function ExpertPortalScreen({ api = getPortalApi() }: Readonly<ExpertPort
                         </li>
                       ))}
                     </ul>
-                    <form
+                    <div
                       className="expert-form"
-                      onSubmit={(event) => {
+                      onSubmit={async (event) => {
                         event.preventDefault();
-                        void run(() =>
-                          api.submitExpertDeliverable(engagement.id, deliverable)
-                        ).then((saved) => {
+                        try {
+                          const saved = await run(() =>
+                            api.submitExpertDeliverable(engagement.id, deliverable)
+                          );
                           if (saved) setDeliverable('');
-                        });
+                        } catch {
+                          setActionFailed(true);
+                        }
                       }}
                     >
                       <label htmlFor={`deliverable-${engagement.id}`}>
@@ -209,10 +214,22 @@ export function ExpertPortalScreen({ api = getPortalApi() }: Readonly<ExpertPort
                         value={deliverable}
                         onChange={(event) => setDeliverable(event.target.value)}
                       />
-                      <Button disabled={busy} type="submit">
+                      <Button
+                        disabled={busy}
+                        onClick={async () => {
+                          try {
+                            const saved = await run(() =>
+                              api.submitExpertDeliverable(engagement.id, deliverable)
+                            );
+                            if (saved) setDeliverable('');
+                          } catch {
+                            setActionFailed(true);
+                          }
+                        }}
+                      >
                         {t('portal.expert.deliverables.submit')}
                       </Button>
-                    </form>
+                    </div>
                   </Card>
                 ))}
               </div>
@@ -232,17 +249,7 @@ export function ExpertPortalScreen({ api = getPortalApi() }: Readonly<ExpertPort
                     {transfer.disputeOpen ? (
                       <Badge tone="neutral">{t('portal.expert.dispute.open')}</Badge>
                     ) : (
-                      <form
-                        className="expert-form"
-                        onSubmit={(event) => {
-                          event.preventDefault();
-                          void run(() =>
-                            api.disputeExpertTransfer(transfer.id, disputeReason)
-                          ).then((saved) => {
-                            if (saved) setDisputeReason('');
-                          });
-                        }}
-                      >
+                      <div className="expert-form">
                         <label htmlFor={`dispute-${transfer.id}`}>
                           {t('portal.expert.dispute.reason')}
                         </label>
@@ -252,10 +259,23 @@ export function ExpertPortalScreen({ api = getPortalApi() }: Readonly<ExpertPort
                           value={disputeReason}
                           onChange={(event) => setDisputeReason(event.target.value)}
                         />
-                        <Button disabled={busy} type="submit" variant="secondary">
+                        <Button
+                          disabled={busy}
+                          variant="secondary"
+                          onClick={async () => {
+                            try {
+                              const saved = await run(() =>
+                                api.disputeExpertTransfer(transfer.id, disputeReason)
+                              );
+                              if (saved) setDisputeReason('');
+                            } catch {
+                              setActionFailed(true);
+                            }
+                          }}
+                        >
                           {t('portal.expert.dispute.submit')}
                         </Button>
-                      </form>
+                      </div>
                     )}
                   </Card>
                 ))}

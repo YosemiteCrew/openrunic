@@ -104,7 +104,7 @@ These cannot be started inside this repository. Each needs an external body, and
 
 ## Languages
 
-**es**: 1910 of 2700 messages (71%).
+**es**: 1951 of 2741 messages (71%).
 
 | Area      |  en |  es |                      |
 | --------- | --: | --: | -------------------- |
@@ -123,7 +123,7 @@ These cannot be started inside this repository. Each needs an external body, and
 | nav       |  44 |  44 | `██████████████████` |
 | orders    | 150 |   0 | `░░░░░░░░░░░░░░░░░░` |
 | patients  | 135 |   0 | `░░░░░░░░░░░░░░░░░░` |
-| portal    | 365 | 365 | `██████████████████` |
+| portal    | 406 | 406 | `██████████████████` |
 | reports   |  84 |  84 | `██████████████████` |
 | results   | 102 |   0 | `░░░░░░░░░░░░░░░░░░` |
 | schedule  | 181 | 181 | `██████████████████` |
@@ -131,11 +131,11 @@ These cannot be started inside this repository. Each needs an external body, and
 
 ## Workspace
 
-27 workspaces, all at 0.4.0.
+28 workspaces, all at 0.4.0.
 
 **apps/** `api`, `@openrunic/e2e`, `portal`, `web`.
 
-**packages/** `@openrunic/adapters`, `@openrunic/agent`, `@openrunic/agent-tools`, `@openrunic/ccda`, `@openrunic/cds-hooks`, `@openrunic/clinical-safety`, `@openrunic/collections`, `@openrunic/database`, `@openrunic/fhir`, `@openrunic/forms-engine`, `@openrunic/growth`, `@openrunic/hl7v2`, `@openrunic/i18n`, `@openrunic/inventory`, `@openrunic/mips`, `@openrunic/ops`, `@openrunic/pricing`, `@openrunic/quality`, `@openrunic/terminology`, `@openrunic/types`, `@openrunic/ui`, `@openrunic/voice`, `@openrunic/x12`.
+**packages/** `@openrunic/adapters`, `@openrunic/agent`, `@openrunic/agent-tools`, `@openrunic/capture`, `@openrunic/ccda`, `@openrunic/cds-hooks`, `@openrunic/clinical-safety`, `@openrunic/collections`, `@openrunic/database`, `@openrunic/fhir`, `@openrunic/forms-engine`, `@openrunic/growth`, `@openrunic/hl7v2`, `@openrunic/i18n`, `@openrunic/inventory`, `@openrunic/mips`, `@openrunic/ops`, `@openrunic/pricing`, `@openrunic/quality`, `@openrunic/terminology`, `@openrunic/types`, `@openrunic/ui`, `@openrunic/voice`, `@openrunic/x12`.
 
 ---
 

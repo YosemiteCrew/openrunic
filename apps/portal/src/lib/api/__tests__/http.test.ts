@@ -55,6 +55,27 @@ describe('createHttpApi', () => {
     expect(url).toBe(`${BASE}/portal/messages/..%2F..%2Fadmin/replies`);
   });
 
+  it('derives the expert workspace from the session and escapes action ids', async () => {
+    const fetchImpl = fetchStub();
+    const api = createHttpApi({ baseUrl: BASE, fetchImpl });
+
+    await api.getExpertWorkspace();
+    await api.proposeExpertProfileValue('affiliation', 'Example College');
+    await api.signExpertAgreement('../agreement');
+    await api.submitExpertDeliverable('../engagement', 'Slides');
+    await api.disputeExpertTransfer('../transfer', 'Wrong date');
+
+    expect(vi.mocked(fetchImpl).mock.calls.map(([url]) => url)).toEqual([
+      `${BASE}/expert/workspace`,
+      `${BASE}/expert/profile-proposals`,
+      `${BASE}/expert/agreements/..%2Fagreement/signature`,
+      `${BASE}/expert/engagements/..%2Fengagement/deliverables`,
+      `${BASE}/expert/transfers/..%2Ftransfer/disputes`,
+    ]);
+    expect(vi.mocked(fetchImpl).mock.calls[0]?.[1]?.body).toBeUndefined();
+    expect(String(vi.mocked(fetchImpl).mock.calls[0]?.[0])).not.toMatch(/expert-/);
+  });
+
   it('throws with the status when the response is not ok', async () => {
     const fetchImpl = fetchStub(() => jsonResponse({ error: 'nope' }, 403));
     const api = createHttpApi({ baseUrl: BASE, fetchImpl });

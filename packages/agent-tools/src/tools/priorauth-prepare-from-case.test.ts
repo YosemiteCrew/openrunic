@@ -80,6 +80,18 @@ describe('priorauth.prepareFromCase', () => {
     expect(result.proposal.effect).toContainEqual({ label: 'Service', value: '97110' });
     expect(result.proposal.effect).toContainEqual({ label: 'Units requested', value: '12' });
     expect(result.proposal.effect).toContainEqual({ label: 'Start date', value: '2026-01-15' });
+    expect(result.proposal.effect).toContainEqual({ label: 'Requirements met', value: '8 of 8' });
+    expect(result.proposal.effect).toContainEqual({ label: 'Missing', value: '—' });
+    expect(result.proposal.commit.body.citations).toEqual([
+      { field: 'payer', reference: `Form/${FORM_ID}` },
+      { field: 'memberId', reference: `Form/${FORM_ID}` },
+      { field: 'serviceCode', reference: `Form/${FORM_ID}` },
+      { field: 'diagnosisCodes', reference: `Form/${FORM_ID}` },
+      { field: 'requestedUnits', reference: `Form/${FORM_ID}` },
+      { field: 'startDate', reference: `Form/${FORM_ID}` },
+      { field: 'renderingProviderId', reference: `Form/${FORM_ID}` },
+      { field: 'justification', reference: `Form/${FORM_ID}` },
+    ]);
     expect(result.proposal.affects).toEqual([{ type: 'Form', id: FORM_ID }]);
     expect(result.proposal.derivedFromUntrusted).toBe(false);
   });
@@ -126,7 +138,18 @@ describe('priorauth.prepareFromCase', () => {
     expect(body.serviceCode).toEqual({ system: '', code: '' });
     expect(body.diagnosisCodes).toEqual([]);
     expect(body.justification).toBe('');
-    // But the commit still goes through - the human reviews the preview
+    expect(body.citations).toEqual([
+      { field: 'payer', reference: `Form/${FORM_ID}` },
+      { field: 'memberId', reference: `Form/${FORM_ID}` },
+      { field: 'requestedUnits', reference: `Form/${FORM_ID}` },
+      { field: 'startDate', reference: `Form/${FORM_ID}` },
+      { field: 'renderingProviderId', reference: `Form/${FORM_ID}` },
+    ]);
+    expect(result.proposal.effect).toContainEqual({ label: 'Requirements met', value: '5 of 8' });
+    expect(result.proposal.effect).toContainEqual({
+      label: 'Missing',
+      value: 'serviceCode, diagnosisCodes, justification',
+    });
   });
 
   it('rejects the preparation when the payer profile is not found', async () => {

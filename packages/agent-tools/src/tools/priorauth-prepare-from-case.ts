@@ -88,6 +88,15 @@ export const priorauthPrepareFromCase = defineTool({
         { toolId: 'priorauth.prepareFromCase' }
       );
     }
+    const formRecord = formData as Record<string, unknown>;
+    const isPresent = (field: string): boolean => {
+      const value = formRecord[field];
+      if (value === undefined || value === null || value === '') return false;
+      if (Array.isArray(value)) return value.length > 0;
+      return true;
+    };
+    const satisfied = payerProfile.fields.filter(isPresent);
+    const missing = payerProfile.fields.filter((field) => !isPresent(field));
 
     // Build the preview body
     const body: JsonObject = {
@@ -101,6 +110,7 @@ export const priorauthPrepareFromCase = defineTool({
       startDate: (formData.startDate as string) ?? '',
       renderingProviderId: (formData.renderingProviderId as string) ?? '',
       justification: (formData.justification as string) ?? '',
+      citations: satisfied.map((field) => ({ field, reference: `Form/${input.formId}` })),
     };
 
     const payerValue = body.payer as JsonObject;
@@ -128,6 +138,11 @@ export const priorauthPrepareFromCase = defineTool({
         { label: 'Service', value: serviceCode ?? '—' },
         { label: 'Units requested', value: String(body.requestedUnits) },
         { label: 'Start date', value: startDate },
+        {
+          label: 'Requirements met',
+          value: `${satisfied.length} of ${payerProfile.fields.length}`,
+        },
+        { label: 'Missing', value: missing.length > 0 ? missing.join(', ') : '—' },
       ],
       affects: [{ type: 'Form', id: input.formId }],
       commit: { method: 'POST', path: '/bff/v0/forms', body },

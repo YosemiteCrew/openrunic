@@ -210,7 +210,14 @@ describe('liveInbox', () => {
  */
 describe('liveInbox writes', () => {
   function item(type: TaskKind) {
-    const mapped = toInboxItem(dto({ id: `task-${type}`, type }), ME);
+    const mapped = toInboxItem(
+      dto({
+        id: `task-${type}`,
+        type,
+        ...(type === 'COSIGN' ? { subjectType: 'ClinicalNote', subjectId: 'note-1' } : {}),
+      }),
+      ME
+    );
     if (!mapped) throw new Error(`${type} did not map`);
     return mapped;
   }
@@ -259,6 +266,28 @@ describe('liveInbox writes', () => {
 
     expect(review).toHaveBeenCalledWith('report-1');
     expect(complete).not.toHaveBeenCalled();
+  });
+
+  it('cosigns the linked note before closing its task', async () => {
+    const cosign = vi.fn().mockResolvedValue({ cosignedAt: '2026-02-01T12:00:00.000Z' });
+    const complete = vi.fn().mockResolvedValue(dto({ status: 'DONE' }));
+    const inbox = liveInbox({ notes: { cosign }, tasks: { complete } } as unknown as ApiClient, ME);
+
+    await inbox.complete(item('COSIGN'));
+
+    expect(cosign).toHaveBeenCalledWith('note-1');
+    expect(complete).toHaveBeenCalledWith('task-COSIGN');
+    expect(cosign.mock.invocationCallOrder[0]).toBeLessThan(
+      complete.mock.invocationCallOrder[0] ?? Number.MAX_SAFE_INTEGER
+    );
+  });
+
+  it('keeps a cosign task open when its record has no signable subject', () => {
+    const inbox = liveInbox({} as ApiClient, ME);
+    const missing = toInboxItem(dto({ type: 'COSIGN', subjectType: null, subjectId: null }), ME);
+    if (!missing) throw new Error('COSIGN did not map');
+
+    expect(inbox.completes(missing)).toBe(false);
   });
 
   it('posts a message before closing its task', async () => {

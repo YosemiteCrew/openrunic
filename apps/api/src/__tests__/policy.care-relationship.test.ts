@@ -1306,7 +1306,11 @@ describe('a write on a chart is not a way round the gate', () => {
     return created;
   }
 
-  function aNote(dataset: Dataset, state: 'DRAFT' | 'SIGNED'): void {
+  function aNote(
+    dataset: Dataset,
+    state: 'DRAFT' | 'SIGNED',
+    cosignerId: string | null = null
+  ): void {
     seed(dataset, 'ClinicalNote', {
       ...storageColumns(W_NOTE),
       patientId: PATIENT,
@@ -1315,7 +1319,7 @@ describe('a write on a chart is not a way round the gate', () => {
       title: 'Progress note',
       blocks: [],
       state,
-      cosignerId: null,
+      cosignerId,
       cosignedAt: null,
       signedAt: state === 'SIGNED' ? FIXED_NOW : null,
       signedById: state === 'SIGNED' ? OTHER_PROVIDER : null,
@@ -1381,6 +1385,12 @@ describe('a write on a chart is not a way round the gate', () => {
       door: 'POST /notes/:id/sign',
       seedIt: (dataset) => aNote(dataset, 'DRAFT'),
       path: `/bff/v0/notes/${W_NOTE}/sign`,
+      reachable: 200,
+    },
+    {
+      door: 'POST /notes/:id/cosign',
+      seedIt: (dataset) => aNote(dataset, 'SIGNED', SUBJECTS.clinicianA),
+      path: `/bff/v0/notes/${W_NOTE}/cosign`,
       reachable: 200,
     },
     {

@@ -1211,6 +1211,18 @@ export function createMockClient(options: MockClientOptions = {}): ApiClient {
             NO_NOTE
           );
         }),
+      cosign: (id) =>
+        answer(() => {
+          const row = notes.require(id, NO_NOTE);
+          if (row.state !== 'SIGNED' || row.signedAt === null) {
+            throw conflict('A clinical note must be signed before it can be cosigned.');
+          }
+          if (row.cosignerId !== MOCK_ACTING_USER) {
+            throw conflict('Only the assigned cosigner may cosign this clinical note.');
+          }
+          if (row.cosignedAt !== null) return row;
+          return notes.patch(id, { cosignedAt: clock.now() }, NO_NOTE);
+        }),
       listAddenda: (noteId, query = {}) =>
         answer(() => {
           // The note is read first so that addenda on a chart this principal

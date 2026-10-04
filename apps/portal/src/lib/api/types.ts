@@ -260,6 +260,59 @@ export interface Receipt {
   cardLast4: string;
 }
 
+export type ExpertProposalStatus = 'pending' | 'accepted' | 'rejected';
+export type ExpertEngagementStatus = 'invited' | 'active' | 'complete';
+export type ExpertAgreementStatus = 'awaiting-signature' | 'signed';
+export type ExpertPaymentStatus = 'pending' | 'released';
+
+export interface ExpertProfileValue {
+  field: 'email' | 'phone' | 'affiliation' | 'specialty' | 'professionalId' | 'disclosureConsent';
+  curatedValue: string;
+  proposedValue: string | null;
+  proposalStatus: ExpertProposalStatus | null;
+  rejectionReason?: string | null;
+}
+
+export interface ExpertAgreement {
+  id: string;
+  title: string;
+  status: ExpertAgreementStatus;
+  signedAt: string | null;
+}
+
+export interface ExpertDeliverable {
+  id: string;
+  title: string;
+  submittedAt: string | null;
+  paymentStatus: ExpertPaymentStatus;
+}
+
+export interface ExpertEngagement {
+  id: string;
+  title: string;
+  status: ExpertEngagementStatus;
+  agreement: ExpertAgreement;
+  deliverables: ExpertDeliverable[];
+}
+
+export interface ExpertTransfer {
+  id: string;
+  description: string;
+  occurredOn: string;
+  amount: Money;
+  disputeOpen: boolean;
+}
+
+/** The invitation-scoped workspace. The server derives the expert from the session. */
+export interface ExpertWorkspace {
+  expertName: string;
+  organisationName: string;
+  accessEndsOn: string | null;
+  profile: ExpertProfileValue[];
+  engagements: ExpertEngagement[];
+  transfers: ExpertTransfer[];
+}
+
 /**
  * Everything a screen may ask for. One interface so a screen can be handed a stub in a
  * test without knowing whether the real thing talks to a mock or to the API.
@@ -279,4 +332,9 @@ export interface PortalApi {
   submitForm(id: string, answers: Record<string, string>): Promise<void>;
   getStatements(): Promise<Statement[]>;
   payStatement(id: string): Promise<Receipt>;
+  getExpertWorkspace(): Promise<ExpertWorkspace>;
+  proposeExpertProfileValue(field: ExpertProfileValue['field'], value: string): Promise<void>;
+  signExpertAgreement(agreementId: string): Promise<void>;
+  submitExpertDeliverable(engagementId: string, title: string): Promise<void>;
+  disputeExpertTransfer(transferId: string, reason: string): Promise<void>;
 }

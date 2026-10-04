@@ -104,7 +104,7 @@ These cannot be started inside this repository. Each needs an external body, and
 
 ## Languages
 
-**es**: 1910 of 2700 messages (71%).
+**es**: 1951 of 2741 messages (71%).
 
 | Area      |  en |  es |                      |
 | --------- | --: | --: | -------------------- |
@@ -123,7 +123,7 @@ These cannot be started inside this repository. Each needs an external body, and
 | nav       |  44 |  44 | `██████████████████` |
 | orders    | 150 |   0 | `░░░░░░░░░░░░░░░░░░` |
 | patients  | 135 |   0 | `░░░░░░░░░░░░░░░░░░` |
-| portal    | 365 | 365 | `██████████████████` |
+| portal    | 406 | 406 | `██████████████████` |
 | reports   |  84 |  84 | `██████████████████` |
 | results   | 102 |   0 | `░░░░░░░░░░░░░░░░░░` |
 | schedule  | 181 | 181 | `██████████████████` |

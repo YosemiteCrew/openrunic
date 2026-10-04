@@ -654,6 +654,30 @@ export function clinicalRoutes(registry: AdapterRegistry): Hono<AppEnv> {
     return c.json(toNoteDto(required(signed, MISSING_NOTE)));
   });
 
+  router.post('/notes/:id/cosign', requirePermission('encounter.write'), async (c) => {
+    const id = parseParam(c.req.param('id'), idParamSchema, 'id');
+    const { notes } = repositories(c);
+    const row = await requiredParentChart(c, 'notes', await notes.findById(id), MISSING_NOTE);
+    const signerId = attributedTo(c);
+
+    if (row.state !== 'SIGNED' || row.signedAt === null) {
+      throw ApiError.conflict('A clinical note must be signed before it can be cosigned.');
+    }
+    if (row.cosignerId === null) {
+      throw ApiError.conflict('This clinical note does not require a cosignature.');
+    }
+    if (row.cosignerId !== signerId) {
+      throw ApiError.forbidden('Only the assigned cosigner may cosign this clinical note.');
+    }
+    // A repeated request by the assigned cosigner is a retry of the same
+    // attestation. Returning the existing record lets the inbox finish its
+    // task if that second write failed after the first request reached us.
+    if (row.cosignedAt !== null) return c.json(toNoteDto(row));
+
+    const cosigned = await notes.update(id, { cosignedById: signerId });
+    return c.json(toNoteDto(required(cosigned, MISSING_NOTE)));
+  });
+
   router.get('/notes/:id/addenda', requirePermission('encounter.read'), async (c) => {
     const id = parseParam(c.req.param('id'), idParamSchema, 'id');
     const input = parseQuery(c, noteAddendumListQuerySchema);
@@ -1355,6 +1379,18 @@ export function clinicalRouteContracts(): RouteContract[] {
       subject: 'Note',
       response: noteDtoSchema,
       conflict: 'The note is not in a state that can be signed.',
+    }),
+
+    transitionContract({
+      path: '/bff/v0/notes/{id}/cosign',
+      operationId: 'cosignNote',
+      summary: 'Cosign a clinical note.',
+      description:
+        "Records the assigned cosigner's attestation on an already signed note. A retry by that same cosigner returns the existing attestation so its inbox task can still be completed.",
+      tag: 'notes',
+      subject: 'Note',
+      response: noteDtoSchema,
+      conflict: 'The note is unsigned, needs no cosignature or names another cosigner.',
     }),
 
     {

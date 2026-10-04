@@ -262,6 +262,7 @@ export function createHttpClient(config: ApiClientConfig): ApiClient {
       create: (body, signal) => post<ClinicalNoteDto>('/notes', body, signal),
       update: (id, body, signal) => patch<ClinicalNoteDto>(`/notes/${segment(id)}`, body, signal),
       sign: (id, signal) => post<ClinicalNoteDto>(`/notes/${segment(id)}/sign`, {}, signal),
+      cosign: (id, signal) => post<ClinicalNoteDto>(`/notes/${segment(id)}/cosign`, {}, signal),
       listAddenda: (noteId, query, signal) =>
         get<ListResponse<NoteAddendumDto>>(
           `/notes/${segment(noteId)}/addenda${toSearchParams(query)}`,

@@ -1043,7 +1043,7 @@ function liveInboxWrites(client: ApiClient): Omit<WorklistClient['inbox'], 'list
     completes: (item) =>
       item.stream === 'TASKS' ||
       item.stream === 'REFILLS' ||
-      item.stream === 'COSIGN' ||
+      (item.stream === 'COSIGN' && item.subjectType === 'ClinicalNote' && item.subjectId != null) ||
       (item.stream === 'RESULTS' &&
         item.subjectType === 'DiagnosticReport' &&
         item.subjectId != null) ||
@@ -1053,6 +1053,15 @@ function liveInboxWrites(client: ApiClient): Omit<WorklistClient['inbox'], 'list
     complete: async (item) => {
       if (item.stream === 'RESULTS' && item.subjectId != null) {
         await client.results.review(item.subjectId);
+        return;
+      }
+      if (
+        item.stream === 'COSIGN' &&
+        item.subjectType === 'ClinicalNote' &&
+        item.subjectId != null
+      ) {
+        await client.notes.cosign(item.subjectId);
+        await client.tasks.complete(item.id);
         return;
       }
       await client.tasks.complete(item.id);

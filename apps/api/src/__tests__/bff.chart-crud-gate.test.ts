@@ -197,6 +197,7 @@ describe('every hand-registered sub-resource route is accounted for', () => {
     { route: 'POST /bff/v0/messages/threads/:id/close', parent: 'messageThreads' },
     { route: 'POST /bff/v0/messages/threads/:id/messages', parent: 'messageThreads' },
     { route: 'POST /bff/v0/notes/:id/addenda', parent: 'notes' },
+    { route: 'POST /bff/v0/notes/:id/cosign', parent: 'notes' },
     { route: 'POST /bff/v0/notes/:id/sign', parent: 'notes' },
     { route: 'POST /bff/v0/orders/:id/cancel', parent: 'orders' },
     { route: 'POST /bff/v0/orders/:id/sign', parent: 'orders' },

@@ -106,9 +106,9 @@ export function ExpertPortalScreen({ api = getPortalApi() }: Readonly<ExpertPort
                       <Badge tone="neutral">{t('portal.expert.profile.pending')}</Badge>
                     ) : null}
                     {item.proposalStatus === 'rejected' && item.rejectionReason ? (
-                      <p role="status">
+                      <output>
                         {t('portal.expert.profile.rejected', { reason: item.rejectionReason })}
-                      </p>
+                      </output>
                     ) : null}
                     {editing === item.field ? (
                       <div className="expert-form">

@@ -4,7 +4,7 @@ import { ToolError } from '../errors.js';
 import { defineTool, type ToolContext } from '../registry.js';
 
 import { assertChartBound } from './patient-shared.js';
-import { apiListSchema, sourceRefSchema } from './shared.js';
+import { apiListSchema, recordCardSchema, type RecordCard } from './shared.js';
 
 /**
  * Prepares a source-linked encounter brief for a clinician.
@@ -17,8 +17,8 @@ import { apiListSchema, sourceRefSchema } from './shared.js';
  *
  * The tool fetches the encounter, then reads the patient's active problems,
  * current medications, active allergies, recent immunisations, and recent
- * observations. Each section cites its source row so the rendering layer can
- * make every claim verifiable.
+ * observations. Each section lists its records as cards, and every card cites
+ * the row and field it was read from so the clinician can verify each point.
  */
 
 const BRIEF_SECTIONS = [
@@ -153,11 +153,12 @@ const sectionItemSchema = z.strictObject({
   count: z.int().min(0),
   /** Human-readable reason when state is 'empty'. */
   reason: z.string().max(256).nullable(),
-  /** Where the answer was read from. Null only when there is nothing to point at. */
-  source: sourceRefSchema.nullable(),
+  /** One card per record, each citing the row and field it was read from. */
+  items: z.array(recordCardSchema).max(50),
 });
 
 type SectionItem = z.infer<typeof sectionItemSchema>;
+type Section = (typeof BRIEF_SECTIONS)[number];
 
 const outputSchema = z.strictObject({
   queryRan: z.string().max(512),
@@ -197,14 +198,33 @@ export const encountersPrepareBrief = defineTool({
 
     const encounter = await readEncounter(input.encounterId, context);
 
+    const patientId = encounter.patientId;
     const [problems, medications, allergies, immunisations, observations, recentEncounters] =
       await Promise.all([
-        readProblems(encounter.patientId, context),
-        readMedications(encounter.patientId, context),
-        readAllergies(encounter.patientId, context),
-        readImmunisations(encounter.patientId, context),
-        readObservations(encounter.patientId, context),
-        readRecentEncounters(encounter.patientId, input.encounterId, context),
+        readList(context, patientId, 'problems', problemSchema, {
+          path: '/bff/v0/problems',
+          query: { clinicalStatus: 'ACTIVE', pageSize: 50, sort: 'onsetDate', order: 'desc' },
+        }),
+        readList(context, patientId, 'medications', medicationStatementSchema, {
+          path: '/bff/v0/medications/statements',
+          query: { status: 'ACTIVE', pageSize: 50, sort: 'reportedAt', order: 'desc' },
+        }),
+        readList(context, patientId, 'allergies', allergySchema, {
+          path: '/bff/v0/allergies',
+          query: { clinicalStatus: 'ACTIVE', pageSize: 50, sort: 'recordedAt', order: 'desc' },
+        }),
+        readList(context, patientId, 'immunisations', immunisationSchema, {
+          path: '/bff/v0/immunisations',
+          query: { pageSize: 20, sort: 'administeredAt', order: 'desc' },
+        }),
+        readList(context, patientId, 'observations', observationSchema, {
+          path: '/bff/v0/observations',
+          query: { pageSize: 20, sort: 'effectiveAt', order: 'desc' },
+        }),
+        readList(context, patientId, 'encounters', recentEncounterSchema, {
+          path: '/bff/v0/encounters',
+          query: { pageSize: 10, sort: 'startedAt', order: 'desc' },
+        }),
       ]);
 
     const current = await readEncounter(input.encounterId, context);
@@ -222,7 +242,7 @@ export const encountersPrepareBrief = defineTool({
       allergies,
       immunisations,
       observations,
-      recentEncounters,
+      recentEncounters: recentEncounters.filter((e) => e.id !== input.encounterId),
     });
   },
 });
@@ -233,143 +253,38 @@ async function readEncounter(encounterId: string, context: ToolContext): Promise
   );
 }
 
-async function readProblems(patientId: string, context: ToolContext): Promise<Problem[]> {
-  const body = await context.api.call(
-    {
-      method: 'GET',
-      path: '/bff/v0/problems',
-      query: {
-        patientId,
-        clinicalStatus: 'ACTIVE',
-        pageSize: 50,
-        sort: 'onsetDate',
-        order: 'desc',
-      },
-    },
-    context
-  );
-  const parsed = apiListSchema(problemSchema).safeParse(body);
-  if (!parsed.success) {
-    throw new ToolError(
-      'AGENT_TOOL_OUTPUT_INVALID',
-      'encounters.prepareBrief read problems the API described differently than expected.',
-      { toolId: 'encounters.prepareBrief' }
-    );
-  }
-  return parsed.data.data;
-}
-
-async function readMedications(
+/**
+ * Reads one of the patient's lists. Every row must belong to the encounter's
+ * patient: a row from another chart aborts the turn rather than being shown.
+ */
+async function readList<T extends z.ZodType<{ patientId: string }>>(
+  context: ToolContext,
   patientId: string,
-  context: ToolContext
-): Promise<MedicationStatement[]> {
+  noun: string,
+  item: T,
+  request: { path: string; query: Record<string, string | number> }
+): Promise<z.infer<T>[]> {
   const body = await context.api.call(
-    {
-      method: 'GET',
-      path: '/bff/v0/medications/statements',
-      query: { patientId, status: 'ACTIVE', pageSize: 50, sort: 'reportedAt', order: 'desc' },
-    },
+    { method: 'GET', path: request.path, query: { patientId, ...request.query } },
     context
   );
-  const parsed = apiListSchema(medicationStatementSchema).safeParse(body);
+  const parsed = apiListSchema(item).safeParse(body);
   if (!parsed.success) {
     throw new ToolError(
       'AGENT_TOOL_OUTPUT_INVALID',
-      'encounters.prepareBrief read medications the API described differently than expected.',
+      `encounters.prepareBrief read ${noun} the API described differently than expected.`,
       { toolId: 'encounters.prepareBrief' }
     );
   }
-  return parsed.data.data;
-}
-
-async function readAllergies(patientId: string, context: ToolContext): Promise<Allergy[]> {
-  const body = await context.api.call(
-    {
-      method: 'GET',
-      path: '/bff/v0/allergies',
-      query: {
-        patientId,
-        clinicalStatus: 'ACTIVE',
-        pageSize: 50,
-        sort: 'recordedAt',
-        order: 'desc',
-      },
-    },
-    context
-  );
-  const parsed = apiListSchema(allergySchema).safeParse(body);
-  if (!parsed.success) {
+  const rows = parsed.data.data as z.infer<T>[];
+  if (rows.some((row) => row.patientId !== patientId)) {
     throw new ToolError(
-      'AGENT_TOOL_OUTPUT_INVALID',
-      'encounters.prepareBrief read allergies the API described differently than expected.',
+      'AGENT_COMPARTMENT_VIOLATION',
+      `encounters.prepareBrief read ${noun} outside the encounter's chart. The turn was aborted.`,
       { toolId: 'encounters.prepareBrief' }
     );
   }
-  return parsed.data.data;
-}
-
-async function readImmunisations(patientId: string, context: ToolContext): Promise<Immunisation[]> {
-  const body = await context.api.call(
-    {
-      method: 'GET',
-      path: '/bff/v0/immunisations',
-      query: { patientId, pageSize: 20, sort: 'administeredAt', order: 'desc' },
-    },
-    context
-  );
-  const parsed = apiListSchema(immunisationSchema).safeParse(body);
-  if (!parsed.success) {
-    throw new ToolError(
-      'AGENT_TOOL_OUTPUT_INVALID',
-      'encounters.prepareBrief read immunisations the API described differently than expected.',
-      { toolId: 'encounters.prepareBrief' }
-    );
-  }
-  return parsed.data.data;
-}
-
-async function readObservations(patientId: string, context: ToolContext): Promise<Observation[]> {
-  const body = await context.api.call(
-    {
-      method: 'GET',
-      path: '/bff/v0/observations',
-      query: { patientId, pageSize: 20, sort: 'effectiveAt', order: 'desc' },
-    },
-    context
-  );
-  const parsed = apiListSchema(observationSchema).safeParse(body);
-  if (!parsed.success) {
-    throw new ToolError(
-      'AGENT_TOOL_OUTPUT_INVALID',
-      'encounters.prepareBrief read observations the API described differently than expected.',
-      { toolId: 'encounters.prepareBrief' }
-    );
-  }
-  return parsed.data.data;
-}
-
-async function readRecentEncounters(
-  patientId: string,
-  currentEncounterId: string,
-  context: ToolContext
-): Promise<RecentEncounter[]> {
-  const body = await context.api.call(
-    {
-      method: 'GET',
-      path: '/bff/v0/encounters',
-      query: { patientId, pageSize: 10, sort: 'startedAt', order: 'desc' },
-    },
-    context
-  );
-  const parsed = apiListSchema(recentEncounterSchema).safeParse(body);
-  if (!parsed.success) {
-    throw new ToolError(
-      'AGENT_TOOL_OUTPUT_INVALID',
-      'encounters.prepareBrief read encounters the API described differently than expected.',
-      { toolId: 'encounters.prepareBrief' }
-    );
-  }
-  return parsed.data.data.filter((e) => e.id !== currentEncounterId);
+  return rows;
 }
 
 function buildBrief(
@@ -384,15 +299,13 @@ function buildBrief(
   }
 ): EncounterBrief {
   const sections: SectionItem[] = [
-    buildSection('active-problems', data.problems, 'Problem', 'onsetDate'),
-    buildSection('current-medications', data.medications, 'MedicationStatement', 'reportedAt'),
-    buildSection('active-allergies', data.allergies, 'Allergy', 'recordedAt'),
-    buildSection('recent-immunisations', data.immunisations, 'Immunisation', 'administeredAt'),
-    buildSection('recent-observations', data.observations, 'Observation', 'effectiveAt'),
-    buildSection('recent-encounters', data.recentEncounters, 'Encounter', 'startedAt'),
+    buildSection('active-problems', data.problems.map(problemCard)),
+    buildSection('current-medications', data.medications.map(medicationCard)),
+    buildSection('active-allergies', data.allergies.map(allergyCard)),
+    buildSection('recent-immunisations', data.immunisations.map(immunisationCard)),
+    buildSection('recent-observations', data.observations.map(observationCard)),
+    buildSection('recent-encounters', data.recentEncounters.map(encounterCard)),
   ];
-
-  const reasonText = encounter.reasonText ?? encounter.reasonCode ?? null;
 
   return {
     queryRan: `encounter brief for ${encounter.id}`,
@@ -401,35 +314,95 @@ function buildBrief(
     sourceVersion: encounter.updatedAt,
     encounterStatus: encounter.status,
     encounterClass: encounter.class,
-    encounterReason: reasonText,
+    encounterReason: encounter.reasonText ?? encounter.reasonCode ?? null,
     startedAt: encounter.startedAt,
     sections,
   };
 }
 
-function buildSection<T extends { id: string; updatedAt: string }>(
-  section: (typeof BRIEF_SECTIONS)[number],
-  items: readonly T[],
-  resourceType: string,
-  dateField: string
-): SectionItem {
+function buildSection(section: Section, items: RecordCard[]): SectionItem {
   if (items.length === 0) {
     return {
       section,
       state: 'empty',
       count: 0,
       reason: `No ${section.replace('-', ' ')} recorded.`,
-      source: null,
+      items,
     };
   }
+  return { section, state: 'present', count: items.length, reason: null, items };
+}
 
-  // items.length > 0 is guaranteed here by the check above
-  const latest = items[0] as T;
+/** A card whose label is the stored value at `field`, so the source names what is shown. */
+function card(
+  type: string,
+  row: { id: string },
+  field: string,
+  label: string,
+  fields: Record<string, string | number | null>
+): RecordCard {
   return {
-    section,
-    state: 'present',
-    count: items.length,
-    reason: null,
-    source: { resourceType, resourceId: latest.id, field: dateField },
+    type,
+    id: row.id,
+    label: label.slice(0, 256),
+    fields: Object.entries(fields)
+      .filter((entry): entry is [string, string | number] => entry[1] !== null)
+      .map(([name, value]) => ({ name, value: String(value).slice(0, 512) })),
+    source: { resourceType: type, resourceId: row.id, field },
   };
+}
+
+function problemCard(p: Problem): RecordCard {
+  return card('Problem', p, 'display', p.display, {
+    code: `${p.codeSystem} ${p.code}`,
+    verificationStatus: p.verificationStatus,
+    onsetDate: p.onsetDate,
+  });
+}
+
+function medicationCard(m: MedicationStatement): RecordCard {
+  return card('MedicationStatement', m, 'display', m.display, {
+    sigText: m.sigText,
+    source: m.source,
+    effectiveStart: m.effectiveStart,
+  });
+}
+
+function allergyCard(a: Allergy): RecordCard {
+  return card('Allergy', a, 'substanceDisplay', a.substanceDisplay, {
+    criticality: a.criticality,
+    severity: a.severity,
+    reactionText: a.reactionText,
+  });
+}
+
+function immunisationCard(i: Immunisation): RecordCard {
+  return card('Immunisation', i, 'display', i.display, {
+    status: i.status,
+    administeredAt: i.administeredAt,
+  });
+}
+
+function observationCard(o: Observation): RecordCard {
+  const value = o.valueNumber === null ? (o.valueText ?? o.valueCode) : String(o.valueNumber);
+  return card('Observation', o, 'display', o.display, {
+    value: value !== null && o.unit !== null ? `${value} ${o.unit}` : value,
+    interpretationCode: o.interpretationCode,
+    effectiveAt: o.effectiveAt,
+  });
+}
+
+function encounterCard(e: RecentEncounter): RecordCard {
+  const [field, label] = encounterLabel(e);
+  return card('Encounter', e, field, label, {
+    status: e.status,
+    class: e.class,
+    startedAt: e.startedAt,
+  });
+}
+
+function encounterLabel(e: RecentEncounter): [string, string] {
+  if (e.reasonText !== null) return ['reasonText', e.reasonText];
+  if (e.reasonCode !== null) return ['reasonCode', e.reasonCode];
+  return ['class', e.class];
 }

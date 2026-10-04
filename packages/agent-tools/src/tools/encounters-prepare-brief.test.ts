@@ -218,11 +218,8 @@ function sectionCount(
   return result.sections.find((entry) => entry.section === name)?.count;
 }
 
-function sectionSource(
-  result: Awaited<ReturnType<typeof prepareBrief>>['result'],
-  name: string
-): { resourceType: string; resourceId: string; field: string } | null {
-  return result.sections.find((entry) => entry.section === name)?.source ?? null;
+function sectionItems(result: Awaited<ReturnType<typeof prepareBrief>>['result'], name: string) {
+  return result.sections.find((entry) => entry.section === name)?.items ?? [];
 }
 
 describe('encounters.prepareBrief', () => {
@@ -255,21 +252,114 @@ describe('encounters.prepareBrief', () => {
     ]);
   });
 
-  it('marks sections as present when data exists and cites the latest record', async () => {
+  it('returns each record as a card citing its own row and field', async () => {
     const { result } = await prepareBrief(encounter());
     expect(sectionState(result, 'active-problems')).toBe('present');
     expect(sectionCount(result, 'active-problems')).toBe(1);
-    expect(sectionSource(result, 'active-problems')).toEqual({
-      resourceType: 'Problem',
-      resourceId: PROBLEM_ID,
-      field: 'onsetDate',
+    expect(sectionItems(result, 'active-problems')).toEqual([
+      {
+        type: 'Problem',
+        id: PROBLEM_ID,
+        label: 'Essential (primary) hypertension',
+        fields: [
+          { name: 'code', value: 'ICD-10-CM I10' },
+          { name: 'verificationStatus', value: 'CONFIRMED' },
+          { name: 'onsetDate', value: '2025-01-15' },
+        ],
+        source: { resourceType: 'Problem', resourceId: PROBLEM_ID, field: 'display' },
+      },
+    ]);
+    expect(sectionItems(result, 'current-medications')[0]).toMatchObject({
+      label: 'Lisinopril 10mg tablet',
+      source: { resourceType: 'MedicationStatement', resourceId: MEDICATION_ID, field: 'display' },
     });
-    expect(sectionState(result, 'current-medications')).toBe('present');
-    expect(sectionSource(result, 'current-medications')?.resourceType).toBe('MedicationStatement');
-    expect(sectionSource(result, 'active-allergies')?.resourceType).toBe('Allergy');
-    expect(sectionSource(result, 'recent-immunisations')?.resourceType).toBe('Immunisation');
-    expect(sectionSource(result, 'recent-observations')?.resourceType).toBe('Observation');
-    expect(sectionSource(result, 'recent-encounters')?.resourceType).toBe('Encounter');
+    expect(sectionItems(result, 'active-allergies')[0]).toMatchObject({
+      label: 'Penicillin',
+      fields: [
+        { name: 'criticality', value: 'HIGH' },
+        { name: 'severity', value: 'MODERATE' },
+        { name: 'reactionText', value: 'Wheezing' },
+      ],
+      source: { resourceType: 'Allergy', resourceId: ALLERGY_ID, field: 'substanceDisplay' },
+    });
+    expect(sectionItems(result, 'recent-immunisations')[0]).toMatchObject({
+      label: 'Influenza, injectable, quadrivalent',
+      source: { resourceType: 'Immunisation', resourceId: IMMUNISATION_ID, field: 'display' },
+    });
+    expect(sectionItems(result, 'recent-observations')[0]).toMatchObject({
+      label: 'Systolic blood pressure',
+      fields: [
+        { name: 'value', value: '138 mmHg' },
+        { name: 'interpretationCode', value: 'H' },
+        { name: 'effectiveAt', value: '2026-08-01T10:00:00.000Z' },
+      ],
+      source: { resourceType: 'Observation', resourceId: OBSERVATION_ID, field: 'display' },
+    });
+    expect(sectionItems(result, 'recent-encounters')[0]).toMatchObject({
+      label: 'Follow-up visit',
+      source: { resourceType: 'Encounter', resourceId: RECENT_ENCOUNTER_ID, field: 'reasonText' },
+    });
+  });
+
+  it('lists every record in a section, not only the latest', async () => {
+    const second = '018f2b40-0000-7000-8000-00000000p002';
+    const { result } = await prepareBrief(encounter(), {
+      problems: [problem(), problem({ id: second, display: 'Type 2 diabetes', onsetDate: null })],
+    });
+    const items = sectionItems(result, 'active-problems');
+    expect(sectionCount(result, 'active-problems')).toBe(2);
+    expect(items.map((item) => item.source.resourceId)).toEqual([PROBLEM_ID, second]);
+    expect(items[1]?.fields.map((field) => field.name)).toEqual(['code', 'verificationStatus']);
+  });
+
+  it('shows a text observation as stored, and a coded one by its code', async () => {
+    const { result } = await prepareBrief(encounter(), {
+      observations: [
+        observation({ valueNumber: null, valueText: 'Clear', unit: null }),
+        observation({ id: 'obs-2', valueNumber: null, valueCode: 'POS', unit: null }),
+        observation({ id: 'obs-3', valueNumber: null, unit: null, interpretationCode: null }),
+      ],
+    });
+    const values = sectionItems(result, 'recent-observations').map(
+      (item) => item.fields.find((field) => field.name === 'value')?.value
+    );
+    expect(values).toEqual(['Clear', 'POS', undefined]);
+  });
+
+  it('labels a prior encounter by its reason code, then its class, when text is missing', async () => {
+    const { result } = await prepareBrief(encounter(), {
+      recentEncounters: [
+        recentEncounter({ reasonText: null }),
+        recentEncounter({ id: 'enc-2', reasonText: null, reasonCode: null }),
+      ],
+    });
+    expect(
+      sectionItems(result, 'recent-encounters').map((item) => [item.label, item.source.field])
+    ).toEqual([
+      ['Z00.01', 'reasonCode'],
+      ['AMBULATORY', 'class'],
+    ]);
+  });
+
+  it('aborts when a list returns a record from another chart', async () => {
+    await expect(
+      prepareBrief(encounter(), {
+        allergies: [allergy({ patientId: '018f2b40-0000-7000-8000-0000000000aa' })],
+      })
+    ).rejects.toMatchObject({
+      code: 'AGENT_COMPARTMENT_VIOLATION',
+      toolId: 'encounters.prepareBrief',
+    });
+  });
+
+  it('rejects a list the API describes differently than expected', async () => {
+    await expect(
+      prepareBrief(encounter(), { immunisations: [{ id: IMMUNISATION_ID }] })
+    ).rejects.toMatchObject({
+      code: 'AGENT_TOOL_OUTPUT_INVALID',
+      message:
+        'encounters.prepareBrief read immunisations the API described differently than expected.',
+    });
   });
 
   it('marks sections as empty when no data exists and gives a reason', async () => {
@@ -291,7 +381,7 @@ describe('encounters.prepareBrief', () => {
     ] as const) {
       expect(sectionState(result, section)).toBe('empty');
       expect(sectionCount(result, section)).toBe(0);
-      expect(sectionSource(result, section)).toBeNull();
+      expect(sectionItems(result, section)).toEqual([]);
       const sectionEntry = result.sections.find((s) => s.section === section);
       expect(sectionEntry?.reason).toContain('No ');
       expect(sectionEntry?.reason).toContain('recorded');
@@ -307,6 +397,13 @@ describe('encounters.prepareBrief', () => {
     expect(result.encounterClass).toBe('AMBULATORY');
     expect(result.encounterReason).toBe('Annual wellness visit');
     expect(result.startedAt).toBe('2026-09-15T10:00:00.000Z');
+  });
+
+  it('falls back to the reason code, then to no reason, for the encounter itself', async () => {
+    const coded = await prepareBrief(encounter({ reasonText: null }));
+    expect(coded.result.encounterReason).toBe('Z00.00');
+    const none = await prepareBrief(encounter({ reasonText: null, reasonCode: null }));
+    expect(none.result.encounterReason).toBeNull();
   });
 
   describe('an encounter that changes while sections are checked', () => {
@@ -427,7 +524,9 @@ describe('encounters.prepareBrief', () => {
       ],
     });
     expect(sectionCount(result, 'recent-encounters')).toBe(2);
-    const section = result.sections.find((s) => s.section === 'recent-encounters');
-    expect(section?.source?.resourceId).toBe('018f2b40-0000-7000-8000-00000000r001');
+    expect(sectionItems(result, 'recent-encounters').map((item) => item.id)).toEqual([
+      '018f2b40-0000-7000-8000-00000000r001',
+      '018f2b40-0000-7000-8000-00000000r002',
+    ]);
   });
 });

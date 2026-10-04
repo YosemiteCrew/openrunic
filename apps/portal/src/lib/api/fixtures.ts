@@ -21,6 +21,7 @@ import type {
   MessageThread,
   Patient,
   Statement,
+  ExpertWorkspace,
 } from './types';
 
 const CURRENCY = 'GBP';
@@ -30,6 +31,69 @@ const PATIENT: Patient = {
   name: 'Testina Patientsson',
   mrn: 'OR-100482',
   dateOfBirth: '1984-03-11',
+};
+
+const EXPERT_WORKSPACE: ExpertWorkspace = {
+  expertName: 'Alex Example',
+  organisationName: 'Northwind Health',
+  accessEndsOn: '2026-12-31',
+  profile: [
+    {
+      field: 'email',
+      curatedValue: 'alex@example.invalid',
+      proposedValue: null,
+      proposalStatus: null,
+    },
+    {
+      field: 'affiliation',
+      curatedValue: 'Example University',
+      proposedValue: 'Northwind Institute',
+      proposalStatus: 'pending',
+    },
+    { field: 'specialty', curatedValue: 'Cardiology', proposedValue: null, proposalStatus: null },
+    {
+      field: 'professionalId',
+      curatedValue: 'SYNTHETIC-100',
+      proposedValue: null,
+      proposalStatus: null,
+    },
+    {
+      field: 'disclosureConsent',
+      curatedValue: 'Granted',
+      proposedValue: null,
+      proposalStatus: null,
+    },
+  ],
+  engagements: [
+    {
+      id: 'engagement-example-1',
+      title: 'Scientific education roundtable',
+      status: 'active',
+      agreement: {
+        id: 'agreement-example-1',
+        title: 'Speaker agreement',
+        status: 'awaiting-signature',
+        signedAt: null,
+      },
+      deliverables: [
+        {
+          id: 'deliverable-example-1',
+          title: 'Preparation time',
+          submittedAt: '2026-09-14T09:00:00.000Z',
+          paymentStatus: 'released',
+        },
+      ],
+    },
+  ],
+  transfers: [
+    {
+      id: 'transfer-example-1',
+      description: 'Roundtable preparation',
+      occurredOn: '2026-09-20',
+      amount: { amountMinor: 45000, currency: CURRENCY },
+      disputeOpen: false,
+    },
+  ],
 };
 
 const UPCOMING: Appointment[] = [
@@ -371,6 +435,7 @@ export interface Fixtures {
   forms: FormTask[];
   statements: Statement[];
   documents: ClinicalDocument[];
+  expertWorkspace: ExpertWorkspace;
 }
 
 /** Structured deep copy, so a caller can mutate its fixtures without touching the source. */
@@ -410,6 +475,7 @@ export function buildFixtures(): Fixtures {
     forms: copy(FORMS),
     statements: copy(STATEMENTS),
     documents: copy(HEALTH_RECORD.documents),
+    expertWorkspace: copy(EXPERT_WORKSPACE),
   };
 }
 
@@ -435,5 +501,6 @@ export function buildEmptyFixtures(): Fixtures {
     forms: [],
     statements: [],
     documents: [],
+    expertWorkspace: copy(EXPERT_WORKSPACE),
   };
 }

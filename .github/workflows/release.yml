@@ -1,0 +1,158 @@
+# One way to cut a release, started by hand and identical every time.
+#
+# Until this file existed a release was four manual steps after the promotion
+# merged: push two component tags, write two GitHub Releases, publish them. Each
+# step could be done slightly differently from the last time, and the ones that
+# were forgotten left a release that existed as a tag and nothing else.
+#
+# This workflow does those steps, in one order, and refuses to start unless the
+# commit it is asked to release is actually releasable:
+#
+#   - it runs from `main`, because tags are created on `main` only;
+#   - every workspace already reports the version being released, because
+#     nothing here derives a version from a tag (RELEASING.md, step 2);
+#   - the release notes are a file in the tree, `docs/releases/<version>.md`,
+#     so they were reviewed with the promotion like everything else, and they
+#     carry the "What this release does not do" section;
+#   - the full CI matrix passed on this exact commit.
+#
+# It then creates `api-v<version>` and `web-v<version>` on that commit, publishes
+# the two GitHub Releases, and starts the provenance workflow for each tag. That
+# last step is explicit on purpose: a release published by a workflow does not
+# raise the `release: published` event for other workflows, so
+# `release-attest.yml` would never hear about it.
+#
+# Every step checks before it acts, so a run that failed half way can simply be
+# started again with the same version.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: >-
+          Version to release, without a prefix (for example 0.5.0). Run this
+          FROM main, after the promotion has merged and CI has passed there.
+        type: string
+        required: true
+
+# One release at a time, and never cancel one that has started tagging.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  release:
+    name: Tag and publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # create the two tags and the two GitHub Releases
+      actions: write # start the provenance workflow for each tag
+      checks: read # confirm CI passed on the commit being released
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ inputs.version }}
+      REF: ${{ github.ref }}
+      SHA: ${{ github.sha }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # tags are created through the API, not by pushing
+
+      - name: Refuse anything that is not a plain version released from main
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::'$VERSION' is not a version like 0.5.0."
+            exit 1
+          fi
+          if [ "$REF" != "refs/heads/main" ]; then
+            echo "::error::This run was started from $REF. Releases are cut from main only."
+            exit 1
+          fi
+
+      - name: Every workspace reports this version
+        run: |
+          set -euo pipefail
+          wrong=0
+          for manifest in package.json apps/*/package.json packages/*/package.json; do
+            found=$(jq -r '.version' "$manifest")
+            if [ "$found" != "$VERSION" ]; then
+              echo "::error file=$manifest::$manifest reports $found, not $VERSION."
+              wrong=1
+            fi
+          done
+          if [ "$wrong" -ne 0 ]; then
+            echo "::error::Bump the version on dev and promote it first (RELEASING.md, step 2)."
+            exit 1
+          fi
+
+      - name: The release notes are in the tree and say what is missing
+        run: |
+          set -euo pipefail
+          notes="docs/releases/${VERSION}.md"
+          if [ ! -s "$notes" ]; then
+            echo "::error::$notes does not exist or is empty. Write it on dev and promote it."
+            exit 1
+          fi
+          if ! grep -Fxq '## What this release does not do' "$notes"; then
+            echo "::error file=$notes::$notes has no '## What this release does not do' section."
+            exit 1
+          fi
+
+      - name: CI passed on this commit
+        run: |
+          set -euo pipefail
+          conclusion=$(gh api "repos/${GH_REPO}/commits/${SHA}/check-runs?check_name=CI%20Required" \
+            --jq '[.check_runs[] | .conclusion // "pending"] | if length == 0 then "missing" elif all(. == "success") then "success" else join(",") end')
+          if [ "$conclusion" != "success" ]; then
+            echo "::error::CI Required on ${SHA} is '${conclusion}', not success. Wait for it, or fix main through dev."
+            exit 1
+          fi
+
+      - name: Create the component tags
+        run: |
+          set -euo pipefail
+          for tag in "api-v${VERSION}" "web-v${VERSION}"; do
+            # A missing tag makes gh print the error body and exit non-zero, so
+            # the output only counts when the call succeeded.
+            existing=$(gh api "repos/${GH_REPO}/git/ref/tags/${tag}" --jq '.object.sha' 2>/dev/null) || existing=""
+            if [ -z "$existing" ]; then
+              gh api "repos/${GH_REPO}/git/refs" -f "ref=refs/tags/${tag}" -f "sha=${SHA}" --silent
+              echo "Created ${tag} at ${SHA}."
+            elif [ "$existing" = "$SHA" ]; then
+              echo "${tag} already points at ${SHA}."
+            else
+              echo "::error::${tag} already exists at ${existing}, which is not this commit. A published tag is never moved."
+              exit 1
+            fi
+          done
+
+      - name: Publish the GitHub Releases
+        run: |
+          set -euo pipefail
+          api="api-v${VERSION}"
+          web="web-v${VERSION}"
+          if ! gh release view "$web" >/dev/null 2>&1; then
+            gh release create "$web" --verify-tag --latest=false \
+              --title "openrunic web ${VERSION}" \
+              --notes "Companion tag for the \`web\` container image at the same commit as [${api}](https://github.com/${GH_REPO}/releases/tag/${api}), which carries the full release notes."
+          fi
+          if ! gh release view "$api" >/dev/null 2>&1; then
+            gh release create "$api" --verify-tag --latest \
+              --title "openrunic ${VERSION}" \
+              --notes-file "docs/releases/${VERSION}.md"
+          fi
+
+      - name: Build, publish and attest the images for each tag
+        run: |
+          set -euo pipefail
+          for tag in "api-v${VERSION}" "web-v${VERSION}"; do
+            gh workflow run release-attest.yml --ref "$tag" -f "tag=${tag}"
+            echo "Started the provenance workflow for ${tag}."
+          done

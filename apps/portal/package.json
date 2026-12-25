@@ -1,8 +1,8 @@
 {
   "name": "portal",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
-  "description": "openrunic patient portal \u2014 what a patient sees of their own care",
+  "description": "openrunic patient portal — what a patient sees of their own care",
   "license": "AGPL-3.0-only",
   "scripts": {
     "dev": "next dev -p 3300",
@@ -17,7 +17,7 @@
     "@openrunic/i18n": "workspace:*",
     "@openrunic/ui": "workspace:*",
     "@openrunic/voice": "workspace:*",
-    "next": "^16.3.7",
+    "next": "^16.5.3",
     "react": "^19.3.0",
     "react-dom": "^19.3.0"
   },
@@ -29,13 +29,13 @@
     "@types/node": "^22.20.4",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
-    "@vitest/browser-playwright": "^4.1.11",
-    "@vitest/coverage-istanbul": "^4.1.11",
+    "@vitest/browser-playwright": "^4.1.12",
+    "@vitest/coverage-istanbul": "^4.1.12",
     "eslint": "^9.39.5",
-    "eslint-config-next": "^16.3.7",
+    "eslint-config-next": "^16.5.3",
     "jsdom": "^30.0.1",
     "playwright": "^1.63.0",
     "typescript": "^5.9.3",
-    "vitest": "^4.1.11"
+    "vitest": "^4.1.12"
   }
 }

@@ -15,7 +15,7 @@
 # moves on every 22.x patch, and the base image should be part of the commit.
 # Keep the two files on the same digest - they share a build and there is no
 # reason for the API and the web app to run different Node images.
-ARG NODE_IMAGE=node:22-alpine@sha256:c610fcdfb1d5b4740dd70c284ed3cb16bb857e0f7166196e36a5501df7a3aa32
+ARG NODE_IMAGE=node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
 
 FROM ${NODE_IMAGE} AS base
 

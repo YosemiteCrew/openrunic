@@ -1,9 +1,9 @@
 {
   "name": "api",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
-  "description": "openrunic API \u2014 the FHIR R4 boundary of the EMR",
+  "description": "openrunic API — the FHIR R4 boundary of the EMR",
   "license": "AGPL-3.0-only",
   "scripts": {
     "dev": "tsx watch src/index.ts",
@@ -14,7 +14,7 @@
     "test": "vitest run --coverage"
   },
   "dependencies": {
-    "@hono/node-server": "^2.1.3",
+    "@hono/node-server": "^2.1.13",
     "@openrunic/adapters": "workspace:*",
     "@openrunic/agent": "workspace:*",
     "@openrunic/agent-tools": "workspace:*",
@@ -30,17 +30,17 @@
     "@openrunic/inventory": "workspace:*",
     "@openrunic/quality": "workspace:*",
     "@openrunic/terminology": "workspace:*",
-    "hono": "^4.13.11",
-    "zod": "^4.6.5"
+    "hono": "^4.13.28",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
     "@types/node": "^22.20.4",
-    "@vitest/coverage-istanbul": "^4.1.11",
+    "@vitest/coverage-istanbul": "^4.1.12",
     "eslint": "^9.39.5",
     "tsx": "^4.23.15",
     "typescript": "^5.9.3",
-    "typescript-eslint": "^8.71.0",
-    "vitest": "^4.1.11"
+    "typescript-eslint": "^8.77.0",
+    "vitest": "^4.1.12"
   }
 }

@@ -1,6 +1,6 @@
 {
   "name": "openrunic",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "description": "Open-source operating system for human health",
   "license": "AGPL-3.0-only",
@@ -53,14 +53,14 @@
     "roadmap:check": "node scripts/roadmap/build.mjs --check"
   },
   "devDependencies": {
-    "@commitlint/cli": "^21.2.3",
-    "@commitlint/config-conventional": "^21.2.3",
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0",
     "@secretlint/secretlint-rule-no-dotenv": "^13.0.6",
     "@secretlint/secretlint-rule-preset-recommend": "^13.0.6",
     "husky": "^9.1.7",
     "lint-staged": "^17.6.0",
     "prettier": "^3.9.9",
-    "react-doctor": "^0.9.14",
+    "react-doctor": "^0.9.23",
     "secretlint": "^13.0.6",
     "stylelint": "^17.15.0",
     "stylelint-config-standard": "^40.0.0",

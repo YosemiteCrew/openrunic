@@ -160,9 +160,7 @@ describe('a half-configured provider is refused at parse time', () => {
   );
 
   it('accepts all three together', () => {
-    expect(oidcSettings(parseEnv(COMPLETE as NodeJS.ProcessEnv))?.issuer).toBe(
-      'https://id.example.invalid'
-    );
+    expect(oidcSettings(parseEnv(COMPLETE))?.issuer).toBe('https://id.example.invalid');
   });
 
   it('accepts none of them, which is the demo-token path', () => {

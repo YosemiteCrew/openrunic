@@ -25,7 +25,7 @@
 # the digest alone says nothing about which Node this is. A digest goes stale by
 # design - it stops tracking security patches - so this is bumped deliberately,
 # by re-resolving the tag, rather than drifting on its own.
-ARG NODE_IMAGE=node:22-alpine@sha256:c610fcdfb1d5b4740dd70c284ed3cb16bb857e0f7166196e36a5501df7a3aa32
+ARG NODE_IMAGE=node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
 
 # ---------------------------------------------------------------------------
 # base - toolchain only, shared by every downstream stage.

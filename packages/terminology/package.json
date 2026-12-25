@@ -28,15 +28,15 @@
   },
   "dependencies": {
     "@openrunic/types": "workspace:*",
-    "zod": "^4.6.5"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
     "@types/node": "^22.20.4",
-    "@vitest/coverage-v8": "^4.1.11",
+    "@vitest/coverage-v8": "^4.1.12",
     "eslint": "^9.39.5",
     "typescript": "^5.9.3",
-    "typescript-eslint": "^8.71.0",
-    "vitest": "^4.1.11"
+    "typescript-eslint": "^8.77.0",
+    "vitest": "^4.1.12"
   }
 }

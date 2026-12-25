@@ -90,3 +90,47 @@ jobs:
           echo "::error::the integrated tree. Retarget this pull request at dev; it reaches main"
           echo "::error::with the next promotion (see RELEASING.md)."
           exit 1
+
+  # A promotion carries dev into main. It is only a promotion if main has
+  # nothing of its own to lose: a change made on main alone was never built or
+  # tested together with dev, and it would also be missing from dev afterwards,
+  # so the next promotion would quietly disagree with the release before it.
+  #
+  # Counting commits cannot answer this. Every promotion is a merge commit, so
+  # main always has commits dev lacks. The question is about content: merge the
+  # two and see whether the result is anything other than dev. If it is, main
+  # holds a change dev does not, and the remedy is to bring it into dev first.
+  promotion-drift:
+    name: Promotion drift
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read # read both branches to compare them
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the comparison needs the history both branches share
+          persist-credentials: false # this job reads the tree and nothing else
+
+      - name: Refuse a promotion while main holds changes its source lacks
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+
+          if ! merged=$(git merge-tree --write-tree "$HEAD_SHA" "$BASE_SHA"); then
+            echo "::error::main and the source branch change the same lines in different ways."
+            echo "::error::Merge main into dev in a pull request, resolve it there, then promote."
+            exit 1
+          fi
+
+          if [ "$merged" != "$(git rev-parse "${HEAD_SHA}^{tree}")" ]; then
+            echo "::error::main holds changes the source branch does not have:"
+            git diff --stat "$HEAD_SHA" "$merged"
+            echo "::error::Bring them into dev with a pull request, then promote (see RELEASING.md)."
+            exit 1
+          fi
+
+          echo "main has nothing the source branch lacks."

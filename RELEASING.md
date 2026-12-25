@@ -119,7 +119,7 @@ them on `main` alone, and if a hotfix touches them, back-merge immediately.
 
 ## Release checklist
 
-The order matters. Steps 2 and 3 change files, so they have to land on `dev` and travel through the
+The order matters. Steps 2 to 5 change files, so they have to land on `dev` and travel through the
 promotion; doing them afterwards means patching `main` directly, which this model does not allow.
 
 1. `dev` is green and contains everything intended for the release.
@@ -161,25 +161,92 @@ promotion; doing them afterwards means patching `main` directly, which this mode
    them that way. There is nothing to do in this step for those files, which is the point of
    spending a gate on them. Everywhere else a version is named on purpose and step 2 owns it.
 
-4. Promotion PR opened with the correct title format and merged.
+4. **Write the release notes as a file on `dev`**, at `docs/releases/<version>.md`, drafted from
+   the conventional commit history since the last tag. They are a file rather than text typed into a
+   form at the end so that they are reviewed with the promotion, like every other claim the release
+   makes, and so that the release itself needs no writing.
 
-5. Component tags pushed on `main`.
+5. **The release notes carry a "What this release does not do" section**, under exactly that
+   heading. Build it from [docs/emr-capabilities.md](docs/emr-capabilities.md): every row whose
+   state is not **Done** goes in, which means the **Seam only**, **Partial**, **Missing** and
+   **Not startable** rows, each with the reason the map already gives (buildable, needs licensed
+   content, or needs certification). This is the part of the notes that matters most. Someone
+   evaluating an open-source EMR is deciding whether it can run their clinic, and a release note
+   listing only what shipped invites them to assume the rest is there. Say what is absent in the
+   same breath as what is present.
 
-6. Release notes drafted from the conventional commit history since the last tag.
+6. Promotion PR opened with the correct title format and merged. Two checks guard it besides CI:
+   "Promotion source" refuses any head but `dev`, and "Promotion drift" refuses the promotion while
+   `main` holds a change `dev` does not have. If the second one fails, bring that change into `dev`
+   with a pull request first.
 
-7. **The release notes carry a "What this release does not do" section.** Build it from
-   [docs/emr-capabilities.md](docs/emr-capabilities.md): every row whose state is not **Done** goes
-   in, which means the **Seam only**, **Partial**, **Missing** and **Not startable** rows, each with
-   the reason the map already gives (buildable, needs licensed content, or needs certification).
-   This is the part of the notes that matters most. Someone evaluating an open-source EMR is
-   deciding whether it can run their clinic, and a release note listing only what shipped invites
-   them to assume the rest is there. Say what is absent in the same breath as what is present.
+7. Wait for "CI Required" to pass on the merge commit on `main`.
 
-8. **Publish the GitHub Release.** Pushing the tag is not enough on its own: the provenance workflow
-   in `.github/workflows/release-attest.yml` triggers on `release: published` (and on a manual
-   `workflow_dispatch` run from the tag), not on `push: tags`. Until the release is published there
-   are no container images and no signed provenance for an operator to verify with
-   `gh attestation verify`, so the release exists as a tag and nothing else. Publish it against the
-   tag from step 5, with the notes from steps 6 and 7.
+8. **Run the Release workflow from `main`** with the version as its only input:
+
+   ```bash
+   gh workflow run release.yml --ref main -f version=<version>
+   ```
+
+   `.github/workflows/release.yml` is the whole of the release, done the same way every time. It
+   refuses to start unless every workspace reports that version, the notes file from steps 4 and 5
+   is in the tree, and CI passed on the commit. Then it creates `api-v<version>` and
+   `web-v<version>` on that commit, publishes the two GitHub Releases, and starts the provenance
+   workflow in `.github/workflows/release-attest.yml` for each tag, which builds, publishes and
+   attests the container images. Until that has run there are no images and no signed provenance for
+   an operator to verify with `gh attestation verify`.
+
+   Each step checks before it acts, so a run that failed half way is simply started again. Do not
+   create the tags or the releases by hand: a release published by hand is one nobody can say was
+   made the same way as the last.
 
 9. Announce as appropriate.
+
+## Rolling back a release
+
+A release that turns out to be wrong is withdrawn by releasing again, not by rewriting what was
+published.
+
+**What never happens.** A published tag is not moved or deleted, and a published image is not
+overwritten. Operators verify what they run against the tag and its attestation; a tag that changed
+under them is indistinguishable from a compromised one. The Release workflow refuses to reuse a tag
+that points anywhere else.
+
+**For maintainers:**
+
+1. Point people back at the last good release straight away, so nobody new installs the bad one:
+
+   ```bash
+   gh release edit api-v<previous> --latest
+   gh release edit api-v<bad> --prerelease
+   ```
+
+   and add one line at the top of the bad release's notes saying it is withdrawn and which version
+   to use instead.
+
+2. Revert the change on `dev` with a pull request (`git revert -m 1 <merge commit>` for a merged
+   pull request), bump the patch version in the same pull request, and write its notes file.
+3. Promote and run the Release workflow as usual. The fix reaches operators as a new version, with
+   its own images and provenance.
+
+**For operators.** `pnpm ops:upgrade` does not start without a verified backup behind it, and that
+backup is the way back:
+
+```bash
+docker compose stop web api
+git checkout api-v<previous>
+pnpm ops:restore -- --yes        # only if the upgrade applied database changes
+docker compose up -d
+```
+
+Most releases only add to the database, and the previous version runs unchanged against the newer
+schema, so the restore is often unnecessary: check out the previous tag and start it. When a release
+removed or narrowed something, its notes say so, and going back means restoring the backup taken
+before the upgrade. Anything recorded after that backup is not in it; export or note it before
+restoring. [docs/self-hosting.md](docs/self-hosting.md) covers backup, verification and restore in
+full.
+
+**What is tested.** CI restores a backup into an empty database on every change and fails if that
+takes longer than fifteen minutes, and it checks that the upgrade pre-flight refuses to start
+without a backup. The maintainer steps above are ordinary pull requests and the ordinary Release
+workflow, so they pass through the same gates as any release.

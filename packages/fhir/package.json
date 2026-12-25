@@ -1,6 +1,6 @@
 {
   "name": "@openrunic/fhir",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "FHIR R4 types and mapping helpers — the serialization boundary of the Openrunic EMR.",
   "license": "AGPL-3.0-only",
   "type": "module",

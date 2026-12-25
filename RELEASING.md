@@ -191,16 +191,18 @@ promotion; doing them afterwards means patching `main` directly, which this mode
    `.github/workflows/release.yml` is the whole of the release, done the same way every time. It
    refuses to start unless every workspace reports that version, the notes file from steps 4 and 5
    is in the tree, and CI passed on the commit. Then it creates `api-v<version>` and
-   `web-v<version>` on that commit, publishes the two GitHub Releases, and starts the provenance
-   workflow in `.github/workflows/release-attest.yml` for each tag, which builds, publishes and
-   attests the container images. Until that has run there are no images and no signed provenance for
-   an operator to verify with `gh attestation verify`.
+   `web-v<version>` on that commit, publishes the two GitHub Releases, and for each tag starts
+   `.github/workflows/release-attest.yml`, which builds, publishes and attests the container image
+   and attaches its SBOMs, and `.github/workflows/supply-chain.yml`, which attaches the source
+   SBOMs. Until those have run there are no images, no signed provenance for an operator to verify
+   with `gh attestation verify`, and no SBOM files on the release, so check the release page for
+   them before announcing.
 
-   Each step checks before it acts, so a run that failed half way is simply started again. Do not
-   create the tags or the releases by hand: a release published by hand is one nobody can say was
-   made the same way as the last.
-
-9. Announce as appropriate.
+   Each step checks before it acts, so a run that failed half way is simply started again. A run
+   for a version that is already fully published changes nothing, and a published image is never
+   built again over its tag: the image workflow refuses a tag that already exists in the registry.
+   Do not create the tags or the releases by hand: a release published by hand is one nobody can
+   say was made the same way as the last.
 
 ## Rolling back a release
 

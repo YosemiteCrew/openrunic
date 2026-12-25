@@ -17,13 +17,14 @@
 #   - the full CI matrix passed on this exact commit.
 #
 # It then creates `api-v<version>` and `web-v<version>` on that commit, publishes
-# the two GitHub Releases, and starts the provenance workflow for each tag. That
-# last step is explicit on purpose: a release published by a workflow does not
-# raise the `release: published` event for other workflows, so
-# `release-attest.yml` would never hear about it.
+# the two GitHub Releases, and starts the image and SBOM workflows for each tag.
+# That last step is explicit on purpose: a release published by a workflow does
+# not raise the `release: published` event for other workflows, so
+# `release-attest.yml` and `supply-chain.yml` would never hear about it.
 #
 # Every step checks before it acts, so a run that failed half way can simply be
-# started again with the same version.
+# started again with the same version, and a run for a version that is already
+# fully published changes nothing.
 name: Release
 
 on:
@@ -50,7 +51,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write # create the two tags and the two GitHub Releases
-      actions: write # start the provenance workflow for each tag
+      actions: write # start the image and SBOM workflows for each tag
       checks: read # confirm CI passed on the commit being released
     env:
       GH_TOKEN: ${{ github.token }}
@@ -149,10 +150,38 @@ jobs:
               --notes-file "docs/releases/${VERSION}.md"
           fi
 
-      - name: Build, publish and attest the images for each tag
+      # Three things hang off a published release and none of them starts by
+      # itself here, because a release published by a workflow raises no
+      # `release` event: the image build with its provenance, the image SBOMs,
+      # and the source SBOMs the release notes point at. Each is started for
+      # each tag, FROM the tag, so it describes the released code.
+      #
+      # Each is started only while its files are missing from the release. Those
+      # files are the last thing either workflow uploads, so their presence is
+      # the evidence that it finished, and a second run of this workflow then
+      # starts nothing: a published image is never built again over its tag.
+      # `release-attest.yml` refuses that on its own account as well.
+      - name: Start the image and SBOM workflows for whatever is still missing
         run: |
           set -euo pipefail
           for tag in "api-v${VERSION}" "web-v${VERSION}"; do
-            gh workflow run release-attest.yml --ref "$tag" -f "tag=${tag}"
-            echo "Started the provenance workflow for ${tag}."
+            assets=$(gh release view "$tag" --json assets --jq '[.assets[].name] | join(" ")')
+            case " ${assets} " in
+              *"-image.spdx.json "*)
+                echo "${tag} already carries its image SBOM; the image is published and is left alone."
+                ;;
+              *)
+                gh workflow run release-attest.yml --ref "$tag" -f "tag=${tag}"
+                echo "Started the image and provenance workflow for ${tag}."
+                ;;
+            esac
+            case " ${assets} " in
+              *" openrunic.spdx.json "*)
+                echo "${tag} already carries its source SBOM."
+                ;;
+              *)
+                gh workflow run supply-chain.yml --ref "$tag" -f "release_tag=${tag}"
+                echo "Started the source SBOM workflow for ${tag}."
+                ;;
+            esac
           done

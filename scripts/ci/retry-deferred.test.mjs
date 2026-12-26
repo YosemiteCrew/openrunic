@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import {
@@ -41,4 +42,10 @@ test('refuses an ignored dependency without a revisit gate', () => {
       activeDeferredEntries(DEFERRED, `${activeHolds}\n  - dependency-name: 'unmapped-package'\n`),
     /Deferred dependency has no revisit gate: unmapped-package/
   );
+});
+
+test('has a revisit gate for every dependency the committed configuration holds', () => {
+  const committed = readFileSync(new URL('../../.github/dependabot.yml', import.meta.url), 'utf8');
+  assert.ok(ignoredDependencyNames(committed).has('vitest'));
+  assert.doesNotThrow(() => activeDeferredEntries(DEFERRED, committed));
 });

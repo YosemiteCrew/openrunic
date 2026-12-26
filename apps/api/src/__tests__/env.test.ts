@@ -3,7 +3,14 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
-import { ENV_VARIABLES, oidcSettings, parseEnv, smartLaunchSettings, type Env } from '../env.js';
+import {
+  ENV_VARIABLES,
+  allowedOrigins,
+  oidcSettings,
+  parseEnv,
+  smartLaunchSettings,
+  type Env,
+} from '../env.js';
 
 describe('parseEnv', () => {
   it('applies defaults when variables are absent', () => {
@@ -240,6 +247,35 @@ describe('the SMART launch settings', () => {
  * assertions are the ones standing between the Compose change that passes
  * `OPENRUNIC_FHIR_BASE_URL` through and a self-hosted stack that will not boot.
  */
+describe('the web addresses allowed to call the API from a browser', () => {
+  it('are none when the deployment set nothing, or left the line blank', () => {
+    expect(allowedOrigins(parseEnv({}))).toEqual([]);
+    expect(allowedOrigins(parseEnv({ OPENRUNIC_ALLOWED_ORIGINS: '  ' }))).toEqual([]);
+  });
+
+  it('read a comma-separated list', () => {
+    const env = parseEnv({
+      OPENRUNIC_ALLOWED_ORIGINS: 'https://emr.example.invalid, http://localhost:3000',
+    });
+    expect(allowedOrigins(env)).toEqual(['https://emr.example.invalid', 'http://localhost:3000']);
+  });
+
+  it.each([
+    '*',
+    'https://*.example.invalid',
+    'https://emr.example.invalid/',
+    'https://emr.example.invalid/app',
+    'emr.example.invalid',
+    'null',
+    'file:///tmp',
+    'https://emr.example.invalid, *',
+  ])('refuse anything that is not an exact address: %s', (value) => {
+    expect(() => parseEnv({ OPENRUNIC_ALLOWED_ORIGINS: value })).toThrow(
+      /OPENRUNIC_ALLOWED_ORIGINS/
+    );
+  });
+});
+
 describe('a variable that is present and blank', () => {
   const verification = {
     OIDC_ISSUER: 'https://idp.example.invalid',

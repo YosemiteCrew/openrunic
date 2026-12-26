@@ -41,6 +41,22 @@ function blankAsUnset<T extends z.ZodType>(schema: T): z.ZodPreprocess<T> {
   );
 }
 
+function splitList(value: string): string[] {
+  return value
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+}
+
+/** True for `https://emr.example.org` and false for a pattern, a path or a trailing slash. */
+function isExactOrigin(entry: string): boolean {
+  // A `*` parses as a hostname, and would sit in the list looking like a pattern
+  // while matching nothing.
+  if (entry.includes('*') || !URL.canParse(entry)) return false;
+  const url = new URL(entry);
+  return (url.protocol === 'http:' || url.protocol === 'https:') && url.origin === entry;
+}
+
 const envObject = z.object({
   PORT: blankAsUnset(z.coerce.number().int().min(1).max(65535).default(4000)),
   /**
@@ -97,6 +113,21 @@ const envObject = z.object({
    */
   OIDC_AUTHORIZATION_ENDPOINT: blankAsUnset(z.url().optional()),
   OIDC_TOKEN_ENDPOINT: blankAsUnset(z.url().optional()),
+  /**
+   * The web addresses whose pages may call this API from a browser, comma
+   * separated: the address staff type to reach the web application.
+   *
+   * Unset means none, which is right for an API reached only by servers or
+   * through a same-address proxy. Each entry is an exact origin - scheme, host
+   * and port, nothing after it - because a pattern or a path here would read
+   * as narrower or wider than what a browser actually compares.
+   */
+  OPENRUNIC_ALLOWED_ORIGINS: blankAsUnset(
+    z
+      .string()
+      .refine((value) => splitList(value).every(isExactOrigin))
+      .optional()
+  ),
 });
 
 /**
@@ -215,12 +246,17 @@ export function oidcSettings(env: Env): OidcSettings | undefined {
   if (env.OIDC_JWKS_URI === undefined) return undefined;
   return {
     issuer: env.OIDC_ISSUER,
-    audience: env.OIDC_AUDIENCE.split(',')
-      .map((entry) => entry.trim())
-      .filter((entry) => entry.length > 0),
+    audience: splitList(env.OIDC_AUDIENCE),
     jwksUri: env.OIDC_JWKS_URI,
     clockSkewSeconds: env.OIDC_CLOCK_SKEW_SECONDS,
   };
+}
+
+/** The web addresses allowed to call this API from a browser. Empty when none is set. */
+export function allowedOrigins(env: Env): string[] {
+  return env.OPENRUNIC_ALLOWED_ORIGINS === undefined
+    ? []
+    : splitList(env.OPENRUNIC_ALLOWED_ORIGINS);
 }
 
 /**

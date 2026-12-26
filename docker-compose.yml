@@ -172,6 +172,12 @@ services:
       # blank, which is what .env.example ships, and the API reads a blank
       # setting as unset rather than as a malformed URL.
       OPENRUNIC_FHIR_BASE_URL: ${OPENRUNIC_FHIR_BASE_URL:-}
+      # The web addresses whose pages may call this API from a browser, comma
+      # separated. The web application runs in the browser and calls the API
+      # directly, so this has to name the address staff type to reach it. The
+      # default matches the web port published below; a stack served under a
+      # real hostname sets it in .env, for example https://emr.example.org.
+      OPENRUNIC_ALLOWED_ORIGINS: ${OPENRUNIC_ALLOWED_ORIGINS:-http://localhost:${WEB_PORT:-3000}}
       # The identity provider, and the reason all six are named here.
       #
       # The API reads every one of them from its own process, and a variable

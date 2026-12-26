@@ -3,7 +3,7 @@ import { AdapterRegistry } from '@openrunic/adapters';
 
 import { createApp, type CreateAppOptions } from './app.js';
 import { createOidcPrincipalResolver } from './auth/oidc-resolver.js';
-import { oidcSettings, parseEnv, smartLaunchSettings } from './env.js';
+import { allowedOrigins, oidcSettings, parseEnv, smartLaunchSettings } from './env.js';
 import {
   announceAuthentication,
   buildServerWiring,
@@ -48,9 +48,10 @@ const wiring: ServerWiring | null =
  */
 const options: CreateAppOptions =
   wiring === null
-    ? { smartLaunch }
+    ? { smartLaunch, allowedOrigins: allowedOrigins(env) }
     : {
         smartLaunch,
+        allowedOrigins: allowedOrigins(env),
         // Empty, and that is a real answer rather than a gap: this deployment
         // does not do video, so every telehealth route says 501 rather than
         // opening a room at an address that can never resolve. `createApp`

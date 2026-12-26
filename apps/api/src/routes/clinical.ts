@@ -660,7 +660,10 @@ export function clinicalRoutes(registry: AdapterRegistry): Hono<AppEnv> {
     const row = await requiredParentChart(c, 'notes', await notes.findById(id), MISSING_NOTE);
     const signerId = attributedTo(c);
 
-    if (row.state !== 'SIGNED' || row.signedAt === null) {
+    // An addendum moves a signed note to `AMENDED` and keeps its signature, so
+    // an amended note is still a signed one and its cosigner can still attest.
+    const isSigned = (row.state === 'SIGNED' || row.state === 'AMENDED') && row.signedAt !== null;
+    if (!isSigned) {
       throw ApiError.conflict('A clinical note must be signed before it can be cosigned.');
     }
     if (row.cosignerId === null) {

@@ -1346,6 +1346,50 @@ describe('POST /bff/v0/notes/:id/cosign', () => {
     expect(((await res.json()) as NoteDto).cosignedAt).toBe(FIXED_NOW.toISOString());
   });
 
+  it('cosigns a signed note that gained an addendum first, and answers a retry on it', async () => {
+    const { app, dataset } = createTestApp();
+    authorise(dataset, PATIENT_ID);
+    seed(
+      dataset,
+      'ClinicalNote',
+      makeNoteRow({
+        state: 'AMENDED',
+        signedAt: FIXED_NOW,
+        signedById: PROVIDER_ID,
+        lockedAt: FIXED_NOW,
+        cosignerId: CLINICIAN_A,
+      })
+    );
+
+    const res = await move(app, `/bff/v0/notes/${NOTE_ID}/cosign`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as NoteDto;
+    expect(body.state).toBe('AMENDED');
+    expect(body.cosignedAt).toMatch(/T.*Z$/);
+
+    const retry = await move(app, `/bff/v0/notes/${NOTE_ID}/cosign`);
+    expect(retry.status).toBe(200);
+    expect(((await retry.json()) as NoteDto).cosignedAt).toBe(body.cosignedAt);
+  });
+
+  it('refuses a note that was entered in error, signed or not', async () => {
+    const { app, dataset } = createTestApp();
+    authorise(dataset, PATIENT_ID);
+    seed(
+      dataset,
+      'ClinicalNote',
+      makeNoteRow({
+        state: 'ENTERED_IN_ERROR',
+        signedAt: FIXED_NOW,
+        signedById: PROVIDER_ID,
+        lockedAt: FIXED_NOW,
+        cosignerId: CLINICIAN_A,
+      })
+    );
+
+    expect((await move(app, `/bff/v0/notes/${NOTE_ID}/cosign`)).status).toBe(409);
+  });
+
   it('refuses a note that is unsigned or assigned to somebody else', async () => {
     const { app, dataset } = createTestApp();
     authorise(dataset, PATIENT_ID);

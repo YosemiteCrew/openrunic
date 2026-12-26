@@ -240,6 +240,25 @@ describe('encounters.prepareBrief', () => {
     }
   });
 
+  it('asks each list for an order the API accepts', async () => {
+    // The API refuses a sort it does not know, and one refused read fails the
+    // whole brief. These are the fields each list route accepts.
+    const { api } = await prepareBrief(encounter());
+    const sorts = Object.fromEntries(
+      api.calls
+        .filter((call) => call.request.query !== undefined)
+        .map((call) => [call.request.path, call.request.query?.sort])
+    );
+    expect(sorts).toEqual({
+      '/bff/v0/problems': 'recordedAt',
+      '/bff/v0/medications/statements': 'reportedAt',
+      '/bff/v0/allergies': 'recordedAt',
+      '/bff/v0/immunisations': 'administeredAt',
+      '/bff/v0/observations': 'effectiveAt',
+      '/bff/v0/encounters': 'startedAt',
+    });
+  });
+
   it('includes all six sections in the brief', async () => {
     const { result } = await prepareBrief(encounter());
     expect(result.sections.map((s) => s.section)).toEqual([

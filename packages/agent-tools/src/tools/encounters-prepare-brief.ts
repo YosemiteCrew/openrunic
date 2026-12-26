@@ -203,7 +203,7 @@ export const encountersPrepareBrief = defineTool({
       await Promise.all([
         readList(context, patientId, 'problems', problemSchema, {
           path: '/bff/v0/problems',
-          query: { clinicalStatus: 'ACTIVE', pageSize: 50, sort: 'onsetDate', order: 'desc' },
+          query: { clinicalStatus: 'ACTIVE', pageSize: 50, sort: 'recordedAt', order: 'desc' },
         }),
         readList(context, patientId, 'medications', medicationStatementSchema, {
           path: '/bff/v0/medications/statements',

@@ -26,6 +26,7 @@ indexing_slicing = "deny"
 
 [workspace.dependencies]
 jiff = { version = "1.1", default-features = false, features = ["std"] }
+openrunic-agent-tools = { path = "crates/agent-tools" }
 openrunic-database = { path = "crates/database" }
 openrunic-fhir = { path = "crates/fhir" }
 openrunic-forms-engine = { path = "crates/forms-engine" }

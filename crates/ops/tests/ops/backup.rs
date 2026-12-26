@@ -480,7 +480,9 @@ fn a_full_disk_leaves_no_half_of_a_backup() {
     // So many tables that their manifest has more than four kilobytes, which is where the disk ends.
     let tables = (10..80).map(|table| format!("CREATE TABLE \"{}{table}\" ();", "t".repeat(60)));
     let database = Database::new(&[PRACTICE.to_owned(), tables.collect()].concat());
-    let full = "trap '' XFSZ; ulimit -f 4; PATH=${0%/*}; exec \"$PATH/openrunic-ops\" \"$@\"";
+    // When coverage is measured, the program writes down what it ran, and that would not fit either.
+    let full = "trap '' XFSZ; ulimit -f 4; export LLVM_PROFILE_FILE=/dev/null; PATH=${0%/*}; \
+                exec \"$PATH/openrunic-ops\" \"$@\"";
     for (dump, too_large) in [
         ("head -c 10000 /dev/zero", ".dump"),
         ("echo tiny", ".manifest.json"),

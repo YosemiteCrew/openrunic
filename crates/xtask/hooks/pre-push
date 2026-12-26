@@ -1,0 +1,9 @@
+#!/bin/sh
+# Before a push: everything compiles, and Clippy has nothing to say about it. CI asks for the same.
+set -e
+
+# A graphical client often starts without the folder that cargo is in.
+export PATH="$PATH:${CARGO_HOME:-$HOME/.cargo}/bin"
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+# What only a browser runs is left out of every other build.
+cargo clippy --package openrunic-client --target wasm32-unknown-unknown --locked -- -D warnings

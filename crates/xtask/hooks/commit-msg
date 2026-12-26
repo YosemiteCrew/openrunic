@@ -1,0 +1,6 @@
+#!/bin/sh
+# Before a commit: its message has the form that the notes of a release are drafted from.
+
+# A graphical client often starts without the folder that cargo is in.
+export PATH="$PATH:${CARGO_HOME:-$HOME/.cargo}/bin"
+exec cargo xtask commit-message "$1"

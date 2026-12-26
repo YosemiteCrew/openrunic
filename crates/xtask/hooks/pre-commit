@@ -1,0 +1,6 @@
+#!/bin/sh
+# Before a commit: what is staged gets formatted, and is not committed with a secret in it.
+
+# A graphical client often starts without the folder that cargo is in.
+export PATH="$PATH:${CARGO_HOME:-$HOME/.cargo}/bin"
+exec cargo xtask staged-files

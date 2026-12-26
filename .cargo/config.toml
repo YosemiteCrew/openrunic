@@ -1,0 +1,3 @@
+# `cargo xtask` lists the checks and chores of this repository; `cargo xtask <name>` runs one.
+[alias]
+xtask = "run --quiet --package openrunic-xtask --"

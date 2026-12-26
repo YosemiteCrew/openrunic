@@ -54,7 +54,11 @@ function isExactOrigin(entry: string): boolean {
   // while matching nothing.
   if (entry.includes('*') || !URL.canParse(entry)) return false;
   const url = new URL(entry);
-  return (url.protocol === 'http:' || url.protocol === 'https:') && url.origin === entry;
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return false;
+  // A browser never sends the scheme's own port, so `http://localhost:80` is
+  // the same address as `http://localhost` and is read as it.
+  const defaultPort = url.protocol === 'http:' ? '80' : '443';
+  return entry === url.origin || entry === `${url.origin}:${defaultPort}`;
 }
 
 const envObject = z.object({
@@ -254,9 +258,8 @@ export function oidcSettings(env: Env): OidcSettings | undefined {
 
 /** The web addresses allowed to call this API from a browser. Empty when none is set. */
 export function allowedOrigins(env: Env): string[] {
-  return env.OPENRUNIC_ALLOWED_ORIGINS === undefined
-    ? []
-    : splitList(env.OPENRUNIC_ALLOWED_ORIGINS);
+  // In the form a browser sends, so a listed default port still matches.
+  return splitList(env.OPENRUNIC_ALLOWED_ORIGINS ?? '').map((entry) => new URL(entry).origin);
 }
 
 /**

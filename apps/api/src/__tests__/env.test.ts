@@ -260,6 +260,13 @@ describe('the web addresses allowed to call the API from a browser', () => {
     expect(allowedOrigins(env)).toEqual(['https://emr.example.invalid', 'http://localhost:3000']);
   });
 
+  it("read an address that names its scheme's own port as the browser sends it", () => {
+    const env = parseEnv({
+      OPENRUNIC_ALLOWED_ORIGINS: 'http://localhost:80,https://emr.example.invalid:443',
+    });
+    expect(allowedOrigins(env)).toEqual(['http://localhost', 'https://emr.example.invalid']);
+  });
+
   it.each([
     '*',
     'https://*.example.invalid',
@@ -268,6 +275,8 @@ describe('the web addresses allowed to call the API from a browser', () => {
     'emr.example.invalid',
     'null',
     'file:///tmp',
+    'https://emr.example.invalid:443/',
+    'https://user@emr.example.invalid',
     'https://emr.example.invalid, *',
   ])('refuse anything that is not an exact address: %s', (value) => {
     expect(() => parseEnv({ OPENRUNIC_ALLOWED_ORIGINS: value })).toThrow(

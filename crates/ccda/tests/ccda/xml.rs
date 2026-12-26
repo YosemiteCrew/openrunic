@@ -225,6 +225,11 @@ fn takes_attributes_and_names_as_they_come() {
         id(r#"<ns:pruébame-1.x xsi:type="ñ" título="sí"/><id root="1.2"/>"#),
         "1.2"
     );
+    // An extension has names of its own, and some of them end like one of the standard's.
+    assert_eq!(
+        id(r#"<sdtc:id root="3.4"/><id root="1.2" sdtc:root="5.6"/>"#),
+        "1.2"
+    );
 }
 
 /// The parser at the other end has to be able to open it whatever is on the chart.
@@ -257,9 +262,12 @@ fn leaves_out_characters_xml_cannot_carry() {
     let mut document = Document::default();
     document.patient.given_name = "Test\u{0}\u{8}\u{1f}ina\u{fffe}".into();
     document.patient.phone = some("555\u{b}0100");
+    // The space between words and lines is made of such characters too, and those it can carry.
+    document.title = "one\ttwo\r\nthree".into();
     let read = read(&document.write(&[])).unwrap().document;
     assert_eq!(read.patient.given_name, "Testina");
     assert_eq!(read.patient.phone, some("5550100"));
+    assert_eq!(read.title, "one\ttwo\r\nthree");
 }
 
 #[test]

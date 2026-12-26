@@ -135,11 +135,10 @@ fn a_medicine_somebody_still_takes_has_no_end() {
         written(taken(Status::Active, start, end)),
         "20260201..20260211"
     );
-    // The day it was stopped is the half the next prescriber needs, so it is there without the other.
-    assert_eq!(
-        written(taken(Status::Completed, None, end)),
-        "UNK..20260211"
-    );
+    // The day it stops is the half the next prescriber needs, so it is there without the other.
+    for status in [Status::Active, Status::Completed] {
+        assert_eq!(written(taken(status, None, end)), "UNK..20260211");
+    }
     assert_eq!(written(taken(Status::Completed, None, None)), "UNK..UNK");
 }
 
@@ -204,6 +203,24 @@ fn a_name_is_never_written_as_a_code() {
         assert_eq!(attribute(*shellfish, "code"), None);
         assert_eq!(one(*shellfish, "originalText").text(), Some("Shellfish"));
     });
+}
+
+/// A code left blank on the chart is not one, and neither is one that does not say whose it is.
+#[test]
+fn a_blank_code_is_written_as_a_name() {
+    for (code, system) in [("", "1.2.3.4"), ("X1", "")] {
+        let mut local = medication("");
+        local.medication = CodedValue::coded(code, system, "House mixture");
+        look(&with_medications(vec![local]).write(&[]), |root| {
+            let code = one(
+                statements(root, "Medications")[0],
+                "consumable/manufacturedProduct/manufacturedMaterial/code",
+            );
+            assert_eq!(attribute(code, "nullFlavor"), Some("OTH"));
+            assert_eq!(attribute(code, "code"), None);
+            assert_eq!(one(code, "originalText").text(), Some("House mixture"));
+        });
+    }
 }
 
 #[test]
@@ -453,7 +470,10 @@ fn a_number_is_a_quantity_and_words_are_words() {
     assert_eq!(quantity("6", ""), "ST|-|-|-|6");
     assert_eq!(written(Some("6"), None), "ST|-|-|-|6");
     assert_eq!(written(Some("negative"), None), "ST|-|-|-|negative");
+    // A unit without a number is not a result, and a blank one is not either.
     assert_eq!(written(None, Some("mg/dL")), "ST|-|-|UNK|-");
+    assert_eq!(quantity("", "mg/dL"), "ST|-|-|UNK|-");
+    assert_eq!(written(Some(" "), None), "ST|-|-|UNK|-");
     assert_eq!(written(None, None), "ST|-|-|UNK|-");
 }
 
@@ -534,6 +554,40 @@ fn a_measurement_says_when_what_was_normal_and_how_it_stands() {
         assert!(all(glucose, "interpretationCode").is_empty());
         assert!(all(glucose, "referenceRange").is_empty());
     });
+}
+
+/// A panel used to be one row, and the ranges of its measurements were in that row and in no entry.
+#[test]
+fn reads_the_ranges_earlier_versions_wrote() {
+    let read = |cell: &str, measurements: &[&str]| {
+        let entry = format!(
+            r##"<text><table><thead><tr><th>Panel</th><th>Reference range</th></tr></thead><tbody><tr ID="result-1"><td>Metabolic panel</td><td>{cell}</td></tr></tbody></table></text><entry><organizer><text><reference value="#result-1"/></text>{}</organizer></entry>"##,
+            measurements.concat()
+        );
+        let panels = import("30954-2", &entry).document.results;
+        let ranges = panels[0].observations.iter();
+        ranges
+            .map(|one| one.reference_range.clone().unwrap_or("-".into()))
+            .collect::<Vec<_>>()
+    };
+    let one = "<component><observation/></component>";
+    let denied = r#"<component><observation negationInd="true"/></component>"#;
+    let own = "<component><observation><referenceRange><observationRange><text>1 - 2</text></observationRange></referenceRange></observation></component>";
+    let cell = "3.9 - 5.5 mmol/L; ; &lt; 7";
+    assert_eq!(read(cell, &[one; 3]), ["3.9 - 5.5 mmol/L", "-", "< 7"]);
+    assert_eq!(
+        read(cell, &[one, own, own]),
+        ["3.9 - 5.5 mmol/L", "1 - 2", "1 - 2"]
+    );
+    assert_eq!(read(cell, &[denied, one, one]), ["-", "< 7"]);
+    assert_eq!(read("; ;", &[one; 3]), ["-"; 3]);
+    assert_eq!(read("—", &[one]), ["-"]);
+    // The semicolon is part of the range when there is only one, and of one of them when there are more
+    // than there are measurements. Whose that is, nobody can say.
+    let men_and_women = "Men: 13 - 17; women: 12 - 15";
+    assert_eq!(read(men_and_women, &[one]), [men_and_women]);
+    assert_eq!(read(cell, &[one; 2]), ["-"; 2]);
+    assert_eq!(read(cell, &[one; 4]), ["-"; 4]);
 }
 
 /// One arrives now and then. The standard has no place for it, so it goes out as a row to read and not as

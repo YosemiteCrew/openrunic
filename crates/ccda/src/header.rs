@@ -100,11 +100,12 @@ fn read_birth_date(person: Option<&Element<'_>>) -> Result<Option<NaiveDate>, Er
 }
 
 /// Whether the date of birth was given to the day. `199403` is read as the first of March, which is
-/// enough to show and not enough to tell two people apart by.
+/// enough to show and not enough to tell two people apart by. What follows the digits is not the date.
 pub(crate) fn has_whole_birth_date(root: &Element<'_>) -> bool {
     root.at(&["recordTarget", "patientRole", "patient", "birthTime"])
         .and_then(|birth| birth.get("value"))
-        .is_some_and(|value| value.trim().len() >= "YYYYMMDD".len())
+        .map(|value| value.trim().bytes().take_while(u8::is_ascii_digit))
+        .is_some_and(|digits| digits.count() >= "YYYYMMDD".len())
 }
 
 fn read_ids<'s>(holder: Option<&'s Element<'_>>) -> impl Iterator<Item = Id> + use<'s> {

@@ -19,9 +19,10 @@ they are about. Somebody who goes over an import needs to know what is not in fr
 ## Nine sections
 
 Allergies, medications, problems, results, vital signs, immunisations, encounters, plan of
-treatment, social history. Each is written with both a coded entry and a row in a table, because the
-table is what a person has signed for, and is what a receiving system shows when it cannot place an
-entry - which is often.
+treatment, social history. What is in one is written both as a coded entry and as a row in a table,
+because the table is what a person has signed for, and is what a receiving system shows when it
+cannot place an entry - which is often. The one exception is a panel in which nothing was measured:
+the standard has no entry for that, so it is a row and nothing else.
 
 Each section is declared once, in `src/sections/`, as a `Section` giving its template, its LOINC
 code, what a row looks like and what one entry holds in either direction. The wrapper, the title, a
@@ -56,9 +57,10 @@ deep it is nested, and one that is missing is an empty list.
 **It does not guess.** An entry that does not say what it is about comes back as "Unknown
 substance", or whatever it is, and is listed for somebody to look at.
 
-**"Did not happen" is not read as "happened".** The standard writes a vaccine that was refused, or a
-diagnosis that was ruled out, like one that was not, with one attribute more. There is no place on
-this chart for either, so they are counted as not read.
+**"Did not happen" is not read as "happened".** The standard writes a vaccine that was refused, a test
+that was not done or a diagnosis that was ruled out like one that was not, with one attribute more.
+There is no place on this chart for any of them, so they are left out, and an entry with nothing else
+in it is counted as not read.
 
 **One unreadable date costs one entry.** The rest of the chart is read and the entry is reported. A
 date in the header is different: that is who the document is about, and when, and without it the
@@ -72,7 +74,7 @@ over, also when somebody is still watching for it.
 The reader takes elements, attributes, text, the five characters XML has names for, and any
 character by its number. A document type declaration is refused, because no clinical document needs
 one. So is a document of more than 8,000,000 characters or 200,000 elements, or one nested more than
-100 deep. Whatever it refuses, it says where, counted the way an editor counts.
+100 deep. Whatever it refuses, it says where, in UTF-16 units from the start of the document.
 
 It takes some things that are not XML by the letter: a prefix nobody declared, an attribute given
 twice. It is somebody's chart all the same.

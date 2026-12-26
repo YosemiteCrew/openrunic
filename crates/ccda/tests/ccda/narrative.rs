@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use openrunic_ccda::{Document, Medication, SectionName, read};
 use roxmltree::Node;
 
@@ -86,8 +88,9 @@ fn shows_everything_a_clinician_needs() {
     });
 }
 
-/// A measurement without a date of its own was taken when its panel was. A panel without measurements is
-/// still shown, or nobody would know that it is there.
+/// A measurement without a date of its own was taken when its panel was, and the entry says so as well. One
+/// without a value has no unit to show either. A panel without measurements is still shown, or nobody would
+/// know that it is there.
 #[test]
 fn shows_a_panel_as_far_as_it_is_filled_in() {
     let mut document = sample();
@@ -105,10 +108,13 @@ fn shows_a_panel_as_far_as_it_is_filled_in() {
         assert_eq!(
             shown(root, "Results")[1..],
             [
-                "Comprehensive metabolic panel | Glucose | mmol/L | 3.9 - 5.5 mmol/L | 2026-07-01",
+                "Comprehensive metabolic panel | Glucose | — | 3.9 - 5.5 mmol/L | 2026-07-01",
                 "Comprehensive metabolic panel | — | — | — | 2026-07-02",
             ]
         );
+        let taken = "component/observation/effectiveTime";
+        let taken = one(statements(root, "Results")[0], taken);
+        assert_eq!(attribute(taken, "value"), Some("20260701100000+0000"));
     });
 }
 
@@ -238,6 +244,11 @@ fn instructions_are_read_from_the_column_that_has_them() {
         let head = format!("<th>Medication</th><th>Dose</th><th>{heading}</th>");
         assert_eq!(instructions(&head, row), some("One daily"), "{heading}");
     }
+    // Where two columns are called that, the first of them has it.
+    for second in ["Sig", "Instructions"] {
+        let head = format!("<th>Medication</th><th>Instructions</th><th>{second}</th>");
+        assert_eq!(instructions(&head, row), some("81 mg"), "{second}");
+    }
     let other = "<th>Medication</th><th>Dose</th><th>Comments</th>";
     assert_eq!(instructions(other, row), None);
     // Neither is long enough to say which cell is under which heading.
@@ -309,6 +320,18 @@ fn a_table_is_found_wherever_the_text_has_it() {
     assert_eq!(sig(""), None);
 }
 
+/// A name is meant to be in a document once. Where it is there twice, a browser goes to the first as well.
+#[test]
+fn a_reference_leads_to_the_first_row_of_that_name() {
+    let head = "<th>Medication</th><th>Instructions</th>";
+    let row = |sig: &str| format!(r#"<tr ID="m1"><td>Aspirin</td><td>{sig}</td></tr>"#);
+    let twice = [row("One daily"), row("Two daily")].concat();
+    assert_eq!(instructions(head, &twice), some("One daily"));
+
+    let again = format!("{}</tbody></table><table><tbody>{twice}", row("One a week"));
+    assert_eq!(instructions(head, &again), some("One a week"));
+}
+
 /// All of these are ordinary in a document from somewhere else.
 #[test]
 fn a_reference_that_leads_nowhere_gives_nothing() {
@@ -344,6 +367,21 @@ fn a_long_row_is_not_read_out_over_and_over() {
     assert_eq!(read.len(), 20);
     let given = read.iter().filter(|medication| medication.sig.is_some());
     assert_eq!(given.count(), 8);
+}
+
+/// Somebody else decides how many headings a table has, and how many entries point at it.
+#[test]
+fn a_long_head_is_not_gone_through_for_every_entry() {
+    let head = "<th/>".repeat(40_000);
+    let entry = r##"<entry><substanceAdministration><text><reference value="#m1"/></text></substanceAdministration></entry>"##;
+    let inside = format!(
+        r#"<text><table><tr ID="m1">{head}</tr></table></text>{}"#,
+        entry.repeat(10_000)
+    );
+    let started = Instant::now();
+    let read = import("10160-0", &inside).document.medications;
+    assert!(read.iter().all(|medication| medication.sig.is_none()));
+    assert!(started.elapsed() < Duration::from_secs(10));
 }
 
 /// Instructions come back exactly as somebody wrote them.

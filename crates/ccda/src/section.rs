@@ -189,8 +189,8 @@ pub(crate) fn read_related<'s, 'a>(
         .filter(|(_, observation)| !is_denied(observation))
 }
 
-/// Whether a statement says that something is not so: a vaccine that was refused, a diagnosis that was
-/// ruled out, no known allergies.
+/// Whether a statement says that something is not so: a vaccine that was refused, a test that was not
+/// done, a diagnosis that was ruled out, no known allergies.
 pub(crate) fn is_denied(statement: &Element<'_>) -> bool {
     statement.get("negationInd") == Some("true")
 }

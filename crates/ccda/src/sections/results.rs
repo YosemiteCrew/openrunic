@@ -11,7 +11,7 @@ use crate::datatypes::{
 use crate::domain::{CodedValue, Observation, Panel, Status};
 use crate::narrative::{Narrative, reference};
 use crate::oids::{self, INTERPRETATION, LOINC, SNOMED_CT, Template};
-use crate::section::{About, Section, SectionName, observation, statement};
+use crate::section::{About, Section, SectionName, is_denied, observation, statement};
 use crate::xml::Element;
 
 const COLUMNS: &[&str] = &["Panel", "Test", "Result", "Reference range", "Date"];
@@ -113,14 +113,19 @@ pub(super) fn day(at: Timestamp) -> chrono::NaiveDate {
     }
 }
 
+/// The value of a measurement and its unit, each when there is one. A unit without a value says nothing.
+fn measured(observation: &Observation) -> Option<(&str, Option<&str>)> {
+    let value = given(observation.value.as_deref().map(str::trim))?;
+    Some((value, given(observation.unit.as_deref().map(str::trim))))
+}
+
 /// "6.2 mmol/L", "negative", or nothing.
 fn described(observation: &Observation) -> String {
-    let parts = [&observation.value, &observation.unit];
-    let parts: Vec<_> = parts
-        .into_iter()
-        .filter_map(|part| given(part.as_deref()))
-        .collect();
-    parts.join(" ")
+    match measured(observation) {
+        Some((value, Some(unit))) => format!("{value} {unit}"),
+        Some((value, None)) => value.to_owned(),
+        None => String::new(),
+    }
 }
 
 fn write<'a>(
@@ -156,7 +161,7 @@ fn write<'a>(
             .with(reference(Some(row)))
             .with([
                 status(Status::Completed),
-                time("effectiveTime", one.effective_at),
+                time("effectiveTime", one.effective_at.or(panel.effective_at)),
                 value(one),
             ])
             .with(interpretation)
@@ -178,30 +183,37 @@ fn write<'a>(
 /// "negative" has no place on one, and neither does "<0.5".
 fn value(observation: &Observation) -> Element<'_> {
     let is_quantity = |value: &str, unit: &str| {
-        value.parse::<f64>().is_ok_and(f64::is_finite)
-            && !unit.is_empty()
-            && !unit.contains(char::is_whitespace)
+        value.parse::<f64>().is_ok_and(f64::is_finite) && !unit.contains(char::is_whitespace)
     };
-    let value = observation.value.as_deref().map(str::trim);
-    let unit = observation.unit.as_deref().map(str::trim);
-    match (value, unit) {
-        (Some(value), Some(unit)) if is_quantity(value, unit) => Element::new("value")
+    match measured(observation) {
+        Some((value, Some(unit))) if is_quantity(value, unit) => Element::new("value")
             .attr("xsi:type", "PQ")
             .attr("value", value)
             .attr("unit", unit),
-        (Some(_), _) => Element::new("value")
+        Some(_) => Element::new("value")
             .attr("xsi:type", "ST")
             .with_text(described(observation)),
-        (None, _) => unknown("value").attr("xsi:type", "ST"),
+        None => unknown("value").attr("xsi:type", "ST"),
     }
 }
 
-fn read(organiser: &Element<'_>, _: &Narrative<'_>) -> Result<Vec<Panel>, Error> {
-    let observations = organiser
+fn read(organiser: &Element<'_>, narrative: &Narrative<'_>) -> Result<Vec<Panel>, Error> {
+    let measurements: Vec<_> = organiser
         .children("component")
         .filter_map(|component| component.child("observation"))
-        .map(read_observation)
-        .collect::<Result<_, _>>()?;
+        .collect();
+    let row = narrative.cell(organiser, &["reference range"]);
+    let ranges = ranges_in(row.as_deref().unwrap_or_default(), measurements.len());
+    let observations = measurements
+        .iter()
+        .zip(ranges)
+        .filter(|(measurement, _)| !is_denied(measurement))
+        .map(|(measurement, range)| read_observation(measurement, range))
+        .collect::<Result<Vec<_>, _>>()?;
+    // A panel of tests that were not done is not one in which nothing was found.
+    if observations.is_empty() && !measurements.is_empty() {
+        return Ok(Vec::new());
+    }
     Ok(vec![Panel {
         id: organiser.child("id").and_then(read_id),
         panel: read_coded(organiser.child("code"))
@@ -211,7 +223,24 @@ fn read(organiser: &Element<'_>, _: &Narrative<'_>) -> Result<Vec<Panel>, Error>
     }])
 }
 
-fn read_observation(node: &Element<'_>) -> Result<Observation, Error> {
+/// The range of each measurement in a panel from an earlier version, which gave a panel one row and had
+/// its ranges there and nowhere else, one after the other.
+fn ranges_in(cell: &str, measurements: usize) -> Vec<Option<&str>> {
+    let ranges: Vec<_> = match measurements {
+        1 => vec![cell],
+        _ => cell.split(';').collect(),
+    };
+    // A range can have a semicolon of its own, and then there is no telling whose is whose.
+    if ranges.len() != measurements {
+        return vec![None; measurements];
+    }
+    ranges
+        .into_iter()
+        .map(|range| given(Some(range.trim())))
+        .collect()
+}
+
+fn read_observation(node: &Element<'_>, in_row: Option<&str>) -> Result<Observation, Error> {
     let value = node.child("value");
     let part = |name| value.and_then(|value| value.get(name)).map(str::to_owned);
     let range = node.at(&["referenceRange", "observationRange"]);
@@ -229,6 +258,8 @@ fn read_observation(node: &Element<'_>) -> Result<Observation, Error> {
             .child("interpretationCode")
             .and_then(|interpretation| interpretation.get("code"))
             .map(str::to_owned),
-        reference_range: read_text(range, "text").or_else(|| read_text(range, "value")),
+        reference_range: read_text(range, "text")
+            .or_else(|| read_text(range, "value"))
+            .or_else(|| in_row.map(str::to_owned)),
     })
 }

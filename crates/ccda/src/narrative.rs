@@ -49,10 +49,16 @@ pub(crate) fn reference<'a>(row: Option<&String>) -> Option<Element<'a>> {
     Some(Element::new("text").with([Element::new("reference").attr("value", format!("#{row}"))]))
 }
 
+/// The head of a table.
+struct Head {
+    /// The first column under each heading, which is in lower case.
+    columns: HashMap<String, usize>,
+    width: usize,
+}
+
 /// The tables of a section that was read.
 pub(crate) struct Narrative<'s> {
-    /// The headings of each.
-    heads: Vec<Vec<String>>,
+    heads: Vec<Head>,
     /// The cells of every row that has a name, and the place of its table in `heads`.
     rows: HashMap<&'s str, (usize, Vec<String>)>,
     /// How much text it still gives out. Entries may share a row, and this keeps what they get from a
@@ -62,7 +68,7 @@ pub(crate) struct Narrative<'s> {
 
 impl<'s> Narrative<'s> {
     pub fn of(section: &'s Element<'_>) -> Self {
-        let cells = |row: &Element<'_>| row.elements().map(Element::text).collect();
+        let cells = |row: &Element<'_>| row.elements().map(Element::text).collect::<Vec<_>>();
         let tables = section
             .child("text")
             .map(|text| text.outermost("table"))
@@ -72,12 +78,20 @@ impl<'s> Narrative<'s> {
         for (at, table) in tables.into_iter().enumerate() {
             let lines = table.outermost("tr");
             let head = lines.iter().find(|row| row.child("th").is_some());
-            heads.push(head.map(|row| cells(row)).unwrap_or_default());
-            rows.extend(
-                lines
-                    .into_iter()
-                    .filter_map(|row| Some((row.get("ID")?, (at, cells(row))))),
-            );
+            let head = head.map(|row| cells(row)).unwrap_or_default();
+            let width = head.len();
+            let mut columns = HashMap::new();
+            for (column, heading) in head.into_iter().enumerate() {
+                columns
+                    .entry(heading.to_ascii_lowercase())
+                    .or_insert(column);
+            }
+            heads.push(Head { columns, width });
+            for row in lines {
+                if let Some(name) = row.get("ID") {
+                    rows.entry(name).or_insert_with(|| (at, cells(row)));
+                }
+            }
         }
         Self {
             heads,
@@ -86,7 +100,7 @@ impl<'s> Narrative<'s> {
         }
     }
 
-    /// What the row a statement points at has under one of these headings.
+    /// What the row a statement points at has under one of these headings, given in lower case.
     ///
     /// `None` when it points at nothing, when its table has no such heading, and when the cell is empty.
     /// All three are ordinary in a document from somewhere else. So is a row that is not as long as the
@@ -97,15 +111,11 @@ impl<'s> Narrative<'s> {
             .get("value")?
             .strip_prefix('#')?;
         let (table, cells) = self.rows.get(name)?;
-        let head = self.heads.get(*table)?;
-        let column = head.iter().position(|title| {
-            headings
-                .iter()
-                .any(|heading| title.eq_ignore_ascii_case(heading))
-        })?;
+        let Head { columns, width } = self.heads.get(*table)?;
+        let columns = headings.iter().filter_map(|heading| columns.get(*heading));
         let text = cells
-            .get(column)
-            .filter(|text| head.len() == cells.len() && !text.is_empty() && *text != NOTHING)?;
+            .get(*columns.min()?)
+            .filter(|text| *width == cells.len() && !text.is_empty() && *text != NOTHING)?;
         self.left.set(self.left.get().checked_sub(text.len())?);
         Some(text.clone())
     }

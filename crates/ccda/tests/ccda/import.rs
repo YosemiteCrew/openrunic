@@ -235,6 +235,7 @@ fn one_section_of_a_kind_is_read_and_a_second_is_reported() {
     let [rejection] = import.rejections.as_slice() else {
         panic!("{:?}", import.rejections);
     };
+    assert_eq!(rejection.kind, RejectionKind::Section);
     assert_eq!(rejection.section, "problems");
     assert_eq!(rejection.reason, RejectionReason::DuplicateSection);
     assert_eq!(import.totals().duplicate_sections, 1);
@@ -386,6 +387,40 @@ fn what_did_not_happen_is_not_read_as_if_it_did() {
     assert_eq!(import("11369-6", given).document.immunisations.len(), 1);
 }
 
+/// A test that was asked for and not done has a value all the same in some documents, and none in most.
+#[test]
+fn a_test_that_was_not_done_has_no_result() {
+    let panel = |observations: &[&str]| {
+        let components: Vec<_> = observations
+            .iter()
+            .map(|observation| format!("<component>{observation}</component>"))
+            .collect();
+        let entry = format!(
+            "<entry><organizer>{}</organizer></entry>",
+            components.concat()
+        );
+        import("30954-2", &entry)
+    };
+    let done = r#"<observation><code displayName="Glucose"/></observation>"#;
+    let not_done = r#"<observation negationInd="true"><code displayName="Ketones"/></observation>"#;
+
+    let some_of_it = panel(&[not_done, done]);
+    let [read] = some_of_it.document.results.as_slice() else {
+        panic!("{:?}", some_of_it.document.results);
+    };
+    let names: Vec<_> = read
+        .observations
+        .iter()
+        .map(|observation| observation.code.display.as_str())
+        .collect();
+    assert_eq!(names, ["Glucose"]);
+    assert_eq!(counts(account(&some_of_it, "results")), (1, 1, 0));
+
+    let nothing = panel(&[not_done, not_done]);
+    assert_eq!(nothing.document.results, []);
+    assert_eq!(counts(account(&nothing, "results")), (1, 0, 1));
+}
+
 /// Some systems put everything they are watching for into one concern.
 #[test]
 fn a_concern_can_be_about_more_than_one_thing() {
@@ -464,6 +499,7 @@ fn an_entry_with_a_date_that_is_not_one_is_reported_and_the_rest_is_read() {
         concern(r#"<low value="yesterday"/>"#),
         concern(r#"<low value="20230601"/>"#),
         concern(r#"<high value="20230230"/>"#),
+        concern(r#"<low value="Z"/>"#),
     ];
     let import = import("11450-4", &entries.concat());
     assert_eq!(
@@ -475,7 +511,7 @@ fn an_entry_with_a_date_that_is_not_one_is_reported_and_the_rest_is_read() {
     );
     let problems = account(&import, "problems");
     assert_eq!(problems.status, SectionStatus::Partial);
-    assert_eq!(counts(problems), (3, 1, 2));
+    assert_eq!(counts(problems), (4, 1, 3));
 
     // The same in every other kind of entry, and wherever in one the date is.
     let bad = r#"<effectiveTime value="20261345"/>"#;
@@ -524,6 +560,26 @@ fn reads_a_section_from_somebody_else() {
             id: Some(Id::unique("1.1")),
             problem: CodedValue::coded("J45.909", "2.16.840.1.113883.6.90", "Asthma"),
             ..problem("")
+        }]
+    );
+}
+
+/// Many write neither an identifier nor a status nor a date.
+#[test]
+fn an_allergy_may_say_no_more_than_what_it_is_to() {
+    let inside = r#"
+      <entry><act classCode="ACT" moodCode="EVN">
+        <entryRelationship typeCode="SUBJ"><observation classCode="OBS" moodCode="EVN">
+          <participant typeCode="CSM"><participantRole classCode="MANU"><playingEntity classCode="MMAT">
+            <code code="7980" codeSystem="2.16.840.1.113883.6.88" displayName="Penicillin"/>
+          </playingEntity></participantRole></participant>
+        </observation></entryRelationship>
+      </act></entry>"#;
+    assert_eq!(
+        import("48765-2", inside).document.allergies,
+        [Allergy {
+            substance: CodedValue::coded("7980", "2.16.840.1.113883.6.88", "Penicillin"),
+            ..allergy("")
         }]
     );
 }

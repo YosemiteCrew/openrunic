@@ -92,6 +92,24 @@ fn a_date_of_birth_has_no_time_on_it() {
     assert_eq!(born(""), None);
 }
 
+/// A receiver goes by where a digit stands and by the zone that is written.
+#[test]
+fn a_time_is_written_with_all_its_digits_and_in_utc() {
+    for (time, written) in [
+        ("2026-08-14T09:30:00+05:30", "20260814040000+0000"),
+        ("0999-01-02T03:04:05Z", "09990102030405+0000"),
+    ] {
+        let document = Document {
+            effective_at: at(time),
+            ..Document::default()
+        };
+        look(&document.write(&[]), |root| {
+            let effective = one(root, "effectiveTime");
+            assert_eq!(attribute(effective, "value"), Some(written));
+        });
+    }
+}
+
 /// `199403` is read as the first of the month, which will do to show and not to tell two people apart.
 #[test]
 fn says_whether_it_knows_the_day_somebody_was_born() {
@@ -105,6 +123,10 @@ fn says_whether_it_knows_the_day_somebody_was_born() {
     assert!(whole(r#"<birthTime value="199403022330-0500"/>"#));
     assert!(!whole(r#"<birthTime value="199403"/>"#));
     assert!(!whole(r#"<birthTime value="1994    "/>"#));
+    // As long as a whole one, and only the digits at the start are the date.
+    assert!(!whole(r#"<birthTime value="1994-0500"/>"#));
+    assert!(!whole(r#"<birthTime value="199403+0000"/>"#));
+    assert!(!whole(r#"<birthTime value="1994.0000"/>"#));
     assert!(!whole(r#"<birthTime nullFlavor="UNK"/>"#));
     assert!(!whole(""));
 }
@@ -271,6 +293,10 @@ fn a_telephone_number_and_an_email_address_are_told_apart() {
     assert_eq!(read(&[email, phone].concat()), both);
     assert_eq!(read(&[other, phone, email].concat()), both);
     assert_eq!(read(other), (None, None));
+    // One that was left blank does not stand in the way of one that was not.
+    let blank = r#"<telecom value="tel:"/><telecom value="mailto: "/>"#;
+    assert_eq!(read(&[blank, phone, email].concat()), both);
+    assert_eq!(read(blank), (None, None));
 
     // A blank field is not a number to call.
     let mut document = sample();

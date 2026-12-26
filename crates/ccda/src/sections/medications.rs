@@ -15,7 +15,7 @@ use crate::section::{About, MATERIAL, Section, SectionName, consumable, statemen
 use crate::xml::Element;
 
 /// What the column of the instructions is called: here first, and then in documents from elsewhere.
-const INSTRUCTIONS: [&str; 3] = ["Instructions", "Directions", "Sig"];
+const INSTRUCTIONS: [&str; 3] = ["instructions", "directions", "sig"];
 
 pub(crate) static MEDICATIONS: Section<Medication> = Section {
     about: About {

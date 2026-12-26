@@ -110,12 +110,12 @@ pub(crate) fn uncoded<'a>(name: &'a str, text: &'a str) -> Element<'a> {
 
 pub(crate) fn coded<'a>(name: &'a str, value: &'a CodedValue) -> Element<'a> {
     match &value.code {
-        Some(Code { code, system }) => Element::new(name)
+        Some(Code { code, system }) if !code.is_empty() && !system.is_empty() => Element::new(name)
             .attr("code", code.as_str())
             .attr("codeSystem", system.as_str())
             .attr_if("codeSystemName", oids::system_name(system))
             .attr("displayName", value.display.as_str()),
-        None => uncoded(name, &value.display),
+        _ => uncoded(name, &value.display),
     }
 }
 
@@ -178,7 +178,8 @@ fn read_value<T>(
     };
     // Not a form HL7 has, and one that systems write all the same.
     let value = value.trim();
-    let value = value.strip_suffix('Z').unwrap_or(value);
+    let without_zone = value.strip_suffix('Z').filter(|rest| !rest.is_empty());
+    let value = without_zone.unwrap_or(value);
     read(value).map_err(|error| Error::new(error.to_string(), node.offset))
 }
 
@@ -274,11 +275,11 @@ pub(crate) fn telecoms<'a>(
     }
 }
 
-/// The first `tel` or `mailto` of a person or a practice, without the scheme.
+/// The first `tel` or `mailto` of a person or a practice that has something in it, without the scheme.
 pub(crate) fn read_telecom(holder: Option<&Element<'_>>, scheme: &str) -> Option<String> {
     holder?.children("telecom").find_map(|telecom| {
         let value = telecom.get("value")?.strip_prefix(scheme)?;
-        Some(value.strip_prefix(':')?.trim().to_owned())
+        given(Some(value.strip_prefix(':')?.trim())).map(str::to_owned)
     })
 }
 

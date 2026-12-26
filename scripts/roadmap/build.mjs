@@ -181,6 +181,14 @@ export function readLanguages(cataloguesDir) {
 /* Workspace                                                          */
 /* ------------------------------------------------------------------ */
 
+/** The `name` under `[package]`, which is not the only `name` a manifest can hold. */
+export function readCrateName(manifest) {
+  const table = manifest.split(/^\[package\]$/m)[1]?.split(/^\[/m)[0] ?? '';
+  const name = /^name = "([^"]+)"$/m.exec(table)?.[1];
+  if (!name) throw new Error('a crate manifest has no package name');
+  return name;
+}
+
 export function readWorkspace() {
   const out = [];
   for (const group of ['apps', 'packages']) {
@@ -190,6 +198,17 @@ export function readWorkspace() {
       const json = JSON.parse(readFileSync(manifest, 'utf8'));
       out.push({ group, dir: `${group}/${name}`, name: json.name, version: json.version });
     }
+  }
+  // A crate inherits its version from the root Cargo.toml, so its own manifest
+  // is read for the name alone.
+  for (const name of readdirSync(join(ROOT, 'crates')).sort()) {
+    const manifest = join(ROOT, 'crates', name, 'Cargo.toml');
+    if (!existsSync(manifest)) continue;
+    out.push({
+      group: 'crates',
+      dir: `crates/${name}`,
+      name: readCrateName(readFileSync(manifest, 'utf8')),
+    });
   }
   return out;
 }
@@ -304,7 +323,7 @@ async function render() {
   L.push('');
   L.push(`${workspace.length} workspaces, all at ${version}.`);
   L.push('');
-  for (const group of ['apps', 'packages']) {
+  for (const group of ['apps', 'packages', 'crates']) {
     const rows = workspace.filter((w) => w.group === group);
     L.push(`**${group}/** ` + rows.map((r) => `\`${r.name}\``).join(', ') + '.');
     L.push('');

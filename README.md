@@ -193,6 +193,7 @@ openrunic/
 │   ├── api/       # Hono: the FHIR R4 API boundary, and the BFF both apps call
 │   └── e2e/       # The full-day clinical drill: the acceptance test for the whole product
 ├── packages/      # The shared libraries, grouped below
+├── crates/        # The Rust workspace the product is moving to (ADR-0009)
 └── docs/          # ADRs, the capability map, self-hosting, the demo, and the gate documentation
 ```
 
@@ -207,8 +208,8 @@ and locale fallback), `ops` (install, backup, restore, upgrade).
 
 **Clinical and revenue** - `clinical-safety` (allergy and duplicate-therapy screening at
 prescribing), `growth` (CDC LMS percentiles), `forms-engine` (form definitions, validation,
-rendering), `inventory` (stock, lots and dispensing), `pricing` (fee schedules and sliding-scale
-discounts), `adapters` (partner seams for eRx, payments, video and clearinghouses).
+rendering), `inventory` (stock, lots and dispensing), `crates/pricing` (fee schedules and
+sliding-scale discounts), `adapters` (partner seams for eRx, payments, video and clearinghouses).
 
 **Assistant** - `agent` (the loop, approval gating, tenant scoping and budget caps; ADR-0005),
 `agent-tools` (the tool catalogue and the compartment rules the loop may reach).

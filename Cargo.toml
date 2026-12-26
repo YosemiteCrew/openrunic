@@ -1,0 +1,25 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+# Every crate inherits these, so the release version is written once for Rust
+# and the release workflow has one Cargo manifest to check.
+[workspace.package]
+version = "0.5.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+repository = "https://github.com/YosemiteCrew/openrunic"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+# A panic in a request handler is an outage for whoever is at the desk, so a
+# library here answers with a value the caller has to deal with.
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"

@@ -1,13 +1,13 @@
-# `@openrunic/pricing`
+# `openrunic-pricing`
 
 What a practice charges, and what it will actually be paid.
 
-| Question                                                  | Entry point                             |
-| --------------------------------------------------------- | --------------------------------------- |
-| What goes on the claim, and what will the contract allow? | `priceFor(line, standard, contracted?)` |
-| Which schedule was in force on that date?                 | `scheduleOn(schedules, date, payerId?)` |
-| What does this patient without insurance owe?             | `applyScale(cents, scale, household)`   |
-| Is this sliding scale well formed?                        | `validateScale(scale)`                  |
+| Question                                                  | Entry point                              |
+| --------------------------------------------------------- | ---------------------------------------- |
+| What goes on the claim, and what will the contract allow? | `price_for(line, standard, contracted)`  |
+| Which schedule was in force on that date?                 | `schedule_on(schedules, date, payer_id)` |
+| What does this patient without insurance owe?             | `apply_scale(cents, scale, household)`   |
+| Is this sliding scale well formed?                        | `validate_scale(scale)`                  |
 
 Pure and IO-free: it reads no clock, opens no socket and knows no database, so every determination
 is reproducible from its inputs. That matters more here than in most places, because a patient
@@ -26,7 +26,7 @@ to.
 An absent allowed amount is not zero. A contract that does not name a code has not agreed to pay
 nothing for it.
 
-`allowedCents` is what the contract says; `expectedPaymentCents` is what will arrive, capped at the
+`allowed_cents` is what the contract says; `expected_payment_cents` is what will arrive, capped at the
 amount billed. They differ exactly where the standard schedule is stale, and a receivables estimate
 built on the first overstates itself in the one place a practice most needs the number to be right.
 
@@ -69,10 +69,10 @@ patient more than the service costs.
 answers, and only one is something a front desk should act on without asking. A household with no
 guideline, a negative income, or a percentage no band covers comes back as a named refusal.
 
-`validateScale` runs when a practice saves a scale rather than when a patient is charged: a gap
+`validate_scale` runs when a practice saves a scale rather than when a patient is charged: a gap
 found at the desk is a patient waiting while somebody edits a policy, and the same gap found on save
 is a validation message.
 
 ```bash
-pnpm --filter @openrunic/pricing test
+cargo test -p openrunic-pricing
 ```

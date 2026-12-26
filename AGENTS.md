@@ -6,8 +6,10 @@ other agent runtimes; keep the two files in sync when editing either.
 ## What this repo is
 
 openrunic: open-source operating system for human health (AGPL-3.0-only). First product is a
-lightweight EMR. pnpm 10 + Turborepo monorepo on Node 22; tests are Vitest; lint is ESLint 9 flat
-config; formatting is Prettier (repo config).
+lightweight EMR. The repository is moving to Rust (ADR-0009): `crates/` is a Cargo workspace, and
+`apps/` and `packages/` are the pnpm 10 + Turborepo monorepo on Node 22 it is replacing. Rust tests
+are `cargo test`, lint is Clippy and formatting is rustfmt; TypeScript tests are Vitest, lint is
+ESLint 9 flat config and formatting is Prettier (repo config).
 
 ## Layout
 
@@ -26,7 +28,6 @@ packages/agent-tools  The tool catalogue, allowlist and compartment rules the lo
 packages/x12          X12 eligibility, claims, remittance and prior-authorisation codecs
 packages/collections  Chasing an unpaid patient balance: when the next notice is due, when to stop
 packages/mips         MIPS scoring: the categories an EMR can compute, and the one it cannot
-packages/pricing      Fee schedules and sliding-scale discounts; what is billed, what is allowed
 packages/quality      Electronic clinical quality measures; what a practice did, and what this will not claim
 packages/ccda         C-CDA R2.1 document codec; generate and import, with its own XML reader
 packages/inventory    Stock, lots and dispensing: what is on the shelf, which lot it leaves from
@@ -38,11 +39,14 @@ packages/forms-engine The form definition and rendering engine
 packages/terminology  Bring-your-own terminology; nothing licence-restricted is ever committed
 packages/adapters     Partner seams (eRx, payments, video, clearinghouse), demo implementations
 
+crates/pricing        Fee schedules and sliding-scale discounts; what is billed, what is allowed (Rust)
+
 docs/adr              Architecture decisions. Read them before the code they govern:
                       0002 relational Postgres with FHIR at the boundary (schema and FHIR work)
                       0004 no ML runtime in the core deployment
                       0005 the agentic layer, and its binding rules
                       0006 the patient assistant surface
+                      0009 the move to Rust: what goes where, and in what order
 docs/quality-gates.md Every gate CI enforces, what it is for, and where its exceptions live
 ```
 
@@ -57,6 +61,9 @@ Always scope commands to the workspaces you are touching; repo-wide runs are the
 pnpm --filter <workspace> dev|test|lint|type-check
 pnpm turbo run build --filter=<workspace>
 pnpm verify                     # every gate that runs from this repo's own dependencies
+
+cargo test -p openrunic-<crate>
+pnpm run check:rust             # formatting, Clippy and tests over the whole Cargo workspace
 ```
 
 ## Repo-wide gates
@@ -74,10 +81,12 @@ pnpm run roadmap:check          # docs/roadmap.md still matches what it is gener
 pnpm run lint:workflows         # actionlint, .github/workflows (also shellchecks inline run: blocks)
 pnpm run lint:shell             # shellcheck, tracked .sh files
 pnpm run lint:docker            # hadolint, tracked Dockerfiles
+pnpm run check:rust             # rustfmt, Clippy and cargo test, the whole Cargo workspace
 ```
 
-`pnpm verify` runs the first five; they need nothing beyond `pnpm install`. The last three need
-native binaries (`brew install actionlint shellcheck hadolint`, or the distribution equivalent), so
+`pnpm verify` runs the first five; they need nothing beyond `pnpm install`. The last four need
+native binaries (`brew install actionlint shellcheck hadolint`, and a Rust toolchain from
+[rustup](https://rustup.rs), or the distribution equivalent), so
 they stay out of `verify` rather than failing on a machine that has not installed them - a `verify`
 that skipped a gate when its binary is missing would report clean because it could not run. CI
 installs its own pinned, checksum-verified copies.
@@ -101,6 +110,8 @@ needs an argument rather than a nudge.
 - **Coverage floors**: `web`, `api` and `portal` at statements 95, functions 95, lines 95, with
   branches at 90 for the two Next.js apps and 95 for `api`. Set in `COVERAGE_FLOORS` in
   `.github/workflows/_test.yaml`. Raise them as suites grow; never lower one to land a change.
+- **Rust**: line coverage of the whole Cargo workspace at 95, in `_repo.yaml`, with every Clippy
+  warning an error. Library code does not panic: the lints are in the root `Cargo.toml`.
 - **Sonar**: 95% coverage, zero duplication and zero open issues. Whole-branch figures on a push
   to `main`; on a pull request, coverage and duplication are whole-project figures while
   `violations` counts the issues open on the PR itself (see `docs/quality-gates.md` for the scope

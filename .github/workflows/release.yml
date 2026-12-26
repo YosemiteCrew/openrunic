@@ -88,6 +88,12 @@ jobs:
               wrong=1
             fi
           done
+          # Every crate inherits its version from this one line.
+          found=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          if [ "$found" != "$VERSION" ]; then
+            echo "::error file=Cargo.toml::Cargo.toml reports $found, not $VERSION."
+            wrong=1
+          fi
           if [ "$wrong" -ne 0 ]; then
             echo "::error::Bump the version on dev and promote it first (RELEASING.md, step 2)."
             exit 1

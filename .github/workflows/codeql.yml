@@ -19,8 +19,8 @@ jobs:
   # THIS WORKFLOW IS COUPLED TO A REQUIRED STATUS CHECK THAT IT DOES NOT NAME.
   # ---------------------------------------------------------------------------
   # `CodeQL` is a required context on the `dev` ruleset. No job here produces
-  # that name - the matrix produces `Analyze (actions)` and
-  # `Analyze (javascript-typescript)`, and `CodeQL` is the code scanning
+  # that name - the matrix produces `Analyze (actions)`,
+  # `Analyze (javascript-typescript)` and `Analyze (rust)`, and `CodeQL` is the code scanning
   # aggregate the Advanced Security app posts once an analysis uploads.
   #
   # So the required context is downstream of this file with nothing recording
@@ -52,6 +52,8 @@ jobs:
             build-mode: none
           - language: javascript-typescript
             build-mode: none
+          - language: rust
+            build-mode: none
 
     steps:
       - name: Checkout repository
@@ -61,7 +63,7 @@ jobs:
           # left behind in .git/config where a later step or action could read it.
           persist-credentials: false
 
-      # No dependency install needed: both languages use build-mode "none",
+      # No dependency install needed: every language uses build-mode "none",
       # which extracts the CodeQL database directly from source.
       - name: Initialize CodeQL
         uses: github/codeql-action/init@2892aa5e19bbd11bc0cff5427e3b750a04d9e3c2 # v4.38.2

@@ -44,7 +44,7 @@ import { deferred, deferredResultSchema, sourceRefSchema, type SourceRef } from 
  *
  * Level criteria for evaluation and management codes are published content this
  * project does not redistribute, for the reason recorded in
- * `packages/pricing/src/fee-schedule.ts` for fee schedules and in
+ * `crates/pricing/src/fee_schedule.rs` for fee schedules and in
  * `packages/quality/src/measure.ts` for measure value sets. A table written
  * here would be criteria authored here, and a plausible wrong level is worse
  * than an absent one because it looks authoritative.

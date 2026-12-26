@@ -129,8 +129,9 @@ promotion; doing them afterwards means patching `main` directly, which this mode
    its `package.json` files. The root package and the three apps currently sit at `0.0.0`, so a tag
    pushed today would name `0.1.0` while the code inside it still says `0.0.0`, and every SBOM,
    image label and `--version` output taken from that commit would repeat the wrong number. Set the
-   root `package.json` and every workspace under `apps/` and `packages/` to the release version in
-   one commit on `dev`, and check the result with `git grep -n '"version"' -- '**/package.json'`.
+   root `package.json`, every workspace under `apps/` and `packages/`, and `[workspace.package]` in
+   the root `Cargo.toml` (then `cargo update --workspace`) to the release version in one commit on
+   `dev`, and check the result with `git grep -n '"version"' -- '**/package.json'`.
 
    Two documents report a version in prose and are part of this step, because nothing else opens
    them: the **Project status** heading in `README.md`, which names the current release, and the

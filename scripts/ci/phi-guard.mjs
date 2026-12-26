@@ -239,6 +239,7 @@ const FIXTURE_SCOPE = [
 
 /** Structured formats where the key-driven identity rule can be trusted. */
 const STRUCTURED_EXTENSIONS = new Set([
+  '.rs',
   '.ts',
   '.tsx',
   '.js',

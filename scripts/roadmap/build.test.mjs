@@ -14,7 +14,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { readCapabilities, bucketFor, readServedResources } from './build.mjs';
+import {
+  readCapabilities,
+  bucketFor,
+  readServedResources,
+  readCrateName,
+  readWorkspace,
+} from './build.mjs';
 
 test('reads a capability row with its section', () => {
   const rows = readCapabilities(
@@ -180,4 +186,15 @@ test('fails loudly when the served list cannot be found', () => {
   /* Answering an empty list would put "0 FHIR R4 resource types served" on a
      public page after an ordinary refactor of that file. */
   assert.throws(() => readServedResources('export const OTHER = [];'), /SERVED_MODULES/);
+});
+
+test('a crate is named by its package table, not by the first name in the manifest', () => {
+  const manifest = '[lib]\nname = "other"\n\n[package]\nname = "openrunic-pricing"\n';
+  assert.equal(readCrateName(manifest), 'openrunic-pricing');
+  assert.throws(() => readCrateName('[lib]\nname = "other"\n'), /no package name/);
+});
+
+test('the workspace lists the crates beside the packages', () => {
+  const crates = readWorkspace().filter((entry) => entry.group === 'crates');
+  assert.ok(crates.some((entry) => entry.name === 'openrunic-pricing'));
 });

@@ -88,6 +88,7 @@ const NOT_IN_VERIFY = {
   'lint:workflows': 'needs actionlint, which is not a pnpm dependency',
   'lint:shell': 'needs shellcheck, which is not a pnpm dependency',
   'lint:docker': 'needs hadolint, which is not a pnpm dependency',
+  'check:rust': 'needs a Rust toolchain, which is not a pnpm dependency',
 
   // Already covered by something the chain runs.
   'check:secrets:tracked':

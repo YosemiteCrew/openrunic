@@ -55,10 +55,12 @@ is there only when the route is known. The two counters at the start of `RXA` ar
 neither is the number of the dose in its series. A registry has numbers from many practices, so the
 name of the sending facility stands beside each one this practice gave out.
 
+A dose that was reported by mistake is sent again under the same identifier with the action `D`, and the
+registry deletes what it has.
+
 Some of what the guide asks for is not modelled, and a registry that insists on it says so in its
-answer: whether the dose was given here or is known from elsewhere (`RXA-9`), when the lot expires
-(`RXA-16`), why somebody refused (`RXA-18`), and the observations that can follow a dose, such as who
-pays for the vaccine.
+answer: whether the dose was given here or is known from elsewhere (`RXA-9`), and the observations that
+can follow a dose, such as who pays for the vaccine.
 
 ## What it is lenient about
 

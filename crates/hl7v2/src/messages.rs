@@ -9,11 +9,14 @@ use crate::segments::{coded, text, time};
 use crate::{
     Acknowledgement, AcknowledgementCode, AdtEvent, AdtMessage, Completion, Error, Immunisation,
     Message, MessageHeader, ObservationRequest, ObservationResult, OrmMessage, OrmOrder,
-    OruMessage, Patient, Provider, Segment, Visit, VxuMessage,
+    OruMessage, Patient, Provider, Segment, Timestamp, Visit, VxuMessage,
 };
 
 /// `RXA-6` when nobody recorded how much. An empty one could be read as a dose of nothing.
 const NOT_RECORDED: &str = "999";
+
+/// `RXA-21` for a dose that was reported by mistake.
+const WITHDRAWN: &str = "D";
 
 /// `ORC-3` for a dose that was not given, which a registry does not file.
 const NOT_GIVEN: &str = "9999";
@@ -367,8 +370,14 @@ impl Immunisation {
     fn write(&self, practice: &str) -> impl Iterator<Item = Segment> {
         // Nothing went in of a dose that was not given, however much had been drawn up.
         let (filed, amount) = match self.completion {
+            // What is to be deleted has to be found, whatever is said to have become of it.
+            _ if self.withdrawn => (text(&self.id), self.amount.as_deref()),
             Completion::Complete | Completion::Partial => (text(&self.id), self.amount.as_deref()),
             Completion::Refused | Completion::NotAdministered => (NOT_GIVEN, None),
+        };
+        let refusal = match self.completion {
+            Completion::Refused => coded(&self.refusal),
+            _ => [""; 3],
         };
         let units = match (amount, &self.units) {
             (Some(_), Some(units)) => [units, "", "UCUM"],
@@ -388,10 +397,12 @@ impl Immunisation {
                     (7, &units),
                     (10, &self.administering_provider.parts()),
                     (15, &[text(&self.lot_number)]),
+                    (16, &[&time(self.lot_expires.map(Timestamp::Date))]),
                     (17, &coded(&self.manufacturer)),
+                    (18, &refusal),
                     (20, &[self.completion.code()]),
-                    // Add it. A registry finds out for itself whether it has the dose already.
-                    (21, &["A"]),
+                    // Delete it or add it. A registry finds out for itself whether it has the dose already.
+                    (21, &[if self.withdrawn { WITHDRAWN } else { "A" }]),
                 ],
             ),
         ];
@@ -411,9 +422,12 @@ impl Immunisation {
             amount: rxa.text(6).filter(|amount| amount != NOT_RECORDED),
             units: rxa.part(7, 1).or_else(|| rxa.part(7, 2)),
             lot_number: rxa.text(15),
+            lot_expires: Timestamp::read_day(&rxa.component(16, 1))?,
             manufacturer: rxa.coded(17),
             route: None,
             site: None,
+            refusal: rxa.coded(18),
+            withdrawn: rxa.field(21) == WITHDRAWN,
             completion: match completion.as_str() {
                 "" => Completion::Complete,
                 code => Completion::read(code).ok_or(Error::NotACompletion(completion))?,

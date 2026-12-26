@@ -13,10 +13,13 @@ fn given() -> Immunisation {
         amount: some("0.5"),
         units: some("mL"),
         lot_number: some("LOT-000A"),
+        lot_expires: Some("2026-06-30".parse().unwrap()),
         manufacturer: Some(coded("PMC", "Sanofi Pasteur", "MVX")),
         route: Some(coded("IM", "Intramuscular", "HL70162")),
         site: Some(coded("LD", "Left deltoid", "HL70163")),
         completion: Completion::Complete,
+        refusal: None,
+        withdrawn: false,
         administering_provider: Provider {
             id: some("NPI-1234"),
             name: None,
@@ -28,6 +31,7 @@ fn refused() -> Immunisation {
     Immunisation {
         vaccine: coded("207", "COVID-19 mRNA", "CVX"),
         administered_at: at("2026-01-05"),
+        refusal: Some(coded("00", "Parental decision", "NIP002")),
         ..bare(Completion::Refused)
     }
 }
@@ -40,10 +44,13 @@ fn bare(completion: Completion) -> Immunisation {
         amount: None,
         units: None,
         lot_number: None,
+        lot_expires: None,
         manufacturer: None,
         route: None,
         site: None,
         completion,
+        refusal: None,
+        withdrawn: false,
         administering_provider: Provider::default(),
     }
 }
@@ -89,10 +96,10 @@ fn puts_everything_where_a_registry_looks_for_it() {
             "MSH|^~\\&|OPENRUNIC|EXAMPLE_PRACTICE|LABSYS|EXAMPLE_LAB|20260814093000+0000||VXU^V04^VXU_V04|MSG00001|P|2.5.1|||ER|AL|||||Z22^CDCPHINVS",
             "PID|1||OR-100482^^^EXAMPLE_PRACTICE^MR||Patientsson^Testina^Q^^^^L||19940302|F|||1 Example Street^^Testville^CA^90001^US||+15550100",
             "ORC|RE||DOSE-1^EXAMPLE_PRACTICE",
-            "RXA|0|1|20251012||150^Influenza, injectable^CVX|0.5|mL^^UCUM|||NPI-1234|||||LOT-000A||PMC^Sanofi Pasteur^MVX|||CP|A",
+            "RXA|0|1|20251012||150^Influenza, injectable^CVX|0.5|mL^^UCUM|||NPI-1234|||||LOT-000A|20260630|PMC^Sanofi Pasteur^MVX|||CP|A",
             "RXR|IM^Intramuscular^HL70162|LD^Left deltoid^HL70163",
             "ORC|RE||9999^EXAMPLE_PRACTICE",
-            "RXA|0|1|20260105||207^COVID-19 mRNA^CVX|999||||||||||||||RE|A",
+            "RXA|0|1|20260105||207^COVID-19 mRNA^CVX|999||||||||||||00^Parental decision^NIP002||RE|A",
         ])
     );
 }
@@ -118,6 +125,41 @@ fn sends_the_practices_own_number_for_a_dose_that_was_given() {
         let read = VxuMessage::decode(&raw).unwrap().immunisations.remove(0);
         assert_eq!(read.completion, completion);
         assert_eq!(read.id, some(number).filter(|number| number != "9999"));
+    }
+}
+
+/// A registry finds what it has to delete under the number it filed it under.
+#[test]
+fn takes_back_a_dose_under_the_number_it_was_sent_with() {
+    for completion in [Completion::Complete, Completion::NotAdministered] {
+        let dose = Immunisation {
+            withdrawn: true,
+            completion,
+            ..given()
+        };
+        let both = vxu(vec![dose, given()]);
+        let raw = both.encode();
+        assert_eq!(segment(&raw, "ORC", 0).component(3, 1), "DOSE-1");
+        assert_eq!(segment(&raw, "RXA", 0).field(21), "D");
+        assert_eq!(segment(&raw, "RXA", 1).field(21), "A");
+        assert_eq!(VxuMessage::decode(&raw), Ok(both));
+    }
+}
+
+/// A guide that asks why somebody refused a dose does not allow a reason for one that nobody refused.
+#[test]
+fn gives_a_reason_only_for_a_dose_that_was_refused() {
+    let reason = || Some(coded("00", "Parental decision", "NIP002"));
+    for completion in [
+        Completion::Complete,
+        Completion::Partial,
+        Completion::NotAdministered,
+    ] {
+        let dose = Immunisation {
+            refusal: reason(),
+            ..bare(completion)
+        };
+        assert_eq!(segment(&vxu(vec![dose]).encode(), "RXA", 0).field(18), "");
     }
 }
 

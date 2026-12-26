@@ -26,10 +26,13 @@ fn vxu(header: MessageHeader, lot_number: &str) -> VxuMessage {
             amount: None,
             units: None,
             lot_number: some(lot_number),
+            lot_expires: None,
             manufacturer: None,
             route: None,
             site: None,
             completion: Completion::Complete,
+            refusal: None,
+            withdrawn: false,
             administering_provider: Provider::default(),
         }],
     }

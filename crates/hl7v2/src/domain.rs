@@ -350,6 +350,8 @@ pub struct Immunisation {
     pub units: Option<String>,
     /// The lot printed on the vial.
     pub lot_number: Option<String>,
+    /// The day until which that lot is good.
+    pub lot_expires: Option<Date>,
     /// Who made it.
     pub manufacturer: Option<CodedValue>,
     /// How it was given, such as into a muscle.
@@ -358,6 +360,10 @@ pub struct Immunisation {
     pub site: Option<CodedValue>,
     /// What became of it.
     pub completion: Completion,
+    /// Why it was refused. It is sent only for a dose that was.
+    pub refusal: Option<CodedValue>,
+    /// Whether it was reported by mistake. A registry deletes what it has under this `id` then.
+    pub withdrawn: bool,
     /// Who gave it.
     pub administering_provider: Provider,
 }

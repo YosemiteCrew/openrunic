@@ -6,7 +6,7 @@ import { adapterConfigBase, isoDateTime, moneyMinorUnits, opaqueRef } from './co
 /**
  * The claims seam: pushing X12 out and pulling X12 back.
  *
- * Openrunic builds and parses the transaction sets itself, in `@openrunic/x12`,
+ * Openrunic builds and parses the transaction sets itself, in `crates/x12`,
  * so this seam moves opaque envelopes and never interprets them. That is the
  * whole point: a practice that changes clearinghouse keeps its scrub rules, its
  * claim ledger and its remittance posting untouched, because none of that
@@ -23,7 +23,7 @@ export const acknowledgementLevel = z.enum(['999', '277']);
 export type AcknowledgementLevel = z.infer<typeof acknowledgementLevel>;
 
 const submitClaimInput = z.strictObject({
-  /** The 837P envelope, built by `@openrunic/x12`. The seam does not read it. */
+  /** The 837P envelope, built by `crates/x12`. The seam does not read it. */
   edi837p: z.string().min(1),
   meta: z.strictObject({
     claimId: opaqueRef,
@@ -49,7 +49,7 @@ const checkEligibilityInput = z.strictObject({
 });
 
 const eligibilityResponse = z.strictObject({
-  /** The 271 response envelope, parsed by `@openrunic/x12` on our side of the seam. */
+  /** The 271 response envelope, parsed by `crates/x12` on our side of the seam. */
   edi271: z.string().min(1),
   checkedAt: isoDateTime,
   /** The clearinghouse's trace handle, for support tickets that reference a specific check. */

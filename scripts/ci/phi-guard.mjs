@@ -214,7 +214,7 @@ const BINARY_EXTENSIONS = new Set([
  * Tier B scope: where fixture-shaped data actually lives.
  *
  * Deliberately NOT application source. packages/fhir, packages/terminology and
- * packages/x12 source files are full of LOINC, CPT, SNOMED and ICD-10 codes and
+ * crates/x12 source files are full of LOINC, CPT, SNOMED and ICD-10 codes and
  * FHIR canonical URIs; running the contact-detail and identity rules over them
  * would produce noise and find nothing.
  */
@@ -223,6 +223,7 @@ const FIXTURE_SCOPE = [
   /(^|\/)__fixtures__\//,
   /(^|\/)fixtures?\//,
   /(^|\/)__tests__\//,
+  /(^|\/)tests\//,
   /(^|\/)__mocks__\//,
   /(^|\/)mocks?\//,
   /(^|\/)__snapshots__\//,

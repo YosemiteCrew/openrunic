@@ -360,8 +360,9 @@ fn excludes_patients_the_measure_was_never_about() {
             "{care}"
         );
     }
+    let year_before = "2025-06-01";
     assert_eq!(
-        run(&CMS165, &[receiving("HOSP", "HTN", "2025-06-01")]),
+        run(&CMS165, &[receiving("HOSP", "HTN", year_before)]),
         one(0, 0)
     );
 }

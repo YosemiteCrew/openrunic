@@ -25,7 +25,6 @@ packages/database     Prisma 7 + Postgres, the relational source of truth, plus 
 packages/ui           The design system: tokens, components, Storybook
 packages/agent        The assistant loop and provider wiring (ADR-0005)
 packages/agent-tools  The tool catalogue, allowlist and compartment rules the loop may reach
-packages/x12          X12 eligibility, claims, remittance and prior-authorisation codecs
 packages/collections  Chasing an unpaid patient balance: when the next notice is due, when to stop
 packages/quality      Electronic clinical quality measures; what a practice did, and what this will not claim
 packages/ccda         C-CDA R2.1 document codec; generate and import, with its own XML reader
@@ -41,6 +40,7 @@ packages/adapters     Partner seams (eRx, payments, video, clearinghouse), demo 
 crates/pricing        Fee schedules and sliding-scale discounts; what is billed, what is allowed (Rust)
 crates/mips           MIPS scoring: the categories an EMR can compute, and the one it cannot (Rust)
 crates/quality        The same measures in Rust; packages/quality goes when the API moves
+crates/x12            X12 eligibility, claims, remittance and prior-authorisation codecs (Rust)
 
 docs/adr              Architecture decisions. Read them before the code they govern:
                       0002 relational Postgres with FHIR at the boundary (schema and FHIR work)
@@ -209,14 +209,3 @@ Before declaring a task finished, run and pass, scoped to what you changed:
   past it.
 - Workflows, Dependabot config, and CI files are governance-sensitive; do not modify them unless
   the task explicitly asks for it.
-
-<!-- BEGIN:turborepo-agent-rules -->
-
-# This is NOT the Turborepo you know
-
-Turborepo configuration, task behavior, and CLI commands can vary between installed versions and may differ from your training data. Resolve the `turbo` package from this file's directory or relevant workspace; in monorepos, it may not be visible from the repository root. For example, run `node -p "require.resolve('turbo/package.json')"` from a workspace that depends on `turbo`.
-
-Read `docs/README.md` inside that installed package first, then read the relevant pages from its `docs/` directory before changing Turborepo configuration or commands. Heed deprecation notices. These bundled docs match the installed package version and are available without network access.
-
-This block is written and re-added by `turbo` before repository-scoped commands when an AI agent is detected. In the Turborepo source repository, its template is defined in `crates/turborepo-cli/src/cli/agent_guidance.rs`. Removing the managed block while updates are enabled means a later qualifying invocation will add it again. Set `"agentGuidance": false` in the root `turbo.json` or `turbo.jsonc` to opt out; this does not remove an existing block. Keep the block committed with your work to avoid an uncommitted change on the next agent invocation.
-<!-- END:turborepo-agent-rules -->

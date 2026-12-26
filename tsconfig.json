@@ -4,7 +4,6 @@
     { "path": "packages/types" },
     { "path": "packages/fhir" },
     { "path": "packages/database" },
-    { "path": "packages/x12" },
     { "path": "packages/collections" },
     { "path": "packages/quality" },
     { "path": "packages/ccda" },

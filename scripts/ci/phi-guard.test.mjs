@@ -122,7 +122,8 @@ describe('scoping', () => {
   it('puts fixtures, tests, stories and docs in Tier B and source outside it', () => {
     for (const file of [
       'packages/database/src/seed/data.ts',
-      'packages/x12/src/__fixtures__/837p-single-line.edi',
+      'crates/x12/tests/fixtures/837p-single-line.edi',
+      'crates/x12/tests/x12/inputs.rs',
       'apps/api/src/__tests__/fhir.test.ts',
       'apps/portal/src/lib/api/fixtures.ts',
       'packages/ui/src/components/Input/Input.stories.tsx',
@@ -131,7 +132,11 @@ describe('scoping', () => {
     ]) {
       assert.equal(isFixtureScope(file), true, file);
     }
-    for (const file of ['packages/fhir/src/patient.ts', 'apps/api/src/fhir/search.ts']) {
+    for (const file of [
+      'packages/fhir/src/patient.ts',
+      'apps/api/src/fhir/search.ts',
+      'crates/x12/src/claim.rs',
+    ]) {
       assert.equal(isFixtureScope(file), false, file);
     }
   });

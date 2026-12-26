@@ -44,3 +44,10 @@ version = "0.5.0"
 dependencies = [
  "chrono",
 ]
+
+[[package]]
+name = "openrunic-x12"
+version = "0.5.0"
+dependencies = [
+ "chrono",
+]

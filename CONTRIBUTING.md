@@ -91,7 +91,6 @@ packages/ops              Self-host operations: install, backup, restore, upgrad
 packages/fhir             FHIR R4 types + domain<->FHIR mappers with round-trip tests
 packages/ccda             C-CDA R2.1 document codec: generate and import
 packages/hl7v2            HL7 v2 codec: ADT, ORU, ORM, VXU and acknowledgements
-packages/x12              X12 5010: 270/271, 837P, 835, 277, 999, 278
 packages/cds-hooks        CDS Hooks 2.0: discovery, request validation, cards
 packages/terminology      Bring-your-own terminology; nothing licence-restricted is committed
 
@@ -109,6 +108,7 @@ packages/agent-tools      The tool catalogue and compartment rules the loop may 
 crates/pricing            Fee schedules and sliding-scale discounts (Rust, ADR-0009)
 crates/mips               MIPS scoring on top of the quality measures (Rust)
 crates/quality            The quality measures in Rust; replaces packages/quality when the API moves
+crates/x12                X12 5010: 270/271, 837P, 835, 277, 999, 278 (Rust)
 
 docs/                     ADRs, the capability map, self-hosting, and the gate documentation
 ```

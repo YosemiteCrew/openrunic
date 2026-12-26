@@ -453,7 +453,7 @@ mod asking {
 
     #[test]
     fn the_shortest_number_a_register_gives_out_is_asked_for() {
-        for (scheme, id) in [(Scheme::Cve, "CVE-1999-0001"), (Scheme::Go, "GO-2020-1")] {
+        for (scheme, id) in [(Scheme::Cve, "CVE-1999-0001"), (Scheme::Go, "GO-2020-0001")] {
             assert_eq!(state(scheme, id, &[Ok(200)]), (State::Exists, 1));
         }
     }

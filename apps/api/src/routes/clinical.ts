@@ -564,6 +564,12 @@ function assertNoteIsEditable(body: NotePatchBody, row: ClinicalNoteRow): void {
       'A signed note cannot be edited. Record an addendum against it instead.'
     );
   }
+  // A cosignature is the assigned cosigner's attestation. Naming somebody else
+  // afterwards would show a person who never attested beside it.
+  const reassigns = body.cosignerId !== undefined && body.cosignerId !== row.cosignerId;
+  if (reassigns && row.cosignedAt !== null) {
+    throw ApiError.conflict('A cosigned note cannot be assigned to a different cosigner.');
+  }
 }
 
 /* ------------------------------------------------------------- the routes */

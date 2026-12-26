@@ -122,7 +122,8 @@ describe('scoping', () => {
   it('puts fixtures, tests, stories and docs in Tier B and source outside it', () => {
     for (const file of [
       'packages/database/src/seed/data.ts',
-      'packages/x12/src/__fixtures__/837p-single-line.edi',
+      'crates/x12/tests/fixtures/837p-single-line.edi',
+      'crates/x12/tests/x12/inputs.rs',
       'apps/api/src/__tests__/fhir.test.ts',
       'apps/portal/src/lib/api/fixtures.ts',
       'packages/ui/src/components/Input/Input.stories.tsx',
@@ -131,7 +132,11 @@ describe('scoping', () => {
     ]) {
       assert.equal(isFixtureScope(file), true, file);
     }
-    for (const file of ['packages/fhir/src/patient.ts', 'apps/api/src/fhir/search.ts']) {
+    for (const file of [
+      'packages/fhir/src/patient.ts',
+      'apps/api/src/fhir/search.ts',
+      'crates/x12/src/claim.rs',
+    ]) {
       assert.equal(isFixtureScope(file), false, file);
     }
   });
@@ -297,6 +302,21 @@ describe('Tier B: an identity next to a date of birth', () => {
       ');',
     ].join('\n');
     assert.deepEqual(rules(rows), []);
+  });
+
+  it('reads every line of a JSON lines file as somebody else', () => {
+    const row = (givenName, familyName) =>
+      JSON.stringify({ Patient: { givenName, familyName, birthDate: '1984-03-11' } });
+    const rows = [
+      row('Testina', 'Patientsson'),
+      row('Marisol', 'Quintero'),
+      row('Exampla', 'Testperson'),
+    ];
+    const findings = scanText(rows.join('\n'), 'crates/database/seed/demo.jsonl');
+    assert.deepEqual(
+      findings.map(({ rule, line }) => ({ rule, line })),
+      [{ rule: 'name-with-dob', line: 2 }]
+    );
   });
 
   it('does not treat a lone surname as an identity', () => {

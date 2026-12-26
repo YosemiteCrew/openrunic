@@ -1,0 +1,72 @@
+erx 1.0.0, perhaps with epcs, cancel, formulary
+  is set up with { vendorId: text 1..64, environment: sandbox|production, credentialRef: text 1..256, callbackSecretRef?: text 1..256, timeoutMs: whole 1..600000, baseUrl?: uri, networkAccountId: text 1..64, epcs: yes or no }
+  transmitPrescription { prescriptionId: text 1..128, patientRef: text 1..128, prescriberRef: text 1..128, pharmacyRef: text 1..128, drugCode: text 1..64, drugCodeSystem: text 1..128, sigText: text 1..1000, quantity: number above 0, quantityUnit: text 1..32, refills: whole 0..99, daysSupply?: whole 1..365, dispenseAsWritten: yes or no, controlledSchedule?: text 1..8, writtenAt: date-time }
+    gives { transmissionRef: text 1..128, status: queued|transmitted|filled|cancel_requested|cancelled|rejected, acceptedAt: date-time }
+  checkFormulary { patientRef: text 1..128, coverageRef: text 1..128, drugCode: text 1..64, drugCodeSystem: text 1..128 }
+    gives { status: on_formulary|off_formulary|unknown, tier?: whole 1..9, priorAuthRequired: yes or no, copayMinorUnits?: whole 0..9007199254740991, alternatives: [{ drugCode: text 1..64, drugCodeSystem: text 1..128, display: text 1..256, tier?: whole 1..9 }] }
+  getTransmissionStatus { transmissionRef: text 1..128 }
+    gives { transmissionRef: text 1..128, status: queued|transmitted|filled|cancel_requested|cancelled|rejected, updatedAt: date-time, history: [{ status: queued|transmitted|filled|cancel_requested|cancelled|rejected, at: date-time }] }
+  cancelPrescription { transmissionRef: text 1..128, reasonCode: text 1..64 }
+    gives { transmissionRef: text 1..128, status: queued|transmitted|filled|cancel_requested|cancelled|rejected, requestedAt: date-time }
+clearinghouse 1.0.0, perhaps with eligibility, remittance, acknowledgement, attachments
+  is set up with { vendorId: text 1..64, environment: sandbox|production, credentialRef: text 1..256, callbackSecretRef?: text 1..256, timeoutMs: whole 1..600000, baseUrl?: uri, submitterId: text 1..64, receiverId: text 1..64, testMode: yes or no }
+  submitClaim { edi837p: text 1.., meta: { claimId: text 1..128, payerId: text 1..128, patientControlNumber: text 1..38, totalChargedMinorUnits: whole 0..9007199254740991, replacesSubmissionRef?: text 1..128 } }
+    gives { submissionRef: text 1..128, acceptedAt: date-time, claimCount: whole 1.. }
+  checkEligibility { edi270: text 1.. }
+    gives { edi271: text 1.., checkedAt: date-time, traceRef: text 1..128 }
+  fetchRemittances { since: date-time, limit?: whole 1..500 }
+    gives { files: [{ remittanceRef: text 1..128, edi835: text 1.., receivedAt: date-time, totalPaidMinorUnits: whole 0..9007199254740991, payerId: text 1..128 }] }
+  fetchAcknowledgements { since: date-time, limit?: whole 1..500 }
+    gives { acknowledgements: [{ acknowledgementRef: text 1..128, submissionRef: text 1..128, level: 999|277, status: accepted|rejected|pending, receivedAt: date-time, reasonCode?: text 1..64 }] }
+labs 1.0.0, perhaps with aoe, cancel, pdf_report, reflex
+  is set up with { vendorId: text 1..64, environment: sandbox|production, credentialRef: text 1..256, callbackSecretRef?: text 1..256, timeoutMs: whole 1..600000, baseUrl?: uri, accountNumber: text 1..64, compendiumVersion: text 1..32 }
+  placeOrder { orderId: text 1..128, patientRef: text 1..128, orderingProviderRef: text 1..128, testCode: text 1..64, testCodeSystem: text 1..128, priority: routine|urgent|stat, specimenTypeCode?: text 1..64, reasonCodes: [text 1..16], aoeAnswers: [{ questionCode: text 1..64, answer: text 1..512 }], requestedAt: date-time }
+    gives { orderRef: text 1..128, requisitionNumber: text 1..64, status: received|in_transit|in_progress|resulted|cancelled, acceptedAt: date-time }
+  cancelOrder { orderRef: text 1..128, reasonCode: text 1..64 }
+    gives { orderRef: text 1..128, status: received|in_transit|in_progress|resulted|cancelled, cancelledAt: date-time }
+  fetchResults { since: date-time, limit?: whole 1..500 }
+    gives { results: [{ resultRef: text 1..128, orderRef: text 1..128, status: preliminary|final|corrected, reportedAt: date-time, abnormal: yes or no, observations: [{ code: text 1..64, codeSystem: text 1..128, display: text 1..256, valueNumber?: number, valueText?: text 1..1000, unit?: text 1..32, referenceRange?: text 1..64, flag: normal|low|high|critical_low|critical_high }] }] }
+  getOrderStatus { orderRef: text 1..128 }
+    gives { orderRef: text 1..128, status: received|in_transit|in_progress|resulted|cancelled, updatedAt: date-time, collectedAt?: date-time }
+payments 1.0.0, perhaps with card_on_file, payment_plans, refunds, card_present
+  is set up with { vendorId: text 1..64, environment: sandbox|production, credentialRef: text 1..256, callbackSecretRef?: text 1..256, timeoutMs: whole 1..600000, baseUrl?: uri, merchantId: text 1..64, currency: text 3 }
+  authorize { idempotencyKey: text 8..128, amountMinorUnits: whole 1..9007199254740991, currency: text 3, cardReference: text 1..128, patientRef?: text 1..128, descriptorCode?: text 1..22 }
+    gives { authorizationRef: text 1..128, status: authorized|declined, declineCode?: text 1..64, amountMinorUnits: whole 0..9007199254740991, currency: text 3, authorizedAt: date-time }
+  capture { authorizationRef: text 1..128, amountMinorUnits: whole 1..9007199254740991, idempotencyKey: text 8..128 }
+    gives { paymentRef: text 1..128, authorizationRef: text 1..128, amountMinorUnits: whole 0..9007199254740991, currency: text 3, capturedAt: date-time }
+  refund { paymentRef: text 1..128, amountMinorUnits: whole 1..9007199254740991, idempotencyKey: text 8..128, reasonCode?: text 1..64 }
+    gives { refundRef: text 1..128, paymentRef: text 1..128, amountMinorUnits: whole 0..9007199254740991, currency: text 3, refundedAt: date-time }
+  storeCardOnFile { patientRef: text 1..128, cardReference: text 1..128, consentRef: text 1..128 }
+    gives { cardOnFileRef: text 1..128, brandCode: text 1..32, last4: ^[0-9]{4}$, expiryMonth: whole 1..12, expiryYear: whole 2000..2100, storedAt: date-time }
+  createPaymentPlan { patientRef: text 1..128, cardOnFileRef: text 1..128, totalMinorUnits: whole 1..9007199254740991, installmentMinorUnits: whole 1..9007199254740991, installments: whole 1..60, firstChargeOn: date }
+    gives { planRef: text 1..128, status: active|completed|cancelled, remainingMinorUnits: whole 0..9007199254740991, installmentsRemaining: whole 0.., nextChargeOn: date, createdAt: date-time }
+fax 1.0.0, perhaps with inbound, cover_page, status_callback
+  is set up with { vendorId: text 1..64, environment: sandbox|production, credentialRef: text 1..256, callbackSecretRef?: text 1..256, timeoutMs: whole 1..600000, baseUrl?: uri, callerNumber: text 4..20, inboundNumber?: text 4..20 }
+  sendFax { idempotencyKey: text 8..128, toNumber: text 4..20, documentRef: text 1..128, contentType: text 1..128, pageCount: whole 1..500, coverNote?: text 1..500 }
+    gives { faxRef: text 1..128, status: queued|sending|delivered|failed, pageCount: whole 1.., queuedAt: date-time }
+  getFaxStatus { faxRef: text 1..128 }
+    gives { faxRef: text 1..128, status: queued|sending|delivered|failed, attempts: whole 0.., updatedAt: date-time, failureCode?: text 1..64 }
+  fetchInboundFaxes { since: date-time, limit?: whole 1..200 }
+    gives { faxes: [{ faxRef: text 1..128, fromNumber: text 1..20, receivedAt: date-time, pageCount: whole 1.., documentRef: text 1..128, contentType: text 1..128 }] }
+sms 1.0.0, perhaps with inbound, delivery_receipts, unicode, shortcode
+  is set up with { vendorId: text 1..64, environment: sandbox|production, credentialRef: text 1..256, callbackSecretRef?: text 1..256, timeoutMs: whole 1..600000, baseUrl?: uri, senderId: text 1..32, inboundNumber?: text 4..20 }
+  sendMessage { idempotencyKey: text 8..128, toNumber: text 4..20, body: text 1..1600, consentRef: text 1..128, templateCode?: text 1..64 }
+    gives { messageRef: text 1..128, status: queued|sent|delivered|failed|undeliverable, segments: whole 1.., queuedAt: date-time }
+  getMessageStatus { messageRef: text 1..128 }
+    gives { messageRef: text 1..128, status: queued|sent|delivered|failed|undeliverable, updatedAt: date-time, failureCode?: text 1..64 }
+  fetchInboundMessages { since: date-time, limit?: whole 1..500 }
+    gives { messages: [{ messageRef: text 1..128, fromNumber: text 1..20, receivedAt: date-time, body: text ..1600, keyword?: text 1..32 }] }
+video 1.0.0, perhaps with recording, waiting_room, dial_in
+  is set up with { vendorId: text 1..64, environment: sandbox|production, credentialRef: text 1..256, callbackSecretRef?: text 1..256, timeoutMs: whole 1..600000, baseUrl?: uri, region: text 1..32, maxParticipants: whole 1..50 }
+  createVisitRoom { appointmentRef: text 1..128, scheduledStart: date-time, expectedMinutes: whole 1..480, waitingRoom: yes or no }
+    gives { roomRef: text 1..128, joinUrl: uri, status: open|ended|expired, createdAt: date-time, expiresAt: date-time }
+  issueJoinToken { roomRef: text 1..128, participantRef: text 1..128, role: host|guest, ttlSeconds: whole 1..86400 }
+    gives { roomRef: text 1..128, token: text 1..2048, role: host|guest, expiresAt: date-time }
+  endVisitRoom { roomRef: text 1..128, reasonCode?: text 1..64 }
+    gives { roomRef: text 1..128, status: open|ended|expired, endedAt: date-time, durationSeconds: whole 0.. }
+address-verify 1.0.0, perhaps with suggestions, geocode, delivery_point
+  is set up with { vendorId: text 1..64, environment: sandbox|production, credentialRef: text 1..256, callbackSecretRef?: text 1..256, timeoutMs: whole 1..600000, baseUrl?: uri, defaultCountryCode: text 2 }
+  verifyAddress { line1: text 1..128, line2?: text 1..128, city: text 1..64, state: text 1..64, postalCode: text 1..16, countryCode: text 2 }
+    gives { status: verified|corrected|unverifiable, normalized?: { line1: text 1..128, line2?: text 1..128, city: text 1..64, state: text 1..64, postalCode: text 1..16, countryCode: text 2 }, deliveryPointCode?: text 1..32, latitude?: number -90..90, longitude?: number -180..180 }
+  suggestAddresses { query: text 1..256, countryCode: text 2, limit?: whole 1..20 }
+    gives { suggestions: [{ suggestionRef?: text 1..128, address: { line1: text 1..128, line2?: text 1..128, city: text 1..64, state: text 1..64, postalCode: text 1..16, countryCode: text 2 }, score: number 0..1 }] }

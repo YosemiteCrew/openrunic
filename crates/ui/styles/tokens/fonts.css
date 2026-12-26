@@ -1,0 +1,64 @@
+/* The type families. All three are under the SIL Open Font License 1.1, which asks that its text
+   travels with them: the `OFL-*.txt` files next to them. They are never fetched from somebody else's
+   server, because that would tell it who opens which chart.
+
+   `local()` is listed first in every rule, so a machine that already has the family installed uses it
+   and downloads nothing.
+
+   The fonts stay files of their own. Written into the stylesheet they would add a megabyte that has to
+   arrive before anything is drawn, and `font-display: swap` would have nothing left to do.
+
+   Each family falls back to a system stack in typography.css (-apple-system / Georgia /
+   ui-monospace) if a face fails to load. */
+
+/* Bricolage Grotesque - variable (opsz 12-96, wdth 75-100, wght 200-800). Display + UI + body. */
+@font-face {
+  font-family: 'Bricolage Grotesque';
+  src:
+    local('Bricolage Grotesque'),
+    url('../../assets/fonts/BricolageGrotesque-variable.woff2') format('woff2-variations');
+  font-weight: 200 800;
+  font-stretch: 75% 100%;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* Fraunces - variable (opsz 9-144, wght 100-900, SOFT + WONK). Editorial longform only. */
+@font-face {
+  font-family: Fraunces;
+  src:
+    local('Fraunces'),
+    url('../../assets/fonts/Fraunces-variable.woff2') format('woff2-variations');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: Fraunces;
+  src:
+    local('Fraunces Italic'),
+    url('../../assets/fonts/Fraunces-Italic-variable.woff2') format('woff2-variations');
+  font-weight: 100 900;
+  font-style: italic;
+  font-display: swap;
+}
+
+/* Spline Sans Mono - variable (wght 300-700). Code, FHIR IDs, tabular readouts. */
+@font-face {
+  font-family: 'Spline Sans Mono';
+  src:
+    local('Spline Sans Mono'),
+    url('../../assets/fonts/SplineSansMono-variable.woff2') format('woff2-variations');
+  font-weight: 300 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Spline Sans Mono';
+  src:
+    local('Spline Sans Mono Italic'),
+    url('../../assets/fonts/SplineSansMono-Italic-variable.woff2') format('woff2-variations');
+  font-weight: 300 700;
+  font-style: italic;
+  font-display: swap;
+}

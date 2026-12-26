@@ -1,0 +1,124 @@
+use std::{borrow::Cow, fmt, ops::Deref, str::FromStr, sync::LazyLock};
+
+use jiff::{RoundMode, Timestamp, TimestampRound, Unit, tz::Offset};
+use regex::Regex;
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
+
+use crate::{
+    Day,
+    format::{NOT_A_MOMENT, Unreadable},
+};
+
+/// A moment, to the millisecond, written as `2026-08-17T09:30:00.000Z`.
+///
+/// Milliseconds are what the database keeps. Holding no more than that means a moment read back is
+/// the moment that was written, which an audit entry's hash depends on.
+///
+/// Text without a zone is read as UTC, which is how the database hands a moment over. Somebody
+/// sending one to the API has to give the zone, because the published format asks for it.
+///
+/// The last moment there is comes at 22:00 on 30 December 9999. After that it is the year 10000
+/// somewhere on earth.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct Instant(Timestamp);
+
+/// The beginning of the year 0. A year before that is not four digits.
+const FIRST: Timestamp = Timestamp::constant(-62_167_219_200, 0);
+
+/// What a moment looks like. RFC 3339 lets the letters be small, and a space stand for the first of
+/// them. The database leaves the zone out and is not as free with the rest.
+const FORM: &str = concat!(
+    "^(?<day>[0-9]{4}-[0-9]{2}-[0-9]{2})(?<between>[Tt ])(?<time>[0-9]{2}:[0-9]{2}:[0-9]{2})",
+    r"(?:(?<fraction>\.[0-9]{1,9})[0-9]*)?(?<zone>[Zz]|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])?$"
+);
+
+impl Instant {
+    /// The present moment.
+    #[must_use]
+    pub fn now() -> Self {
+        Timestamp::now().into()
+    }
+
+    /// The day that it is at this moment in UTC.
+    ///
+    /// Where somebody is, it can be the day before or the day after.
+    #[must_use]
+    pub fn day(self) -> Day {
+        Offset::UTC.to_datetime(self.0).date().into()
+    }
+}
+
+impl From<Timestamp> for Instant {
+    fn from(moment: Timestamp) -> Self {
+        let whole = TimestampRound::new().smallest(Unit::Millisecond);
+        // Down is towards the past, before 1970 as well as after it.
+        let whole = moment.round(whole.mode(RoundMode::Floor));
+        Self(whole.unwrap_or(moment))
+    }
+}
+
+impl Deref for Instant {
+    type Target = Timestamp;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl fmt::Display for Instant {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:.3}", self.0)
+    }
+}
+
+impl FromStr for Instant {
+    type Err = Unreadable;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let moment = read(text).filter(|moment| *moment >= FIRST);
+        moment.map(Self::from).ok_or(NOT_A_MOMENT)
+    }
+}
+
+/// Reads a moment that is written in one of the two ways, and in none of the many others that the library
+/// knows.
+fn read(text: &str) -> Option<Timestamp> {
+    static MOMENT: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(FORM).ok());
+    let parts = MOMENT.as_ref()?.captures(text)?;
+    let part = |name| parts.name(name).map_or("", |part| part.as_str());
+    let (day, time, fraction) = (part("day"), part("time"), part("fraction"));
+    let zone = match (part("between"), part("zone")) {
+        ("T", "") => "Z",
+        (_, "") => return None,
+        (_, zone) => zone,
+    };
+    format!("{day}T{time}{fraction}{zone}").parse().ok()
+}
+
+impl Serialize for Instant {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for Instant {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = Cow::<str>::deserialize(deserializer)?;
+        text.parse().map_err(D::Error::custom)
+    }
+}
+
+impl JsonSchema for Instant {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> Cow<'static, str> {
+        "Instant".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({ "type": "string", "format": "date-time" })
+    }
+}

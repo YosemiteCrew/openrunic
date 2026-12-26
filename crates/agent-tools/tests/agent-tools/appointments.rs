@@ -1,0 +1,463 @@
+//! `appointments.findSlots` and `appointments.propose`.
+
+use openrunic_agent_tools::{
+    Error, Principal, Tool,
+    testing::{self, PATIENT, RecordedApi},
+    tools::{self, AppointmentRules},
+};
+use serde_json::{Value, json};
+
+use super::support::{OTHER_RECORD, RECORD, api, asked, clinician, now, page, run, with, words};
+
+const SCHEDULE: &str = "/bff/v0/appointments";
+
+fn appointment(status: &str, start: &str, minutes: u32) -> Value {
+    json!({ "id": OTHER_RECORD, "status": status, "start": start, "durationMinutes": minutes })
+}
+
+fn window(from: &str, to: &str, minutes: u16) -> Value {
+    json!({ "providerId": RECORD, "from": from, "to": to, "durationMinutes": minutes })
+}
+
+const NINE: &str = "2026-09-01T09:00:00.000Z";
+const HALF_PAST_TEN: &str = "2026-09-01T10:30:00.000Z";
+
+/// The times of day that are offered between nine and half past ten.
+async fn free(appointments: impl IntoIterator<Item = Value>) -> (Value, Vec<String>) {
+    let api = api([(SCHEDULE, page(appointments))]);
+    let sent = window(NINE, HALF_PAST_TEN, 30);
+    let found = run(
+        &tools::appointments_find_slots(),
+        testing::principal(),
+        &api,
+        sent,
+    )
+    .await;
+    let found = found.unwrap();
+    let time = |slot: &Value| slot["start"].as_str().unwrap()[11..16].to_owned();
+    let times = found["slots"].as_array().unwrap().iter().map(time);
+    (found["consideredCount"].clone(), times.collect())
+}
+
+#[tokio::test]
+async fn free_times_follow_from_what_is_booked() {
+    let booked = appointment("BOOKED", "2026-09-01T09:15:00.000Z", 30);
+    let api = api([(SCHEDULE, page([booked]))]);
+    let sent = window(NINE, HALF_PAST_TEN, 30);
+    let found = run(
+        &tools::appointments_find_slots(),
+        testing::principal(),
+        &api,
+        sent,
+    )
+    .await;
+    assert_eq!(
+        asked(&api),
+        [format!(
+            "GET {SCHEDULE} pageSize=100 page=1 providerId={RECORD} \
+             from=2026-08-31T09:00:00.000Z to={HALF_PAST_TEN}"
+        )]
+    );
+    assert_eq!(
+        found.unwrap(),
+        json!({
+            "queryRan": format!("provider={RECORD} from={NINE} to={HALF_PAST_TEN} minutes=30"),
+            "consideredCount": 1,
+            "slots": [
+                { "start": "2026-09-01T09:45:00.000Z", "end": "2026-09-01T10:15:00.000Z" },
+                { "start": "2026-09-01T10:00:00.000Z", "end": "2026-09-01T10:30:00.000Z" }
+            ]
+        })
+    );
+}
+
+#[tokio::test]
+async fn an_appointment_only_takes_the_time_it_lasts() {
+    let all = ["09:00", "09:15", "09:30", "09:45", "10:00"].as_slice();
+    for (start, minutes, considered, times) in [
+        // Over as the window opens, and begun as it closes.
+        ("2026-09-01T08:30:00.000Z", 30, 0, all),
+        (HALF_PAST_TEN, 30, 0, all),
+        // Begun before the window opens, even on the day before.
+        ("2026-09-01T08:45:00.000Z", 30, 1, &all[1..]),
+        ("2026-08-31T10:00:00.000Z", 24 * 60, 1, &all[4..]),
+        // Still going on as it closes.
+        ("2026-09-01T10:15:00.000Z", 60, 1, &all[..4]),
+        (
+            "2026-09-01T09:30:00.000Z",
+            15,
+            1,
+            &["09:00", "09:45", "10:00"],
+        ),
+    ] {
+        let (count, free) = free([appointment("BOOKED", start, minutes)]).await;
+        assert_eq!(count, considered, "{start}");
+        assert_eq!(free, times, "{start}");
+    }
+    assert_eq!(free([]).await, (json!(0), words(all)));
+}
+
+#[tokio::test]
+async fn an_appointment_nobody_comes_to_takes_no_time() {
+    for (status, takes_time) in [
+        ("cancelled", false),
+        ("CANCELLED", false),
+        ("noshow", false),
+        ("NOSHOW", false),
+        ("PROPOSED", true),
+        ("BOOKED", true),
+        ("CHECKED_IN", true),
+        ("a status nobody knows", true),
+    ] {
+        let (count, free) = free([appointment(status, NINE, 90)]).await;
+        // It was looked at either way.
+        assert_eq!(count, 1);
+        assert_eq!(free.is_empty(), takes_time, "{status}");
+    }
+}
+
+#[tokio::test]
+async fn a_dozen_times_are_enough() {
+    let sent = window(NINE, "2026-09-15T09:00:00.000Z", 15);
+    let api = RecordedApi::empty();
+    let found = run(
+        &tools::appointments_find_slots(),
+        testing::principal(),
+        &api,
+        sent,
+    )
+    .await;
+    let slots = &found.unwrap()["slots"];
+    assert_eq!(slots.as_array().unwrap().len(), 12);
+    assert_eq!(slots[11]["start"], "2026-09-01T11:45:00.000Z");
+}
+
+#[tokio::test]
+async fn a_schedule_is_read_to_its_end() {
+    // A busy day has more appointments than the API gives at a time.
+    let answers = |last: Vec<Value>| {
+        RecordedApi::new(move |request| {
+            let (_, number) = &request.query[1];
+            let short = appointment("BOOKED", "2026-09-01T08:00:00.000Z", 5);
+            let rows = match number.as_str() {
+                "1" => vec![short; 100],
+                "2" => last.clone(),
+                _ => Vec::new(),
+            };
+            Ok(json!({ "data": rows, "page": { "total": 101 } }))
+        })
+    };
+    let sent = window(NINE, HALF_PAST_TEN, 90);
+    let tool = tools::appointments_find_slots();
+
+    let api = answers(vec![appointment("BOOKED", NINE, 10)]);
+    let found = run(&tool, testing::principal(), &api, sent.clone()).await;
+    assert_eq!(found.unwrap()["slots"], json!([]));
+    assert_eq!(api.calls().len(), 2);
+
+    // One that was taken off the list in between is not waited for.
+    let api = answers(Vec::new());
+    let found = run(&tool, testing::principal(), &api, sent).await;
+    assert_eq!(found.unwrap()["slots"].as_array().unwrap().len(), 1);
+    assert_eq!(api.calls().len(), 2);
+}
+
+#[tokio::test]
+async fn a_window_that_cannot_be_searched_is_refused() {
+    let tool = tools::appointments_find_slots();
+    let two_weeks = "2026-09-15T09:00:00.000Z";
+    for (to, is_fine) in [
+        ("2026-08-31T09:00:00.000Z", false),
+        (NINE, false),
+        ("2026-09-01T09:00:00.001Z", true),
+        (two_weeks, true),
+        ("2026-09-15T09:00:00.001Z", false),
+    ] {
+        let api = RecordedApi::empty();
+        let found = run(&tool, testing::principal(), &api, window(NINE, to, 30)).await;
+        assert_eq!(found.is_ok(), is_fine, "{to}");
+        assert_eq!(api.calls().len(), usize::from(is_fine));
+        if let Err(error) = found {
+            assert!(matches!(error, Error::Arguments("appointments.findSlots")));
+        }
+    }
+}
+
+#[tokio::test]
+async fn no_time_is_offered_from_a_schedule_that_cannot_be_read() {
+    let unreadable = page([appointment("BOOKED", "tomorrow morning", 30)]);
+    for answer in [json!({ "appointments": [] }), unreadable] {
+        let api = api([(SCHEDULE, answer)]);
+        let sent = window(NINE, HALF_PAST_TEN, 30);
+        let found = run(
+            &tools::appointments_find_slots(),
+            testing::principal(),
+            &api,
+            sent,
+        )
+        .await;
+        let error = found.unwrap_err();
+        assert_eq!(error.code(), "AGENT_TOOL_OUTPUT_INVALID");
+        assert_eq!(
+            error.to_string(),
+            "appointments.findSlots read a schedule the API described differently than expected."
+        );
+    }
+}
+
+fn booking() -> Value {
+    json!({
+        "mode": "book",
+        "facilityId": RECORD,
+        "providerId": OTHER_RECORD,
+        "typeCode": "FOLLOWUP",
+        "typeDisplay": "Follow up",
+        "start": "2026-03-03T09:00:00Z",
+        "durationMinutes": 20
+    })
+}
+
+fn new_time() -> Value {
+    json!({
+        "mode": "reschedule",
+        "appointmentId": RECORD,
+        "currentStatus": "BOOKED",
+        "start": "2026-03-03T09:00:00Z",
+        "durationMinutes": 45
+    })
+}
+
+async fn propose(tool: &Tool, who: Principal, sent: Value) -> Result<Value, Error> {
+    let api = RecordedApi::empty();
+    let draft = run(tool, who, &api, sent).await;
+    // It books nothing and looks nothing up.
+    assert_eq!(asked(&api), [""; 0]);
+    draft
+}
+
+/// The tool as every practice has it, on a Monday at nine.
+fn tool() -> Tool {
+    tools::appointments_propose(AppointmentRules::default(), now)
+}
+
+#[tokio::test]
+async fn nothing_breaks_where_the_calendar_ends() {
+    // The last moment there is comes at ten in the evening on this day.
+    let booked = appointment("BOOKED", "9999-12-30T21:45:00.000Z", 1440);
+    let api = api([(SCHEDULE, page([booked]))]);
+    let sent = window("9999-12-30T21:00:00.000Z", "9999-12-30T22:00:00.000Z", 30);
+    let find = tools::appointments_find_slots();
+    let found = run(&find, testing::principal(), &api, sent).await;
+    assert_eq!(
+        found.unwrap()["slots"],
+        json!([
+            { "start": "9999-12-30T21:00:00.000Z", "end": "9999-12-30T21:30:00.000Z" },
+            { "start": "9999-12-30T21:15:00.000Z", "end": "9999-12-30T21:45:00.000Z" },
+        ])
+    );
+    for sent in [booking(), new_time()] {
+        let sent = with(sent, json!({ "start": "9999-12-30T21:50:00.000Z" }));
+        let refused = propose(&tool(), clinician(), sent).await;
+        assert!(matches!(
+            refused,
+            Err(Error::Arguments("appointments.propose"))
+        ));
+    }
+}
+
+#[tokio::test]
+async fn a_booking_is_for_the_patient_whose_chart_is_open() {
+    assert_eq!(
+        propose(&tool(), clinician(), booking()).await.unwrap(),
+        json!({
+            "status": "pending",
+            "proposal": {
+                "kind": "appointment.book",
+                "effect": [
+                    { "label": "Type", "value": "FOLLOWUP" },
+                    { "label": "Starts", "value": "2026-03-03T09:00:00Z" },
+                    { "label": "Minutes", "value": "20" }
+                ],
+                "affects": [{ "type": "Patient", "id": PATIENT }],
+                "commit": {
+                    "method": "POST",
+                    "path": "/bff/v0/appointments",
+                    "body": {
+                        "facilityId": RECORD,
+                        "providerId": OTHER_RECORD,
+                        "patientId": PATIENT,
+                        "typeCode": "FOLLOWUP",
+                        "typeDisplay": "Follow up",
+                        "start": "2026-03-03T09:00:00Z",
+                        "end": "2026-03-03T09:20:00.000Z",
+                        "durationMinutes": 20,
+                        "createdVia": "STAFF"
+                    }
+                },
+                "derivedFromUntrusted": false
+            }
+        })
+    );
+    // There is nowhere to name another.
+    let for_somebody_else = with(booking(), json!({ "patientId": OTHER_RECORD }));
+    let refused = propose(&tool(), clinician(), for_somebody_else).await;
+    assert!(matches!(
+        refused,
+        Err(Error::Arguments("appointments.propose"))
+    ));
+}
+
+#[tokio::test]
+async fn nothing_is_booked_while_no_chart_is_open() {
+    let error = propose(&tool(), testing::principal(), booking()).await;
+    let error = error.unwrap_err();
+    assert_eq!(error.code(), "AGENT_SCOPE_DENIED");
+    assert!(!error.ends_turn());
+    assert_eq!(
+        error.to_string(),
+        "appointments.propose needs an open chart. Open the patient first."
+    );
+}
+
+#[tokio::test]
+async fn a_new_time_changes_the_appointment_there_is() {
+    assert_eq!(
+        propose(&tool(), clinician(), new_time()).await.unwrap(),
+        json!({
+            "status": "pending",
+            "proposal": {
+                "kind": "appointment.reschedule",
+                "effect": [
+                    { "label": "Appointment", "value": RECORD },
+                    { "label": "New start", "value": "2026-03-03T09:00:00Z" },
+                    { "label": "Minutes", "value": "45" }
+                ],
+                "affects": [{ "type": "Appointment", "id": RECORD }],
+                "commit": {
+                    "method": "PATCH",
+                    "path": format!("/bff/v0/appointments/{RECORD}"),
+                    "body": {
+                        "start": "2026-03-03T09:00:00Z",
+                        "end": "2026-03-03T09:45:00.000Z",
+                        "durationMinutes": 45
+                    }
+                },
+                "derivedFromUntrusted": false
+            }
+        })
+    );
+}
+
+#[tokio::test]
+async fn what_the_assistant_may_not_book_goes_to_the_desk() {
+    let soon = "Inside the 60 minute lead time. Book this at the desk.";
+    let long = "Longer than the 120 minute maximum. Book this at the desk.";
+    let surgery = "SURGERY is not a type the assistant may book. Book this at the desk.";
+    let person =
+        |status| format!("An appointment that is {status} is changed by a person, not here.");
+    for (sent, change, reason) in [
+        (booking(), json!({ "start": "2026-03-02T10:00:00Z" }), None),
+        (
+            booking(),
+            json!({ "start": "2026-03-02T09:59:59.999Z" }),
+            Some(soon.to_owned()),
+        ),
+        (
+            booking(),
+            json!({ "start": "2026-03-01T10:00:00Z" }),
+            Some(soon.to_owned()),
+        ),
+        (
+            new_time(),
+            json!({ "start": "2026-03-02T09:30:00Z" }),
+            Some(soon.to_owned()),
+        ),
+        (booking(), json!({ "durationMinutes": 120 }), None),
+        (
+            booking(),
+            json!({ "durationMinutes": 121 }),
+            Some(long.to_owned()),
+        ),
+        (
+            new_time(),
+            json!({ "durationMinutes": 240 }),
+            Some(long.to_owned()),
+        ),
+        (
+            booking(),
+            json!({ "typeCode": "SURGERY" }),
+            Some(surgery.to_owned()),
+        ),
+        (booking(), json!({ "typeCode": "ROUTINE" }), None),
+        (booking(), json!({ "typeCode": "ANNUAL" }), None),
+        (booking(), json!({ "typeCode": "TELEHEALTH" }), None),
+        (
+            new_time(),
+            json!({ "currentStatus": "arrived" }),
+            Some(person("arrived")),
+        ),
+        (
+            new_time(),
+            json!({ "currentStatus": "ARRIVED" }),
+            Some(person("ARRIVED")),
+        ),
+        (
+            new_time(),
+            json!({ "currentStatus": "Fulfilled" }),
+            Some(person("Fulfilled")),
+        ),
+        (
+            new_time(),
+            json!({ "currentStatus": "CANCELLED" }),
+            Some(person("CANCELLED")),
+        ),
+        (new_time(), json!({ "currentStatus": "PROPOSED" }), None),
+    ] {
+        let draft = propose(&tool(), clinician(), with(sent, change.clone()))
+            .await
+            .unwrap();
+        match reason {
+            Some(reason) => {
+                assert_eq!(draft, json!({ "status": "deferred", "reason": reason }));
+            }
+            None => assert_eq!(draft["status"], "pending", "{change}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_practice_can_let_the_assistant_book_less() {
+    let rules = AppointmentRules {
+        types: words(&["ROUTINE"]),
+        least_notice: 24 * 60,
+        longest: 15,
+        settled: words(&["booked"]),
+    };
+    let tool = tools::appointments_propose(rules, now);
+    let tomorrow = json!({ "typeCode": "ROUTINE", "durationMinutes": 15 });
+    for (sent, reason) in [
+        (with(booking(), tomorrow.clone()), None),
+        (
+            with(
+                with(booking(), tomorrow),
+                json!({ "start": "2026-03-03T08:59:00Z" }),
+            ),
+            Some("Inside the 1440 minute lead time. Book this at the desk."),
+        ),
+        (
+            booking(),
+            Some("Longer than the 15 minute maximum. Book this at the desk."),
+        ),
+        (
+            with(booking(), json!({ "durationMinutes": 15 })),
+            Some("FOLLOWUP is not a type the assistant may book. Book this at the desk."),
+        ),
+        (
+            with(new_time(), json!({ "durationMinutes": 15 })),
+            Some("An appointment that is BOOKED is changed by a person, not here."),
+        ),
+    ] {
+        let draft = propose(&tool, clinician(), sent).await.unwrap();
+        assert_eq!(draft["reason"].as_str(), reason);
+    }
+}

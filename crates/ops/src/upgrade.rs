@@ -1,0 +1,240 @@
+//! Looking before an upgrade, and upgrading.
+//!
+//! A release only adds to the tables what the version that is running can ignore. So the migrations
+//! are applied while it still works, the containers are replaced afterwards, and nobody notices. A
+//! migration that takes something away breaks that version at once, and here is where that is
+//! found out before it happens instead of trusted not to.
+
+use std::time::Instant;
+
+use crate::{
+    Arguments, Check, Error, Output,
+    backup::newest,
+    installation::{Installation, MIGRATIONS},
+    migrations::{self, Report},
+    seconds,
+};
+
+/// The migrations a database does not have yet, and what it takes to apply them.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Plan {
+    /// Their names, in the order they will be applied.
+    pub pending: Vec<String>,
+    /// Those among them that would break the version that is running.
+    pub destructive: Vec<String>,
+}
+
+impl Plan {
+    /// Compares what a release brings with what a database already has. What has been applied is
+    /// done, however destructive it was.
+    #[must_use]
+    pub fn new(release: &Report, applied: &[String]) -> Self {
+        let pending = || {
+            release
+                .0
+                .iter()
+                .filter(|migration| !applied.contains(&migration.name))
+        };
+        let destructive = pending().filter(|migration| !migration.findings.is_empty());
+        Self {
+            pending: pending().map(|migration| migration.name.clone()).collect(),
+            destructive: destructive
+                .map(|migration| migration.name.clone())
+                .collect(),
+        }
+    }
+
+    /// Whether nobody can work while it is applied.
+    #[must_use]
+    pub fn needs_a_window(&self) -> bool {
+        !self.destructive.is_empty()
+    }
+
+    /// Why it has to be done that way.
+    #[must_use]
+    pub fn reason(&self) -> String {
+        match (self.pending.len(), self.destructive.len()) {
+            (0, _) => "The database schema is already current; only the images change.".to_owned(),
+            (pending, 0) => format!(
+                "All {pending} pending migration(s) are additive. The running version can serve \
+                 throughout: migrations apply first, containers are replaced after."
+            ),
+            (_, destructive) => format!(
+                "{destructive} pending migration(s) contain destructive statements, so the running \
+                 version cannot survive them. This upgrade needs a maintenance window and a fresh \
+                 backup first."
+            ),
+        }
+    }
+}
+
+/// What an upgrade does once it has looked.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Decision {
+    /// It says what it found, and changes nothing.
+    DryRun,
+    /// It was told to go ahead, and refuses.
+    Blocked,
+    /// It goes ahead.
+    Apply {
+        /// Whether that is although something was found.
+        overridden: bool,
+    },
+}
+
+/// Decides what to do, from whether everything is as it should be and what the operator asked for.
+///
+/// Without `--apply` nothing is changed and nothing is refused, whatever was found and whether or
+/// not there is a `--force`. That is what somebody types who is not sure, so it has to be the one that
+/// cannot do anything, and that does not answer with how to override it.
+#[must_use]
+pub fn decide(is_all_well: bool, apply: bool, force: bool) -> Decision {
+    match (apply, is_all_well || force) {
+        (false, _) => Decision::DryRun,
+        (true, false) => Decision::Blocked,
+        (true, true) => Decision::Apply {
+            overridden: !is_all_well,
+        },
+    }
+}
+
+/// Everything that is looked at before the first migration is applied. A run that stops in the
+/// middle leaves tables that fit neither release, so it is better not to start.
+fn preflight(installation: &Installation) -> Result<(Plan, [Check; 4]), Error> {
+    let release = migrations::read(&installation.root.join(MIGRATIONS))?;
+    let settings = &installation.settings;
+    // A database that does not answer ends it here. Nothing below could be said without one.
+    let mut session = installation.session(&settings.database)?;
+    let applied = session.applied_migrations()?;
+    let counts = session.row_counts()?;
+    let backup = newest(&settings.backups)?;
+
+    let plan = Plan::new(&migrations::lint(&release), &applied);
+    let rows: u64 = counts.values().sum();
+    let list = |names: &[String]| names.join(", ");
+    let checks = [
+        Check {
+            name: "database reachable",
+            is_ok: true,
+            detail: format!("{} migration(s) already applied", applied.len()),
+            fix: None,
+        },
+        Check {
+            name: "pending migrations",
+            is_ok: true,
+            detail: match plan.pending.as_slice() {
+                [] => "none".to_owned(),
+                pending => format!("{}: {}", pending.len(), list(pending)),
+            },
+            fix: None,
+        },
+        Check {
+            name: "migration safety",
+            is_ok: !plan.needs_a_window(),
+            detail: match plan.destructive.as_slice() {
+                [] => "every pending migration is additive".to_owned(),
+                destructive => format!("destructive: {}", list(destructive)),
+            },
+            fix: Some(
+                "Follow \"When the plan is destructive\" under Upgrades in docs/ops-runbook.md.",
+            ),
+        },
+        // It does not take the backup itself. One that was taken by what is about to change the
+        // database is one that nobody has verified. An empty database has nothing to go back to, and
+        // asking for a backup of it would only teach people that this check means nothing.
+        Check {
+            name: "data at risk",
+            is_ok: rows == 0 || backup.is_some(),
+            detail: {
+                let tables = counts.len();
+                let backup = match &backup {
+                    Some(path) => format!("newest backup {}", path.display()),
+                    None => format!("no backup in {}", settings.backups.display()),
+                };
+                format!("{rows} rows across {tables} tables; {backup}")
+            },
+            fix: Some(
+                "Run `openrunic-ops backup`, then `openrunic-ops verify-backup`. A backup nobody \
+                 has restored is a hypothesis.",
+            ),
+        },
+    ];
+    Ok((plan, checks))
+}
+
+/// Says what an upgrade would do, and does it when told to.
+pub(crate) fn upgrade(arguments: &Arguments, output: &mut Output) -> Result<bool, Error> {
+    let installation = Installation::open()?;
+    output.line("Upgrade pre-flight\n")?;
+    let (plan, checks) = preflight(&installation)?;
+    for check in &checks {
+        output.line(check.line("WARN", 22))?;
+    }
+    let path = if plan.needs_a_window() {
+        "maintenance-window"
+    } else {
+        "zero-downtime"
+    };
+    output.line(format_args!("\n  path: {path}\n  {}", plan.reason()))?;
+    if plan.needs_a_window() {
+        output.line(
+            "\n  Destructive migrations cannot be applied under live traffic. The\
+             \n  procedure is in docs/ops-runbook.md, \"When the plan is destructive\".\
+             \n  In short: take and verify a backup, stop the web and api containers,\
+             \n  apply, restart.",
+        )?;
+    }
+
+    let failed: Vec<_> = checks.iter().filter(|check| !check.is_ok).collect();
+    if !failed.is_empty() {
+        output.line("")?;
+    }
+    for check in &failed {
+        output.line(format_args!("  {} did not pass.", check.name))?;
+        if let Some(fix) = check.fix {
+            output.line(format_args!("    {fix}"))?;
+        }
+    }
+    let (apply, force) = (arguments.has("--apply"), arguments.has("--force"));
+    match decide(failed.is_empty(), apply, force) {
+        Decision::DryRun => {
+            output.line("\n  Dry run. Nothing has been applied.")?;
+            output.line(if failed.is_empty() {
+                "  Re-run with --apply to perform the upgrade."
+            } else {
+                "  Clear the failures above, then re-run with --apply."
+            })?;
+            return Ok(true);
+        }
+        Decision::Blocked => {
+            output
+                .line("\n  Nothing has been applied. Re-run with --apply --force to override.")?;
+            return Ok(false);
+        }
+        Decision::Apply { overridden: true } => {
+            output.line("\n  --force given: continuing anyway.")?;
+        }
+        Decision::Apply { overridden: false } => {}
+    }
+
+    output.line("\nApplying")?;
+    let started = Instant::now();
+    // The tables first and the containers after them. In this order the version that is running
+    // never misses anything: it only does not know what is new.
+    if !installation.migrate(output)? {
+        output.line(
+            "\nMigrations failed. The previous containers are still running and still\n\
+             serving. Nothing has been replaced.",
+        )?;
+        return Ok(false);
+    }
+    if !installation.up(&["--detach", "--build", "--wait", "api", "web"], output)? {
+        output.line("\nThe new containers did not become healthy. `docker compose logs api`.")?;
+        return Ok(false);
+    }
+    output.line(format_args!(
+        "\nUpgrade complete in {}.",
+        seconds(started.elapsed())
+    ))?;
+    Ok(true)
+}

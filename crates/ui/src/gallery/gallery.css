@@ -1,0 +1,398 @@
+/* What is around the components in the gallery. No rule here says anything about a component. */
+
+/* The list of all stories, and beside it the one that is chosen ---------- */
+
+.gallery {
+  display: grid;
+  gap: var(--space-5);
+  padding: var(--space-5) var(--space-4);
+}
+
+.gallery__header {
+  display: grid;
+  gap: var(--space-3);
+  justify-items: start;
+}
+
+/* On a phone the story stays in view below the list, and a link that gets the focus above it. */
+:root:has(.gallery) {
+  scroll-padding-bottom: 65vh;
+}
+
+.gallery__stage {
+  position: sticky;
+  bottom: 0;
+  overflow: hidden;
+  height: 60vh;
+  border: var(--hairline) solid var(--border-hairline);
+  border-radius: var(--radius-card);
+  background: var(--bg-page);
+}
+
+.gallery__story {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.gallery__list {
+  display: grid;
+  gap: var(--space-6);
+}
+
+.gallery__group {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.gallery__component summary {
+  cursor: pointer;
+}
+
+.gallery__component ul {
+  display: grid;
+  gap: var(--space-3);
+  margin: var(--space-3) 0 0;
+  padding: 0 0 0 var(--space-4);
+  list-style: none;
+}
+
+@media (min-width: 1024px) {
+  .gallery {
+    grid-template: auto minmax(0, 1fr) / 360px minmax(0, 1fr);
+    height: 100dvh;
+    padding: var(--space-5);
+  }
+
+  .gallery__list {
+    align-content: start;
+    overflow-y: auto;
+  }
+
+  .gallery__stage {
+    position: static;
+    grid-area: 1 / 2 / 3 / 3;
+    height: 100%;
+    resize: horizontal;
+  }
+}
+
+/* What a story stands on ------------------------------------------------- */
+
+.gallery-ground {
+  min-height: 100vh;
+}
+
+.gallery-ground--espresso {
+  background: var(--surface-inverse);
+}
+
+.gallery-ground--padded {
+  padding: var(--space-4);
+}
+
+.gallery-ground--centred {
+  display: grid;
+  place-items: center;
+  padding: var(--space-4);
+}
+
+/* How the parts of a story stand to each other --------------------------- */
+
+.gallery-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.gallery-row--low {
+  align-items: flex-end;
+}
+
+.gallery-row--spread {
+  justify-content: space-between;
+}
+
+.gallery-stack {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.gallery-stack > * {
+  min-width: 0;
+}
+
+.gallery-stack--start {
+  justify-items: start;
+}
+
+.gallery-stack--centred {
+  justify-items: center;
+  text-align: center;
+}
+
+.gallery-stack--end {
+  justify-items: end;
+}
+
+.gallery-pair {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  white-space: nowrap;
+}
+
+.gallery-columns-200 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+}
+
+.gallery-columns-240 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+}
+
+.gallery-columns-260 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+}
+
+/* The number is that of the token. */
+.gallery-gap-1 {
+  gap: var(--space-1);
+}
+
+.gallery-gap-2 {
+  gap: var(--space-2);
+}
+
+.gallery-gap-3 {
+  gap: var(--space-3);
+}
+
+.gallery-gap-4 {
+  gap: var(--space-4);
+}
+
+.gallery-gap-5 {
+  gap: var(--space-5);
+}
+
+.gallery-gap-6 {
+  gap: var(--space-6);
+}
+
+.gallery-gap-7 {
+  gap: var(--space-7);
+}
+
+/* Room for a tooltip on every side of its button. */
+.gallery-sides {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-7);
+  padding: var(--space-7) 0;
+}
+
+@media (min-width: 768px) {
+  .gallery-sides {
+    grid-template-columns: repeat(2, auto);
+    padding: var(--space-7);
+  }
+}
+
+.gallery-below {
+  margin-top: var(--space-3);
+}
+
+.gallery-fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.gallery-fieldset legend {
+  margin-bottom: var(--space-3);
+}
+
+/* How wide they are ------------------------------------------------------ */
+
+.gallery-page--narrow {
+  padding: var(--space-4);
+}
+
+.gallery-page {
+  padding: var(--space-5);
+}
+
+.gallery-page--wide {
+  padding: var(--space-6);
+}
+
+.gallery-page--high {
+  padding-block: var(--space-7);
+}
+
+.gallery-width-380 {
+  max-width: 380px;
+}
+
+.gallery-width-420 {
+  max-width: 420px;
+}
+
+.gallery-width-520 {
+  max-width: 520px;
+}
+
+.gallery-width-620 {
+  max-width: 620px;
+}
+
+.gallery-width-640 {
+  max-width: 640px;
+}
+
+.gallery-text {
+  max-width: 54ch;
+}
+
+/* As narrow as the narrowest phone, with an edge that shows what runs over it. */
+.gallery-narrow {
+  max-width: 320px;
+  margin: 0 auto;
+  border: 1px solid var(--danger);
+}
+
+/* Papers and inks -------------------------------------------------------- */
+
+.gallery-paper {
+  padding: var(--space-6);
+  border-radius: var(--radius-card);
+}
+
+.gallery-paper--high {
+  padding-block: var(--space-8);
+}
+
+.gallery-panel {
+  padding: var(--space-5);
+  border-radius: var(--radius-card);
+}
+
+.gallery-tile {
+  display: grid;
+  place-items: center;
+  width: 160px;
+  height: 160px;
+  border-radius: var(--radius-card);
+}
+
+.gallery-paper--bone {
+  background: var(--bg-page);
+  box-shadow: inset 0 0 0 1px var(--border-hairline);
+}
+
+.gallery-paper--accent {
+  background: var(--surface-card);
+  color: var(--terracotta);
+}
+
+.gallery-paper--inverse {
+  --text-heading: var(--text-inverse);
+  --text-secondary: var(--text-inverse-secondary);
+
+  background: var(--surface-inverse);
+  color: var(--text-inverse);
+}
+
+.gallery-quiet {
+  color: var(--text-secondary);
+}
+
+.gallery-accent {
+  color: var(--terracotta);
+}
+
+.gallery-link {
+  color: var(--text-link);
+}
+
+.gallery-success {
+  color: var(--status-success);
+}
+
+.gallery-danger {
+  color: var(--status-danger);
+}
+
+.gallery-neutral {
+  color: var(--status-neutral);
+}
+
+/* A page around what is part of one -------------------------------------- */
+
+.gallery-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-5);
+  border-bottom: var(--hairline) solid var(--border-hairline);
+}
+
+.gallery-screen {
+  min-height: 420px;
+}
+
+.gallery-article {
+  display: grid;
+  gap: var(--space-3);
+  max-width: var(--content-max);
+  margin: 0 auto;
+  padding: var(--space-7) var(--space-6);
+}
+
+.gallery-shell {
+  display: flex;
+  min-height: 520px;
+}
+
+.gallery-shell__main {
+  flex: 1;
+  align-content: start;
+  min-width: 0;
+  padding: var(--space-5);
+}
+
+.gallery-shell--phone {
+  display: grid;
+}
+
+.gallery-shell--phone .gallery-shell__main {
+  padding: 0 var(--space-4) var(--space-5);
+}
+
+.gallery-account {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: var(--space-3) 12px 0;
+  border-top: var(--hairline) solid var(--border-hairline);
+}
+
+.gallery-account > * {
+  display: grid;
+}
+
+.gallery-initials {
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-card);
+  font-size: var(--text-caption);
+  font-weight: var(--wght-semibold);
+}

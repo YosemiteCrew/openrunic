@@ -91,7 +91,6 @@ packages/ops              Self-host operations: install, backup, restore, upgrad
 packages/fhir             FHIR R4 types + domain<->FHIR mappers with round-trip tests
 packages/ccda             C-CDA R2.1 document codec: generate and import
 packages/hl7v2            HL7 v2 codec: ADT, ORU, ORM, VXU and acknowledgements
-packages/x12              X12 5010: 270/271, 837P, 835, 277, 999, 278
 packages/cds-hooks        CDS Hooks 2.0: discovery, request validation, cards
 packages/terminology      Bring-your-own terminology; nothing licence-restricted is committed
 
@@ -100,13 +99,19 @@ packages/growth           Growth percentiles from CDC LMS reference data
 packages/forms-engine     Form definitions, validation, rendering, promotion
 packages/inventory        Stock, lots and dispensing from an append-only ledger
 packages/collections      Patient-balance collections: dunning schedule, ageing, write-off
-packages/mips             MIPS scoring on top of the quality measures
-packages/pricing          Fee schedules and sliding-scale discounts
 packages/quality          Electronic clinical quality measures (eCQM)
 packages/adapters         Partner seams (eRx, payments, video, clearinghouse) with demo mocks
 
 packages/agent            The assistant loop, approval gating and budget caps (ADR-0005)
 packages/agent-tools      The tool catalogue and compartment rules the loop may reach
+
+crates/pricing            Fee schedules and sliding-scale discounts (Rust, ADR-0009)
+crates/mips               MIPS scoring on top of the quality measures (Rust)
+crates/schema             What a value has to look like, said once (Rust)
+crates/database           Every table, and the one way to reach a practice's rows (Rust)
+crates/{ccda,cds-hooks,clinical-safety,collections,fhir,growth,hl7v2,inventory,quality,terminology}
+                          The packages of the same name in Rust; each package goes when the API moves
+crates/x12                X12 5010: 270/271, 837P, 835, 277, 999, 278 (Rust)
 
 docs/                     ADRs, the capability map, self-hosting, and the gate documentation
 ```

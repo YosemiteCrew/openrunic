@@ -19,6 +19,17 @@ major version: which major the schema is managed by is a dependency fact that `p
 already states and that moves on its own schedule. A governing document that collected an
 amendment per major would become a changelog of an ORM, which is not what it is for.
 
+Amended 2026-12-26 by [ADR-0009](0009-rust.md), in two of the names the Decision uses and in how one
+of its rules is tested. The decision itself is unchanged.
+
+- The schema and its migrations are plain SQL in `crates/database`, which applies them without
+  Prisma, and the mappers are in `crates/fhir`. `packages/database` and `packages/fhir` stay until the
+  API has moved.
+- The rule that every mapper ships with a round-trip test was made to show what a mapper loses. A
+  mapper that only writes has no way back, so in `crates/fhir` the same is shown for every column on
+  its own: a test changes it through every kind of value and names the ones that make no difference.
+  `Patient`, which the API also reads, is written and read back as before.
+
 ## Date
 
 2026-08-12

@@ -92,6 +92,7 @@ what a deployment may redistribute. That separation is `packages/terminology`'s 
 | -------------------------------------- | ------------------------------------- | --------------------------------------------------- |
 | ESLint, `tsc`                          | `_core.yaml`, per affected workspace  | Correctness and types                               |
 | Vitest with coverage floors            | `_test.yaml`, `COVERAGE_FLOORS`       | Test coverage per app                               |
+| rustfmt, Clippy, `cargo test`          | `_repo.yaml`, `check:rust`            | The Cargo workspace, with line coverage at 95%      |
 | SonarCloud                             | `_sonar.yaml`                         | 95% coverage, zero duplication, zero open issues    |
 | CodeQL                                 | `codeql.yml`                          | Semantic security analysis                          |
 | Gitleaks, GitGuardian, secret scanning | `secret-scan.yml`, apps               | Committed secrets                                   |

@@ -1,0 +1,425 @@
+use openrunic_fhir::{PatientError, read_patient};
+use serde_json::{Value, json};
+
+/// A patient from another system, with the least there can be.
+fn from_elsewhere(more: Value) -> Value {
+    let mut patient = json!({
+        "resourceType": "Patient",
+        "identifier": [{ "system": "https://openrunic.org/fhir/sid/mrn", "value": "OR-100482" }],
+        "name": [{ "family": "Patientsson", "given": ["Testina"] }],
+        "birthDate": "1994-03-02",
+    });
+    for (name, value) in more.as_object().unwrap() {
+        patient[name] = value.clone();
+    }
+    patient
+}
+
+fn columns_of(more: Value) -> Value {
+    read_patient(from_elsewhere(more)).unwrap()
+}
+
+#[test]
+fn only_what_was_said_is_read() {
+    assert_eq!(
+        columns_of(json!({})),
+        json!({
+            "mrn": "OR-100482",
+            "givenName": "Testina",
+            "familyName": "Patientsson",
+            "birthDate": "1994-03-02",
+        })
+    );
+}
+
+#[test]
+fn a_name_that_is_missing_is_there_to_be_refused() {
+    let columns = columns_of(json!({ "name": [] }));
+
+    assert_eq!(columns["givenName"], "");
+    assert_eq!(columns["familyName"], "");
+}
+
+#[test]
+fn anything_but_a_patient_is_refused() {
+    for other in [
+        json!({ "resourceType": "Observation" }),
+        json!({}),
+        json!(null),
+        json!([]),
+        json!("Patient"),
+    ] {
+        assert_eq!(read_patient(other), Err(PatientError::NotAPatient));
+    }
+    assert_eq!(
+        PatientError::NotAPatient.to_string(),
+        "a FHIR Patient resource is required"
+    );
+}
+
+#[test]
+fn a_patient_without_a_record_number_is_refused() {
+    for identifiers in [
+        json!([]),
+        json!(null),
+        json!([{ "system": "http://hl7.org/fhir/sid/us-ssn", "value": "000-00-0000" }]),
+        json!([{ "system": "https://openrunic.org/fhir/sid/mrn" }]),
+        json!([{ "system": "https://openrunic.org/fhir/sid/mrn", "value": "" }]),
+    ] {
+        assert_eq!(
+            read_patient(from_elsewhere(json!({ "identifier": identifiers }))),
+            Err(PatientError::NoRecordNumber)
+        );
+    }
+    assert_eq!(
+        PatientError::NoRecordNumber.to_string(),
+        "an identifier with system https://openrunic.org/fhir/sid/mrn is required"
+    );
+}
+
+#[test]
+fn a_record_number_is_known_by_its_system_or_else_by_its_kind() {
+    let kind = json!({ "coding": [{ "code": "MR" }] });
+    let mrn_in =
+        |identifiers: Value| columns_of(json!({ "identifier": identifiers }))["mrn"].clone();
+
+    assert_eq!(
+        mrn_in(json!([{ "type": kind, "value": "ELSE-1" }])),
+        "ELSE-1"
+    );
+    assert_eq!(
+        mrn_in(json!([
+            { "type": kind, "value": "ELSE-1" },
+            { "system": "https://openrunic.org/fhir/sid/mrn", "value": "OR-1" },
+        ])),
+        "OR-1"
+    );
+}
+
+/// What is wrong with a patient, and where.
+fn problems_with(more: Value) -> Vec<(String, String)> {
+    match read_patient(from_elsewhere(more)) {
+        Err(PatientError::Refused(issues)) => issues
+            .into_iter()
+            .map(|issue| (issue.path, issue.message))
+            .collect(),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn problem(path: &str, message: &str) -> (String, String) {
+    (path.to_owned(), message.to_owned())
+}
+
+#[test]
+fn a_patient_who_died_and_nobody_says_when_is_refused() {
+    assert_eq!(
+        problems_with(json!({ "deceasedBoolean": true })),
+        [problem(
+            "deceasedDateTime",
+            "a patient who has died needs a date here"
+        )]
+    );
+    assert_eq!(
+        columns_of(json!({ "deceasedBoolean": false })).get("deceasedAt"),
+        None
+    );
+    assert_eq!(
+        columns_of(json!({ "deceasedBoolean": true, "deceasedDateTime": "2025" }))["deceasedAt"],
+        "2025-01-01T00:00:00Z"
+    );
+}
+
+#[test]
+fn a_record_that_another_one_replaced_is_refused() {
+    let linked = |kind: &str| {
+        let other = json!({ "reference": "Patient/1" });
+        json!({ "link": [{ "other": other, "type": kind }] })
+    };
+
+    assert_eq!(
+        problems_with(linked("replaced-by")),
+        [problem(
+            "link",
+            "another record replaced this one, and that is the one to send"
+        )]
+    );
+    // The others say that there is another record, and this one is still right.
+    for kind in ["replaces", "refer", "seealso"] {
+        assert_eq!(columns_of(linked(kind)), columns_of(json!({})), "{kind}");
+    }
+}
+
+#[test]
+fn a_patient_whose_meaning_was_changed_is_refused() {
+    let unknown = json!([{ "url": "https://example.org/not-a-person", "valueBoolean": true }]);
+
+    assert_eq!(
+        problems_with(json!({ "modifierExtension": unknown })),
+        [problem(
+            "modifierExtension",
+            "this changes what the rest of the patient says in a way that is not known here"
+        )]
+    );
+}
+
+#[test]
+fn a_date_of_death_starts_when_the_day_does() {
+    let moment = |said: &str| columns_of(json!({ "deceasedDateTime": said }))["deceasedAt"].clone();
+
+    assert_eq!(moment("2025"), "2025-01-01T00:00:00Z");
+    assert_eq!(moment("2025-06"), "2025-06-01T00:00:00Z");
+    assert_eq!(moment("2025-06-30"), "2025-06-30T00:00:00Z");
+    assert_eq!(
+        moment("2025-06-30T10:00:00+02:00"),
+        "2025-06-30T10:00:00+02:00"
+    );
+}
+
+#[test]
+fn the_gender_counts_when_the_extension_says_something_else() {
+    let birth_sex = |code: &str| {
+        json!([{
+            "url": "http://hl7.org/fhir/us/core/StructureDefinition/us-core-birthsex",
+            "valueCode": code,
+        }])
+    };
+
+    assert_eq!(
+        columns_of(json!({ "gender": "female", "extension": birth_sex("M") }))["sexAtBirth"],
+        "FEMALE"
+    );
+    assert_eq!(
+        columns_of(json!({ "extension": birth_sex("M") }))["sexAtBirth"],
+        "MALE"
+    );
+    // Neither of them says anything that we have a word for.
+    assert_eq!(
+        columns_of(json!({ "gender": "nonbinary", "extension": birth_sex("X") })).get("sexAtBirth"),
+        None
+    );
+}
+
+#[test]
+fn the_first_of_several_is_the_one_we_keep() {
+    let columns = columns_of(json!({
+        "name": [
+            { "use": "nickname", "text": "Tess" },
+            { "family": "Patientsson", "given": ["Testina", "Q", "R"], "prefix": ["Dr", "Ms"] },
+            { "family": "Exempel", "given": ["Provia"] },
+        ],
+        "telecom": [
+            { "system": "phone", "use": "work", "value": "+1-555-0102" },
+            { "system": "phone", "use": "mobile" },
+            { "system": "phone", "use": "mobile", "value": "+1-555-0100" },
+            { "system": "phone", "use": "mobile", "value": "+1-555-0103" },
+            { "system": "email", "use": "home", "value": "testina@example.org" },
+        ],
+        "address": [
+            { "line": ["1 Example Street"], "city": "Springfield" },
+            { "city": "Shelbyville" },
+        ],
+    }));
+
+    assert_eq!(
+        columns,
+        json!({
+            "mrn": "OR-100482",
+            "givenName": "Testina",
+            "familyName": "Patientsson",
+            "middleName": "Q",
+            "prefix": "Dr",
+            "preferredName": "Tess",
+            "birthDate": "1994-03-02",
+            "email": "testina@example.org",
+            "phoneMobile": "+1-555-0100",
+            "addressLine1": "1 Example Street",
+            "city": "Springfield",
+        })
+    );
+}
+
+#[test]
+fn a_code_counts_when_it_is_from_the_list_we_keep() {
+    let status_in = |system: &str| {
+        columns_of(json!({
+            "maritalStatus": { "coding": [{ "system": system, "code": "M" }] },
+        }))
+        .get("maritalStatusCode")
+        .cloned()
+    };
+
+    assert_eq!(
+        status_in("http://terminology.hl7.org/CodeSystem/v3-MaritalStatus"),
+        Some(json!("M"))
+    );
+    assert_eq!(status_in("https://example.org/marital-status"), None);
+}
+
+#[test]
+fn what_is_no_longer_true_is_not_kept() {
+    let columns = columns_of(json!({
+        "identifier": [
+            { "use": "old", "system": "https://openrunic.org/fhir/sid/mrn", "value": "OR-1" },
+            { "system": "https://openrunic.org/fhir/sid/mrn", "value": "OR-2" },
+        ],
+        "name": [
+            { "use": "old", "family": "Exempel", "given": ["Provia"] },
+            { "use": "maiden", "family": "Beispiel", "given": ["Provia"] },
+            { "use": "official", "family": "Patientsson", "given": ["Testina"] },
+        ],
+        "telecom": [
+            { "system": "email", "use": "old", "value": "provia@example.org" },
+            { "system": "email", "value": "testina@example.org" },
+        ],
+        "address": [
+            { "use": "old", "city": "Shelbyville" },
+            { "use": "home", "city": "Springfield" },
+        ],
+    }));
+
+    assert_eq!(
+        columns,
+        json!({
+            "mrn": "OR-2",
+            "givenName": "Testina",
+            "familyName": "Patientsson",
+            "birthDate": "1994-03-02",
+            "email": "testina@example.org",
+            "city": "Springfield",
+        })
+    );
+}
+
+#[test]
+fn what_is_only_for_a_time_counts_when_there_is_nothing_else() {
+    let system = "https://openrunic.org/fhir/sid/mrn";
+    let for_a_time = json!({
+        "identifier": [{ "use": "temp", "system": system, "value": "OR-1" }],
+        "name": [{ "use": "temp", "family": "Patientsson", "given": ["Baby"] }],
+        "telecom": [{ "system": "email", "use": "temp", "value": "ward@example.org" }],
+        "address": [{ "use": "temp", "city": "Shelbyville" }],
+    });
+    let for_good = json!({
+        "identifier": { "system": system, "value": "OR-2" },
+        "name": { "use": "official", "family": "Patientsson", "given": ["Testina"] },
+        "telecom": { "system": "email", "value": "testina@example.org" },
+        "address": { "use": "home", "city": "Springfield" },
+    });
+    let mut both = for_a_time.clone();
+    for (list, one) in for_good.as_object().unwrap() {
+        both[list].as_array_mut().unwrap().push(one.clone());
+    }
+    let expected = |number: &str, name: &str, email: &str, city: &str| {
+        json!({
+            "mrn": number,
+            "givenName": name,
+            "familyName": "Patientsson",
+            "birthDate": "1994-03-02",
+            "email": email,
+            "city": city,
+        })
+    };
+
+    assert_eq!(
+        columns_of(for_a_time),
+        expected("OR-1", "Baby", "ward@example.org", "Shelbyville")
+    );
+    assert_eq!(
+        columns_of(both),
+        expected("OR-2", "Testina", "testina@example.org", "Springfield")
+    );
+}
+
+#[test]
+fn a_name_that_is_not_known_keeps_its_place() {
+    let columns = columns_of(json!({
+        "name": [{ "family": "Patientsson", "given": [null, "Q"], "_given": [{}, null] }],
+    }));
+
+    assert_eq!(columns["givenName"], "");
+    assert_eq!(columns["middleName"], "Q");
+}
+
+#[test]
+fn what_a_program_does_not_know_can_be_null_or_empty() {
+    let columns = columns_of(json!({
+        "active": null,
+        "telecom": null,
+        "gender": "",
+        "deceasedDateTime": "",
+        "maritalStatus": null,
+        "address": [{ "line": [""], "city": "", "state": null }],
+        "communication": [{ "language": null }],
+        "extension": [{ "url": null }],
+    }));
+
+    assert_eq!(columns, columns_of(json!({})));
+}
+
+#[test]
+fn a_race_is_only_read_from_where_a_race_is() {
+    let part = |url: &str, code: &str| json!({ "url": url, "valueCoding": { "code": code } });
+    let race = |parts: Value| {
+        json!({
+            "url": "http://hl7.org/fhir/us/core/StructureDefinition/us-core-race",
+            "extension": parts,
+        })
+    };
+
+    assert_eq!(
+        columns_of(json!({
+            "extension": [
+                race(json!([
+                    part("ombCategory", "2028-9"),
+                    part("detailed", "2034-7"),
+                    part("https://example.org/seen-by", "7"),
+                    { "url": "text", "valueString": "Asian, Chinese" },
+                ])),
+                // There can be only one, and a second is somebody's mistake.
+                race(json!([part("ombCategory", "2028-9")])),
+            ],
+        }))["raceCodes"],
+        json!(["2028-9", "2034-7"])
+    );
+}
+
+#[test]
+fn everything_in_the_wrong_shape_is_named_at_once() {
+    let problems = problems_with(json!({
+        "name": { "family": "Patientsson" },
+        "telecom": ["+1-555-0100"],
+        "address": [{ "line": "1 Example Street", "city": 7 }],
+        "extension": [{ "url": 7 }],
+        "active": "yes",
+        "maritalStatus": "M",
+    }));
+
+    assert_eq!(
+        problems,
+        [
+            ("active", "boolean, received string"),
+            ("name", "array, received object"),
+            ("telecom.0", "object, received string"),
+            ("address.0.line", "array, received string"),
+            ("address.0.city", "string, received number"),
+            ("maritalStatus", "object, received string"),
+            ("extension.0.url", "string, received number"),
+        ]
+        .map(|(path, what)| problem(path, &format!("Invalid input: expected {what}")))
+    );
+}
+
+#[test]
+fn a_refusal_can_be_read_in_one_line() {
+    let refused = read_patient(from_elsewhere(json!({
+        "deceasedBoolean": true,
+        "link": [{ "type": "replaced-by" }],
+    })));
+
+    assert_eq!(
+        refused.unwrap_err().to_string(),
+        "deceasedDateTime: a patient who has died needs a date here; \
+         link: another record replaced this one, and that is the one to send"
+    );
+}

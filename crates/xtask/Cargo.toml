@@ -1,0 +1,30 @@
+[package]
+name = "openrunic-xtask"
+description = "The checks and chores this repository runs on itself, from the Git hooks, in CI and by hand."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "xtask"
+path = "src/main.rs"
+
+[dependencies]
+dprint-plugin-json = "0.28"
+dprint-plugin-markdown = "0.31"
+form_urlencoded = "1"
+jiff.workspace = true
+jsonc-parser = "0.34"
+malva = "0.16"
+pretty_yaml = "0.6"
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+raffia = "0.13"
+regex = "1"
+saphyr-parser = "0.4"
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

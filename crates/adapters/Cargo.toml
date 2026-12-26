@@ -1,0 +1,25 @@
+[package]
+name = "openrunic-adapters"
+description = "Partners at arm's length: prescriptions, payments, laboratories, claims, messages, video."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+hmac = "0.13"
+jiff.workspace = true
+openrunic-schema.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+tokio = { version = "1", features = ["time"] }
+uuid = { workspace = true, features = ["v4"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "test-util"] }
+
+[lints]
+workspace = true

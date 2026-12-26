@@ -15,7 +15,7 @@ name: Repo
 # file type changed cannot catch the case that matters most: a change elsewhere
 # that breaks something it does not appear to touch.
 #
-# The three native binaries are pinned by version and verified by checksum
+# The native binaries are pinned by version and verified by checksum
 # before they execute, the same way supply-chain.yml installs syft and grype and
 # secret-scan.yml installs Gitleaks. No third-party action runs here, so there
 # is no action SHA to keep current and no supply-chain surface beyond the
@@ -24,10 +24,11 @@ name: Repo
 #
 # Every command below has a matching root package.json script so a contributor
 # can run the identical check locally: format:check, check:ci-scripts:test,
-# roadmap:check, lint:css, lint:workflows, lint:shell and lint:docker. The first
-# three need nothing but `pnpm install` and are in `pnpm verify`; the three
-# linters need native binaries and are deliberately not, because a `verify` that
-# skipped them when absent would report clean for having not run.
+# roadmap:check, lint:css, lint:workflows, lint:shell, lint:docker and
+# check:rust. The first four need nothing but `pnpm install` and are in
+# `pnpm verify`; the rest need native binaries and are deliberately not,
+# because a `verify` that skipped them when absent would report clean for
+# having not run.
 #
 # That split is asserted rather than remembered - see
 # scripts/ci/verify-covers-gates.test.mjs. This list was itself missing
@@ -173,6 +174,73 @@ jobs:
       # copy drifting from the sources the moment a capability ships.
       - name: Check the roadmap is current
         run: pnpm run roadmap:check
+
+  rust:
+    name: Rust (rustfmt, Clippy, tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Reads the checkout and nothing else.
+    permissions:
+      contents: read
+
+    # What the tests of the database run against. They make a database of their
+    # own in it, so it starts out empty.
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          # Not a secret: this server is made for the job and gone when it ends,
+          # and only the runner can reach it.
+          POSTGRES_PASSWORD: ${{ github.run_id }}
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql://postgres:${{ github.run_id }}@localhost:5432/postgres
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      # The runner image ships rustup, and rust-toolchain.toml names the exact
+      # compiler and components, so a contributor and this job build with the
+      # same one.
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+
+      - name: Install cargo-llvm-cov (pinned, checksum-verified)
+        env:
+          LLVM_COV_VERSION: 0.9.4
+          # sha256 of cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz from the
+          # release.
+          LLVM_COV_SHA256: d01fe75620737e7319bedcee93cd3a44d312ed0c0702cff6d4ea3e1a1f98b482
+        run: |
+          set -euo pipefail
+          curl -sSfL --retry 5 --retry-delay 2 --retry-all-errors "https://github.com/taiki-e/cargo-llvm-cov/releases/download/v${LLVM_COV_VERSION}/cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz" \
+            -o "$RUNNER_TEMP/cargo-llvm-cov.tar.gz"
+          echo "${LLVM_COV_SHA256}  ${RUNNER_TEMP}/cargo-llvm-cov.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/cargo-llvm-cov.tar.gz" -C "$RUNNER_TEMP" cargo-llvm-cov
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      - name: Check formatting
+        run: cargo fmt --all --check
+
+      - name: Lint
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      # The tests run here and nowhere else, instrumented, so a second plain run
+      # would only repeat them. `check:rust` is the local equivalent without the
+      # coverage floor.
+      - name: Test, with the line coverage floor
+        run: cargo llvm-cov --workspace --locked --fail-under-lines 95
 
   styles:
     name: Stylesheets (stylelint)

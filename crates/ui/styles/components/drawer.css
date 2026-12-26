@@ -1,0 +1,141 @@
+/* Drawer - one record next to the list it came from. A panel of cream paper along the right edge, over
+   the espresso scrim, and a full-screen sheet on phones. Title and buttons stay where they are; what
+   lies between them scrolls. On a low screen all of it does. */
+
+.or-drawer {
+  position: fixed;
+  inset: 0;
+  /* Above everything of the page, and above a Modal. */
+  z-index: 75;
+  display: flex;
+  justify-content: flex-end;
+  background: var(--scrim-espresso);
+}
+
+/* The browser closes it by itself, for Escape or a click beside it, when the browser program has not
+   arrived yet. The scrim goes too then. */
+.or-drawer:not(:has(dialog[open])) {
+  display: none;
+}
+
+.or-drawer__panel {
+  /* A browser hangs every dialog over the page, in the middle and in a black frame. This one lies on the
+     scrim and gets its place and its size from there. */
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  max-width: 100%;
+  height: 100%;
+  max-height: 100dvh;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: var(--surface-card);
+  color: var(--text-ink);
+  box-shadow: var(--shadow-overlay);
+  font-family: var(--font-text);
+  animation: or-drawer-in var(--dur-base) var(--ease-out);
+}
+
+.or-drawer__panel--form {
+  width: 480px;
+}
+
+.or-drawer__panel--wide {
+  width: 640px;
+}
+
+.or-drawer__panel--record {
+  width: 720px;
+}
+
+/* The panel takes the focus when it opens, so that a screen reader says the title and the line below it.
+   It is not a control, so it never paints the ring. */
+.or-drawer__panel:focus {
+  outline: none;
+}
+
+/* Parts ------------------------------------------------------------------ */
+
+.or-drawer__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-5);
+  border-bottom: var(--hairline) solid var(--border-hairline);
+}
+
+.or-drawer__heading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  /* Lets a long title wrap instead of pushing the close control out of the panel. */
+  min-width: 0;
+}
+
+.or-drawer__description {
+  max-width: 60ch;
+  color: var(--text-secondary);
+}
+
+.or-drawer__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.or-drawer__body {
+  /* What stands in it and is not drawn, such as a word for screen readers, scrolls with it. */
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  padding: var(--space-5);
+  overflow-y: auto;
+}
+
+/* It fills the panel from edge to edge, so there is room for the ring only inside it. */
+.or-drawer__body:focus-visible {
+  outline-offset: -2px;
+}
+
+/* On a phone that lies on its side, or in a window enlarged to 400 percent, title and buttons would leave
+   next to no room between them, and the buttons could end below the edge. */
+@media (max-height: 480px) {
+  .or-drawer__panel {
+    overflow-y: auto;
+  }
+
+  .or-drawer__body {
+    flex: 1 0 auto;
+    overflow-y: visible;
+  }
+}
+
+.or-drawer__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  border-top: var(--hairline) solid var(--border-hairline);
+  background: var(--bg-page);
+}
+
+/* Motion ----------------------------------------------------------------- */
+
+/* It comes in from the edge at which it stays. prefers-reduced-motion is handled globally in
+   tokens/motion.css. */
+@keyframes or-drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(var(--space-8));
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}

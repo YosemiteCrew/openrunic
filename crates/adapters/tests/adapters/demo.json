@@ -1,0 +1,758 @@
+[
+  {
+    "operation": "transmitPrescription",
+    "request": {
+      "prescriptionId": "rx-req-0001",
+      "patientRef": "pat-0001",
+      "prescriberRef": "usr-0001",
+      "pharmacyRef": "pharm-0001",
+      "drugCode": "1049502",
+      "drugCodeSystem": "http://www.nlm.nih.gov/research/umls/rxnorm",
+      "sigText": "Take one tablet by mouth twice daily",
+      "quantity": 60,
+      "quantityUnit": "tablet",
+      "refills": 1,
+      "daysSupply": 30,
+      "dispenseAsWritten": false,
+      "writtenAt": "2026-01-01T00:00:00.000Z",
+      "controlledSchedule": "2"
+    },
+    "answer": {
+      "transmissionRef": "rx_418397c8ce2a",
+      "status": "queued",
+      "acceptedAt": "2026-01-01T00:00:00.000Z"
+    }
+  },
+  {
+    "operation": "transmitPrescription",
+    "request": {
+      "prescriptionId": "rx-req-0001",
+      "patientRef": "pat-0001",
+      "prescriberRef": "usr-0001",
+      "pharmacyRef": "pharm-0001",
+      "drugCode": "1049502",
+      "drugCodeSystem": "http://www.nlm.nih.gov/research/umls/rxnorm",
+      "sigText": "Take one tablet by mouth twice daily",
+      "quantity": 0.5,
+      "quantityUnit": "tablet",
+      "refills": 1,
+      "dispenseAsWritten": false,
+      "writtenAt": "2026-01-01T00:00:00.000Z"
+    },
+    "answer": {
+      "transmissionRef": "rx_f7b3bab31ee1",
+      "status": "queued",
+      "acceptedAt": "2026-01-01T00:00:02.000Z"
+    }
+  },
+  {
+    "operation": "getTransmissionStatus",
+    "request": { "transmissionRef": "rx_418397c8ce2a" },
+    "answer": {
+      "transmissionRef": "rx_418397c8ce2a",
+      "status": "transmitted",
+      "updatedAt": "2026-01-01T00:00:04.000Z",
+      "history": [
+        { "status": "queued", "at": "2026-01-01T00:00:00.000Z" },
+        { "status": "transmitted", "at": "2026-01-01T00:00:04.000Z" }
+      ]
+    }
+  },
+  {
+    "operation": "getTransmissionStatus",
+    "request": { "transmissionRef": "rx_418397c8ce2a" },
+    "answer": {
+      "transmissionRef": "rx_418397c8ce2a",
+      "status": "filled",
+      "updatedAt": "2026-01-01T00:00:06.000Z",
+      "history": [
+        { "status": "queued", "at": "2026-01-01T00:00:00.000Z" },
+        { "status": "transmitted", "at": "2026-01-01T00:00:04.000Z" },
+        { "status": "filled", "at": "2026-01-01T00:00:06.000Z" }
+      ]
+    }
+  },
+  {
+    "operation": "getTransmissionStatus",
+    "request": { "transmissionRef": "rx_f7b3bab31ee1" },
+    "answer": {
+      "transmissionRef": "rx_f7b3bab31ee1",
+      "status": "transmitted",
+      "updatedAt": "2026-01-01T00:00:08.000Z",
+      "history": [
+        { "status": "queued", "at": "2026-01-01T00:00:02.000Z" },
+        { "status": "transmitted", "at": "2026-01-01T00:00:08.000Z" }
+      ]
+    }
+  },
+  {
+    "operation": "cancelPrescription",
+    "request": { "transmissionRef": "rx_f7b3bab31ee1", "reasonCode": "prescriber_error" },
+    "answer": {
+      "transmissionRef": "rx_f7b3bab31ee1",
+      "status": "cancel_requested",
+      "requestedAt": "2026-01-01T00:00:10.000Z"
+    }
+  },
+  {
+    "operation": "getTransmissionStatus",
+    "request": { "transmissionRef": "rx_f7b3bab31ee1" },
+    "answer": {
+      "transmissionRef": "rx_f7b3bab31ee1",
+      "status": "cancelled",
+      "updatedAt": "2026-01-01T00:00:12.000Z",
+      "history": [
+        { "status": "queued", "at": "2026-01-01T00:00:02.000Z" },
+        { "status": "transmitted", "at": "2026-01-01T00:00:08.000Z" },
+        { "status": "cancel_requested", "at": "2026-01-01T00:00:10.000Z" },
+        { "status": "cancelled", "at": "2026-01-01T00:00:12.000Z" }
+      ]
+    }
+  },
+  {
+    "operation": "checkFormulary",
+    "request": {
+      "patientRef": "pat-0001",
+      "coverageRef": "cov-0001",
+      "drugCode": "1049502",
+      "drugCodeSystem": "http://www.nlm.nih.gov/research/umls/rxnorm"
+    },
+    "answer": {
+      "status": "off_formulary",
+      "tier": 1,
+      "priorAuthRequired": true,
+      "copayMinorUnits": 900,
+      "alternatives": [
+        {
+          "drugCode": "ALT-1",
+          "drugCodeSystem": "http://www.nlm.nih.gov/research/umls/rxnorm",
+          "display": "Synthetic alternative 1",
+          "tier": 1
+        }
+      ]
+    }
+  },
+  {
+    "operation": "checkFormulary",
+    "request": {
+      "patientRef": "pat-0001",
+      "coverageRef": "cov-0001",
+      "drugCode": "1049502",
+      "drugCodeSystem": "http://www.nlm.nih.gov/research/umls/rxnorm"
+    },
+    "answer": {
+      "status": "on_formulary",
+      "tier": 1,
+      "priorAuthRequired": false,
+      "copayMinorUnits": 1000,
+      "alternatives": [
+        {
+          "drugCode": "ALT-1",
+          "drugCodeSystem": "http://www.nlm.nih.gov/research/umls/rxnorm",
+          "display": "Synthetic alternative 1",
+          "tier": 1
+        },
+        {
+          "drugCode": "ALT-2",
+          "drugCodeSystem": "http://www.nlm.nih.gov/research/umls/rxnorm",
+          "display": "Synthetic alternative 2",
+          "tier": 2
+        }
+      ]
+    }
+  },
+  {
+    "operation": "checkFormulary",
+    "request": {
+      "patientRef": "pat-0001",
+      "coverageRef": "cov-0001",
+      "drugCode": "1049502",
+      "drugCodeSystem": "http://www.nlm.nih.gov/research/umls/rxnorm"
+    },
+    "answer": {
+      "status": "unknown",
+      "tier": 2,
+      "priorAuthRequired": false,
+      "copayMinorUnits": 1200,
+      "alternatives": []
+    }
+  },
+  {
+    "operation": "submitClaim",
+    "request": {
+      "edi837p": "ST*837*0001~SE*2*0001~",
+      "meta": {
+        "claimId": "clm-0001",
+        "payerId": "payer-0001",
+        "patientControlNumber": "PCN0001",
+        "totalChargedMinorUnits": 24500
+      }
+    },
+    "answer": {
+      "submissionRef": "sub_418397c8ce2a",
+      "acceptedAt": "2026-01-01T00:00:00.000Z",
+      "claimCount": 1
+    }
+  },
+  {
+    "operation": "submitClaim",
+    "request": {
+      "edi837p": "ST*837*0002~SE*2*0002~",
+      "meta": {
+        "claimId": "clm-0002",
+        "payerId": "payer-0001",
+        "patientControlNumber": "PCN0002",
+        "totalChargedMinorUnits": 1203,
+        "replacesSubmissionRef": "sub-0001"
+      }
+    },
+    "answer": {
+      "submissionRef": "sub_f7b3bab31ee1",
+      "acceptedAt": "2026-01-01T00:00:02.000Z",
+      "claimCount": 1
+    }
+  },
+  {
+    "operation": "checkEligibility",
+    "request": { "edi270": "ST*270*0001~SE*2*0001~" },
+    "answer": {
+      "traceRef": "trace_610d5953153d",
+      "checkedAt": "2026-01-01T00:00:04.000Z",
+      "edi271": "ST*271*0001~TRN*2*trace_610d5953153d*9SYNTHETIC~EB*1**30~SE*4*0001~"
+    }
+  },
+  {
+    "operation": "fetchAcknowledgements",
+    "request": { "since": "2026-01-01T00:00:00.000Z" },
+    "answer": {
+      "acknowledgements": [
+        {
+          "acknowledgementRef": "ack_3f4b3408d7c6",
+          "submissionRef": "sub_418397c8ce2a",
+          "level": "999",
+          "status": "accepted",
+          "receivedAt": "2026-01-01T00:00:06.000Z"
+        },
+        {
+          "acknowledgementRef": "ack_02b94538ccbf",
+          "submissionRef": "sub_f7b3bab31ee1",
+          "level": "999",
+          "status": "accepted",
+          "receivedAt": "2026-01-01T00:00:07.000Z"
+        }
+      ]
+    }
+  },
+  {
+    "operation": "fetchRemittances",
+    "request": { "since": "2026-01-01T00:00:00.000Z", "limit": 10 },
+    "answer": {
+      "files": [
+        {
+          "remittanceRef": "era_1b1f57d651c8",
+          "payerId": "payer-0001",
+          "receivedAt": "2026-01-01T00:00:09.000Z",
+          "totalPaidMinorUnits": 19600,
+          "edi835": "ST*835*0001~CLP*PCN0001*1*245.00*196.00~SE*3*0001~"
+        },
+        {
+          "remittanceRef": "era_db5f2f9ceae4",
+          "payerId": "payer-0001",
+          "receivedAt": "2026-01-01T00:00:10.000Z",
+          "totalPaidMinorUnits": 962,
+          "edi835": "ST*835*0001~CLP*PCN0002*1*12.03*9.62~SE*3*0001~"
+        }
+      ]
+    }
+  },
+  {
+    "operation": "placeOrder",
+    "request": {
+      "orderId": "ord-0001",
+      "patientRef": "pat-0001",
+      "orderingProviderRef": "usr-0001",
+      "testCode": "58410-2",
+      "testCodeSystem": "http://loinc.org",
+      "priority": "routine",
+      "specimenTypeCode": "119297000",
+      "reasonCodes": ["Z00.00"],
+      "aoeAnswers": [{ "questionCode": "fasting", "answer": "no" }],
+      "requestedAt": "2026-01-01T00:00:00.000Z"
+    },
+    "answer": {
+      "orderRef": "ord_418397c8ce2a",
+      "requisitionNumber": "REQ-970818",
+      "status": "received",
+      "acceptedAt": "2026-01-01T00:00:00.000Z"
+    }
+  },
+  {
+    "operation": "placeOrder",
+    "request": {
+      "orderId": "ord-0002",
+      "patientRef": "pat-0001",
+      "orderingProviderRef": "usr-0001",
+      "testCode": "58410-2",
+      "testCodeSystem": "http://loinc.org",
+      "priority": "stat",
+      "specimenTypeCode": "119297000",
+      "reasonCodes": ["Z00.00"],
+      "aoeAnswers": [{ "questionCode": "fasting", "answer": "no" }],
+      "requestedAt": "2026-01-01T00:00:00.000Z"
+    },
+    "answer": {
+      "orderRef": "ord_bab31ee1610d",
+      "requisitionNumber": "REQ-414039",
+      "status": "received",
+      "acceptedAt": "2026-01-01T00:00:02.000Z"
+    }
+  },
+  {
+    "operation": "getOrderStatus",
+    "request": { "orderRef": "ord_418397c8ce2a" },
+    "answer": {
+      "orderRef": "ord_418397c8ce2a",
+      "status": "in_transit",
+      "updatedAt": "2026-01-01T00:00:04.000Z",
+      "collectedAt": "2026-01-01T00:00:04.000Z"
+    }
+  },
+  {
+    "operation": "cancelOrder",
+    "request": { "orderRef": "ord_bab31ee1610d", "reasonCode": "ordered_in_error" },
+    "answer": {
+      "orderRef": "ord_bab31ee1610d",
+      "status": "cancelled",
+      "cancelledAt": "2026-01-01T00:00:06.000Z"
+    }
+  },
+  {
+    "operation": "fetchResults",
+    "request": { "since": "2026-01-01T00:00:00.000Z", "limit": 5 },
+    "answer": {
+      "results": [
+        {
+          "resultRef": "res_3408d7c602b9",
+          "orderRef": "ord_418397c8ce2a",
+          "status": "final",
+          "reportedAt": "2026-01-01T00:00:08.000Z",
+          "abnormal": true,
+          "observations": [
+            {
+              "code": "718-7",
+              "codeSystem": "http://loinc.org",
+              "display": "Hemoglobin",
+              "valueNumber": 12.1,
+              "unit": "g/dL",
+              "referenceRange": "12.0-17.0",
+              "flag": "normal"
+            },
+            {
+              "code": "2345-7",
+              "codeSystem": "http://loinc.org",
+              "display": "Glucose",
+              "valueNumber": 130.4,
+              "unit": "mg/dL",
+              "referenceRange": "70-110",
+              "flag": "high"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "operation": "authorize",
+    "request": {
+      "idempotencyKey": "idem-auth-0001",
+      "amountMinorUnits": 4500,
+      "currency": "USD",
+      "cardReference": "card-0001",
+      "patientRef": "pat-0001",
+      "descriptorCode": "OPENRUNIC CLINIC"
+    },
+    "answer": {
+      "authorizationRef": "auth_418397c8ce2a",
+      "status": "authorized",
+      "amountMinorUnits": 4500,
+      "currency": "USD",
+      "authorizedAt": "2026-01-01T00:00:00.000Z"
+    }
+  },
+  {
+    "operation": "authorize",
+    "request": {
+      "idempotencyKey": "idem-auth-0002",
+      "amountMinorUnits": 600000,
+      "currency": "USD",
+      "cardReference": "card-0001"
+    },
+    "answer": {
+      "authorizationRef": "auth_f7b3bab31ee1",
+      "status": "declined",
+      "declineCode": "limit_exceeded",
+      "amountMinorUnits": 600000,
+      "currency": "USD",
+      "authorizedAt": "2026-01-01T00:00:02.000Z"
+    }
+  },
+  {
+    "operation": "capture",
+    "request": {
+      "authorizationRef": "auth_418397c8ce2a",
+      "amountMinorUnits": 4500,
+      "idempotencyKey": "idem-cap-0001"
+    },
+    "answer": {
+      "paymentRef": "pay_610d5953153d",
+      "authorizationRef": "auth_418397c8ce2a",
+      "amountMinorUnits": 4500,
+      "currency": "USD",
+      "capturedAt": "2026-01-01T00:00:04.000Z"
+    }
+  },
+  {
+    "operation": "refund",
+    "request": {
+      "paymentRef": "pay_610d5953153d",
+      "amountMinorUnits": 500,
+      "idempotencyKey": "idem-ref-0001",
+      "reasonCode": "overpayment"
+    },
+    "answer": {
+      "refundRef": "ref_3f4b3408d7c6",
+      "paymentRef": "pay_610d5953153d",
+      "amountMinorUnits": 500,
+      "currency": "USD",
+      "refundedAt": "2026-01-01T00:00:06.000Z"
+    }
+  },
+  {
+    "operation": "storeCardOnFile",
+    "request": {
+      "patientRef": "pat-0001",
+      "cardReference": "card-0002",
+      "consentRef": "consent-0001"
+    },
+    "answer": {
+      "cardOnFileRef": "cof_02b94538ccbf",
+      "brandCode": "synthetic_network_a",
+      "last4": "3431",
+      "expiryMonth": 4,
+      "expiryYear": 2031,
+      "storedAt": "2026-01-01T00:00:08.000Z"
+    }
+  },
+  {
+    "operation": "createPaymentPlan",
+    "request": {
+      "patientRef": "pat-0001",
+      "cardOnFileRef": "cof_02b94538ccbf",
+      "totalMinorUnits": 12000,
+      "installmentMinorUnits": 3000,
+      "installments": 4,
+      "firstChargeOn": "2026-02-01"
+    },
+    "answer": {
+      "planRef": "plan_2f9ceae464d1",
+      "status": "active",
+      "remainingMinorUnits": 12000,
+      "installmentsRemaining": 4,
+      "nextChargeOn": "2026-02-01",
+      "createdAt": "2026-01-01T00:00:10.000Z"
+    }
+  },
+  {
+    "operation": "fetchInboundFaxes",
+    "request": { "since": "2026-01-01T00:00:00.000Z", "limit": 10 },
+    "answer": {
+      "faxes": [
+        {
+          "faxRef": "infax_418397c8ce2a",
+          "fromNumber": "+15550109708",
+          "receivedAt": "2026-01-01T00:00:00.000Z",
+          "pageCount": 3,
+          "documentRef": "doc_1ee1610d5953",
+          "contentType": "application/pdf"
+        },
+        {
+          "faxRef": "infax_153d3f4b3408",
+          "fromNumber": "+15550108585",
+          "receivedAt": "2026-01-01T00:00:01.000Z",
+          "pageCount": 1,
+          "documentRef": "doc_4538ccbf1b1f",
+          "contentType": "application/pdf"
+        }
+      ]
+    }
+  },
+  {
+    "operation": "sendFax",
+    "request": {
+      "idempotencyKey": "idem-fax-0001",
+      "toNumber": "+15550102222",
+      "documentRef": "doc-0001",
+      "contentType": "application/pdf",
+      "pageCount": 3,
+      "coverNote": "Records as requested"
+    },
+    "answer": {
+      "faxRef": "fax_57d651c8db5f",
+      "status": "queued",
+      "pageCount": 3,
+      "queuedAt": "2026-01-01T00:00:03.000Z"
+    }
+  },
+  {
+    "operation": "getFaxStatus",
+    "request": { "faxRef": "fax_57d651c8db5f" },
+    "answer": {
+      "faxRef": "fax_57d651c8db5f",
+      "status": "sending",
+      "attempts": 1,
+      "updatedAt": "2026-01-01T00:00:05.000Z"
+    }
+  },
+  {
+    "operation": "sendFax",
+    "request": {
+      "idempotencyKey": "idem-fax-0002",
+      "toNumber": "+15550102222",
+      "documentRef": "doc-0002",
+      "contentType": "application/pdf",
+      "pageCount": 120
+    },
+    "answer": {
+      "faxRef": "fax_2f9ceae464d1",
+      "status": "queued",
+      "pageCount": 120,
+      "queuedAt": "2026-01-01T00:00:07.000Z"
+    }
+  },
+  {
+    "operation": "getFaxStatus",
+    "request": { "faxRef": "fax_2f9ceae464d1" },
+    "answer": {
+      "faxRef": "fax_2f9ceae464d1",
+      "status": "failed",
+      "attempts": 1,
+      "updatedAt": "2026-01-01T00:00:09.000Z",
+      "failureCode": "line_busy"
+    }
+  },
+  {
+    "operation": "sendMessage",
+    "request": {
+      "idempotencyKey": "idem-sms-0001",
+      "toNumber": "+15550103333",
+      "body": "Reminder: your visit is tomorrow at 9am.",
+      "consentRef": "consent-0001",
+      "templateCode": "visit_reminder"
+    },
+    "answer": {
+      "messageRef": "msg_418397c8ce2a",
+      "status": "queued",
+      "segments": 1,
+      "queuedAt": "2026-01-01T00:00:00.000Z"
+    }
+  },
+  {
+    "operation": "getMessageStatus",
+    "request": { "messageRef": "msg_418397c8ce2a" },
+    "answer": {
+      "messageRef": "msg_418397c8ce2a",
+      "status": "sent",
+      "updatedAt": "2026-01-01T00:00:02.000Z"
+    }
+  },
+  {
+    "operation": "sendMessage",
+    "request": {
+      "idempotencyKey": "idem-sms-0002",
+      "toNumber": "+15550100000",
+      "body": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "consentRef": "consent-0001"
+    },
+    "answer": {
+      "messageRef": "msg_f7b3bab31ee1",
+      "status": "queued",
+      "segments": 2,
+      "queuedAt": "2026-01-01T00:00:04.000Z"
+    }
+  },
+  {
+    "operation": "getMessageStatus",
+    "request": { "messageRef": "msg_f7b3bab31ee1" },
+    "answer": {
+      "messageRef": "msg_f7b3bab31ee1",
+      "status": "undeliverable",
+      "updatedAt": "2026-01-01T00:00:06.000Z",
+      "failureCode": "unreachable_destination"
+    }
+  },
+  {
+    "operation": "fetchInboundMessages",
+    "request": { "since": "2026-01-01T00:00:00.000Z", "limit": 5 },
+    "answer": {
+      "messages": [
+        {
+          "messageRef": "inmsg_5953153d3f4b",
+          "fromNumber": "+15550104411",
+          "receivedAt": "2026-01-01T00:00:08.000Z",
+          "body": "STOP",
+          "keyword": "stop"
+        },
+        {
+          "messageRef": "inmsg_3408d7c602b9",
+          "fromNumber": "+15550104411",
+          "receivedAt": "2026-01-01T00:00:09.000Z",
+          "body": "Can I move my appointment to Thursday?"
+        }
+      ]
+    }
+  },
+  {
+    "operation": "createVisitRoom",
+    "request": {
+      "appointmentRef": "appt-0001",
+      "scheduledStart": "2026-01-01T09:00:00.000Z",
+      "expectedMinutes": 20,
+      "waitingRoom": true
+    },
+    "answer": {
+      "roomRef": "room_418397c8ce2a",
+      "joinUrl": "https://rooms.invalid/room_418397c8ce2a",
+      "status": "open",
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "expiresAt": "2026-01-01T10:20:00.000Z"
+    }
+  },
+  {
+    "operation": "issueJoinToken",
+    "request": {
+      "roomRef": "room_418397c8ce2a",
+      "participantRef": "pat-0001",
+      "role": "guest",
+      "ttlSeconds": 900
+    },
+    "answer": {
+      "roomRef": "room_418397c8ce2a",
+      "role": "guest",
+      "expiresAt": "2026-01-01T00:15:02.000Z"
+    }
+  },
+  {
+    "operation": "issueJoinToken",
+    "request": {
+      "roomRef": "room_418397c8ce2a",
+      "participantRef": "usr-0001",
+      "role": "host",
+      "ttlSeconds": 86400
+    },
+    "answer": {
+      "roomRef": "room_418397c8ce2a",
+      "role": "host",
+      "expiresAt": "2026-01-02T00:00:04.000Z"
+    }
+  },
+  {
+    "operation": "endVisitRoom",
+    "request": { "roomRef": "room_418397c8ce2a", "reasonCode": "visit_complete" },
+    "answer": {
+      "roomRef": "room_418397c8ce2a",
+      "status": "ended",
+      "endedAt": "2026-01-01T00:00:06.000Z",
+      "durationSeconds": 6
+    }
+  },
+  {
+    "operation": "verifyAddress",
+    "request": {
+      "line1": "42 Invented Lane",
+      "line2": "Apt 7",
+      "city": "Testville",
+      "state": "ZZ",
+      "postalCode": "99001",
+      "countryCode": "US"
+    },
+    "answer": {
+      "status": "verified",
+      "normalized": {
+        "line1": "42 INVENTED LANE",
+        "line2": "APT 7",
+        "city": "TESTVILLE",
+        "state": "ZZ",
+        "postalCode": "99001",
+        "countryCode": "US"
+      },
+      "deliveryPointCode": "01",
+      "latitude": 37.75,
+      "longitude": -122.45
+    }
+  },
+  {
+    "operation": "verifyAddress",
+    "request": {
+      "line1": "42 Invented Lane",
+      "city": "Testville",
+      "state": "ZZ",
+      "postalCode": "901",
+      "countryCode": "US"
+    },
+    "answer": {
+      "status": "corrected",
+      "normalized": {
+        "line1": "42 INVENTED LANE",
+        "city": "TESTVILLE",
+        "state": "ZZ",
+        "postalCode": "00901",
+        "countryCode": "US"
+      },
+      "deliveryPointCode": "01",
+      "latitude": 37.75,
+      "longitude": -122.45
+    }
+  },
+  {
+    "operation": "verifyAddress",
+    "request": {
+      "line1": "42 Invented Lane",
+      "line2": "Apt 7",
+      "city": "Testville",
+      "state": "ZZ",
+      "postalCode": "XX-1",
+      "countryCode": "US"
+    },
+    "answer": { "status": "unverifiable" }
+  },
+  {
+    "operation": "suggestAddresses",
+    "request": { "query": "42 Inv", "countryCode": "us", "limit": 2 },
+    "answer": {
+      "suggestions": [
+        {
+          "suggestionRef": "sug_418397c8ce2a",
+          "address": {
+            "line1": "100 SYNTHETIC WAY",
+            "city": "TESTVILLE",
+            "state": "ZZ",
+            "postalCode": "99000",
+            "countryCode": "US"
+          },
+          "score": 1
+        },
+        {
+          "suggestionRef": "sug_f7b3bab31ee1",
+          "address": {
+            "line1": "200 SYNTHETIC WAY",
+            "city": "TESTVILLE",
+            "state": "ZZ",
+            "postalCode": "99001",
+            "countryCode": "US"
+          },
+          "score": 0.9
+        }
+      ]
+    }
+  }
+]

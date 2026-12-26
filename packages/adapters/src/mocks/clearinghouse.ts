@@ -27,7 +27,7 @@ import { MockAdapterBase } from './harness.js';
  * and the secondary cascade testable at all.
  *
  * The envelopes it produces are deliberately minimal and obviously synthetic.
- * They exist to be carried, not to be diagnostic fixtures; `@openrunic/x12`
+ * They exist to be carried, not to be diagnostic fixtures; `crates/x12`
  * owns realistic corpora.
  */
 

@@ -15,7 +15,7 @@ import { internalRouteContracts } from '../routes/index.js';
  * form 18.3 seconds and the current one 0.22 milliseconds.
  *
  * This is the fifth regex of the family in this repository, after the trailing
- * separator strips in `packages/fhir`, `packages/x12`, `packages/agent-tools`
+ * separator strips in `packages/fhir`, `packages/agent-tools`, the claim codec
  * and the address parser in `apps/web`. It is worth naming as a family: each
  * one was a pattern that could retry a run from a new starting position, and
  * each was fixed by making a failed attempt stop early rather than by trying

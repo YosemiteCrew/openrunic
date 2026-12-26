@@ -1,0 +1,73 @@
+# `openrunic-agent-tools`
+
+The tools the assistant may reach, who may use which, and how far each one sees.
+
+| Question                                                    | Entry point                                              |
+| ----------------------------------------------------------- | -------------------------------------------------------- |
+| Which tools are there?                                      | `catalogue::tools()`, `::staff()` and `::patient()`      |
+| Which of them exist for this person?                        | `Registry::new(tools, ALLOWLIST)?.visible(&principal)`   |
+| What is the model told that a tool takes?                   | `tool.parameters`, a JSON Schema                         |
+| How do I run one?                                           | `tool.run(sent, &context)`                               |
+| How does a tool ask the API?                                | `ApiClient`; `HttpApi` is the one that speaks HTTP       |
+| It went wrong. May the turn go on?                          | `error.ends_turn()`, and `error.code()` says what it was |
+| A person approved a draft. How is the change made?          | `context.call(commit.into())`, as the one who approved   |
+| How do I test something that runs tools, without a network? | the feature `testing`, with `testing::RecordedApi`       |
+
+[ADR-0005](../../docs/adr/0005-agentic-layer.md) and, for the portal,
+[ADR-0006](../../docs/adr/0006-patient-agent-surface.md) bind this crate. Read them first: the code
+looks as if it would work just as well without most of what they decide.
+
+## A tool asks the API, as the person
+
+No tool is given a database, and nothing this crate is built from can open one. A tool sends the
+request a screen would send, with the credential of the person who is asking. So consent, the
+practice a record belongs to and the audit trail are looked after where they always are, and the
+assistant is not a second door with a lock of its own.
+
+## What is decided here
+
+- **A tool somebody may not use is not there.** It takes a grant to their role, for the practice or
+  for the portal, and every permission the tool names. A refusal would say that there is such a
+  tool, so whoever runs the tools answers a name nobody was granted and a name that does not exist
+  alike. What the model is told of comes from `visible`, and a tool it names is looked for in there
+  and nowhere else. The first saves words. The second is the control.
+- **Nothing is repaired and nothing is cut short.** What the model sent and what a tool gives back
+  are both checked. Too many rows are an error and not a shorter list, because the reader could not
+  tell the two apart. A result that names another practice ends the turn, and so does one that names
+  another chart where only the open one may be shown: leaving the row out would hide the defect that
+  brought it here.
+- **A draft changes nothing.** A tool that is not a read gives back a `Draft`: what a person will
+  see, which records it is about, and the request that would make the change. Nobody has made that
+  request yet.
+- **Nothing here sends anything to anybody.** The assistant sees private records and reads what
+  outsiders wrote. If it could also send, an instruction hidden in a message could carry a record
+  out. A tool that is named like one that sends is not accepted, and a program holding it does not
+  start.
+- **What can be worked out is not left to the model.** Free times are counted from the whole
+  schedule. A visit level is measured by rules the practice brings, against the documentation that
+  is cited and not against the level that came with it. The criteria are published by others and are
+  not in this repository, so without such rules a level goes to a coder.
+- **A patient is shown less.** Severity, criticality, measured values and what a clinician wrote are
+  left out, and ADR-0006 says why for each. Every row names the chart it is from, because that is
+  what is compared with the chart the reader signed in to.
+- **`audit.query` is in the list and nobody sees it.** It names a permission that the platform does
+  not have yet. It begins to work on the day the permission does.
+
+## Changing a tool
+
+What a tool takes is a Rust type, and the JSON Schema the model reads is made from it. A `///` on
+one of its fields becomes a sentence the model reads, and what the model reads changes what it does.
+That is why the remarks there are ordinary `//` comments.
+
+The question about a new tool is not whether it works. It is what it can reach, and who is asking.
+Three tools that are certainly safe are better than ten that can be argued about.
+
+## Testing
+
+`cargo test -p openrunic-agent-tools`
+
+`catalogue.rs` says a second time which tools there are, who may use them and what they take, so
+that none of it changes unnoticed. `patient.rs` asks everything that matters of every tool for
+patients at once. `dependencies.rs` follows everything this crate is built from and fails if there
+is a database among it. The rest runs the tools against `RecordedApi`, and `HttpApi` against
+something that listens on the same machine.

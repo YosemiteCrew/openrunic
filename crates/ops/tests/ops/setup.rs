@@ -1,0 +1,279 @@
+//! The first run, and what it finds missing before it starts anything.
+
+use std::fs;
+
+use crate::support::{Database, Folder, Installation, PRACTICE};
+
+/// An installation nobody has run yet, for this database.
+fn cloned(database: &Database) -> Installation {
+    let installation = Installation::with(database);
+    fs::remove_file(installation.folder.path().join(".env")).unwrap();
+    let example = format!(
+        "# The database.\nPOSTGRES_USER=postgres\nPOSTGRES_DB={}\nPOSTGRES_PASSWORD=generate-me\n\
+         API_SECRET=generate-me\nAPI_PORT=4100\n",
+        database.0
+    );
+    installation.folder.write(".env.example", example);
+    disk(&installation.folder, "52428800");
+    installation
+}
+
+/// Leaves this many kilobytes of room on the disk.
+fn disk(folder: &Folder, available: &str) {
+    let columns = "Filesystem 1024-blocks Used Available Capacity Mounted on";
+    let _ = fs::remove_file(folder.path().join("bin/df"));
+    folder.program(
+        "df",
+        &format!("echo '{columns}'\necho '/dev/disk1 99 9  {available} 9% /'"),
+    );
+}
+
+const CHECKS: &str = "\
+openrunic self-host install
+
+  ok    Docker Engine        29.5.2
+  ok    Docker Compose       docker compose (plugin)
+  ok    Free disk space      50.0 GB available
+  ok    Compose file         ~/docker-compose.yml
+";
+
+#[test]
+fn a_first_run_ends_with_a_practice_somebody_can_be_booked_into() {
+    let database = Database::new(PRACTICE);
+    let installation = cloned(&database);
+
+    let said = installation.run(&["setup"]).succeeded();
+
+    let expected = format!(
+        "{CHECKS}
+  created  ~/.env
+  generated secrets for: POSTGRES_PASSWORD, API_SECRET
+
+Building images and starting the stack
+  (first run compiles the whole workspace; later runs reuse the layers)
+
+containers are up
+
+Verifying the install
+  ok    demo practice        2 patients, 1 appointments
+
+  ------------------------------------------------------------
+  openrunic is running.        install took 0.0s
+  ------------------------------------------------------------
+
+  Web      http://localhost:3000
+  API      http://localhost:4100
+
+  Demo access tokens (send as: Authorization: Bearer <token>)
+    dev-clinician-a    Dr. Adaeze Okafor, clinician
+    dev-frontdesk-a    Front desk
+    dev-biller-a       Billing
+    dev-auditor-a      Audita Trailmore, audit trail only
+    dev-stockkeeper-a  Stocka Shelfward, stockroom and stock counts
+    dev-readonly-a     Reada Overlook, reads everything, writes nothing
+
+  These tokens are published in the source and are not secrets. This
+  deployment has no authentication. Read docs/self-hosting.md before
+  putting anything real into it.
+"
+    );
+    assert_eq!(said, expected);
+    assert_eq!(
+        installation.started(),
+        ["compose up --detach --wait --build"]
+    );
+    // The secrets are in the file, for its owner alone, and in nothing that was said.
+    assert_eq!(installation.folder.mode(".env"), "600");
+    let environment = installation.folder.read(".env");
+    for name in ["POSTGRES_PASSWORD=", "API_SECRET="] {
+        let secret = environment
+            .lines()
+            .find_map(|line| line.strip_prefix(name))
+            .unwrap();
+        assert!(secret.len() == 43 && !said.contains(secret));
+    }
+}
+
+#[test]
+fn a_second_run_keeps_every_secret() {
+    let database = Database::new(PRACTICE);
+    let installation = cloned(&database);
+    let environment = format!(
+        "POSTGRES_USER=postgres\nPOSTGRES_DB={}\nPOSTGRES_PASSWORD=known-to-the-database\nWEB_PORT=8080\n",
+        database.0
+    );
+    installation.folder.write(".env", &environment);
+
+    let said = installation.run(&["setup", "--skip-build"]).succeeded();
+
+    let expected = format!(
+        "{CHECKS}
+  found    ~/.env
+  note: .env is missing keys the template has: API_SECRET, API_PORT
+
+Starting the stack
+  (first run compiles the whole workspace; later runs reuse the layers)
+
+containers are up
+"
+    );
+    assert!(said.starts_with(&expected), "{said}");
+    assert!(
+        said.contains("\n  Web      http://localhost:8080\n  API      http://localhost:4000\n"),
+        "{said}"
+    );
+    assert_eq!(installation.folder.read(".env"), environment);
+    assert_eq!(installation.started(), ["compose up --detach --wait"]);
+}
+
+#[test]
+fn a_practice_without_anybody_in_it_is_counted_too() {
+    let database = Database::new("");
+    let said = cloned(&database).run(&["setup"]).succeeded();
+    assert!(
+        said.contains("\n  ok    demo practice        0 patients, 0 appointments\n"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_stack_that_does_not_start_is_no_installation() {
+    let database = Database::new("");
+    let installation = cloned(&database).docker("* up *", "echo migrate exited; exit 1");
+
+    let said = installation.run(&["setup"]).refused();
+
+    let expected = "
+migrate exited
+
+The stack did not start. The output above names the failing container.
+`docker compose logs migrate` is usually the informative one.
+";
+    assert!(said.ends_with(expected), "{said}");
+}
+
+#[test]
+fn nothing_is_started_or_written_while_something_is_missing() {
+    let database = Database::new("");
+    let installation = cloned(&database);
+    disk(&installation.folder, "10485759");
+
+    let said = installation.run(&["setup"]).refused();
+
+    let expected = "\
+openrunic self-host install
+
+  ok    Docker Engine        29.5.2
+  ok    Docker Compose       docker compose (plugin)
+  FAIL  Free disk space      10.0 GB available
+        -> Free up space, or move the installation to a larger filesystem. Allow 10 GB for the images and the database, plus room for backups.
+  ok    Compose file         ~/docker-compose.yml
+
+Fix the failures above and run this again.
+";
+    assert_eq!(said, expected);
+    assert!(!installation.folder.path().join(".env").exists());
+    assert_eq!(installation.started(), [""; 0]);
+}
+
+#[test]
+fn everything_that_is_missing_is_said_at_once() {
+    let folder = Folder::new();
+    folder.program(
+        "docker",
+        "echo 'Cannot connect to the Docker daemon' >&2; exit 1",
+    );
+    disk(&folder, "0");
+    let expected = "\
+Checking prerequisites
+
+  FAIL  Docker Engine        not running, or the current user cannot reach it
+        -> Install Docker Engine 24 or newer and start it. If it is running, add your user to the `docker` group and log in again.
+  FAIL  Docker Compose       Docker Compose was not found.
+        -> Install the Docker Compose plugin: `sudo apt install docker-compose-plugin`.
+  FAIL  Free disk space      0.0 GB available
+        -> Free up space, or move the installation to a larger filesystem. Allow 10 GB for the images and the database, plus room for backups.
+  FAIL  Compose file         docker-compose.yml not found
+        -> Run this from the directory the repository was cloned into.
+";
+    assert_eq!(
+        folder
+            .run_from("", "bin/openrunic-ops", &["doctor"])
+            .refused(),
+        expected
+    );
+    // To install into nothing is just as impossible.
+    let said = folder
+        .run_from("", "bin/openrunic-ops", &["setup"])
+        .refused();
+    assert!(
+        said.ends_with("\nFix the failures above and run this again.\n"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_machine_with_everything_passes() {
+    // With the real `df`, asked about the disk this installation is on.
+    let installation = Installation::new("");
+    let ran = installation.run(&["doctor"]);
+    let line = ran.out.lines().nth(4).unwrap_or_default();
+    let (_, available) = line.split_once("Free disk space      ").unwrap();
+    let available: f64 = available
+        .strip_suffix(" GB available")
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(available > 0.0);
+    assert_eq!(ran.code, Some(i32::from(available < 10.0)), "{}", ran.out);
+
+    disk(&installation.folder, "10485760");
+    installation.folder.program("docker-compose", "");
+    let installation = installation.docker("compose version", "exit 1");
+    let expected = "\
+Checking prerequisites
+
+  ok    Docker Engine        29.5.2
+  ok    Docker Compose       docker-compose (standalone)
+  ok    Free disk space      10.0 GB available
+  ok    Compose file         ~/docker-compose.yml
+";
+    assert_eq!(installation.run(&["doctor"]).succeeded(), expected);
+}
+
+#[test]
+fn docker_has_to_be_at_least_version_24() {
+    let versions = [
+        ("24.0.0", true),
+        ("100.1", true),
+        ("v25.0.3+incompatible", true),
+        ("23.9.99", false),
+        ("5.24.0", false),
+        ("dev", false),
+    ];
+    let mut installation = Installation::new("");
+    disk(&installation.folder, "52428800");
+    for (version, is_enough) in versions {
+        let call = "version --format {{.Server.Version}}";
+        installation = installation.docker(call, &format!("echo {version}"));
+        let ran = installation.run(&["doctor"]);
+        assert_eq!(ran.code, Some(i32::from(!is_enough)), "{}", ran.out);
+        assert!(
+            ran.out
+                .contains(&format!("  Docker Engine        {version}\n")),
+            "{}",
+            ran.out
+        );
+    }
+}
+
+#[test]
+fn an_installation_without_its_template_is_not_set_up() {
+    let installation = Installation::new("");
+    disk(&installation.folder, "52428800");
+    let error = installation.run(&["setup"]).stopped();
+    assert_eq!(
+        error,
+        "~/.env.example: No such file or directory (os error 2)\n"
+    );
+}

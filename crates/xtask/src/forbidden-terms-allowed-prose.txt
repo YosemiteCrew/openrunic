@@ -1,0 +1,52 @@
+# What the forbidden-terms check has to leave alone.
+#
+# Every line below is REAL PROSE ALREADY IN THIS REPOSITORY, copied verbatim under the name of the file
+# it is in. None of it names an external product.
+#
+# The other half of this is the list of what the check has to catch. That half is a repository secret,
+# because committing it would publish what the check is there to withhold. This half can be read and
+# reviewed, and it is not the lesser one: a pattern that somebody broadens in a hurry starts to fire on
+# ordinary documentation, and this is what notices.
+#
+# To add a line, copy it verbatim from a tracked file. Do not invent one. An invented near miss is what
+# its author imagines the pattern does.
+#
+# A line that is matched here is a mistake in the pattern and not in the prose. Fix the pattern.
+
+# README.md
+Open-Source Operating System for Human Health
+and the open platform that grows around it.
+for animal health, and applies the same philosophy to human healthcare: open standards, a fast and
+- A FHIR R4 API at the service boundary, so integrations speak an open standard from day one
+is invented, and the build that opens its sign-in door cannot be pointed at a real API.
+openssl rand -hex 32
+
+# CONTRIBUTING.md
+- **Bugs**: open an issue using the bug report template. Fill in the reproduction steps and
+- **Features**: open an issue using the feature request template before writing significant code,
+- **Security vulnerabilities**: never open a public issue. Follow [SECURITY.md](SECURITY.md).
+
+# docs/demo.md
+So there is a door, and it takes two conditions to open, both in `lib/auth/build.ts`:
+anyway. A build pointed at a real deployment can never open the door, whatever the flag says, and
+is already serving invented records to everyone who reaches it, so the door opens onto a room that
+
+# docs/quality-gates.md
+| OpenSSF Scorecard                      | `scorecard.yml`                       | Supply-chain posture, published                     |
+project as a whole must sit at 95% coverage, zero duplication and zero open issues.
+that failed, and writes the answer into one tracking issue. It opens no pull request: a green result
+
+# docs/security-gates.md
+built image, so the operating-system packages in the base layer - openssl, zlib, busybox, the
+- **An entry the script cannot parse is an error, not a skip.** Three separate fail-open bugs
+found by whoever opened the next unrelated change, which is late and somebody else's problem. The
+
+# docs/ops-runbook.md
+against this package, once per call that opens a path held in a variable. Every
+
+# docs/compliance.md
+bug and open an issue.
+
+# docs/traffic.md
+history, it starts from the day the secret was first set, not from the day the repository opened.
+many times has this been cloned since we opened it", and neither can the API: by the time the

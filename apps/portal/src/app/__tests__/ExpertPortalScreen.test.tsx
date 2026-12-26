@@ -1,6 +1,6 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ExpertPortalScreen } from '@/app/expert/ExpertPortalScreen';
 import { stubApi } from '@/__tests__/support';
 
@@ -60,6 +60,17 @@ describe('ExpertPortalScreen', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Submit deliverable' }));
 
     expect(await screen.findByText(/Roundtable slides - Payment pending/)).toBeInTheDocument();
+  });
+
+  it('does not submit an empty deliverable', async () => {
+    const api = stubApi();
+    const submit = vi.spyOn(api, 'submitExpertDeliverable');
+    render(<ExpertPortalScreen api={api} />);
+    await screen.findByText('Scientific education roundtable');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Submit deliverable' }));
+
+    expect(submit).not.toHaveBeenCalled();
   });
 
   it('keeps an edit open when saving fails', async () => {

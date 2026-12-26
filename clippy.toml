@@ -1,0 +1,7 @@
+# The workspace lints deny anything that can panic, because a panic in a request
+# handler is an outage for whoever is at the desk. In a test a panic is a failed
+# test, which is what the test is for.
+allow-expect-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-panic-in-tests = true
+allow-unwrap-in-tests = true

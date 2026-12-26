@@ -27,3 +27,7 @@ indexing_slicing = "deny"
 [workspace.dependencies]
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 openrunic-quality = { path = "crates/quality" }
+serde = { version = "1", features = ["derive"] }
+# Without this feature a decimal can be read one bit away from what was sent.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+uuid = "1"

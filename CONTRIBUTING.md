@@ -107,7 +107,8 @@ packages/agent-tools      The tool catalogue and compartment rules the loop may 
 
 crates/pricing            Fee schedules and sliding-scale discounts (Rust, ADR-0009)
 crates/mips               MIPS scoring on top of the quality measures (Rust)
-crates/quality            The quality measures in Rust; replaces packages/quality when the API moves
+crates/{cds-hooks,clinical-safety,collections,hl7v2,inventory,quality}
+                          The packages of the same name in Rust; each package goes when the API moves
 crates/x12                X12 5010: 270/271, 837P, 835, 277, 999, 278 (Rust)
 
 docs/                     ADRs, the capability map, self-hosting, and the gate documentation

@@ -39,7 +39,8 @@ packages/adapters     Partner seams (eRx, payments, video, clearinghouse), demo 
 
 crates/pricing        Fee schedules and sliding-scale discounts; what is billed, what is allowed (Rust)
 crates/mips           MIPS scoring: the categories an EMR can compute, and the one it cannot (Rust)
-crates/quality        The same measures in Rust; packages/quality goes when the API moves
+crates/{cds-hooks,clinical-safety,collections,hl7v2,inventory,quality}
+                      The packages of the same name in Rust; each package goes when the API moves
 crates/x12            X12 eligibility, claims, remittance and prior-authorisation codecs (Rust)
 
 docs/adr              Architecture decisions. Read them before the code they govern:

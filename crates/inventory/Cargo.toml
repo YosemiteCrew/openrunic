@@ -1,0 +1,19 @@
+[package]
+name = "openrunic-inventory"
+description = "What is on the shelf, which lot it comes from, and what leaves it."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+chrono.workspace = true
+serde.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,18 @@
+[package]
+name = "openrunic-collections"
+description = "When a practice should ask a patient for money again, and when it should stop asking."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+chrono.workspace = true
+serde.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

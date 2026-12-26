@@ -13,7 +13,7 @@ use serde_json::ser::{Formatter, Serializer};
 ///
 /// # Errors
 ///
-/// When the value cannot be JSON: a map whose keys are not text.
+/// When the value cannot be JSON, such as a map with lists for keys.
 pub fn write(value: &impl Serialize) -> Result<Vec<u8>, serde_json::Error> {
     let mut written = Vec::new();
     value.serialize(&mut Serializer::with_formatter(&mut written, JavaScript))?;

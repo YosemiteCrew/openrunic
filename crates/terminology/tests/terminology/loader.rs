@@ -107,8 +107,8 @@ mod reading {
             "Testina Patientsson"
         );
         assert_eq!(
-            loaded.manifest.attestation.attested_at.to_rfc3339(),
-            "2026-08-13T09:00:00+00:00"
+            loaded.manifest.attestation.attested_at.to_string(),
+            "2026-08-13T09:00:00.000Z"
         );
     }
 

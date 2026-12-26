@@ -6,7 +6,7 @@
 //! The lossy projection into flat ledger rows happens separately, in [`Remittance::lines`], so that a
 //! row can be explained from the structure it came from.
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 
 use crate::domain::{Adjustment, AdjustmentDetail, CAS_CAPACITY};
 use crate::error::Error;
@@ -26,7 +26,7 @@ pub struct Financials {
     /// BPR04: `ACH`, `CHK`, `NON` and friends.
     pub payment_method: String,
     /// BPR16.
-    pub effective_date: Option<NaiveDate>,
+    pub effective_date: Option<Date>,
 }
 
 /// TRN: the reassociation key that ties this advice to a deposit.
@@ -69,7 +69,7 @@ pub struct ServiceLine {
     /// `AMT*B6`.
     pub allowed: Option<Cents>,
     /// `DTM*472`, or `DTM*150`, the first day, for a service that ran over several.
-    pub service_date: Option<NaiveDate>,
+    pub service_date: Option<Date>,
     /// `REF*6R`, the line control number the 837 sent, so a claim line can be matched.
     pub line_control_number: Option<String>,
     /// Line-level CAS.
@@ -128,7 +128,7 @@ pub struct QualifiedDate {
     /// What the date is.
     pub qualifier: String,
     /// The date.
-    pub date: NaiveDate,
+    pub date: Date,
 }
 
 /// PLB: an adjustment against the provider rather than against a claim.
@@ -141,7 +141,7 @@ pub struct ProviderAdjustment {
     /// PLB01.
     pub provider_identifier: String,
     /// PLB02, the fiscal period end.
-    pub fiscal_period_date: Option<NaiveDate>,
+    pub fiscal_period_date: Option<Date>,
     /// PLB03-1 and its later slots.
     pub reason_code: String,
     /// PLB03-2 and its later slots.
@@ -158,7 +158,7 @@ pub struct Remittance {
     /// What ties it to a deposit.
     pub trace: Trace,
     /// `DTM*405`.
-    pub production_date: Option<NaiveDate>,
+    pub production_date: Option<Date>,
     /// Who paid.
     pub payer: Party,
     /// Who was paid.
@@ -478,7 +478,7 @@ pub struct RemittanceLine {
     /// Its remarks.
     pub remark_codes: Vec<String>,
     /// When the service happened.
-    pub service_date: Option<NaiveDate>,
+    pub service_date: Option<Date>,
     /// The control number the 837 sent for the line.
     pub line_control_number: Option<String>,
 }

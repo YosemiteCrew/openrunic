@@ -1,5 +1,6 @@
 //! Results and vital signs, which have the same shape: a set of measurements taken together.
 
+use jiff::{civil::Date, tz::Offset};
 use openrunic_hl7v2::Timestamp;
 
 use super::cell;
@@ -106,10 +107,10 @@ fn rows(panel: &Panel) -> Vec<Vec<String>> {
         .collect()
 }
 
-pub(super) fn day(at: Timestamp) -> chrono::NaiveDate {
+pub(super) fn day(at: Timestamp) -> Date {
     match at {
         Timestamp::Date(date) => date,
-        Timestamp::Instant(instant) => instant.date_naive(),
+        Timestamp::Instant(instant) => Offset::UTC.to_datetime(instant).date(),
     }
 }
 

@@ -1,6 +1,6 @@
 //! The problem list.
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 
 use super::cell;
 use crate::Error;
@@ -56,7 +56,7 @@ fn write<'a>(problem: &'a Problem, rows: &[String]) -> Option<Element<'a>> {
         id,
         rows,
         problem.status,
-        span(None::<NaiveDate>, None, is_over),
+        span(None::<Date>, None, is_over),
         observed,
     ))
 }

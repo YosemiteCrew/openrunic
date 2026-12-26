@@ -9,7 +9,7 @@
 //! What this module does not decide is whether stock exists. A lot is a description of a batch; how
 //! much of it is left is a question for the ledger, which derives it from movements.
 
-use chrono::{Days, NaiveDate};
+use jiff::{SignedDuration, civil::Date};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -40,7 +40,7 @@ pub struct LotStatusChange {
     /// What it became.
     pub status: LotStatus,
     /// The first day this status was in force, inclusive.
-    pub effective_on: NaiveDate,
+    pub effective_on: Date,
 }
 
 /// One batch of one item.
@@ -71,17 +71,17 @@ pub struct Lot {
     ///
     /// Optional, because not everything expires. A box of tongue depressors has no date on it, and
     /// giving it a far-future one would be a fact nobody recorded.
-    pub expires_on: Option<NaiveDate>,
+    pub expires_on: Option<Date>,
     /// When the lot was first opened, for products whose clock starts then.
     ///
     /// A multi-dose vial has two deadlines: the manufacturer's expiry, and a much shorter beyond-use
     /// window once the stopper is pierced. The second usually runs out first, and it is the one a
     /// practice forgets, because it is not printed on anything.
-    pub opened_on: Option<NaiveDate>,
+    pub opened_on: Option<Date>,
     /// Days after opening the lot remains usable. Meaningless until it is opened.
     pub beyond_use_days: Option<u32>,
     /// When it arrived.
-    pub received_on: NaiveDate,
+    pub received_on: Date,
 }
 
 impl Lot {
@@ -97,7 +97,7 @@ impl Lot {
     /// period. Reading `status` there would be today's answer wearing an as-of question's clothes. A
     /// lot with no recorded history has nothing better than `status`.
     #[must_use]
-    pub fn status_at(&self, as_of: NaiveDate) -> LotStatus {
+    pub fn status_at(&self, as_of: Date) -> LotStatus {
         let effective_on = |change: &&LotStatusChange| change.effective_on;
         let changes = self.status_history.iter();
         changes
@@ -113,10 +113,13 @@ impl Lot {
     /// The clock starts when the vial is pierced, so it does not exist on any date before that.
     /// Applying it regardless would give a lot opened on the 10th a deadline in a question about the
     /// 1st - a date derived from something that had not happened.
-    fn beyond_use(&self, as_of: NaiveDate) -> Option<NaiveDate> {
+    fn beyond_use(&self, as_of: Date) -> Option<Date> {
         self.opened_on
             .filter(|opened_on| *opened_on <= as_of)?
-            .checked_add_days(Days::new(self.beyond_use_days?.into()))
+            .checked_add(SignedDuration::from_hours(
+                24 * i64::from(self.beyond_use_days?),
+            ))
+            .ok()
     }
 
     /// The last day a lot may be used, from whichever of its two clocks runs out first.
@@ -124,7 +127,7 @@ impl Lot {
     /// `None` when neither applies: a lot with no expiry that has not been opened has no last day,
     /// and that is different from having one in the past.
     #[must_use]
-    pub fn last_usable_day(&self, as_of: NaiveDate) -> Option<NaiveDate> {
+    pub fn last_usable_day(&self, as_of: Date) -> Option<Date> {
         // The earlier of the two, because a vial opened three weeks before its printed expiry stops
         // being usable when the beyond-use window closes, not when the carton says.
         [self.expires_on, self.beyond_use(as_of)]
@@ -135,7 +138,7 @@ impl Lot {
 
     /// True when the lot's last usable day is behind `as_of`.
     #[must_use]
-    pub fn is_expired(&self, as_of: NaiveDate) -> bool {
+    pub fn is_expired(&self, as_of: Date) -> bool {
         self.last_usable_day(as_of).is_some_and(|last| last < as_of)
     }
 
@@ -145,7 +148,7 @@ impl Lot {
     /// and "no stock available" in front of a fridge with four visible cartons in it is the message
     /// that makes people stop trusting the system and start keeping a paper book.
     #[must_use]
-    pub fn unusable_reason(&self, as_of: NaiveDate) -> Option<String> {
+    pub fn unusable_reason(&self, as_of: Date) -> Option<String> {
         let lot = &self.lot_number;
         match self.status_at(as_of) {
             LotStatus::Available => {}
@@ -176,7 +179,7 @@ impl Lot {
 
     /// True when the lot can be drawn from.
     #[must_use]
-    pub fn is_usable(&self, as_of: NaiveDate) -> bool {
+    pub fn is_usable(&self, as_of: Date) -> bool {
         self.unusable_reason(as_of).is_none()
     }
 }
@@ -218,7 +221,7 @@ impl Shelf {
     /// and exists so the order is total: an allocation that is not reproducible cannot be reconciled
     /// against a second run of the same numbers.
     #[must_use]
-    pub fn fefo(&self, as_of: NaiveDate) -> Vec<&Lot> {
+    pub fn fefo(&self, as_of: Date) -> Vec<&Lot> {
         soonest_first(self.0.iter(), as_of)
     }
 
@@ -229,10 +232,10 @@ impl Shelf {
     /// and mixing the two into one list gives the person reading it two different jobs under one
     /// heading.
     #[must_use]
-    pub fn expiring_within(&self, as_of: NaiveDate, days: u32) -> Vec<&Lot> {
+    pub fn expiring_within(&self, as_of: Date, days: u32) -> Vec<&Lot> {
         let horizon = as_of
-            .checked_add_days(Days::new(days.into()))
-            .unwrap_or(NaiveDate::MAX);
+            .checked_add(SignedDuration::from_hours(24 * i64::from(days)))
+            .unwrap_or(Date::MAX);
         let mut lots = self.fefo(as_of);
         lots.retain(|lot| {
             lot.last_usable_day(as_of)
@@ -243,10 +246,7 @@ impl Shelf {
 }
 
 /// The usable ones among these lots, in the order [`Shelf::fefo`] describes.
-pub(crate) fn soonest_first<'a>(
-    lots: impl Iterator<Item = &'a Lot>,
-    as_of: NaiveDate,
-) -> Vec<&'a Lot> {
+pub(crate) fn soonest_first<'a>(lots: impl Iterator<Item = &'a Lot>, as_of: Date) -> Vec<&'a Lot> {
     let mut lots: Vec<_> = lots.filter(|lot| lot.is_usable(as_of)).collect();
     lots.sort_by_cached_key(|lot| {
         let last = lot.last_usable_day(as_of);

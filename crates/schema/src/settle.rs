@@ -14,8 +14,14 @@ use crate::{
 pub(crate) struct Findings {
     pub issues: Vec<Issue>,
     /// Whether this is another kind of value altogether, and not the right kind breaking a rule.
-    misshapen: bool,
+    pub misshapen: bool,
+    /// Whether the type refuses this without being told: a field nobody declared, or text that is not
+    /// the day, the moment or the identifier it has to be.
+    pub unreadable: bool,
 }
+
+/// How many problems are worth telling. A long list can have one in every item.
+pub(crate) const ENOUGH: usize = 1_000;
 
 /// Where the problems of one value are written down.
 struct Report<'a> {
@@ -72,7 +78,7 @@ impl Report<'_> {
     }
 }
 
-fn join(at: &str, name: &str) -> String {
+pub(crate) fn join(at: &str, name: &str) -> String {
     if at.is_empty() {
         name.to_owned()
     } else {
@@ -87,6 +93,9 @@ impl Node {
     /// reading the value next does not refuse them: a whole number sent as `2.0`, and a URL with
     /// space around it or a line break in it.
     pub fn settle(&self, value: Option<&mut Value>, at: &str, findings: &mut Findings) {
+        if findings.issues.len() >= ENOUGH {
+            return;
+        }
         let mut report = Report { at, findings };
         match (self, value) {
             (Self::Any, Some(value)) => {
@@ -164,6 +173,10 @@ fn settle_number(
     number: &mut Number,
     report: &mut Report<'_>,
 ) {
+    let whole = whole(number);
+    if range.is_some() && whole.is_none() {
+        return report.misshapen("Invalid input: expected int, received number".to_owned());
+    }
     let before = report.findings.issues.len();
     let is_below = |least: &&Number| number.as_f64() < least.as_f64();
     if let Some(least) = limits.least.as_ref().filter(is_below) {
@@ -177,20 +190,17 @@ fn settle_number(
     if let Some(most) = limits.most.as_ref().filter(is_over) {
         report.add(format!("Too big: expected number to be <={most}"));
     }
-    let (Some(range), true) = (range, report.findings.issues.len() == before) else {
+    let (Some(range), Some(whole), true) = (range, whole, report.findings.issues.len() == before)
+    else {
         return;
     };
-    match whole(number) {
-        None => report.misshapen("Invalid input: expected int, received number".to_owned()),
-        Some(whole) if whole < *range.start() => {
-            let least = range.start();
-            report.add(format!("Too small: expected number to be >={least}"));
-        }
-        Some(whole) if whole > *range.end() => {
-            let most = range.end();
-            report.add(format!("Too big: expected number to be <={most}"));
-        }
-        Some(whole) => *number = Number::from_i128(whole).unwrap_or_else(|| number.clone()),
+    let (least, most) = (range.start(), range.end());
+    if whole < *least {
+        report.add(format!("Too small: expected number to be >={least}"));
+    } else if whole > *most {
+        report.add(format!("Too big: expected number to be <={most}"));
+    } else if let Some(whole) = Number::from_i128(whole) {
+        *number = whole;
     }
 }
 
@@ -227,6 +237,8 @@ fn settle_text(shape: &Text, text: &mut String, report: &mut Report<'_>) {
     let length = text.chars().count();
     report.size(["string", "characters"], length, shape.least, shape.most);
     if let Some(format) = shape.format.filter(|format| !format.matches(text)) {
+        // An email address and a URL are kept as text, and that type takes any.
+        report.findings.unreadable |= ["date", "date-time", "uuid"].contains(&format.name);
         report.add(format.message.to_owned());
     }
     let refuses = |pattern: &&regex::Regex| !pattern.is_match(text);
@@ -275,6 +287,7 @@ fn settle_object(
             if !names.is_empty() {
                 let keys = if names.len() == 1 { "key" } else { "keys" };
                 report.add(format!("Unrecognized {keys}: {}", names.join(", ")));
+                report.findings.unreadable = true;
             }
         }
     }
@@ -286,11 +299,17 @@ fn settle_object(
 /// do not and the value is recognisably one of them, the rules it breaks are the ones reported.
 /// Either way the problems are about what somebody meant to send.
 fn settle_one_of(options: &[Node], value: Option<&mut Value>, report: &mut Report<'_>) {
+    let tells_them_apart = |name: &&str| {
+        options.iter().enumerate().all(|(at, option)| {
+            let tag = option.tag(name);
+            tag.is_some() && options.iter().take(at).all(|other| other.tag(name) != tag)
+        })
+    };
     let tag = match options.first() {
         Some(Node::Object { fields, .. }) => fields
             .iter()
             .map(|field| field.name.as_str())
-            .find(|name| options.iter().all(|option| option.tag(name).is_some())),
+            .find(tells_them_apart),
         _ => None,
     };
     match (tag, value) {
@@ -314,20 +333,27 @@ fn settle_one_of(options: &[Node], value: Option<&mut Value>, report: &mut Repor
         (Some(_), value) => report.expected("object", value),
         (None, None) => report.misshapen("Invalid input".to_owned()),
         (None, Some(value)) => {
-            let mut close = Vec::new();
+            let mut close: Vec<Findings> = Vec::new();
             for option in options {
                 let (mut settled, mut findings) = (value.clone(), Findings::default());
                 option.settle(Some(&mut settled), report.at, &mut findings);
                 if findings.issues.is_empty() {
+                    // The type becomes the first shape it can read, and knows no limits.
+                    if close.iter().any(|earlier| !earlier.unreadable) {
+                        break;
+                    }
                     *value = settled;
                     return;
                 }
                 if !findings.misshapen {
-                    close.push(findings.issues);
+                    close.push(findings);
                 }
             }
             match close.as_mut_slice() {
-                [only] => report.findings.issues.append(only),
+                [only] => {
+                    report.findings.issues.append(&mut only.issues);
+                    report.findings.unreadable |= only.unreadable;
+                }
                 _ => report.misshapen("Invalid input".to_owned()),
             }
         }

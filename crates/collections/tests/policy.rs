@@ -1,19 +1,19 @@
 //! Most of what follows is about not chasing somebody: too soon, twice, or for nothing.
 
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 use openrunic_collections::{
     Action, AgedBalance, AgingBucket, BalanceState, DunningPolicy, age_balance, aging_bucket,
     days_between, next_action, validate_dunning_policy,
 };
 
 /// 20 August 2026, midnight UTC.
-const TODAY: DateTime<Utc> = DateTime::from_timestamp(1_787_184_000, 0).unwrap();
+const TODAY: Timestamp = Timestamp::constant(1_787_184_000, 0);
 
-fn ago(days: i64) -> DateTime<Utc> {
-    TODAY - TimeDelta::days(days)
+fn ago(days: i64) -> Timestamp {
+    TODAY - SignedDuration::from_hours(24 * days)
 }
 
-fn from_now(days: i64) -> DateTime<Utc> {
+fn from_now(days: i64) -> Timestamp {
     ago(-days)
 }
 
@@ -42,7 +42,7 @@ fn act(state: BalanceState) -> Action {
 
 #[test]
 fn today_is_the_day_the_comments_say() {
-    assert_eq!(TODAY.to_rfc3339(), "2026-08-20T00:00:00+00:00");
+    assert_eq!(TODAY.to_string(), "2026-08-20T00:00:00Z");
 }
 
 #[test]
@@ -81,10 +81,13 @@ fn reads_a_balance_not_yet_due_as_current() {
 /// a bucket a practice may act on. Before the due date the same rule counts back a whole day.
 #[test]
 fn counts_only_whole_days() {
-    let almost = TODAY - TimeDelta::hours(30 * 24 + 23);
+    let almost = TODAY - SignedDuration::from_hours(30 * 24 + 23);
     assert_eq!(days_between(almost, TODAY), 30);
     assert_eq!(aging_bucket(days_between(almost, TODAY)), AgingBucket::To30);
-    assert_eq!(days_between(TODAY + TimeDelta::hours(1), TODAY), -1);
+    assert_eq!(
+        days_between(TODAY + SignedDuration::from_hours(1), TODAY),
+        -1
+    );
 }
 
 #[test]
@@ -154,7 +157,7 @@ fn an_interval_longer_than_the_calendar_is_a_notice_that_never_falls_due() {
     };
     assert_eq!(
         next_action(&chased(1, 1), &forever, TODAY),
-        Action::Wait(DateTime::<Utc>::MAX_UTC)
+        Action::Wait(Timestamp::MAX)
     );
 }
 

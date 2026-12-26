@@ -3,7 +3,7 @@
 //! The section a clinician reads first, so it is written in full. "Penicillin" without "anaphylaxis" is
 //! the half that does not change what the next prescriber does.
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 
 use super::cell;
 use crate::Error;
@@ -127,7 +127,7 @@ fn write<'a>(allergy: &'a Allergy, rows: &[String]) -> Option<Element<'a>> {
         id,
         rows,
         allergy.status,
-        span(None::<NaiveDate>, None, is_over),
+        span(None::<Date>, None, is_over),
         observed,
     ))
 }

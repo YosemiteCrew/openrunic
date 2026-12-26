@@ -14,4 +14,4 @@ openrunic-quality.workspace = true
 workspace = true
 
 [dev-dependencies]
-chrono.workspace = true
+jiff.workspace = true

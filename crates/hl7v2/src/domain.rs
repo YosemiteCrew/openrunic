@@ -8,7 +8,7 @@
 //! result without a reference range, a message that does not say when it was sent - all of them are
 //! ordinary, and requiring any of them would mean inventing a value that another clinician then reads.
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 
 use crate::Timestamp;
 
@@ -141,7 +141,7 @@ pub struct Patient {
     /// Middle name.
     pub middle_name: Option<String>,
     /// A date and never an instant. See [`Timestamp`].
-    pub birth_date: Option<NaiveDate>,
+    pub birth_date: Option<Date>,
     /// Administrative sex.
     pub sex: Option<Sex>,
     /// Where they live.

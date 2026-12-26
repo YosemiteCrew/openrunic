@@ -25,12 +25,15 @@ panic = "deny"
 indexing_slicing = "deny"
 
 [workspace.dependencies]
-chrono = { version = "0.4", default-features = false, features = ["std"] }
+jiff = { version = "1.1", default-features = false, features = ["std"] }
 openrunic-database = { path = "crates/database" }
+openrunic-fhir = { path = "crates/fhir" }
+openrunic-forms-engine = { path = "crates/forms-engine" }
 openrunic-hl7v2 = { path = "crates/hl7v2" }
 openrunic-quality = { path = "crates/quality" }
 openrunic-schema = { path = "crates/schema" }
-schemars = { version = "1.2", features = ["chrono04", "preserve_order"] }
+openrunic-terminology = { path = "crates/terminology" }
+schemars = { version = "1.2", features = ["preserve_order"] }
 serde = { version = "1", features = ["derive"] }
 # Without `float_roundtrip` a decimal can be read one bit away from what was sent. `preserve_order`
 # keeps a document's fields in the order it was written in, or a type was declared in.

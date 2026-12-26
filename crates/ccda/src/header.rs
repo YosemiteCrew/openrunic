@@ -3,7 +3,7 @@
 //! The standard fixes the order these come in, and a receiver that checks turns away a document that has
 //! them in another one.
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use openrunic_hl7v2::Timestamp;
 
 use crate::Error;
@@ -95,7 +95,7 @@ pub(crate) fn read_patient(root: &Element<'_>) -> Result<Patient, Error> {
     })
 }
 
-fn read_birth_date(person: Option<&Element<'_>>) -> Result<Option<NaiveDate>, Error> {
+fn read_birth_date(person: Option<&Element<'_>>) -> Result<Option<Date>, Error> {
     read_day(person.and_then(|person| person.child("birthTime")))
 }
 

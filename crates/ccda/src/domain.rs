@@ -6,7 +6,7 @@
 
 use std::fmt;
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use openrunic_hl7v2::Timestamp;
 use serde::Serialize;
 
@@ -175,7 +175,7 @@ pub struct Patient {
     /// Family name.
     pub family_name: String,
     /// Date of birth.
-    pub birth_date: Option<NaiveDate>,
+    pub birth_date: Option<Date>,
     /// Sex.
     pub gender: Gender,
     /// The language they prefer, such as `es`.
@@ -285,7 +285,7 @@ pub struct Allergy {
     /// Whether they still have it.
     pub status: Status,
     /// The day it began.
-    pub onset: Option<NaiveDate>,
+    pub onset: Option<Date>,
 }
 
 /// A medicine somebody takes or took.
@@ -300,9 +300,9 @@ pub struct Medication {
     /// Whether they still take it.
     pub status: Status,
     /// The day they started.
-    pub start: Option<NaiveDate>,
+    pub start: Option<Date>,
     /// The day they stopped.
-    pub end: Option<NaiveDate>,
+    pub end: Option<Date>,
 }
 
 /// An entry on the problem list.
@@ -315,9 +315,9 @@ pub struct Problem {
     /// Whether the person still has it.
     pub status: Status,
     /// The day it began.
-    pub onset: Option<NaiveDate>,
+    pub onset: Option<Date>,
     /// The day it was over.
-    pub resolved: Option<NaiveDate>,
+    pub resolved: Option<Date>,
 }
 
 /// A set of measurements taken together: a laboratory panel, or one round of vital signs.

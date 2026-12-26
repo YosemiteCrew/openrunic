@@ -15,9 +15,11 @@ pub fn some(text: &str) -> Option<String> {
 }
 
 pub fn at(value: &str) -> Option<Timestamp> {
-    Some(match value.parse() {
-        Ok(date) => Timestamp::Date(date),
-        Err(_) => Timestamp::Instant(value.parse().unwrap()),
+    // A time with an offset can be read as a day too, so the length has to tell.
+    Some(if value.len() == "2026-08-14".len() {
+        Timestamp::Date(value.parse().unwrap())
+    } else {
+        Timestamp::Instant(value.parse().unwrap())
     })
 }
 

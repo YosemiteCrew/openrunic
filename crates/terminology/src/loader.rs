@@ -2,8 +2,7 @@
 
 use std::{collections::HashSet, fmt};
 
-use chrono::{DateTime, FixedOffset, NaiveDate};
-use openrunic_schema::{Issue, Reader, read};
+use openrunic_schema::{Day, Instant, Issue, Reader, read};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -56,7 +55,7 @@ pub struct Manifest {
     #[schemars(length(min = 1))]
     pub source_name: String,
     /// When its publisher released it.
-    pub source_release_date: NaiveDate,
+    pub source_release_date: Day,
     /// The hash of the file.
     pub content_hash: ContentHash,
     /// How many codes it has, when the publisher says. It is how a truncated file is caught.
@@ -79,7 +78,7 @@ pub struct Attestation {
     #[schemars(length(min = 1))]
     pub attested_role: Option<String>,
     /// When they said so.
-    pub attested_at: DateTime<FixedOffset>,
+    pub attested_at: Instant,
     /// Nothing but `true` is accepted. There is no default and no missing field that means yes, so
     /// a template cannot fill it in without anybody noticing.
     #[schemars(extend("const" = true))]

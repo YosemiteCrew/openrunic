@@ -16,7 +16,7 @@ mod reader;
 mod remittance;
 mod writer;
 
-use chrono::{DateTime, NaiveDate, Utc};
+use jiff::{Timestamp, civil::Date};
 use openrunic_x12::{Cents, Error, Segment, read_interchange};
 
 /// What a test returns, so a document that will not read fails with the codec's own message.
@@ -122,11 +122,11 @@ fn refused(tag: &str, position: usize, value: &str) -> Option<(String, Option<us
     Some((tag.into(), Some(position), value.into()))
 }
 
-fn day(date: &str) -> NaiveDate {
+fn day(date: &str) -> Date {
     date.parse().unwrap_or_default()
 }
 
-fn instant(at: &str) -> DateTime<Utc> {
+fn instant(at: &str) -> Timestamp {
     at.parse().unwrap_or_default()
 }
 

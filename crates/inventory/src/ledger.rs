@@ -26,7 +26,7 @@
 
 use std::{cmp::Ordering, collections::BTreeMap, fmt};
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -124,7 +124,7 @@ pub struct Movement {
     /// How much.
     pub quantity: Quantity,
     /// The day it happened, not the day it was typed.
-    pub occurred_on: NaiveDate,
+    pub occurred_on: Date,
     /// Who posted it. Required, including for corrections.
     pub actor_id: Uuid,
     /// The movement this one corrects, when it is a correction.
@@ -224,14 +224,14 @@ impl Ledger {
     /// Bounded by date rather than summing everything, because the question a count asks is "what
     /// should have been here on the day we counted". Movements entered later for earlier days have to
     /// land in that answer while movements for later days must not.
-    fn until(&self, as_of: NaiveDate) -> impl Iterator<Item = &Movement> {
+    fn until(&self, as_of: Date) -> impl Iterator<Item = &Movement> {
         let movements = self.0.iter();
         movements.filter(move |movement| movement.occurred_on <= as_of)
     }
 
     /// What is on hand in one lot as of a date.
     #[must_use]
-    pub fn lot_balance(&self, lot_id: Uuid, as_of: NaiveDate) -> Balance {
+    pub fn lot_balance(&self, lot_id: Uuid, as_of: Date) -> Balance {
         self.until(as_of)
             .filter(|movement| movement.lot_id == lot_id)
             .fold(Balance::default(), post)
@@ -240,7 +240,7 @@ impl Ledger {
     /// On hand per lot for one item. Lots at zero are included; lots nothing was ever posted against
     /// are not.
     #[must_use]
-    pub fn balances_by_lot(&self, item_id: Uuid, as_of: NaiveDate) -> BTreeMap<Uuid, Balance> {
+    pub fn balances_by_lot(&self, item_id: Uuid, as_of: Date) -> BTreeMap<Uuid, Balance> {
         let mut balances = BTreeMap::new();
         for movement in self
             .until(as_of)
@@ -254,7 +254,7 @@ impl Ledger {
 
     /// Everything on hand for one item across its lots, usable or not.
     #[must_use]
-    pub fn item_balance(&self, item_id: Uuid, as_of: NaiveDate) -> Balance {
+    pub fn item_balance(&self, item_id: Uuid, as_of: Date) -> Balance {
         self.balances_by_lot(item_id, as_of).into_values().sum()
     }
 
@@ -266,7 +266,7 @@ impl Ledger {
     /// real reconciliation finding - stock left before it arrived - and the stockroom needs it
     /// surfaced rather than swallowed.
     #[must_use]
-    pub fn negative_balances(&self, item_id: Uuid, as_of: NaiveDate) -> BTreeMap<Uuid, Balance> {
+    pub fn negative_balances(&self, item_id: Uuid, as_of: Date) -> BTreeMap<Uuid, Balance> {
         let mut balances = self.balances_by_lot(item_id, as_of);
         balances.retain(|_, balance| balance.is_negative());
         balances
@@ -292,7 +292,7 @@ impl Shelf {
     /// does: it takes from the others. A negative lot is a reconciliation finding; it is not stock
     /// owed back.
     #[must_use]
-    pub fn usable_balance(&self, ledger: &Ledger, item_id: Uuid, as_of: NaiveDate) -> Quantity {
+    pub fn usable_balance(&self, ledger: &Ledger, item_id: Uuid, as_of: Date) -> Quantity {
         let drawable = self.drawable(ledger, item_id, as_of);
         drawable.into_iter().map(|(_, held)| held).sum()
     }
@@ -312,7 +312,7 @@ impl Shelf {
         ledger: &Ledger,
         item_id: Uuid,
         reorder_level: Option<Quantity>,
-        as_of: NaiveDate,
+        as_of: Date,
     ) -> bool {
         reorder_level.is_some_and(|level| self.usable_balance(ledger, item_id, as_of) <= level)
     }

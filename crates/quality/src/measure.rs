@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 /// A coded fact about a patient, as a measure sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -9,7 +9,7 @@ pub struct CodedEvent {
     pub code: String,
     /// When it happened or began, or when it was recorded where nobody knows. Measures care about
     /// order and about the period.
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
 }
 
 /// A numeric observation, such as a blood pressure or a lab result.
@@ -34,9 +34,9 @@ pub struct MeasureSubject {
     /// Identifies the patient.
     pub patient_id: String,
     /// `None` when it was never recorded.
-    pub birth_date: Option<DateTime<Utc>>,
+    pub birth_date: Option<Timestamp>,
     /// `None` when the patient is alive. Several measures exclude the deceased.
-    pub deceased_at: Option<DateTime<Utc>>,
+    pub deceased_at: Option<Timestamp>,
     /// Diagnoses.
     pub conditions: Vec<CodedEvent>,
     /// Visits.
@@ -55,15 +55,15 @@ pub struct MeasureSubject {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MeasurementPeriod {
     /// Inclusive.
-    pub start: DateTime<Utc>,
+    pub start: Timestamp,
     /// Exclusive.
-    pub end: DateTime<Utc>,
+    pub end: Timestamp,
 }
 
 impl MeasurementPeriod {
     /// Whether an instant falls inside the period.
     #[must_use]
-    pub fn contains(&self, at: DateTime<Utc>) -> bool {
+    pub fn contains(&self, at: Timestamp) -> bool {
         (self.start..self.end).contains(&at)
     }
 }

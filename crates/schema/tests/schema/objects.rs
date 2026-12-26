@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use openrunic_schema::{Issue, Reader, read};
+use openrunic_schema::{Day, Issue, Reader, read};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -127,6 +127,19 @@ fn only_a_list_of_names_is_called_a_record() {
     );
     assert_eq!(problems::<Nothing>(json!([])), received("object"));
     assert_eq!(problems::<Mixed>(json!([])), received("object"));
+}
+
+/// Whoever sends a million wrong items is told so without an answer that is a hundred times as long.
+#[test]
+fn nobody_is_told_more_than_a_thousand_problems() {
+    let wrong = vec![1; 5_000];
+    assert_eq!(problems::<Vec<String>>(json!(wrong)).len(), 1_000);
+    let named = wrong.iter().enumerate();
+    let named: Map<_, _> = named
+        .map(|(at, one)| (at.to_string(), json!(one)))
+        .collect();
+    let named = problems::<BTreeMap<String, String>>(named.into());
+    assert_eq!(named.len(), 1_000);
 }
 
 #[test]
@@ -325,13 +338,112 @@ fn a_shape_can_be_told_from_a_plain_value() {
     assert_eq!(problems::<Note>(json!(3)), ["Invalid input"]);
 }
 
+#[derive(Debug, Deserialize, JsonSchema, PartialEq)]
+#[serde(untagged)]
+enum Stay {
+    Nights {
+        #[schemars(extend("const" = "stay"))]
+        kind: String,
+        nights: u32,
+    },
+    Hours {
+        #[schemars(extend("const" = "stay"))]
+        kind: String,
+        hours: u32,
+    },
+}
+
 #[test]
 fn a_field_every_shape_has_does_not_tell_them_apart() {
-    let read = read::<Visit>(json!({ "state": "shut", "queue": 3 }));
     let walk_in = Visit::WalkIn {
         kind: None,
         state: State::Shut,
         queue: 3,
     };
-    assert_eq!(read, Ok(walk_in));
+    assert_eq!(read(json!({ "state": "shut", "queue": 3 })), Ok(walk_in));
+    let hours = Stay::Hours {
+        kind: "stay".to_owned(),
+        hours: 3,
+    };
+    assert_eq!(read(json!({ "kind": "stay", "hours": 3 })), Ok(hours));
+}
+
+#[derive(Debug, Deserialize, JsonSchema, PartialEq)]
+#[serde(untagged)]
+enum Dose {
+    Few(#[schemars(range(max = 10))] u32),
+    Many(#[schemars(range(min = 100))] u32),
+}
+
+#[derive(Debug, Deserialize, JsonSchema, PartialEq)]
+#[serde(untagged)]
+enum Sold {
+    Packs(Packs),
+    Units(Units),
+}
+
+#[derive(Debug, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Packs {
+    #[schemars(length(max = 3))]
+    lot: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Units {
+    lot: String,
+    units: u32,
+}
+
+#[derive(Debug, Deserialize, JsonSchema, PartialEq)]
+#[serde(untagged)]
+enum When {
+    Day(Day),
+    Said(String),
+}
+
+/// The type is the first shape that can be read, whatever the limits of that one say.
+#[test]
+fn a_value_is_held_to_the_limits_of_the_shape_it_would_be_read_as() {
+    assert_eq!(read(json!(10)), Ok(Dose::Few(10)));
+    assert_eq!(
+        problems::<Dose>(json!(500)),
+        ["Too big: expected number to be <=10"]
+    );
+    // These two are not read as the first shape, because the type refuses that by itself.
+    let units = Units {
+        lot: "A-1234".to_owned(),
+        units: 5,
+    };
+    assert_eq!(
+        read(json!({ "lot": "A-1234", "units": 5 })),
+        Ok(Sold::Units(units))
+    );
+    assert_eq!(
+        read(json!("next week")),
+        Ok(When::Said("next week".to_owned()))
+    );
+}
+
+/// The type refuses the first of these for what is in it, so the second is what it becomes.
+#[test]
+fn a_shape_with_something_unreadable_in_it_is_passed_over() {
+    #[derive(Debug, Deserialize, JsonSchema, PartialEq)]
+    #[serde(untagged)]
+    enum Line {
+        Sale { sold: Sold },
+        Note { sold: BTreeMap<String, String> },
+    }
+    let sold = BTreeMap::from([("lot", "A-1"), ("shelf", "3")]);
+    let sent = json!({ "sold": sold });
+    let sold = sold
+        .into_iter()
+        .map(|(name, text)| (name.to_owned(), text.to_owned()));
+    assert_eq!(
+        read(sent),
+        Ok(Line::Note {
+            sold: sold.collect()
+        })
+    );
 }

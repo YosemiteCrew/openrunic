@@ -1,4 +1,3 @@
-use chrono::Days;
 use openrunic_inventory::{Lot, LotStatus, LotStatusChange, Shelf};
 use uuid::Uuid;
 
@@ -49,7 +48,7 @@ fn whichever_clock_runs_out_first_governs_an_opened_vial() {
         };
         assert_eq!(vial.last_usable_day(day(TODAY)), Some(day(last)));
         assert!(!vial.is_expired(day(last)));
-        assert!(vial.is_expired(day(last) + Days::new(1)));
+        assert!(vial.is_expired(day(last).tomorrow().unwrap()));
     }
 }
 

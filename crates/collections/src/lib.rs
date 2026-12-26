@@ -17,7 +17,7 @@
 //! applied evenly, that nobody is dunned faster than the practice said, and that the decision is
 //! explainable afterwards.
 
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
 
 const MS_PER_DAY: i64 = 24 * 60 * 60 * 1000;
@@ -84,18 +84,18 @@ pub struct BalanceState {
     /// Which notice has already gone out. 0 means none has.
     pub notices_sent: u32,
     /// When the last notice went out, if one has.
-    pub last_notice_at: Option<DateTime<Utc>>,
+    pub last_notice_at: Option<Timestamp>,
     /// When the balance first became the patient's to pay.
-    pub due_since: DateTime<Utc>,
+    pub due_since: Timestamp,
     /// Set while the practice has agreed not to chase: a dispute, or hardship.
-    pub held_until: Option<DateTime<Utc>>,
+    pub held_until: Option<Timestamp>,
 }
 
 /// What should happen to a balance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     /// Nothing to do: the schedule says the next notice is not due until then.
-    Wait(DateTime<Utc>),
+    Wait(Timestamp),
     /// Send the next notice, which will be this one, counting from 1.
     Notice(u32),
     /// Small enough that chasing it costs more than it recovers.
@@ -103,7 +103,7 @@ pub enum Action {
     /// Every notice has been sent and the balance is still owed. A human decides.
     Escalate,
     /// The practice agreed not to chase this until then.
-    Held(DateTime<Utc>),
+    Held(Timestamp),
     /// There is nothing owed.
     Settled,
 }
@@ -136,8 +136,8 @@ pub struct AgedBalance {
 
 /// Whole days from `from` to `to`, negative when `to` is earlier.
 #[must_use]
-pub fn days_between(from: DateTime<Utc>, to: DateTime<Utc>) -> i64 {
-    (to - from).num_milliseconds().div_euclid(MS_PER_DAY)
+pub fn days_between(from: Timestamp, to: Timestamp) -> i64 {
+    (to.as_millisecond() - from.as_millisecond()).div_euclid(MS_PER_DAY)
 }
 
 /// The report column a number of days overdue falls in.
@@ -156,7 +156,7 @@ pub const fn aging_bucket(days_overdue: i64) -> AgingBucket {
 ///
 /// `None` means no further notice is scheduled, either because the practice has sent all of them or
 /// because none has gone out yet and the first is due now.
-fn next_notice_due_at(state: &BalanceState, policy: &DunningPolicy) -> Option<DateTime<Utc>> {
+fn next_notice_due_at(state: &BalanceState, policy: &DunningPolicy) -> Option<Timestamp> {
     let sent = usize::try_from(state.notices_sent).ok()?;
     let interval = *policy.interval_days.get(sent.checked_sub(1)?)?;
     // The gap floor can only ever push a notice later, never earlier. Taking the maximum rather than
@@ -166,8 +166,8 @@ fn next_notice_due_at(state: &BalanceState, policy: &DunningPolicy) -> Option<Da
     Some(
         state
             .last_notice_at?
-            .checked_add_signed(TimeDelta::days(days.into()))
-            .unwrap_or(DateTime::<Utc>::MAX_UTC),
+            .checked_add(SignedDuration::from_hours(24 * i64::from(days)))
+            .unwrap_or(Timestamp::MAX),
     )
 }
 
@@ -177,7 +177,7 @@ fn next_notice_due_at(state: &BalanceState, policy: &DunningPolicy) -> Option<Da
 /// never produce a notice whatever else is true of it. A hold beats the schedule, because a hold is
 /// the practice's own promise. Only then does the money matter, and only then the calendar.
 #[must_use]
-pub fn next_action(state: &BalanceState, policy: &DunningPolicy, today: DateTime<Utc>) -> Action {
+pub fn next_action(state: &BalanceState, policy: &DunningPolicy, today: Timestamp) -> Action {
     if state.balance_cents <= 0 {
         return Action::Settled;
     }
@@ -203,11 +203,7 @@ pub fn next_action(state: &BalanceState, policy: &DunningPolicy, today: DateTime
 
 /// Ages one balance and decides what should happen to it.
 #[must_use]
-pub fn age_balance(
-    state: &BalanceState,
-    policy: &DunningPolicy,
-    today: DateTime<Utc>,
-) -> AgedBalance {
+pub fn age_balance(state: &BalanceState, policy: &DunningPolicy, today: Timestamp) -> AgedBalance {
     let days_overdue = days_between(state.due_since, today);
     AgedBalance {
         days_overdue,

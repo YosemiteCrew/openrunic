@@ -1,6 +1,6 @@
 //! The kinds of text that have a form of their own.
 
-use std::sync::LazyLock;
+use std::{error::Error, fmt, sync::LazyLock};
 
 use regex::Regex;
 
@@ -38,8 +38,8 @@ const EMAIL: &str = r"^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(
 
 static FORMATS: LazyLock<Vec<Format>> = LazyLock::new(|| {
     let patterns = [
-        ("date", "expected YYYY-MM-DD", DAY),
-        ("date-time", "Invalid ISO datetime", INSTANT),
+        ("date", NOT_A_DAY.0, DAY),
+        ("date-time", NOT_A_MOMENT.0, INSTANT),
         ("uuid", "Invalid UUID", UUID),
         ("email", "Invalid email address", EMAIL),
     ];
@@ -61,6 +61,32 @@ static FORMATS: LazyLock<Vec<Format>> = LazyLock::new(|| {
     });
     formats
 });
+
+/// What is said about a text that is no [`Day`](crate::Day) or no [`Instant`](crate::Instant).
+///
+/// It says what was expected and never what the text was, like everything here.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Unreadable(&'static str);
+
+pub(crate) const NOT_A_DAY: Unreadable = Unreadable("expected YYYY-MM-DD");
+pub(crate) const NOT_A_MOMENT: Unreadable = Unreadable("Invalid ISO datetime");
+
+impl fmt::Display for Unreadable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl Error for Unreadable {}
+
+/// Whether a text has a format JSON Schema has a name for, such as `date` or `date-time`.
+///
+/// For a value whose format is not known until something has been read, as in a form somebody drew up.
+/// A type says it with an attribute instead.
+#[must_use]
+pub fn has_format(name: &str, text: &str) -> bool {
+    Format::named(name).is_some_and(|format| format.matches(text))
+}
 
 impl Format {
     /// The format JSON Schema calls this, when it is one that can be checked.

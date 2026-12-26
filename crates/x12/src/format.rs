@@ -8,7 +8,7 @@
 //! Instants are formatted in UTC on purpose. Formatting one in the server's local zone is how a claim
 //! for a Monday appointment reaches the payer dated Sunday.
 
-use chrono::{DateTime, NaiveDate, Utc};
+use jiff::{Timestamp, civil::Date, tz::Offset};
 
 /// Money, in integer cents. Signed: reversals and recoupments are genuinely negative.
 pub type Cents = i64;
@@ -89,26 +89,29 @@ pub fn parse_count(value: &str) -> Option<usize> {
 
 /// Reads a CCYYMMDD element. A date that is not on the calendar is not a date.
 #[must_use]
-pub fn parse_date(value: &str) -> Option<NaiveDate> {
+pub fn parse_date(value: &str) -> Option<Date> {
     if value.len() != 8 || !all_digits(value) {
         return None;
     }
-    let part = |range: std::ops::Range<usize>| value.get(range)?.parse::<u32>().ok();
-    let year = i32::try_from(part(0..4)?).ok()?;
-    NaiveDate::from_ymd_opt(year, part(4..6)?, part(6..8)?)
+    let pair = |range: std::ops::Range<usize>| value.get(range)?.parse::<i8>().ok();
+    let year = value.get(0..4)?.parse().ok()?;
+    Date::new(year, pair(4..6)?, pair(6..8)?).ok()
 }
 
 /// CCYYMMDD, the D8 date format used everywhere except ISA09.
-pub fn date8(value: NaiveDate) -> String {
-    value.format("%Y%m%d").to_string()
+pub fn date8(value: Date) -> String {
+    value.strftime("%Y%m%d").to_string()
 }
 
 /// YYMMDD, which only ISA09 still uses.
-pub fn date6(value: DateTime<Utc>) -> String {
-    value.format("%y%m%d").to_string()
+pub fn date6(value: Timestamp) -> String {
+    // `%y` is an error for a year after 2068, so the century is taken off by hand.
+    let day = Offset::UTC.to_datetime(value).date();
+    let year = day.year().rem_euclid(100);
+    format!("{year:02}{:02}{:02}", day.month(), day.day())
 }
 
 /// HHMM, used by ISA10, GS05 and BHT05.
-pub fn time4(value: DateTime<Utc>) -> String {
-    value.format("%H%M").to_string()
+pub fn time4(value: Timestamp) -> String {
+    value.strftime("%H%M").to_string()
 }

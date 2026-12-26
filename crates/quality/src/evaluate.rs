@@ -5,7 +5,7 @@
 
 use std::collections::HashSet;
 
-use chrono::{DateTime, Datelike, Utc};
+use jiff::{Timestamp, tz::Offset};
 
 use crate::measure::{
     CodedEvent, Criterion, CriterionContext, CriterionResult, MeasureDefinition, MeasureSubject,
@@ -191,9 +191,10 @@ fn count(measure: &MeasureDefinition, context: &CriterionContext<'_>, report: &m
 
 /// Whole years between two instants, the way an age is spoken.
 #[must_use]
-pub fn age_at(birth_date: DateTime<Utc>, at: DateTime<Utc>) -> i32 {
-    let had_birthday = (at.month(), at.day()) >= (birth_date.month(), birth_date.day());
-    at.year() - birth_date.year() - i32::from(!had_birthday)
+pub fn age_at(birth_date: Timestamp, at: Timestamp) -> i32 {
+    let [born, today] = [birth_date, at].map(|moment| Offset::UTC.to_datetime(moment).date());
+    let had_birthday = (today.month(), today.day()) >= (born.month(), born.day());
+    i32::from(today.year()) - i32::from(born.year()) - i32::from(!had_birthday)
 }
 
 /// Whether any event in the period is in the value set.

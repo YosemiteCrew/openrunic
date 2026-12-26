@@ -5,7 +5,7 @@
 //! here, where they are cheap to test exhaustively, and never reach the transaction modules, which
 //! only ever see already-validated segments.
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 
 use crate::delimiters::Delimiters;
 use crate::error::{Error, Location};
@@ -298,12 +298,12 @@ impl<'a> Placed<'a> {
         self.parsed(position, parse_number, "a number")
     }
 
-    pub fn date(self, position: usize) -> Result<Option<NaiveDate>, Error> {
+    pub fn date(self, position: usize) -> Result<Option<Date>, Error> {
         self.parsed(position, parse_date, "a real date written CCYYMMDD")
     }
 
     /// Parses `value`, one part of the element at `position`, as a date.
-    pub fn date_in(self, position: usize, value: &str) -> Result<NaiveDate, Error> {
+    pub fn date_in(self, position: usize, value: &str) -> Result<Date, Error> {
         parse_date(value)
             .ok_or_else(|| self.invalid(position, value, "a real date written CCYYMMDD"))
     }

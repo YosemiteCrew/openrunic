@@ -2,8 +2,7 @@
 
 use std::{collections::BTreeMap, fmt};
 
-use chrono::{DateTime, FixedOffset, NaiveDate};
-use openrunic_schema::read;
+use openrunic_schema::{Day, Instant, Reader, has_format, read};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Deserializer, de};
 use serde_json::{Value, json};
@@ -27,6 +26,9 @@ struct Id(#[schemars(extend("format" = "uuid"))] String);
 
 #[derive(Debug, Deserialize, JsonSchema, PartialEq)]
 struct Lower(#[schemars(regex(pattern = "^[a-z]+$"))] String);
+
+#[derive(Debug, Deserialize, JsonSchema, PartialEq)]
+struct TenDigits(#[schemars(regex(pattern = r"^\d{10}$"))] String);
 
 #[derive(Debug, Deserialize, JsonSchema, PartialEq)]
 struct PageSize(#[schemars(range(min = 1, max = 100))] u32);
@@ -112,7 +114,7 @@ fn a_null_character_is_refused_wherever_it_hides() {
 fn a_day_has_to_exist() {
     for day in ["2024-02-29", "2000-02-29", "2026-12-31", "1994-04-30"] {
         assert_eq!(
-            read::<NaiveDate>(json!(day)).map(|day| day.to_string()),
+            read::<Day>(json!(day)).map(|day| day.to_string()),
             Ok(day.to_owned())
         );
     }
@@ -122,36 +124,35 @@ fn a_day_has_to_exist() {
         "2026-04-31",
         "2026-13-01",
         "2026-00-01",
+        "2026-01-00",
         "2026-1-1",
         "26-01-01",
+        "17/04/1991",
+        "yesterday",
         "2026-01-01T00:00:00Z",
         " 2026-01-01",
         "",
     ] {
         assert_eq!(
-            problems::<NaiveDate>(json!(day)),
+            problems::<Day>(json!(day)),
             ["expected YYYY-MM-DD"],
             "{day}"
         );
     }
-    assert_eq!(
-        problems::<NaiveDate>(json!(20_260_101)),
-        ["expected YYYY-MM-DD"]
-    );
+    assert_eq!(problems::<Day>(json!(20_260_101)), ["expected YYYY-MM-DD"]);
 }
 
 #[test]
 fn an_instant_needs_its_seconds_and_its_zone() {
     for instant in [
         "2026-08-13T09:00:00Z",
-        "2026-08-13T09:00:00.123456Z",
+        "2026-08-13T09:00:00.123456789Z",
         "2026-08-13T23:59:59+05:30",
         "2024-02-29T00:00:00-11:00",
+        "2000-02-29T00:00:00Z",
+        "0000-02-29T00:00:00Z",
     ] {
-        assert!(
-            read::<DateTime<FixedOffset>>(json!(instant)).is_ok(),
-            "{instant}"
-        );
+        assert!(read::<Instant>(json!(instant)).is_ok(), "{instant}");
     }
     for instant in [
         "2026-08-13",
@@ -162,11 +163,16 @@ fn an_instant_needs_its_seconds_and_its_zone() {
         "2026-08-13T09:00:60Z",
         "2026-08-13 09:00:00Z",
         "2026-02-30T09:00:00Z",
+        "1900-02-29T09:00:00Z",
+        "2026-13-01T09:00:00Z",
         "2026-08-13T09:00:00+0530",
+        "2026-08-13T09:00:00+25:00",
+        "09:00:00Z",
         "last Tuesday",
+        "",
     ] {
         assert_eq!(
-            problems::<DateTime<FixedOffset>>(json!(instant)),
+            problems::<Instant>(json!(instant)),
             ["Invalid ISO datetime"],
             "{instant}"
         );
@@ -178,6 +184,7 @@ fn an_identifier_is_written_in_full() {
     for id in [
         "018f2b6e-0000-7000-8000-000000000001",
         "018F2B6E-0000-4000-B000-00000000000A",
+        "123e4567-e89b-12d3-a456-426614174000",
         "00000000-0000-0000-0000-000000000000",
         "ffffffff-ffff-ffff-ffff-ffffffffffff",
     ] {
@@ -187,7 +194,11 @@ fn an_identifier_is_written_in_full() {
         "018f2b6e0000700080000000000000001",
         "{018f2b6e-0000-7000-8000-000000000001}",
         "018f2b6e-0000-9000-8000-000000000001",
+        "018f2b6e-0000-0000-8000-000000000001",
         "018f2b6e-0000-7000-c000-000000000001",
+        "018f2b6e-0000-7000-0000-000000000001",
+        "018f2b6e-0000-7000-8000-0000000000011",
+        " 018f2b6e-0000-7000-8000-000000000001",
         "",
     ] {
         assert_eq!(problems::<Id>(json!(id)), ["Invalid UUID"], "{id}");
@@ -245,6 +256,21 @@ fn a_url_is_kept_as_written_without_the_space_around_it() {
 }
 
 #[test]
+fn a_format_can_be_asked_for_by_name() {
+    for (name, right, wrong) in [
+        ("date", "2024-02-29", "2026-02-29"),
+        ("date-time", "2026-08-13T09:00:00Z", "2026-08-13T09:00:00"),
+        ("uuid", "018f2b6e-0000-7000-8000-000000000001", "018f2b6e"),
+        ("email", "ada@example.org", "ada@example"),
+        ("uri", "https://example.org/a", "example.org"),
+    ] {
+        assert!(has_format(name, right), "{name}");
+        assert!(!has_format(name, wrong), "{name}");
+    }
+    assert!(!has_format("day", "2024-02-29"));
+}
+
+#[test]
 fn text_can_be_held_to_a_pattern() {
     assert_eq!(read(json!("abc")), Ok(Lower("abc".to_owned())));
     assert_eq!(
@@ -253,16 +279,32 @@ fn text_can_be_held_to_a_pattern() {
     );
 }
 
+/// In the published description `\d` is one of ten characters. Most scripts have digits of their own.
+#[test]
+fn a_digit_in_a_pattern_is_one_of_ten() {
+    let digits = "1234567893";
+    assert_eq!(read(json!(digits)), Ok(TenDigits(digits.to_owned())));
+    for others in ["١٢٣٤٥٦٧٨٩٣", "１２３４５６７８９３"] {
+        assert_eq!(
+            problems::<TenDigits>(json!(others)),
+            [r"Invalid string: must match pattern /^\d{10}$/"]
+        );
+    }
+}
+
 #[test]
 fn a_whole_number_may_be_written_with_a_point() {
     assert_eq!(read(json!(2)), Ok(PageSize(2)));
     assert_eq!(read(json!(2.0)), Ok(PageSize(2)));
     assert_eq!(read(json!(1e2)), Ok(PageSize(100)));
     assert_eq!(read(json!(-3.0)), Ok(-3_i64));
-    assert_eq!(
-        problems::<PageSize>(json!(2.5)),
-        ["Invalid input: expected int, received number"]
-    );
+    // Whether it is a whole number comes before how large it may be.
+    for number in [2.5, 0.5, 100.5] {
+        assert_eq!(
+            problems::<PageSize>(json!(number)),
+            ["Invalid input: expected int, received number"]
+        );
+    }
     assert_eq!(
         problems::<PageSize>(json!("2")),
         ["Invalid input: expected number, received string"]
@@ -455,6 +497,21 @@ fn a_type_with_a_rule_of_its_own_is_reported_where_it_is() {
     );
 }
 
+#[test]
+fn an_enum_without_a_tag_says_itself_what_it_takes() {
+    #[derive(Debug, Deserialize, JsonSchema)]
+    #[serde(untagged, expecting = "must be a quantity or a word")]
+    #[allow(dead_code)]
+    enum Amount {
+        Measured(Tenths),
+        Said(String),
+    }
+    assert_eq!(
+        problems::<Vec<Amount>>(json!([0.5, "some", 0.25])),
+        ["2: must be a quantity or a word"]
+    );
+}
+
 /// A type whose description says something this crate does not know how to check.
 macro_rules! described_as {
     ($name:ident, $schema:tt) => {
@@ -496,4 +553,26 @@ fn a_rule_that_cannot_be_checked_refuses_everything() {
         problems::<Nothing>(json!([1])),
         [format!("0: {}", unsupported("false"))]
     );
+}
+
+/// A length in letters is a slip, and so is one name where a list of names belongs. Either would be
+/// published, and nobody would keep to it.
+#[test]
+fn a_word_that_says_what_it_cannot_mean_is_not_passed_over() {
+    for (word, description) in [
+        ("maxLength", json!({ "type": "string", "maxLength": "ten" })),
+        ("pattern", json!({ "type": "string", "pattern": 7 })),
+        ("format", json!({ "type": "string", "format": 7 })),
+        ("minimum", json!({ "type": "integer", "minimum": "0" })),
+        ("maxItems", json!({ "type": "array", "maxItems": -1 })),
+        ("required", json!({ "type": "object", "required": "name" })),
+        ("properties", json!({ "type": "object", "properties": [] })),
+        ("enum", json!({ "enum": "a" })),
+        ("anyOf", json!({ "anyOf": {} })),
+        ("oneOf", json!({ "oneOf": {} })),
+    ] {
+        let issues = Reader::<Value>::of(&description).read(json!({}));
+        let message = format!("Cannot be checked: \"{word}\" is not supported");
+        assert_eq!(issues.unwrap_err()[0].message, message);
+    }
 }

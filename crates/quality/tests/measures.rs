@@ -5,7 +5,7 @@
 
 use std::collections::HashSet;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use openrunic_quality::{
     CMS122, CMS165, CodedEvent, CriterionResult, EvaluateOptions, MEASURES, MeasureDefinition,
     MeasureReport, MeasureSubject, MeasureUnavailable, MeasurementPeriod, NumericEvent, age_at,
@@ -32,11 +32,11 @@ fn in_value_set(url: &str, event: &CodedEvent) -> bool {
     event.system == SYSTEM && CODES.contains(&(url, event.code.as_str()))
 }
 
-fn at(instant: &str) -> DateTime<Utc> {
+fn at(instant: &str) -> Timestamp {
     instant.parse().unwrap_or_default()
 }
 
-fn day(date: &str) -> DateTime<Utc> {
+fn day(date: &str) -> Timestamp {
     at(&format!("{date}T00:00:00Z"))
 }
 

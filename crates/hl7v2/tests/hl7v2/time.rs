@@ -101,9 +101,9 @@ fn writes_an_instant_in_utc_and_a_date_as_a_date() {
 
 #[test]
 fn is_made_from_a_date_or_an_instant() {
-    let day: chrono::NaiveDate = "1994-03-02".parse().unwrap();
+    let day: jiff::civil::Date = "1994-03-02".parse().unwrap();
     assert_eq!(Timestamp::from(day), Timestamp::Date(day));
-    let instant: chrono::DateTime<chrono::Utc> = "2026-08-14T09:30:00Z".parse().unwrap();
+    let instant: jiff::Timestamp = "2026-08-14T09:30:00Z".parse().unwrap();
     assert_eq!(Timestamp::from(instant), Timestamp::Instant(instant));
 }
 

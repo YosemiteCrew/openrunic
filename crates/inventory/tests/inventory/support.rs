@@ -1,6 +1,6 @@
 //! Lots and movements to start from, and shorthand for the values in them.
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use openrunic_inventory::{Ledger, Lot, LotStatus, Movement, MovementKind, Quantity, Shelf};
 use uuid::Uuid;
 
@@ -17,7 +17,7 @@ pub const fn id(name: &str) -> Uuid {
     Uuid::from_bytes(bytes)
 }
 
-pub fn day(date: &str) -> NaiveDate {
+pub fn day(date: &str) -> Date {
     date.parse().unwrap()
 }
 

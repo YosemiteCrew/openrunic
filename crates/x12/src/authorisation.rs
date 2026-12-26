@@ -28,7 +28,7 @@
 //! It does not decide whether a service needs authorisation. That is a payer policy question answered
 //! by a contract and a code list, not by a transaction.
 
-use chrono::{DateTime, NaiveDate, Utc};
+use jiff::{Timestamp, civil::Date, tz::Offset};
 
 use crate::domain::{
     Gender, MAX_DIAGNOSES, NamedParty, ServiceDates, check_limit, check_npi, dated, demographics,
@@ -123,7 +123,7 @@ pub struct Request {
     /// BHT03.
     pub originator_transaction_id: String,
     /// BHT04 and BHT05.
-    pub created: DateTime<Utc>,
+    pub created: Timestamp,
 }
 
 /// Encodes one authorisation request as a complete 278 interchange.
@@ -190,7 +190,7 @@ fn build(request: &Request) -> Vec<Segment> {
             "0007",
             "13",
             &request.originator_transaction_id,
-            date8(request.created.date_naive()),
+            date8(Offset::UTC.to_datetime(request.created).date()),
             time4(request.created),
             // A reservation is the one kind of request that is named here as well.
             match service.request_category {
@@ -354,9 +354,9 @@ pub struct Response {
     /// What that count is of.
     pub certified_unit: Option<String>,
     /// The first day the authorisation is valid.
-    pub effective_from: Option<NaiveDate>,
+    pub effective_from: Option<Date>,
     /// The last.
-    pub effective_to: Option<NaiveDate>,
+    pub effective_to: Option<Date>,
     /// Free text the payer attached, when it did.
     pub message: Option<String>,
 }

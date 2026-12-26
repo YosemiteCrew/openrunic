@@ -6,7 +6,7 @@
 //! document it can tell is unpayable. Every check corresponds to an edit a real payer applies, so
 //! failing here converts a three-week feedback loop into an actionable error on the fee sheet.
 
-use chrono::{DateTime, NaiveDate, Utc};
+use jiff::{Timestamp, civil::Date, tz::Offset};
 
 use crate::domain::{
     Adjustment, ClaimFrequency, Gender, MAX_DIAGNOSES, NamedParty, PayerResponsibility, PersonName,
@@ -89,7 +89,7 @@ pub struct Subscriber {
     /// Who they are.
     pub name: PersonName,
     /// Required when the subscriber is the patient, and sent only then.
-    pub birth_date: Option<NaiveDate>,
+    pub birth_date: Option<Date>,
     /// Required when the subscriber is the patient, and sent only then.
     pub gender: Option<Gender>,
     /// Where they live. Required when the subscriber is the patient, and sent only then.
@@ -102,7 +102,7 @@ pub struct DependentPatient {
     /// Who they are.
     pub name: PersonName,
     /// DMG02.
-    pub birth_date: NaiveDate,
+    pub birth_date: Date,
     /// DMG03.
     pub gender: Gender,
     /// Where they live.
@@ -160,7 +160,7 @@ pub struct ClaimHeader {
     /// Up to twelve ICD-10-CM codes. The first is the principal diagnosis.
     pub diagnosis_codes: Vec<String>,
     /// `DTP*431`.
-    pub onset_date: Option<NaiveDate>,
+    pub onset_date: Option<Date>,
     /// `REF*F8`. Required whenever frequency is not `Original`.
     pub prior_payer_claim_control_number: Option<String>,
 }
@@ -181,7 +181,7 @@ pub struct LineAdjudication {
     /// Line-level CAS from that payer.
     pub adjustments: Vec<Adjustment>,
     /// `DTP*573`.
-    pub adjudication_date: NaiveDate,
+    pub adjudication_date: Date,
 }
 
 /// SV103.
@@ -247,7 +247,7 @@ pub struct OtherCoverage {
     pub release_of_information: ReleaseOfInformation,
     /// `DTP*573` in loop 2330B. Written only when no service line carries that payer's decision,
     /// because a line gives the date itself.
-    pub adjudication_date: Option<NaiveDate>,
+    pub adjudication_date: Option<Date>,
 }
 
 /// Everything one professional claim needs, with nothing derivable left over.
@@ -280,7 +280,7 @@ pub struct Claim {
     /// BHT03: the submitter's batch reference for this transaction.
     pub originator_transaction_id: String,
     /// BHT04 and BHT05. Supplied so encoding stays a pure function of its input.
-    pub created: DateTime<Utc>,
+    pub created: Timestamp,
 }
 
 /// The implementation convention this encoder writes, stamped into ST03 and GS08.
@@ -455,7 +455,7 @@ fn build(claim: &Claim) -> Vec<Segment> {
         "0019",
         "00",
         &claim.originator_transaction_id,
-        date8(claim.created.date_naive()),
+        date8(Offset::UTC.to_datetime(claim.created).date()),
         time4(claim.created),
         "CH",
     )];

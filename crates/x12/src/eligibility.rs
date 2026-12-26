@@ -13,7 +13,7 @@
 //! answering "not covered", it is answering "ask again with better data", and conflating those two
 //! sends a patient home who is in fact insured.
 
-use chrono::{DateTime, NaiveDate, Utc};
+use jiff::{Timestamp, civil::Date, tz::Offset};
 
 use crate::delimiters::Delimiters;
 use crate::domain::{
@@ -47,7 +47,7 @@ pub struct Subscriber {
     /// Who they are.
     pub name: PersonName,
     /// Payers use it to disambiguate a member id.
-    pub birth_date: Option<NaiveDate>,
+    pub birth_date: Option<Date>,
     /// DMG03.
     pub gender: Option<Gender>,
 }
@@ -58,7 +58,7 @@ pub struct Dependent {
     /// Who they are.
     pub name: PersonName,
     /// DMG02.
-    pub birth_date: NaiveDate,
+    pub birth_date: Date,
     /// DMG03.
     pub gender: Gender,
     /// INS02.
@@ -80,7 +80,7 @@ pub struct Inquiry {
     /// wants: is this policy live today.
     pub service_type_codes: Vec<String>,
     /// `DTP*291`. The date coverage is being asked about.
-    pub service_date: Option<NaiveDate>,
+    pub service_date: Option<Date>,
     /// TRN02, our reassociation key for matching the 271 back.
     pub trace_number: String,
     /// TRN03, our own identifier as the originator.
@@ -88,7 +88,7 @@ pub struct Inquiry {
     /// BHT03.
     pub originator_transaction_id: String,
     /// BHT04 and BHT05.
-    pub created: DateTime<Utc>,
+    pub created: Timestamp,
 }
 
 /// The service type code for "health benefit plan coverage", the general question.
@@ -152,7 +152,7 @@ fn build(inquiry: &Inquiry) -> Vec<Segment> {
             "0022",
             "13",
             &inquiry.originator_transaction_id,
-            date8(inquiry.created.date_naive()),
+            date8(Offset::UTC.to_datetime(inquiry.created).date()),
             time4(inquiry.created),
         ),
         segment!("HL", "1", "", "20", "1"),
@@ -288,7 +288,7 @@ pub struct Party {
     /// NM109. For the subscriber this is the member id.
     pub identifier: Option<String>,
     /// DMG02.
-    pub birth_date: Option<NaiveDate>,
+    pub birth_date: Option<Date>,
     /// DMG03.
     pub gender: Option<String>,
 }

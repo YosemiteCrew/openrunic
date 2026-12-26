@@ -1,6 +1,6 @@
 //! Unscored is not zero. Most of what follows asserts which of the two a practice is told.
 
-use chrono::DateTime;
+use jiff::Timestamp;
 use openrunic_mips::{
     Benchmark, CASE_MINIMUM, Category, CategoryResult, CategoryWeights, ComputedCategory,
     PI_MEASURES, PiAnswer, PiCategoryScore, PiOutcome, PiUnscored, QualityOutcome, QualityScore,
@@ -27,8 +27,8 @@ fn report() -> MeasureReport {
         title: "Controlling High Blood Pressure".into(),
         version: "2026".into(),
         period: MeasurementPeriod {
-            start: DateTime::UNIX_EPOCH,
-            end: DateTime::UNIX_EPOCH,
+            start: Timestamp::UNIX_EPOCH,
+            end: Timestamp::UNIX_EPOCH,
         },
         higher_is_better: true,
         initial_population: 100,

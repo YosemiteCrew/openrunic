@@ -8,7 +8,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-chrono.workspace = true
+jiff.workspace = true
 openrunic-hl7v2.workspace = true
 serde.workspace = true
 

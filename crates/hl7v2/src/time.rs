@@ -1,6 +1,6 @@
 //! HL7 dates and times.
 
-use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
+use jiff::{SignedDuration, civil::Date, tz::Offset};
 
 use crate::Error;
 
@@ -12,19 +12,19 @@ use crate::Error;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Timestamp {
     /// A day, with no time on it.
-    Date(NaiveDate),
+    Date(Date),
     /// A moment.
-    Instant(DateTime<Utc>),
+    Instant(jiff::Timestamp),
 }
 
-impl From<NaiveDate> for Timestamp {
-    fn from(date: NaiveDate) -> Self {
+impl From<Date> for Timestamp {
+    fn from(date: Date) -> Self {
         Self::Date(date)
     }
 }
 
-impl From<DateTime<Utc>> for Timestamp {
-    fn from(instant: DateTime<Utc>) -> Self {
+impl From<jiff::Timestamp> for Timestamp {
+    fn from(instant: jiff::Timestamp) -> Self {
         Self::Instant(instant)
     }
 }
@@ -50,7 +50,7 @@ impl Timestamp {
     /// # Errors
     ///
     /// As [`Timestamp::read`].
-    pub fn read_day(value: &str) -> Result<Option<NaiveDate>, Error> {
+    pub fn read_day(value: &str) -> Result<Option<Date>, Error> {
         Ok(Written::read(value)?.map(|written| written.day))
     }
 
@@ -58,14 +58,14 @@ impl Timestamp {
     #[must_use]
     pub fn write(self) -> String {
         match self {
-            Self::Date(date) => date.format("%Y%m%d").to_string(),
-            Self::Instant(instant) => instant.format("%Y%m%d%H%M%S+0000").to_string(),
+            Self::Date(date) => date.strftime("%Y%m%d").to_string(),
+            Self::Instant(instant) => instant.strftime("%Y%m%d%H%M%S+0000").to_string(),
         }
     }
 }
 
 struct Written {
-    day: NaiveDate,
+    day: Date,
     timestamp: Timestamp,
 }
 
@@ -98,9 +98,7 @@ impl Written {
         let pair = |at: usize| digits.get(at..at + 2).and_then(|pair| pair.parse().ok());
         let year = digits.get(..4).and_then(|year| year.parse().ok());
         let day = year
-            .and_then(|year| {
-                NaiveDate::from_ymd_opt(year, pair(4).unwrap_or(1), pair(6).unwrap_or(1))
-            })
+            .and_then(|year| Date::new(year, pair(4).unwrap_or(1), pair(6).unwrap_or(1)).ok())
             .ok_or_else(impossible)?;
         let Some(hour) = pair(8) else {
             let timestamp = Timestamp::Date(day);
@@ -113,17 +111,15 @@ impl Written {
         if minute > 59 || second > 59 || past_midnight > 86_400 {
             return Err(impossible());
         }
+        let offset = match offset {
+            None => SignedDuration::ZERO,
+            Some(offset) => offset.ok_or_else(impossible)?,
+        };
         let instant = day
-            .and_time(chrono::NaiveTime::MIN)
-            .and_utc()
-            .checked_add_signed(TimeDelta::seconds(past_midnight))
-            .and_then(|local| {
-                local.checked_sub_signed(match offset {
-                    None => TimeDelta::zero(),
-                    Some(offset) => offset?,
-                })
-            })
-            .ok_or_else(impossible)?;
+            .at(0, 0, 0, 0)
+            .checked_add(SignedDuration::from_secs(past_midnight) - offset)
+            .and_then(|in_utc| Offset::UTC.to_timestamp(in_utc))
+            .map_err(|_| impossible())?;
         Ok(Some(Self {
             day,
             timestamp: Timestamp::Instant(instant),
@@ -132,7 +128,7 @@ impl Written {
 }
 
 /// `+0530` as an amount of time. The outer `None` is not an offset; the inner is not one that exists.
-fn offset(zone: &str) -> Option<Option<TimeDelta>> {
+fn offset(zone: &str) -> Option<Option<SignedDuration>> {
     let sign = if zone.starts_with('-') { -1 } else { 1 };
     let digits = zone
         .get(1..)
@@ -140,7 +136,7 @@ fn offset(zone: &str) -> Option<Option<TimeDelta>> {
     let hours: i64 = digits.get(..2)?.parse().ok()?;
     let minutes: i64 = digits.get(2..)?.parse().ok()?;
     let real = hours < 24 && minutes < 60;
-    Some(real.then(|| TimeDelta::minutes(sign * (hours * 60 + minutes))))
+    Some(real.then(|| SignedDuration::from_mins(sign * (hours * 60 + minutes))))
 }
 
 fn is_digits(text: &str) -> bool {

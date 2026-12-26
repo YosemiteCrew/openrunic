@@ -5,7 +5,7 @@
 //! from what was actually emitted, so a mapping bug can produce a wrong claim but it cannot produce a
 //! malformed envelope.
 
-use chrono::{DateTime, Utc};
+use jiff::{Timestamp, tz::Offset};
 
 use crate::delimiters::Delimiters;
 use crate::error::Error;
@@ -113,7 +113,7 @@ pub struct InterchangeDraft<'a> {
     /// The envelope's own facts.
     pub options: &'a EnvelopeOptions,
     /// Stamped into ISA09, ISA10, GS04 and GS05. Supplied, never read from a clock.
-    pub created: DateTime<Utc>,
+    pub created: Timestamp,
     /// What it carries.
     pub groups: Vec<FunctionalGroupDraft>,
 }
@@ -162,7 +162,10 @@ pub fn write_interchange(draft: &InterchangeDraft<'_>) -> Result<String, Error> 
     check_partner("receiver", receiver)?;
     check_control_number("interchange", control_numbers.interchange)?;
 
-    let (date, time) = (date8(draft.created.date_naive()), time4(draft.created));
+    let (date, time) = (
+        date8(Offset::UTC.to_datetime(draft.created).date()),
+        time4(draft.created),
+    );
     let interchange_control = format!("{:09}", control_numbers.interchange);
     // The four partner values. The rest of the ISA is fixed, and its ISA11 and ISA16 ARE delimiter
     // characters by definition, so it is checked before they are added.
@@ -264,7 +267,7 @@ pub fn write_interchange(draft: &InterchangeDraft<'_>) -> Result<String, Error> 
 /// Wraps one transaction set, which is how every encoder in this crate sends.
 pub fn write_single(
     options: &EnvelopeOptions,
-    created: DateTime<Utc>,
+    created: Timestamp,
     functional_identifier: &str,
     set_identifier: &str,
     implementation: &str,

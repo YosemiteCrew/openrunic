@@ -3,7 +3,7 @@
 //! Deliberately the codec's own shapes rather than the database's rows. The billing service does the
 //! translation, and that is the one place a schema change has to be reflected.
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 
 use crate::error::Error;
 use crate::format::{Cents, date8, format_amount, format_number};
@@ -207,9 +207,9 @@ pub struct NamedParty {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ServiceDates {
     /// The first day.
-    pub from: NaiveDate,
+    pub from: Date,
     /// The last, when a span was given.
-    pub to: Option<NaiveDate>,
+    pub to: Option<Date>,
 }
 
 /// How many reasons one CAS segment holds.
@@ -266,7 +266,7 @@ pub fn person(
 /// The DMG segment, which carries a birth date and a gender or carries nothing.
 ///
 /// The gender arrives as its code, because an inquiry has fewer of them than a claim.
-pub fn demographics(birth_date: Option<NaiveDate>, gender: Option<&str>) -> Option<Segment> {
+pub fn demographics(birth_date: Option<Date>, gender: Option<&str>) -> Option<Segment> {
     birth_date
         .zip(gender)
         .map(|(born, gender)| segment!("DMG", "D8", date8(born), gender))
@@ -282,7 +282,7 @@ pub fn dated(qualifier: &str, dates: ServiceDates) -> Segment {
 }
 
 /// The same, for the segments that only ever carry one day.
-pub fn dated_day(qualifier: &str, day: NaiveDate) -> Segment {
+pub fn dated_day(qualifier: &str, day: Date) -> Segment {
     dated(
         qualifier,
         ServiceDates {

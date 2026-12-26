@@ -7,7 +7,7 @@
 //! The hierarchical levels are flattened rather than reproduced. The tree exists to avoid repeating the
 //! payer and provider on every claim, and nothing downstream cares about the tree itself.
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 
 use crate::domain::ServiceDates;
 use crate::error::Error;
@@ -29,7 +29,7 @@ pub struct Status {
     /// The third, the entity the status is about, when the payer names one.
     pub entity_code: Option<String>,
     /// STC02.
-    pub effective_date: Option<NaiveDate>,
+    pub effective_date: Option<Date>,
     /// STC03: `WQ` accept, `U` reject.
     pub action_code: Option<String>,
     /// STC04, the amount the status refers to.
@@ -106,7 +106,7 @@ pub struct StatusReport {
     /// BHT03, the sender's reference for this batch.
     pub reference_identification: String,
     /// BHT04.
-    pub created: Option<NaiveDate>,
+    pub created: Option<Date>,
     /// Who is reporting.
     pub information_source: Option<Entity>,
     /// Who it is reported to.

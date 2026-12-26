@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use chrono::TimeDelta;
+use jiff::SignedDuration;
 
 use crate::evaluate::{age_at, has_coded_event};
 use crate::measure::{CriterionContext, CriterionResult, MeasureDefinition};
@@ -64,7 +64,9 @@ fn adult_up_to(oldest: i32, context: &CriterionContext<'_>) -> CriterionResult {
     // earlier is the last day of the period for every practice these measures are for, from Guam to
     // American Samoa.
     let end = context.period.end;
-    let last_day = end.checked_sub_signed(TimeDelta::hours(12)).unwrap_or(end);
+    let last_day = end
+        .checked_sub(SignedDuration::from_hours(12))
+        .unwrap_or(end);
     let age = age_at(birth_date, last_day);
     let alive_through = subject
         .deceased_at
@@ -108,7 +110,7 @@ fn lowest_by_day(value_set_url: &str, context: &CriterionContext<'_>) -> BTreeMa
     for reading in &context.subject.observations {
         let event = &reading.event;
         if context.period.contains(event.at) && (context.in_value_set)(value_set_url, event) {
-            let day = (event.at - context.period.start).num_days();
+            let day = (event.at - context.period.start).as_hours() / 24;
             let lowest = days.entry(day).or_insert(reading.value);
             *lowest = reading.value.min(*lowest);
         }

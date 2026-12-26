@@ -2,7 +2,7 @@
 
 use std::ops::RangeInclusive;
 
-use regex::Regex;
+use regex::{Regex, RegexBuilder};
 use serde_json::{Map, Number, Value};
 
 use crate::{format::Format, settle::whole};
@@ -85,12 +85,11 @@ impl Node {
         };
         words.retain(|word, _| !NOTES.contains(&word.as_str()));
 
-        let either = words
-            .shift_remove("anyOf")
-            .or_else(|| words.shift_remove("oneOf"));
-        let node = if let Some(Value::Array(options)) = either {
+        let either = taken(&mut words, "anyOf", list);
+        let either = either.or_else(|| taken(&mut words, "oneOf", list));
+        let node = if let Some(options) = either {
             Self::either(options.iter().map(Self::compile).collect())
-        } else if let Some(Value::Array(options)) = words.shift_remove("enum") {
+        } else if let Some(options) = taken(&mut words, "enum", list) {
             words.shift_remove("type");
             Self::Choice(options)
         } else if let Some(only) = words.shift_remove("const") {
@@ -132,6 +131,15 @@ impl Node {
         }
     }
 
+    /// Whether the field of this name holds a number, as far as this describes an object.
+    pub fn wants_a_number(&self, name: &str) -> bool {
+        let Self::Object { fields, .. } = self else {
+            return false;
+        };
+        let field = fields.iter().find(|field| field.name == name);
+        field.is_some_and(|field| matches!(field.node, Self::Number(_) | Self::Whole(..)))
+    }
+
     fn choices(self) -> Vec<Value> {
         match self {
             Self::Choice(choices) => choices,
@@ -146,8 +154,8 @@ impl Node {
             "boolean" => Self::Flag,
             "string" => Self::text(words),
             "array" => Self::List {
-                least: size(words, "minItems"),
-                most: size(words, "maxItems"),
+                least: taken(words, "minItems", size),
+                most: taken(words, "maxItems", size),
                 each: Box::new(
                     words
                         .shift_remove("items")
@@ -171,35 +179,24 @@ impl Node {
     }
 
     fn text(words: &mut Map<String, Value>) -> Self {
-        let (least, most) = (size(words, "minLength"), size(words, "maxLength"));
-        let format = words.shift_remove("format").unwrap_or_default();
-        let name = format.as_str();
-        let format = name.and_then(Format::named);
+        let name = taken(words, "format", |said| said.as_str().map(str::to_owned));
+        let format = name.as_deref().and_then(Format::named);
         if let (Some(name), None) = (name, format) {
             return Self::Unsupported(format!("format {name}"));
         }
-        let pattern = words.shift_remove("pattern").unwrap_or_default();
-        match pattern.as_str().map(Regex::new).transpose() {
-            Ok(pattern) => Self::Text(Text {
-                least,
-                most,
-                format,
-                pattern,
-            }),
-            Err(_) => Self::Unsupported("pattern".to_owned()),
-        }
+        Self::Text(Text {
+            least: taken(words, "minLength", size),
+            most: taken(words, "maxLength", size),
+            format,
+            pattern: taken(words, "pattern", pattern),
+        })
     }
 
     fn object(words: &mut Map<String, Value>) -> Self {
-        let required = words.shift_remove("required").unwrap_or_default();
-        let is_required = |name: &str| {
-            let names = required.as_array();
-            names.is_some_and(|names| names.iter().any(|required| required == name))
-        };
-        let fields = match words.shift_remove("properties") {
-            Some(Value::Object(fields)) => fields,
-            _ => Map::new(),
-        };
+        let required = taken(words, "required", list).unwrap_or_default();
+        let is_required = |name: &str| required.iter().any(|required| required == name);
+        let fields = taken(words, "properties", |said| said.as_object().cloned());
+        let fields = fields.unwrap_or_default();
         Self::Object {
             fields: fields
                 .iter()
@@ -218,19 +215,41 @@ impl Node {
     }
 }
 
-fn size(words: &mut Map<String, Value>, word: &str) -> Option<usize> {
-    words.shift_remove(word)?.as_u64()?.try_into().ok()
+/// What a word says. One that says what it cannot mean, such as a length in letters, stays where it
+/// is, and the node refuses everything as it does for a word nobody knows.
+fn taken<T>(
+    words: &mut Map<String, Value>,
+    word: &str,
+    read: impl FnOnce(&Value) -> Option<T>,
+) -> Option<T> {
+    let said = read(words.get(word)?)?;
+    words.shift_remove(word);
+    Some(said)
+}
+
+fn size(said: &Value) -> Option<usize> {
+    said.as_u64()?.try_into().ok()
+}
+
+fn list(said: &Value) -> Option<Vec<Value>> {
+    said.as_array().cloned()
+}
+
+/// A pattern as JSON Schema means it, where `\d` is one of ten characters and not every digit there is.
+fn pattern(said: &Value) -> Option<Regex> {
+    let pattern = RegexBuilder::new(said.as_str()?).unicode(false).build();
+    pattern.ok()
 }
 
 impl Limits {
     fn of(words: &mut Map<String, Value>) -> Self {
-        let mut limit = |word| match words.shift_remove(word) {
-            // A limit of 100.0 is a limit of 100, and that is how it should read in a message.
-            Some(Value::Number(limit)) => {
-                Some(whole(&limit).and_then(Number::from_i128).unwrap_or(limit))
-            }
-            _ => None,
+        // A limit of 100.0 is a limit of 100, and that is how it should read in a message.
+        let read = |said: &Value| {
+            let limit = said.as_number()?;
+            let whole = whole(limit).and_then(Number::from_i128);
+            whole.or_else(|| Some(limit.clone()))
         };
+        let mut limit = |word| taken(words, word, read);
         Self {
             least: limit("minimum"),
             above: limit("exclusiveMinimum"),

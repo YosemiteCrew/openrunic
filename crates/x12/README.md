@@ -100,7 +100,7 @@ PLB recoupments are genuinely negative, and stripping the sign there would rever
 money. Reading an amount rounds half away from zero rather than truncating, because truncation loses
 half a cent per line, forever.
 
-A service date is a calendar date, not an instant, so it is a `NaiveDate`. The one instant a document
+A service date is a calendar date, not an instant, so it is a `Date`. The one instant a document
 carries, when it was created, is written in UTC. Formatting it in the server's local zone is how a
 claim for a Monday appointment reaches the payer dated Sunday.
 

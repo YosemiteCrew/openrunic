@@ -2,7 +2,7 @@
 
 use std::iter;
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use openrunic_hl7v2::Timestamp;
 
 use crate::Error;
@@ -165,7 +165,7 @@ pub(crate) fn read_time(node: Option<&Element<'_>>) -> Result<Option<Timestamp>,
 }
 
 /// The day a time falls on where it was written down.
-pub(crate) fn read_day(node: Option<&Element<'_>>) -> Result<Option<NaiveDate>, Error> {
+pub(crate) fn read_day(node: Option<&Element<'_>>) -> Result<Option<Date>, Error> {
     read_value(node, Timestamp::read_day)
 }
 

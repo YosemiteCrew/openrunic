@@ -14,7 +14,7 @@
 //! multiplication, and [`Dispensed::exactly_this_many_stock_units`], whose name is the whole point:
 //! passing a per-dose figure now requires typing a phrase that says it is not one.
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use uuid::Uuid;
 
 use crate::{
@@ -86,7 +86,7 @@ pub struct Request {
     /// How much of it.
     pub quantity: Dispensed,
     /// The day it leaves.
-    pub as_of: NaiveDate,
+    pub as_of: Date,
     /// Whether the quantity may be drawn from more than one lot.
     ///
     /// Thirty tablets may come from two lots; a single 0.5 mL injection may not. The caller says which
@@ -215,7 +215,7 @@ pub struct Removal {
     /// What happened to it.
     pub kind: RemovalKind,
     /// The day it happened.
-    pub occurred_on: NaiveDate,
+    pub occurred_on: Date,
     /// Who did it.
     pub actor_id: Uuid,
     /// Why, for the kinds that need one.
@@ -229,7 +229,7 @@ impl Shelf {
         &self,
         ledger: &Ledger,
         item_id: Uuid,
-        as_of: NaiveDate,
+        as_of: Date,
     ) -> Vec<(&Lot, Quantity)> {
         let balances = ledger.balances_by_lot(item_id, as_of);
         // A reorder report asks this about every item in turn, so the rest of the shelf is left out

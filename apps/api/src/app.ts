@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { cors } from 'hono/cors';
 import { logger } from 'hono/logger';
 import { secureHeaders } from 'hono/secure-headers';
 
@@ -137,6 +138,15 @@ export interface CreateAppOptions {
    * not serve.
    */
   smartLaunch?: SmartLaunchSettings;
+  /**
+   * The web addresses whose pages may call this API from a browser.
+   *
+   * Empty by default, so a browser on another address is told nothing and the
+   * API behaves exactly as it does without this option. A deployment whose web
+   * application is served from a different address than the API lists that
+   * address here; nothing else is ever allowed, and there is no wildcard.
+   */
+  allowedOrigins?: readonly string[];
 }
 
 /**
@@ -173,6 +183,22 @@ export function createApp(options: CreateAppOptions = {}): Hono<AppEnv> {
     app.use(logger());
   }
   app.use(secureHeaders());
+
+  // Before the chain, because a browser's preflight carries no token and has to
+  // be answered before authentication can refuse it. Only the headers the web
+  // application sends are allowed, and cookies are never accepted across
+  // addresses: the bearer token is the whole of a caller's identity here.
+  const allowedOrigins = options.allowedOrigins ?? [];
+  if (allowedOrigins.length > 0) {
+    app.use(
+      cors({
+        origin: [...allowedOrigins],
+        allowMethods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'],
+        allowHeaders: ['authorization', 'content-type'],
+        maxAge: 600,
+      })
+    );
+  }
 
   for (const link of buildMiddlewareChain({
     principalResolver,

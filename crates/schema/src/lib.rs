@@ -1,0 +1,177 @@
+//! What a value has to look like, said once.
+//!
+//! A type that derives `Deserialize` and `JsonSchema` already says what it accepts. This crate
+//! checks what arrives against that description, and the same description is what the API publishes
+//! and what the assistant is shown, so none of the three can say something the others do not.
+//!
+//! ```
+//! use openrunic_schema::read;
+//! use schemars::JsonSchema;
+//! use serde::Deserialize;
+//!
+//! #[derive(Deserialize, JsonSchema)]
+//! #[serde(rename_all = "camelCase", deny_unknown_fields)]
+//! struct Visit {
+//!     #[schemars(length(min = 1, max = 256))]
+//!     reason: String,
+//!     minutes: Option<u32>,
+//! }
+//!
+//! let problems = read::<Visit>(serde_json::json!({ "reason": "", "minutes": "ten" })).err();
+//! let named: Vec<_> = problems.iter().flatten().map(|problem| problem.path.as_str()).collect();
+//! assert_eq!(named, ["reason", "minutes"]);
+//! ```
+//!
+//! # Why serde alone is not enough
+//!
+//! It stops at the first thing it dislikes. Somebody correcting a form or a manifest needs the
+//! whole list, with the name of every field on it, or they correct one line per attempt.
+//!
+//! # Left out is not null
+//!
+//! Serde reads a missing field and a null one alike. In a change to a record they are opposite
+//! requests, "leave it" and "clear it", and treating the second as the first ignores somebody
+//! without telling them. So an `Option` field may be left out and may not be null, unless it says
+//! that null means something with `#[schemars(extend("x-null" = true))]`.
+//!
+//! # What a message never says
+//!
+//! What the value was. A refused body carries a patient's details as often as an accepted one,
+//! and these messages reach logs. A field nobody declared is named, and what was in it is not.
+
+mod format;
+mod node;
+mod settle;
+
+use std::{fmt, marker::PhantomData};
+
+use schemars::{JsonSchema, Schema, generate::SchemaSettings, transform::RecursiveTransform};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::Value;
+use serde_path_to_error::Segment;
+
+use node::Node;
+use settle::Findings;
+
+/// One thing wrong with a value, and where.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, JsonSchema)]
+pub struct Issue {
+    /// The field, as `lines.0.quantity`. Empty when it is the value as a whole.
+    pub path: String,
+    /// What has to change. It never repeats what was sent.
+    pub message: String,
+}
+
+impl fmt::Display for Issue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.path.is_empty() {
+            f.write_str(&self.message)
+        } else {
+            write!(f, "{}: {}", self.path, self.message)
+        }
+    }
+}
+
+/// Reads one kind of value.
+///
+/// Keep one where many values are read: working out the shape of a type costs far more than
+/// checking a value against it.
+pub struct Reader<T> {
+    node: Node,
+    reads: PhantomData<fn() -> T>,
+}
+
+impl<T: DeserializeOwned + JsonSchema> Default for Reader<T> {
+    fn default() -> Self {
+        Self {
+            node: Node::compile(&document::<T>()),
+            reads: PhantomData,
+        }
+    }
+}
+
+impl<T: DeserializeOwned> Reader<T> {
+    /// The value as a `T`, or everything that is wrong with it.
+    ///
+    /// A rule that a type enforces for itself while it is read, such as a quantity with too many
+    /// decimals, is reported once the shape is right and one at a time.
+    ///
+    /// # Errors
+    ///
+    /// Every issue found, in the order the fields are declared.
+    pub fn read(&self, mut value: Value) -> Result<T, Vec<Issue>> {
+        let mut findings = Findings::default();
+        self.node.settle(Some(&mut value), "", &mut findings);
+        if !findings.issues.is_empty() {
+            return Err(findings.issues);
+        }
+        serde_path_to_error::deserialize(value).map_err(|error| {
+            let path = error.path().iter().map(|segment| match segment {
+                Segment::Seq { index } => index.to_string(),
+                Segment::Map { key } => key.clone(),
+                Segment::Enum { variant } => variant.clone(),
+                Segment::Unknown => String::new(),
+            });
+            vec![Issue {
+                path: path.collect::<Vec<_>>().join("."),
+                message: error.inner().to_string(),
+            }]
+        })
+    }
+}
+
+/// Reads one value as a `T`. A [`Reader`] is cheaper for many.
+///
+/// # Errors
+///
+/// Every issue found, as [`Reader::read`] reports them.
+pub fn read<T: DeserializeOwned + JsonSchema>(value: Value) -> Result<T, Vec<Issue>> {
+    Reader::default().read(value)
+}
+
+/// The JSON Schema of a type: what is checked, and what is published.
+#[must_use]
+pub fn document<T: JsonSchema>() -> Value {
+    SchemaSettings::draft2020_12()
+        .with(|settings| {
+            settings.inline_subschemas = true;
+            settings.meta_schema = None;
+        })
+        .with_transform(RecursiveTransform(left_out_is_not_null))
+        .into_generator()
+        .into_root_schema_for::<T>()
+        .to_value()
+}
+
+/// Takes null out of what an optional field accepts, unless the field asked to keep it.
+fn left_out_is_not_null(schema: &mut Schema) {
+    let required = schema.get("required").cloned().unwrap_or_default();
+    let is_required = |name: &str| {
+        let names = required.as_array();
+        names.is_some_and(|names| names.iter().any(|required| required == name))
+    };
+    let Some(fields) = schema.get_mut("properties").and_then(Value::as_object_mut) else {
+        return;
+    };
+    for (name, field) in fields {
+        let Some(field) = field.as_object_mut() else {
+            continue;
+        };
+        if field.shift_remove("x-null").is_some() || is_required(name) {
+            continue;
+        }
+        for word in ["type", "enum", "anyOf"] {
+            if let Some(Value::Array(options)) = field.get_mut(word) {
+                options.retain(|option| {
+                    !(option.is_null() || option == "null" || option["type"] == "null")
+                });
+            }
+        }
+        if let Some(Value::Array(types)) = field.get("type")
+            && let [only] = types.as_slice()
+        {
+            let only = only.clone();
+            field.insert("type".to_owned(), only);
+        }
+    }
+}

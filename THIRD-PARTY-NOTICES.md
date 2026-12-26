@@ -36,13 +36,15 @@ substitute for a LOINC release. A deployment that needs the vocabulary loads its
 
 ## CDC growth charts
 
-**Carried by:** `packages/growth/src/reference/*.ts` (LMS parameters, generated and verified).
+**Carried by:** `crates/growth/reference/*.csv` (LMS parameters, as published) and
+`packages/growth/src/reference/*.ts` (the same, generated and verified).
 
 The tables are the CDC growth chart z-score data published by the National Center for Health
-Statistics, Centers for Disease Control and Prevention. Each generated file names the CSV it came
-from and the SHA-256 of that CSV in its header. The data is a work of the United States federal
-government and is in the public domain, so no permission is required to redistribute it; the
-attribution is here because the reader of a percentile deserves to know whose reference produced it.
+Statistics, Centers for Disease Control and Prevention. `crates/growth/README.md` and the header of
+each generated file name the CSV it came from and the SHA-256 of that CSV. The data is a work of the
+United States federal government and is in the public domain, so no permission is required to
+redistribute it; the attribution is here because the reader of a percentile deserves to know whose
+reference produced it.
 
 ## ICD-10-CM and CVX
 

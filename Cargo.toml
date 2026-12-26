@@ -27,7 +27,10 @@ indexing_slicing = "deny"
 [workspace.dependencies]
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 openrunic-quality = { path = "crates/quality" }
+openrunic-schema = { path = "crates/schema" }
+schemars = { version = "1.2", features = ["chrono04", "preserve_order"] }
 serde = { version = "1", features = ["derive"] }
-# Without this feature a decimal can be read one bit away from what was sent.
-serde_json = { version = "1", features = ["float_roundtrip"] }
+# Without `float_roundtrip` a decimal can be read one bit away from what was sent. `preserve_order`
+# keeps a document's fields in the order it was written in, or a type was declared in.
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 uuid = "1"

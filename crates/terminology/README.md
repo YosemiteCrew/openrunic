@@ -83,9 +83,11 @@ does not silently lose a column.
 system    code    display    version    parentCode    isActive
 ```
 
-That is what a spreadsheet and `\copy` both write and what `less` can show. A name containing a tab
-or a line break cannot be written this way, and neither can `properties`. A first line that is
-exactly these names is skipped. `isActive` is `true`, `false`, `1`, `0`, or empty for a code in use.
+`less` shows what will be loaded, and a spreadsheet can write it. Look before you load: some
+spreadsheets put quotation marks around a name with a comma in it, and `\copy` writes `\N` where
+there is no value. Both are loaded as they stand. A name containing a tab or a line break cannot be
+written this way, and neither can `properties`. A first line that is exactly these names is skipped.
+`isActive` is `true`, `false`, `1`, `0`, or empty for a code in use.
 
 In both, a row may leave out its system and version and gets them from the manifest. If it names
 them they have to agree: one file is one release of one system, and a row that says otherwise means

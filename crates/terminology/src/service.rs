@@ -5,7 +5,9 @@ use std::{
     fmt,
 };
 
-use crate::{CodeStore, Concept, DisplayMatch, Filter, Order, Query, Rule, StoreError, ValueSet};
+use crate::{
+    CodeStore, Concept, DisplayMatch, Filter, Order, Query, Rule, StoreError, ValueSet, trimmed,
+};
 
 /// How many search results a request gets when it does not say. Sized for a drop-down.
 pub const DEFAULT_SEARCH_PAGE: usize = 20;
@@ -23,8 +25,8 @@ pub const DEFAULT_MAX_EXPANSION: usize = 10_000;
 /// is licensed for. The cost is that a string alone cannot render a problem list, fill a picker or
 /// refuse a typo. This is where that cost is paid, once.
 ///
-/// Every order is defined here and none is left to the store, so a picker does not reshuffle
-/// between two runs and the pages of an expansion do not overlap.
+/// No order is left to chance, so a picker does not reshuffle between two runs and the pages of an
+/// expansion do not overlap. See [`Order`] for what a store has to keep to.
 #[derive(Debug)]
 pub struct Terminology<S> {
     store: S,
@@ -259,7 +261,7 @@ impl<S: CodeStore> Terminology<S> {
                 order: Order::Expansion,
                 offset: 0,
                 // One more than allowed is enough to know there are too many.
-                limit: self.max_expansion + 1,
+                limit: self.max_expansion.saturating_add(1),
             };
             for concept in self.store.find(&query).await? {
                 let (system, code, version) = concept.identity();
@@ -299,7 +301,7 @@ impl<S: CodeStore> Terminology<S> {
         limit: Option<usize>,
         retired: bool,
     ) -> Result<Vec<Concept>, Error> {
-        let text = text.trim();
+        let text = trimmed(text);
         if text.is_empty() {
             return Ok(Vec::new());
         }

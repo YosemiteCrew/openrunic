@@ -28,3 +28,9 @@ pub use service::{
 };
 pub use store::{CodeStore, DisplayMatch, Filter, Order, Query, StoreError};
 pub use value_set::{Rule, ValueSet};
+
+/// Text without the blanks around it. A byte-order mark is one of them: it is as invisible as a
+/// space, and what was copied out of a file can start with one.
+fn trimmed(text: &str) -> &str {
+    text.trim_matches(|letter: char| letter.is_whitespace() || letter == '\u{feff}')
+}

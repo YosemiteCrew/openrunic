@@ -53,6 +53,20 @@ fn whichever_clock_runs_out_first_governs_an_opened_vial() {
     }
 }
 
+#[test]
+fn a_window_is_counted_in_days_over_the_end_of_a_month_and_of_february() {
+    for (opened_on, days, last) in [
+        ("2026-01-31", 1, "2026-02-01"),
+        ("2024-02-28", 1, "2024-02-29"),
+        ("2026-02-28", 1, "2026-03-01"),
+        ("2024-02-01", 28, "2024-02-29"),
+        ("2026-02-01", 28, "2026-03-01"),
+    ] {
+        let vial = opened("a", opened_on, days);
+        assert_eq!(vial.last_usable_day(day(TODAY)), Some(day(last)));
+    }
+}
+
 /// The beyond-use clock starts when the vial is pierced, so on any day before that it does not
 /// exist.
 #[test]
@@ -250,6 +264,10 @@ mod status_as_of_a_date {
             ] {
                 assert_eq!(lot.status_at(day(on)), status, "{on}");
             }
+            assert_eq!(
+                lot.unusable_reason(day("2026-09-06")).unwrap(),
+                "Lot LOT-a is quarantined pending inspection."
+            );
             let shelf = shelf(&[lot]);
             assert_eq!(shelf.fefo(day("2026-09-01")).len(), 1);
             assert!(shelf.fefo(day("2026-09-20")).is_empty());

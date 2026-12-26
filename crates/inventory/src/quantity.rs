@@ -49,8 +49,8 @@ impl Quantity {
 
     /// The most this system carries: about nine billion units.
     ///
-    /// The column would take a hundred times more. A JSON number would not carry it: past this, two
-    /// quantities a millionth apart reach a browser as the same one.
+    /// The column would take a hundred times more. A browser would not: it counts in floating point,
+    /// and this many millionths is the last whole number it can tell from the next.
     pub const MAX: Self = Self((1 << 53) - 1);
 
     /// A whole number of units.
@@ -72,7 +72,7 @@ impl Quantity {
     /// The quantity as a whole number of millionths, for storing.
     #[must_use]
     pub const fn millionths(self) -> i64 {
-        // Never more than `MAX`, which is far inside the range.
+        // Always in range: even a sum is no more than a `Balance` holds.
         self.0.cast_signed()
     }
 
@@ -147,7 +147,7 @@ impl Quantity {
 
 impl Sum for Quantity {
     fn sum<I: Iterator<Item = Self>>(quantities: I) -> Self {
-        Self(quantities.fold(0, |total, quantity| total.saturating_add(quantity.0)))
+        quantities.map(Balance::from).sum::<Balance>().available()
     }
 }
 

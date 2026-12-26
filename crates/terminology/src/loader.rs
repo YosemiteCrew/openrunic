@@ -8,7 +8,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::{Concept, ContentHash};
+use crate::{Concept, ContentHash, trimmed};
 
 /// How many unusable rows are reported before reading stops.
 ///
@@ -32,8 +32,9 @@ pub const COLUMNS: [&str; 6] = [
 pub enum Format {
     /// One JSON object on each line.
     Ndjson,
-    /// Six columns separated by tabs, with no quoting, which is what a spreadsheet and `\copy`
-    /// both write and what `less` can show. A name containing a tab cannot be written this way.
+    /// Six columns separated by tabs, with no quoting and no escaping, so `less` shows what will be
+    /// loaded. The quotation marks some spreadsheets put around a name with a comma in it become
+    /// part of the name. A name containing a tab cannot be written this way.
     Tsv,
 }
 
@@ -265,10 +266,12 @@ fn read_rows(
     // and without a line number.
     let mut seen = HashSet::new();
 
+    // Not `lines`, which leaves the carriage return on a last line that was cut off after it.
     let rows = text
-        .lines()
+        .split('\n')
+        .map(|raw| raw.strip_suffix('\r').unwrap_or(raw))
         .zip(1..)
-        .filter(|(raw, _)| !raw.trim().is_empty());
+        .filter(|(raw, _)| !trimmed(raw).is_empty());
     for (index, (raw, line)) in rows.enumerate() {
         if index == 0 && format == Format::Tsv && raw == COLUMNS.join("\t") {
             continue;
@@ -308,10 +311,14 @@ fn read_rows(
 
 fn read_json(reader: &Reader<Row>, raw: &str) -> Result<Row, Problem> {
     let value = serde_json::from_str(raw).map_err(|error| {
-        // The parser was given one line, so its own "at line 1" is wrong about the file.
+        // The parser was given one line, so its own "at line 1" is wrong about the file. Its
+        // columns are bytes, and whoever opens the file counts letters.
         let text = error.to_string();
         let what = text.split(" at line ").next().unwrap_or_default();
-        let message = format!("{what} at column {}", error.column());
+        let letters = raw
+            .char_indices()
+            .take_while(|(at, _)| *at < error.column());
+        let message = format!("{what} at column {}", letters.count());
         (RowProblemKind::MalformedJson, message)
     })?;
     reader
@@ -330,13 +337,13 @@ fn read_columns(raw: &str) -> Result<Row, Problem> {
         );
         return Err((RowProblemKind::WrongColumnCount, message));
     };
-    if code.trim().is_empty() || display.trim().is_empty() {
+    if trimmed(code).is_empty() || trimmed(display).is_empty() {
         let message = "code and display are both required".to_owned();
         return Err((RowProblemKind::InvalidRow, message));
     }
     // What a spreadsheet might have written. An empty cell says nothing, and a code is in use
     // until somebody says that it is not.
-    let is_active = match is_active.trim().to_lowercase().as_str() {
+    let is_active = match trimmed(is_active).to_lowercase().as_str() {
         "" | "true" | "1" => true,
         "false" | "0" => false,
         _ => {

@@ -64,8 +64,9 @@ charts! {
 }
 
 /// One sex's rows of a file in the CDC's layout: the sex as 1 or 2, the age or length, then L, M and
-/// S. The first line is names and not numbers, so it is no row. The CDC's own files go on with
-/// percentiles, which are there to check against and not to look up.
+/// S. A line of names is no row: every file starts with one, and two of the CDC's repeat it between
+/// the boys and the girls. The CDC's own files go on with percentiles, which are there to check
+/// against and not to look up.
 fn rows(sex: &str, file: &str) -> Vec<Row> {
     file.lines()
         .filter_map(|line| line.strip_prefix(sex)?.strip_prefix(','))
@@ -90,7 +91,8 @@ impl Chart {
     ///
     /// [`Refusal::OffTheChart`] outside what the chart describes. A percentile worked out past the
     /// end of a reference is not a cautious estimate; it is a number with nothing behind it, printed
-    /// beside numbers that have.
+    /// beside numbers that have. [`Refusal::NotAMeasurement`] for a value that is not a positive
+    /// number.
     pub fn place(&'static self, sex: Sex, value: f64, index: f64) -> Result<Standing, Refusal> {
         let lms = self.at(sex, index).ok_or_else(|| Refusal::OffTheChart {
             chart: self.name,
@@ -98,7 +100,7 @@ impl Chart {
             to: self.rows(sex).last().map_or(0.0, |row| row.index),
             index,
         })?;
-        let z = lms.z(value);
+        let z = lms.z(value).ok_or(Refusal::NotAMeasurement)?;
         Ok(Standing {
             z: round(z, 4),
             percentile: round(lms::percentile_of(z), 1),
@@ -136,7 +138,7 @@ impl Chart {
     ///
     /// Nothing for a percentile that is not between 0 and 100, and for 0 and 100 themselves, which
     /// no measurement is at. A point the chart has no measurement for is left out, which happens
-    /// only to lines above the 99.7th.
+    /// only to lines above the 99.7th and below the 0.02nd.
     #[must_use]
     pub fn curve(&self, sex: Sex, percentile: f64) -> Option<Vec<Point>> {
         let z = lms::z_of(percentile)?;

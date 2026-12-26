@@ -17,7 +17,9 @@
 use chrono::NaiveDate;
 use uuid::Uuid;
 
-use crate::{Ledger, Lot, Movement, MovementKind, Quantity, QuantityError, Shelf};
+use crate::{
+    Ledger, Lot, Movement, MovementKind, Quantity, QuantityError, Shelf, lots::soonest_first,
+};
 
 /// Millionths in one unit, squared: what multiplying three quantities leaves to divide out.
 const SCALE: u128 = 1_000_000_000_000;
@@ -230,9 +232,11 @@ impl Shelf {
         as_of: NaiveDate,
     ) -> Vec<(&Lot, Quantity)> {
         let balances = ledger.balances_by_lot(item_id, as_of);
-        self.fefo(as_of)
+        // A reorder report asks this about every item in turn, so the rest of the shelf is left out
+        // before anything is judged and sorted.
+        let lots = self.lots().iter().filter(|lot| lot.item_id == item_id);
+        soonest_first(lots, as_of)
             .into_iter()
-            .filter(|lot| lot.item_id == item_id)
             .filter_map(|lot| {
                 let held = balances.get(&lot.id)?.available();
                 (held > Quantity::ZERO).then_some((lot, held))
@@ -242,8 +246,9 @@ impl Shelf {
 
     /// Picks the lots to draw from, soonest-expiring first.
     ///
-    /// Never allocates more than a lot holds and never more than was asked for, so the ledger cannot
-    /// be driven negative through this path.
+    /// Never allocates more than a lot held on the day asked about, and never more than was asked for.
+    /// What has left since is not looked at, so a request for an earlier day can take a later balance
+    /// below zero. [`Ledger::negative_balances`] is where that shows.
     #[must_use]
     pub fn allocate(&self, ledger: &Ledger, request: &Request) -> Allocation {
         let requested = request.quantity.quantity();

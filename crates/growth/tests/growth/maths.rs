@@ -13,7 +13,7 @@ fn the_median_is_the_50th_percentile_and_a_z_of_zero() {
         m: 12.5,
         s: 0.1,
     };
-    assert!(close(lms.z(12.5), 0.0, 1e-10));
+    assert!(close(lms.z(12.5).unwrap(), 0.0, 1e-10));
     assert!(close(percentile_of(0.0), 50.0, 1e-5));
 }
 
@@ -25,8 +25,8 @@ fn an_l_of_exactly_zero_is_not_divided_by() {
         m: 10.0,
         s: 0.2,
     };
-    assert_eq!(lms.z(10.0), 0.0);
-    assert!(close(lms.z(10.0 * 0.2_f64.exp()), 1.0, 1e-10));
+    assert_eq!(lms.z(10.0), Some(0.0));
+    assert!(close(lms.z(10.0 * 0.2_f64.exp()).unwrap(), 1.0, 1e-10));
     assert!(close(lms.value_at(1.0), 10.0 * 0.2_f64.exp(), 1e-10));
 }
 
@@ -50,7 +50,10 @@ fn the_two_directions_undo_each_other() {
         },
     ] {
         for z in [-3.0, -1.0, 0.0, 1.5, 2.7] {
-            assert!(close(lms.z(lms.value_at(z)), z, 1e-8), "{lms:?} at {z}");
+            assert!(
+                close(lms.z(lms.value_at(z)).unwrap(), z, 1e-8),
+                "{lms:?} at {z}"
+            );
         }
     }
 }

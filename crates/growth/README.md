@@ -19,7 +19,7 @@ chart without percentiles is a list of numbers nobody can act on.
 names and in its layout: the first five columns of what it publishes. They are not typed in and not
 adjusted. The crate reads them as they are, so there is no second copy to keep in step.
 
-The CDC publishes percentiles beside the parameters. All 15,361 of them were worked out again from
+The CDC publishes percentiles beside the parameters. All 15,342 of them were worked out again from
 the parameters when these tables were made, and all of them agreed. A sample of 126 travels with the
 tests and is checked on every run, in both directions: a value the CDC publishes as the 5th
 percentile has to read back as the 5th, and the line drawn for the 5th has to go through it. That is
@@ -33,7 +33,7 @@ The same file can also go into `reference/` as it is, because columns past the f
 | File            | Chart                               | SHA-256 of the CDC's file                                          |
 | --------------- | ----------------------------------- | ------------------------------------------------------------------ |
 | `wtageinf.csv`  | Weight, birth to 36 months          | `73221dd4de82eb9a70c1e6dd45c9b9e285fa1a3d7fff4971c3b85c1be6e5feed` |
-| `lenageinf.csv` | Length, birth to 35.5 months        | `ff28f37d359d8970962c619891bda48676dc34800ae64c2ee2e632264486896b` |
+| `lenageinf.csv` | Length, birth to 35.5 months        | `a334b86bc0ecde80d12cdc172dde17b4390ca53ac372b26dd0d72d8502ac2687` |
 | `hcageinf.csv`  | Head circumference, birth to 36     | `bf7e2d7af8fdb336f0b159e480414842136da960ea6a730b7e73d1060b4549e9` |
 | `wtleninf.csv`  | Weight for length, 45 to 103.5 cm   | `3dd616c8d11ad8ad5470929477609e6fc44cb2e5f7b95494061e1413a0034249` |
 | `wtage.csv`     | Weight, 24 to 240 months            | `3406c9d125bcb69c062a9e84eb8c0209bfe9346542bdc1d308643750dcc241b7` |

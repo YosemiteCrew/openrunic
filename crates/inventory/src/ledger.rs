@@ -150,12 +150,16 @@ impl Movement {
             // rather than an event.
             problems.push("A movement quantity must be greater than zero.".to_owned());
         }
-        // A reason of three spaces tells an auditor nothing. The rule is that the movement carries a
-        // reason, not that the field is filled in.
-        let says_why = self
-            .reason
-            .as_deref()
-            .is_some_and(|reason| !reason.trim().is_empty());
+        if self.quantity > Quantity::MAX {
+            // Only a sum gets this far, such as the gap a count leaves in a balance of billions. The
+            // entry would stay for good, and no balance that has to read it would be answered again.
+            problems.push(format!("A movement quantity {}.", QuantityError::TooLarge));
+        }
+        // A reason of three spaces tells an auditor nothing, and nor does a byte-order mark. The rule
+        // is that the movement carries a reason, not that the field is filled in.
+        let says_why = self.reason.as_deref().is_some_and(|reason| {
+            reason.contains(|letter: char| !letter.is_whitespace() && letter != '\u{feff}')
+        });
         if self.kind.needs_a_reason() && !says_why {
             problems.push(format!("A {} movement must say why.", self.kind));
         }
@@ -169,7 +173,7 @@ impl Movement {
     }
 }
 
-/// A movement that has been checked, and the only thing a ledger should be given.
+/// A movement that has been checked, and the only kind that should be posted.
 ///
 /// Checked before posting rather than on read. The ledger is append-only, so an invalid entry cannot
 /// be taken back out - it can only be compensated, which leaves two confusing rows where there should

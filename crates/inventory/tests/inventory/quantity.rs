@@ -38,9 +38,9 @@ fn says_what_is_wrong_with_a_figure() {
     );
 }
 
-/// The most a JSON number carries to the millionth, and not one more.
+/// The most a browser can count to, and not one more.
 #[test]
-fn stops_at_the_largest_quantity_a_client_can_be_sent() {
+fn stops_at_the_largest_quantity_this_system_carries() {
     let most = Quantity::MAX.millionths();
     assert_eq!(most, 9_007_199_254_740_991);
     assert_eq!(Quantity::from_millionths(most), Ok(Quantity::MAX));
@@ -112,6 +112,9 @@ fn adds_up_exactly() {
         sum(&[858_609_846.468067, 2_779_389_445.203882]).to_string(),
         "3637999291.671949"
     );
+    // However much is added up, it never comes out below zero.
+    let absurd: Quantity = std::iter::repeat_n(Quantity::MAX, 2000).sum();
+    assert_eq!(absurd.millionths(), i64::MAX);
 }
 
 #[test]

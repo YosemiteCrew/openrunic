@@ -85,6 +85,15 @@ mod reading {
         assert_eq!(read(TSV, Format::Tsv), Ok(expected()));
     }
 
+    /// An operator chooses between these names.
+    #[test]
+    fn a_format_has_the_name_its_files_end_with() {
+        let named = |name| serde_json::from_value::<Format>(json!(name));
+        assert_eq!(named("ndjson").unwrap(), Format::Ndjson);
+        assert_eq!(named("tsv").unwrap(), Format::Tsv);
+        assert!(named("csv").is_err());
+    }
+
     #[test]
     fn the_manifest_comes_back_with_the_codes() {
         let loaded = load(manifest(JSON), JSON.as_bytes(), Format::Ndjson).unwrap();
@@ -134,6 +143,7 @@ mod reading {
             ("1", true),
             ("TRUE", true),
             ("0", false),
+            ("\u{feff}0", false),
             (" False ", false),
         ] {
             let row = format!("\tDX-1\tInvented condition one\t\t\t{cell}");
@@ -143,6 +153,15 @@ mod reading {
                 "{cell:?}"
             );
         }
+    }
+
+    /// Without quoting, a quotation mark is a letter like any other.
+    #[test]
+    fn a_column_is_loaded_as_it_stands() {
+        let row = "\tDX-1\t\"Invented condition, one\"\t\t\\N\t";
+        let read = read(row, Format::Tsv).unwrap();
+        assert_eq!(read[0].display, "\"Invented condition, one\"");
+        assert_eq!(read[0].parent_code.as_deref(), Some("\\N"));
     }
 
     #[test]
@@ -163,6 +182,9 @@ mod reading {
         assert_eq!(read(&windows, Format::Ndjson), Ok(expected()));
         let marked = format!("\u{feff}{}\n{TSV}", COLUMNS.join("\t"));
         assert_eq!(read(&marked, Format::Tsv), Ok(expected()));
+        // An empty export with a mark, joined on to the end.
+        let joined = format!("{JSON}\n\u{feff}\n");
+        assert_eq!(read(&joined, Format::Ndjson), Ok(expected()));
     }
 
     #[test]
@@ -286,6 +308,8 @@ mod files {
             (" \n\r\n".to_owned(), Format::Ndjson),
             ("\u{feff}".to_owned(), Format::Tsv),
             (COLUMNS.join("\t"), Format::Tsv),
+            // Cut off in the middle of the line ending.
+            (format!("{}\r", COLUMNS.join("\t")), Format::Tsv),
         ] {
             assert_eq!(
                 read(&content, format).unwrap_err().to_string(),
@@ -334,6 +358,11 @@ mod rows {
                 "EOF while parsing a value at column 15",
             ),
             (
+                r#"{"code":"DX-3","display":"Größe",,"isActive":true}"#,
+                RowProblemKind::MalformedJson,
+                "key must be a string at column 34",
+            ),
+            (
                 r#"{"code":"DX-3","weight":3}"#,
                 RowProblemKind::InvalidRow,
                 "display: Invalid input: expected string, received undefined; Unrecognized key: \
@@ -380,6 +409,12 @@ mod rows {
             ),
             (
                 "\tDX-2\t \t\t\t",
+                RowProblemKind::InvalidRow,
+                "code and display are both required",
+            ),
+            // Nobody could find this code, or see that it is there.
+            (
+                "\t\u{feff}\tInvented\t\t\t",
                 RowProblemKind::InvalidRow,
                 "code and display are both required",
             ),

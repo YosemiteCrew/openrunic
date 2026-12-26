@@ -47,10 +47,14 @@ fn percentiles(file: &str) -> Vec<(Sex, f64, f64, f64)> {
     let mut found = Vec::new();
     for line in lines {
         let cells: Vec<&str> = line.split(',').collect();
-        let sex = if cells[0] == "1" {
-            Sex::Male
-        } else {
-            Sex::Female
+        let sex = match cells[0] {
+            "1" => Sex::Male,
+            "2" => Sex::Female,
+            // Two of the CDC's files repeat the names between the boys and the girls.
+            _ => {
+                assert_eq!(cells[1..], columns[1..]);
+                continue;
+            }
         };
         for (column, cell) in columns.iter().zip(&cells) {
             if let Some(Ok(percentile)) = column.strip_prefix('P').map(str::parse) {

@@ -57,7 +57,8 @@ pub struct Filter<'a> {
     pub display: Option<DisplayMatch<'a>>,
 }
 
-/// How a display has to match, in any case.
+/// How a display has to match, in any case. The text is what somebody typed, so a `%` in it is a
+/// percent sign and not a pattern.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DisplayMatch<'a> {
     /// It starts with the text.
@@ -69,7 +70,8 @@ pub enum DisplayMatch<'a> {
 /// The orders a query can ask for. Each is total, so that pages never overlap.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Order {
-    /// By version, newest first.
+    /// By version, newest first. Asked about one code only, and no two of its releases have the same
+    /// version.
     NewestFirst,
     /// By system, display, code and version.
     Expansion,

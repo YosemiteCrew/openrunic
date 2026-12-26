@@ -59,8 +59,8 @@ none of them. Deducting the dose hands over a bottle of twenty and records that 
 which fails nothing, logs nothing, and is found weeks later at a count with no way to tell which of
 four hundred dispenses was the bad one.
 
-`allocate` therefore does not take a `Quantity`. It takes a `Dispensed`, which can only come from
-`Course::total` - which does the multiplication - or from
+What a `Request` asks `allocate` for is therefore not a `Quantity`. It is a `Dispensed`, which can
+only come from `Course::total` - which does the multiplication - or from
 `Dispensed::exactly_this_many_stock_units`, whose name is the point: passing a per-dose figure now
 means typing a phrase that says it is not one.
 

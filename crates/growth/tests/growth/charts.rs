@@ -1,7 +1,7 @@
 //! The tables, what is read between their rows, and the lines drawn from them.
 
 use openrunic_growth::{
-    Chart, Sex,
+    Chart, Refusal, Sex,
     chart::{
         BMI_FOR_AGE, HEAD_CIRCUMFERENCE_FOR_AGE_INFANT, LENGTH_FOR_AGE_INFANT, STATURE_FOR_AGE,
         WEIGHT_FOR_AGE, WEIGHT_FOR_AGE_INFANT, WEIGHT_FOR_LENGTH_INFANT,
@@ -66,7 +66,9 @@ fn every_row_of_every_file_is_read() {
             }
             assert!(indexes(chart, sex).len() > 30, "{} {sex:?}", chart.name);
         }
-        assert_eq!(read + 1, file.lines().count(), "{}", chart.name);
+        // Two of the CDC's files repeat the line of names between the boys and the girls.
+        let rows = file.lines().filter(|line| !line.contains("Sex"));
+        assert_eq!(read, rows.count(), "{}", chart.name);
     }
 }
 
@@ -152,6 +154,19 @@ fn there_is_nothing_outside_a_chart() {
 }
 
 #[test]
+fn what_is_not_a_measurement_has_no_place_on_a_chart() {
+    let birth = WEIGHT_FOR_AGE_INFANT.at(Sex::Male, 0.0).unwrap();
+    for value in [0.0, -5.0, f64::NAN, f64::INFINITY] {
+        assert_eq!(birth.z(value), None, "{value}");
+        assert_eq!(
+            WEIGHT_FOR_AGE_INFANT.place(Sex::Male, value, 0.0),
+            Err(Refusal::NotAMeasurement),
+            "{value}"
+        );
+    }
+}
+
+#[test]
 fn a_measurement_on_a_line_reads_back_as_the_percentile_of_the_line() {
     for percentile in [5.0, 50.0, 95.0] {
         for point in STATURE_FOR_AGE.curve(Sex::Male, percentile).unwrap() {
@@ -201,7 +216,8 @@ fn no_line_is_drawn_for_what_is_not_a_percentile() {
     assert!(BMI_FOR_AGE.curve(Sex::Male, 99.9).is_some());
 }
 
-/// Girls' body mass index is the most skewed of them all, and it reaches the 99.7th percentile.
+/// Girls' body mass index is the most skewed of them all, and it reaches the 99.7th percentile. At
+/// the other end it is the weight of boys at birth, which reaches the 0.02nd.
 #[test]
 fn a_line_has_no_points_where_there_is_no_such_measurement() {
     let points = |percentile| {
@@ -212,4 +228,10 @@ fn a_line_has_no_points_where_there_is_no_such_measurement() {
     assert_eq!(points(97.0), 219);
     assert_eq!(points(99.7), 219);
     assert!((1..219).contains(&points(99.9)));
+
+    let start = |percentile| {
+        let line = WEIGHT_FOR_AGE_INFANT.curve(Sex::Male, percentile).unwrap();
+        line[0].index
+    };
+    assert_eq!((start(0.02), start(0.01)), (0.0, 0.5));
 }

@@ -57,7 +57,10 @@ pub struct Lot {
     /// Anything judging the lot as of a date goes through [`Lot::status_at`], because this field
     /// alone cannot answer a question about last month.
     pub status: LotStatus,
-    /// Every recorded change of status, in any order. Empty when none was recorded.
+    /// Every recorded change of status. Empty when none was recorded.
+    ///
+    /// They may come in any order, except for two that took effect on one day: from that day on it
+    /// is the later one in this list that counts.
     pub status_history: Vec<LotStatusChange>,
     /// The last day the lot may be used, inclusive.
     ///
@@ -216,13 +219,7 @@ impl Shelf {
     /// against a second run of the same numbers.
     #[must_use]
     pub fn fefo(&self, as_of: NaiveDate) -> Vec<&Lot> {
-        let usable = self.0.iter().filter(|lot| lot.is_usable(as_of));
-        let mut lots: Vec<_> = usable.collect();
-        lots.sort_by_key(|lot| {
-            let last = lot.last_usable_day(as_of);
-            (last.is_none(), last, lot.received_on, lot.id)
-        });
-        lots
+        soonest_first(self.0.iter(), as_of)
     }
 
     /// Lots that will expire within `days` of `as_of` and are still usable.
@@ -243,4 +240,17 @@ impl Shelf {
         });
         lots
     }
+}
+
+/// The usable ones among these lots, in the order [`Shelf::fefo`] describes.
+pub(crate) fn soonest_first<'a>(
+    lots: impl Iterator<Item = &'a Lot>,
+    as_of: NaiveDate,
+) -> Vec<&'a Lot> {
+    let mut lots: Vec<_> = lots.filter(|lot| lot.is_usable(as_of)).collect();
+    lots.sort_by_cached_key(|lot| {
+        let last = lot.last_usable_day(as_of);
+        (last.is_none(), last, lot.received_on, lot.id)
+    });
+    lots
 }

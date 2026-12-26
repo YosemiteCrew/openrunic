@@ -160,6 +160,12 @@ fn a_weight_can_be_held_against_length_whatever_the_age() {
         refused(-1.0),
         "weight-for-length was asked at an index of -1, which is not a position on a chart."
     );
+    for length in [f64::NAN, f64::INFINITY] {
+        assert!(matches!(
+            weight_for_length(Male, 10.0, length),
+            Err(Refusal::NoPosition { .. })
+        ));
+    }
 }
 
 /// Percentiles run together at the ends and z-scores do not, which is why there are both.
@@ -171,8 +177,8 @@ fn the_z_score_still_tells_two_children_apart_where_the_percentile_does_not() {
     assert!(low.z > lower.z);
 }
 
-/// Anything else used to be read as something: another sex as female, another measure as a body
-/// mass index.
+/// There is no nearest one to fall back to. A child charted as the other sex, or a height as a
+/// weight, gets a percentile that looks like any other.
 #[test]
 fn a_name_that_is_not_one_of_these_is_not_read_as_one_of_these() {
     for (measure, name) in [

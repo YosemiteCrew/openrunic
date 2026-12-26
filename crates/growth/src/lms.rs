@@ -25,21 +25,27 @@ pub struct Lms {
 
 impl Lms {
     /// How far a measurement is from the median, in standard deviations.
+    ///
+    /// Nothing for a number that is no measurement. The formula would have a figure for a weight of
+    /// zero at birth, and it looks like the figure of a very small child.
     #[must_use]
-    pub fn z(self, value: f64) -> f64 {
+    pub fn z(self, value: f64) -> Option<f64> {
+        if !is_measurement(value) {
+            return None;
+        }
         let ratio = value / self.m;
         // The formula divides by L, and at exactly zero what it approaches is the logarithm.
-        if self.l == 0.0 {
+        Some(if self.l == 0.0 {
             ratio.ln() / self.s
         } else {
             (ratio.powf(self.l) - 1.0) / (self.l * self.s)
-        }
+        })
     }
 
     /// The measurement at a z-score: the other way round, for drawing a line.
     ///
     /// Not a number where there is no such measurement. The more skewed a chart is, the sooner that
-    /// comes: on the CDC's charts from 2.8 standard deviations above the median.
+    /// comes: on the CDC's charts from 2.8 standard deviations above the median and from 3.6 below.
     #[must_use]
     pub fn value_at(self, z: f64) -> f64 {
         self.m
@@ -49,6 +55,11 @@ impl Lms {
                 (1.0 + self.l * self.s * z).powf(1.0 / self.l)
             }
     }
+}
+
+/// Whether a number can be the measurement of a child at all.
+pub(crate) fn is_measurement(value: f64) -> bool {
+    value.is_finite() && value > 0.0
 }
 
 /// The percentile a z-score stands for, from 0 to 100.

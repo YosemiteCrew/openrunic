@@ -94,10 +94,13 @@ fn a_lot_that_ran_out_still_has_a_balance() {
     let ledger = ledger(&[
         received("m1", "a", 5.0),
         moved("m2", "a", MovementKind::Dispense, 5.0),
+        // A movement of nothing cannot be posted. One that is there all the same changes nothing.
+        received("m3", "b", 0.0),
     ]);
     let balances = ledger.balances_by_lot(ITEM, day(TODAY));
     assert_eq!(balances.get(&id("a")), Some(&Balance::default()));
-    assert_eq!(balances.get(&id("b")), None);
+    assert_eq!(balances.get(&id("b")), Some(&Balance::default()));
+    assert_eq!(balances.get(&id("c")), None);
 }
 
 /// Stock that left before it arrived. No single posting was wrong, and somebody has to look into it.
@@ -132,8 +135,11 @@ fn small_quantities_add_up_exactly_in_any_order() {
     let mut rows: Vec<_> = names.map(|name| received(name, "a", 0.000001)).into();
     rows.push(received("big", "a", 1_000_000.0));
     for _ in 0..2 {
-        let total = ledger(&rows).lot_balance(id("a"), day(TODAY));
+        let ledger = ledger(&rows);
+        let total = ledger.lot_balance(id("a"), day(TODAY));
         assert_eq!(total.to_string(), "1000000.00001");
+        assert_eq!(ledger.item_balance(ITEM, day(TODAY)), total);
+        assert_eq!(ledger.balances_by_lot(ITEM, day(TODAY))[&id("a")], total);
         rows.reverse();
     }
 }
@@ -186,6 +192,29 @@ mod before_posting {
         );
     }
 
+    /// The entry would stay for good, and every question about the item would stop at reading it.
+    #[test]
+    fn refuses_more_than_could_be_read_back() {
+        let twice = ledger(&["m1", "m2"].map(|name| Movement {
+            quantity: Quantity::MAX,
+            ..received(name, "a", 1.0)
+        }));
+        let expected = twice.lot_balance(id("a"), day(TODAY));
+        let gap = count_variance(Quantity::ZERO, expected).unwrap();
+        assert!(Quantity::from_millionths(gap.quantity.millionths()).is_err());
+
+        let shortfall = Movement {
+            quantity: gap.quantity,
+            ..because("Counted none", moved("m3", "a", gap.kind, 1.0))
+        };
+        assert_eq!(
+            shortfall.problems(),
+            [
+                "A movement quantity is too large to carry as a stock quantity at six decimal places."
+            ]
+        );
+    }
+
     /// A reason of three spaces tells an auditor nothing.
     #[test]
     fn wants_a_reason_where_the_number_does_not_say() {
@@ -197,7 +226,9 @@ mod before_posting {
             let bare = moved("m", "a", kind, 1.0);
             let problem = [format!("A {kind} movement must say why.")];
             assert_eq!(bare.problems(), problem);
-            assert_eq!(because(" \t\n", bare.clone()).problems(), problem);
+            for blank in [" \t\n", "\u{feff}"] {
+                assert_eq!(because(blank, bare.clone()).problems(), problem);
+            }
             assert!(because("Counted short", bare).problems().is_empty());
         }
     }

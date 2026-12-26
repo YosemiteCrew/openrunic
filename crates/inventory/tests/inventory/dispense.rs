@@ -100,10 +100,41 @@ fn draws_from_the_soonest_to_expire_and_then_the_next() {
     assert_eq!(lines(&all_of_one), [(id("short"), units(20.0))]);
 }
 
+/// Floating point has 2.78e-17 of the unit left to find after the third lot, and looks for it in the
+/// fourth.
+#[test]
+fn stops_at_the_lot_that_completes_it() {
+    let names = ["a", "b", "c", "d"];
+    let held = [0.7, 0.1, 0.2, 5.0];
+    let deliveries: Vec<_> = names
+        .into_iter()
+        .zip(held)
+        .map(|(name, figure)| received(name, name, figure))
+        .collect();
+    let filled = draw(
+        &(shelf(&names.map(lot)), ledger(&deliveries)),
+        exactly(1.0),
+        true,
+    );
+    assert_eq!(
+        lines(&filled),
+        [
+            (id("a"), units(0.7)),
+            (id("b"), units(0.1)),
+            (id("c"), units(0.2))
+        ]
+    );
+    assert_eq!(filled.shortfall(), Quantity::ZERO);
+}
+
 /// Twenty now and ten owed is a thing pharmacies do every day, so it is an answer and not an error.
 #[test]
 fn says_what_it_could_not_supply() {
     let partial = draw(&stock(), exactly(100.0), true);
+    assert_eq!(
+        lines(&partial),
+        [(id("short"), units(20.0)), (id("long"), units(50.0))]
+    );
     assert_eq!(partial.requested(), units(100.0));
     assert_eq!(partial.allocated(), units(70.0));
     assert_eq!(partial.shortfall(), units(30.0));
@@ -117,6 +148,7 @@ fn passes_over_every_lot_there_is_nothing_to_take_from() {
         expiring("gone", "2026-01-01"),
         expiring("drained", "2026-08-20"),
         expiring("unposted", "2026-08-21"),
+        expiring("owed", "2026-08-21"),
         Lot {
             item_id: id("other"),
             ..expiring("another", "2026-08-22")
@@ -127,6 +159,7 @@ fn passes_over_every_lot_there_is_nothing_to_take_from() {
         received("m2", "gone", 500.0),
         received("m3", "drained", 20.0),
         moved("m4", "drained", MovementKind::Dispense, 20.0),
+        moved("m6", "owed", MovementKind::Dispense, 5.0),
         Movement {
             item_id: id("other"),
             ..received("m5", "another", 9.0)
@@ -134,6 +167,32 @@ fn passes_over_every_lot_there_is_nothing_to_take_from() {
     ];
     let allocation = draw(&(shelf(&lots), ledger(&movements)), exactly(10.0), true);
     assert_eq!(lines(&allocation), [(id("long"), units(10.0))]);
+}
+
+/// A dose given on the 3rd and entered a week later came out of what was there on the 3rd.
+#[test]
+fn draws_on_what_was_there_on_the_day_it_left() {
+    let moved_on = |on, movement| Movement {
+        occurred_on: day(on),
+        ..movement
+    };
+    let ledger = ledger(&[
+        received("m1", "a", 10.0),
+        moved_on("2026-06-10", moved("m2", "a", MovementKind::Dispense, 6.0)),
+        moved_on("2026-06-20", received("m3", "a", 30.0)),
+    ]);
+    let shelf = shelf(&[lot("a")]);
+    for (on, there) in [("2026-06-03", 10.0), ("2026-06-10", 4.0), (TODAY, 34.0)] {
+        let request = Request {
+            item_id: ITEM,
+            quantity: exactly(100.0),
+            as_of: day(on),
+            divisible: true,
+        };
+        let allocation = shelf.allocate(&ledger, &request);
+        assert_eq!(lines(&allocation), [(id("a"), units(there))], "{on}");
+        assert_eq!(shelf.usable_balance(&ledger, ITEM, day(on)), units(there));
+    }
 }
 
 /// Posting both lines of a lot that was counted twice would take it to minus ten.

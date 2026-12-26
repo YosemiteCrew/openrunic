@@ -6,9 +6,9 @@ use openrunic_terminology::{
 use serde_json::json;
 
 use crate::support::{
-    ALL_RELEASES, ELBOW, HISTORICAL, JOINTS, LISTED, MINUS_LEFT, NO_RULES, OVERLAPPING, PROBLEMS,
-    PROCEDURES, UNDEFINED, UNLOADED, Unreachable, code, concepts, displays, now, problem, service,
-    value_sets,
+    ALL_RELEASES, Backwards, ELBOW, HISTORICAL, JOINTS, LISTED, MINUS_LEFT, NO_RULES, OVERLAPPING,
+    PROBLEMS, PROCEDURES, UNDEFINED, UNLOADED, Unreachable, code, concepts, displays, now, problem,
+    service, value_sets,
 };
 
 fn version<'a>(version: &'a str, code: Code<'a>) -> Code<'a> {
@@ -228,21 +228,30 @@ mod expand {
         assert!(all(HISTORICAL).contains(&"Retired swelling entry".to_owned()));
     }
 
+    /// The names alone would mix the two systems, and the number alone would take one code of each
+    /// and both releases of the other for the same entry.
     #[test]
     fn systems_read_as_sections() {
+        let sling = Concept {
+            system: PROCEDURES.to_owned(),
+            ..problem("1", "Arm sling", "2026-01", None)
+        };
+        let concepts = vec![
+            sling,
+            problem("1", "Wry neck", "2026-01", None),
+            problem("1", "Stiff neck", "2025-01", None),
+            problem("2", "Bunion", "2026-01", None),
+        ];
         let both = ValueSet {
             url: "both".to_owned(),
-            include: vec![
-                crate::support::rule(PROCEDURES),
-                crate::support::children_of("PB-200"),
-            ],
+            include: [PROCEDURES, PROBLEMS].map(crate::support::rule).into(),
             ..ValueSet::default()
         };
-        let service = Terminology::new(concepts(), [both]);
+        let service = Terminology::new(concepts, [both]);
         let expansion = now(service.expand("both", Page::default())).unwrap();
         assert_eq!(
             displays(&expansion.concepts),
-            ["Bruised left knee", "Elbow examination", "Knee examination"]
+            ["Bunion", "Stiff neck", "Wry neck", "Arm sling"]
         );
     }
 
@@ -342,6 +351,16 @@ mod expand {
         );
     }
 
+    /// The largest number there is is how somebody writes that there is no limit.
+    #[test]
+    fn no_limit_is_not_a_limit_of_nothing() {
+        let service = service().with_max_expansion(usize::MAX);
+        for (value_set, total) in [(ELBOW, 2), (JOINTS, 3)] {
+            let expansion = now(service.expand(value_set, Page::default())).unwrap();
+            assert_eq!(expansion.total, total);
+        }
+    }
+
     #[test]
     fn fails_when_nobody_defined_the_set() {
         let error = now(service().expand(UNDEFINED, Page::default())).unwrap_err();
@@ -366,11 +385,53 @@ mod search {
         ];
         assert_eq!(search("elbow", None, None, false), expected);
         assert_eq!(search("  ELBOW ", None, None, false), expected);
+        assert_eq!(search("\u{feff}elbow", None, None, false), expected);
         assert_eq!(
             search("elbow", None, Some(2), false),
             ["Elbow examination", "Aching elbow"]
         );
         assert_eq!(search("elbow", None, Some(0), false), ["Elbow examination"]);
+    }
+
+    /// A picker is read by name, and the system a name is from is not what it is looked for by.
+    #[test]
+    fn mixes_the_systems_in_the_order_of_the_names() {
+        assert_eq!(
+            search("e", None, None, true),
+            [
+                "Elbow examination",
+                "Aching elbow",
+                "Aching elbow",
+                "Aching left elbow",
+                "Aching right elbow",
+                "Bruised knee",
+                "Bruised left knee",
+                "Knee examination",
+                "Retired swelling entry",
+                "Withdrawn examination",
+            ]
+        );
+    }
+
+    #[test]
+    fn keeps_one_name_together_by_system() {
+        let sling = |system: &str, code| Concept {
+            system: system.to_owned(),
+            ..problem(code, "Arm sling", "2026-01", None)
+        };
+        let service = Terminology::new(vec![sling(PROCEDURES, "1"), sling(PROBLEMS, "2")], []);
+        let found = now(service.search("arm", None, None, false)).unwrap();
+        assert_eq!(found, [sling(PROBLEMS, "2"), sling(PROCEDURES, "1")]);
+    }
+
+    /// A database sorts by the rules of some language, and a picker keeps to the ones here.
+    #[test]
+    fn does_not_take_over_the_order_of_the_store() {
+        let backwards = Terminology::new(Backwards, value_sets());
+        assert_eq!(
+            now(backwards.search("a", None, None, true)),
+            now(service().search("a", None, None, true))
+        );
     }
 
     #[test]
@@ -394,7 +455,36 @@ mod search {
     #[test]
     fn an_empty_box_finds_nothing_and_so_does_nonsense() {
         assert_eq!(search("   ", None, None, false), [""; 0]);
+        assert_eq!(search("\u{feff}", None, None, false), [""; 0]);
         assert_eq!(search("appendix", None, None, false), [""; 0]);
+    }
+}
+
+/// Two codes may well have one name, and a list must not change its mind about which comes first.
+#[test]
+fn codes_with_one_name_come_in_the_order_of_the_codes() {
+    let sprains = [("PB-2", "2025"), ("PB-1", "2026"), ("PB-1", "2025")]
+        .map(|(code, version)| problem(code, "Sprain", version, None));
+    let service = Terminology::new(sprains.to_vec(), value_sets());
+    let page = |filter| Page {
+        filter,
+        ..Page::default()
+    };
+    for found in [
+        now(service.expand(ALL_RELEASES, page(None))).map(|expansion| expansion.concepts),
+        now(service.expand(ALL_RELEASES, page(Some("s")))).map(|expansion| expansion.concepts),
+        now(service.search("sprain", None, None, false)),
+        now(service.search("rain", None, None, false)),
+    ] {
+        let found = found.unwrap();
+        let codes: Vec<_> = found
+            .iter()
+            .map(|concept| (concept.code.as_str(), concept.version.as_str()))
+            .collect();
+        assert_eq!(
+            codes,
+            [("PB-1", "2025"), ("PB-1", "2026"), ("PB-2", "2025")]
+        );
     }
 }
 

@@ -144,8 +144,8 @@ impl std::error::Error for Refusal {}
 
 /// The percentile and z-score of one measurement at an age in months.
 ///
-/// The age is a real number and not a whole one. The charts have rows half a month apart, and at
-/// three months of age half a month is a sixth of a child's life.
+/// The age is a real number and not a whole one. The charts have their rows in the middle of a
+/// month, and at three months of age half a month is a sixth of a child's life.
 ///
 /// # Errors
 ///
@@ -208,7 +208,7 @@ fn check(measure: impl Fn() -> String, value: f64, index: f64) -> Result<(), Ref
             index,
         });
     }
-    if !(value.is_finite() && value > 0.0) {
+    if !lms::is_measurement(value) {
         return Err(Refusal::NotAMeasurement);
     }
     Ok(())

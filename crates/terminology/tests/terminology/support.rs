@@ -187,6 +187,22 @@ impl CodeStore for &Recording {
     }
 }
 
+/// A store that returns every page the wrong way round.
+#[derive(Debug)]
+pub struct Backwards;
+
+impl CodeStore for Backwards {
+    async fn find(&self, query: &Query<'_>) -> Result<Vec<Concept>, StoreError> {
+        let mut found = concepts().find(query).await?;
+        found.reverse();
+        Ok(found)
+    }
+
+    async fn count(&self, filter: &Filter<'_>) -> Result<usize, StoreError> {
+        concepts().count(filter).await
+    }
+}
+
 /// A store that cannot be reached.
 #[derive(Debug)]
 pub struct Unreachable;

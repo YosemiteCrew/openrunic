@@ -38,8 +38,9 @@ pub struct SlidingScaleBand {
     /// Household income as a percentage of the guideline, inclusive. A band from 0 covers a
     /// household with no income at all.
     pub from_percent: f64,
-    /// Exclusive, so bands meet without overlapping. `None` is the top band, which is the one that
-    /// charges full price.
+    /// Exclusive, so bands meet without overlapping. A household's percentage has one decimal, so a
+    /// policy that says "at or below 100%" ends its band at 100.1. `None` is the top band, which is
+    /// the one that charges full price.
     pub to_percent: Option<f64>,
     /// 0-100. What comes off the charge.
     pub discount_percent: Option<f64>,

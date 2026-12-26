@@ -106,6 +106,8 @@ pub struct DuplicateFinding {
     pub message: String,
 }
 
+const SULFONAMIDES: &str = "sulfonamides";
+
 /// Cross-sensitivity groups: substances where a documented allergy to one is a recognised reason to
 /// be careful with another.
 ///
@@ -119,16 +121,16 @@ pub struct DuplicateFinding {
 /// [`MedicationSafetyPort`](crate::MedicationSafetyPort) instead.
 ///
 /// Matching is on lowercase word stems, so "amoxicillin" matches the penicillin group through
-/// "cillin" rather than through an exhaustive drug list nobody could maintain.
+/// "cillin" rather than through an exhaustive drug list nobody could maintain. A chart often names the
+/// class and no member of it, so what the class is called is among its stems.
 const CROSS_SENSITIVITY: [(&str, &[&str]); 6] = [
     ("penicillins and cephalosporins", &["cillin", "cef", "ceph"]),
-    (
-        "sulfonamides",
-        &["sulfa", "sulfamethoxazole", "sulfasalazine"],
-    ),
+    (SULFONAMIDES, &["sulfa", "sulfonamide"]),
     (
         "NSAIDs",
         &[
+            "nsaid",
+            "steroidal anti-inflammatory",
             "ibuprofen",
             "naproxen",
             "diclofenac",
@@ -138,11 +140,18 @@ const CROSS_SENSITIVITY: [(&str, &[&str]); 6] = [
     ),
     (
         "macrolides",
-        &["erythromycin", "azithromycin", "clarithromycin"],
+        &[
+            "macrolide",
+            "erythromycin",
+            "azithromycin",
+            "clarithromycin",
+        ],
     ),
     (
         "opioids",
         &[
+            "opioid",
+            "opiate",
             "codeine",
             "morphine",
             "oxycodone",
@@ -150,7 +159,7 @@ const CROSS_SENSITIVITY: [(&str, &[&str]); 6] = [
             "fentanyl",
         ],
     ),
-    ("fluoroquinolones", &["floxacin"]),
+    ("fluoroquinolones", &["quinolone", "floxacin"]),
 ];
 
 /// How two substances relate, strongest first.
@@ -163,31 +172,6 @@ enum Match {
 }
 
 impl Match {
-    /// The strongest match between an order and something on the chart, if there is one.
-    fn between(medication: &ProposedMedication, code: Option<&str>, display: &str) -> Option<Self> {
-        // Two blank codes are two things nobody coded, not the same drug.
-        if code
-            .is_some_and(|code| !code.is_empty() && medication.rxnorm_code.as_deref() == Some(code))
-        {
-            return Some(Self::Code);
-        }
-        let ordered = normalise(&medication.display);
-        let recorded = normalise(display);
-        // Substring both ways: a chart saying "penicillin" must match an order for "penicillin V
-        // potassium", and a chart saying "amoxicillin-clavulanate" must match an order for
-        // "amoxicillin".
-        if !recorded.is_empty() && (ordered.contains(&recorded) || recorded.contains(&ordered)) {
-            return Some(Self::Name);
-        }
-        CROSS_SENSITIVITY
-            .iter()
-            .find(|(_, stems)| {
-                let belongs = |name: &str| stems.iter().any(|stem| name.contains(stem));
-                belongs(&ordered) && belongs(&recorded)
-            })
-            .map(|(label, _)| Self::Class(label))
-    }
-
     const fn kind(self) -> MatchKind {
         match self {
             Self::Code => MatchKind::Code,
@@ -197,8 +181,74 @@ impl Match {
     }
 }
 
-fn normalise(value: &str) -> String {
-    value.trim().to_lowercase()
+/// An order, or something on the chart, ready to be compared. The order is made ready once, however
+/// much is on the chart.
+struct Substance<'a> {
+    /// Two blank codes are two things nobody coded, not the same drug.
+    code: Option<&'a str>,
+    name: String,
+    classes: Vec<&'static str>,
+}
+
+impl<'a> Substance<'a> {
+    fn new(code: Option<&'a str>, display: &str) -> Self {
+        // A byte-order mark is not whitespace to Unicode, and a name copied out of a file can carry
+        // one. It is invisible, so nobody at the chart could see why their patient's allergy did not
+        // match.
+        let invisible = |character: char| character.is_whitespace() || character == '\u{feff}';
+        let name = display.trim_matches(invisible).to_lowercase();
+        let belongs = |stems: &[&str]| stems.iter().any(|stem| mentions(&name, stem));
+        let classes = CROSS_SENSITIVITY
+            .iter()
+            .filter_map(|(label, stems)| belongs(stems).then_some(*label))
+            .collect();
+        Self {
+            code: code.filter(|code| !code.is_empty()),
+            name,
+            classes,
+        }
+    }
+
+    /// The strongest match between an order and something on the chart, if there is one.
+    fn matches(&self, recorded: &Self) -> Option<Match> {
+        if self.code.is_some() && self.code == recorded.code {
+            return Some(Match::Code);
+        }
+        // Substring both ways: a chart saying "penicillin" must match an order for "penicillin V
+        // potassium", and a chart saying "amoxicillin-clavulanate" must match an order for
+        // "amoxicillin".
+        if !recorded.name.is_empty()
+            && (mentions(&self.name, &recorded.name) || mentions(&recorded.name, &self.name))
+        {
+            return Some(Match::Name);
+        }
+        let mut classes = self.classes.iter().copied();
+        classes
+            .find(|class| recorded.classes.contains(class))
+            .map(Match::Class)
+    }
+
+    /// People say sulfate and mean sulfa, and so do charts. So an allergy to a sulfate still counts
+    /// against a sulfonamide, and one to "sulfates", without saying of what, against every sulfate as
+    /// well.
+    fn sulfate_or_sulfa(&self, recorded: &Self) -> Option<Match> {
+        let unclear = recorded.name.starts_with("sulfate") || recorded.name.contains("sulfates");
+        (recorded.name.contains("sulfate")
+            && (self.classes.contains(&SULFONAMIDES) || unclear && self.name.contains("sulfate")))
+        .then_some(Match::Class(SULFONAMIDES))
+    }
+}
+
+/// Whether a name contains another name or a stem.
+///
+/// "Sulfate" begins with the letters of "sulfa" and is a salt, not a sulfonamide. Counting it would
+/// warn a patient with a sulfa allergy off iron tablets and inhalers.
+fn mentions(name: &str, part: &str) -> bool {
+    if part == "sulfa" {
+        name.split("sulfate").any(|rest| rest.contains(part))
+    } else {
+        name.contains(part)
+    }
 }
 
 /// High criticality is the line for demanding an acknowledgement.
@@ -227,10 +277,14 @@ pub fn screen_against_allergies(
     medication: &ProposedMedication,
     allergies: &[RecordedAllergy],
 ) -> ScreenResult {
+    let ordered = &medication.display;
+    let order = Substance::new(medication.rxnorm_code.as_deref(), ordered);
     let findings = allergies.iter().filter_map(|allergy| {
         let substance = &allergy.substance_display;
-        let matched = Match::between(medication, allergy.substance_code.as_deref(), substance)?;
-        let ordered = &medication.display;
+        let recorded = Substance::new(allergy.substance_code.as_deref(), substance);
+        let matched = order
+            .matches(&recorded)
+            .or_else(|| order.sulfate_or_sulfa(&recorded))?;
         let mut message = match matched {
             Match::Class(class) => {
                 format!(
@@ -277,10 +331,11 @@ pub fn screen_for_duplicates(
     medication: &ProposedMedication,
     current: &[ProposedMedication],
 ) -> Vec<DuplicateFinding> {
+    let ordered = &medication.display;
+    let order = Substance::new(medication.rxnorm_code.as_deref(), ordered);
     let findings = current.iter().filter_map(|existing| {
         let taking = &existing.display;
-        let matched = Match::between(medication, existing.rxnorm_code.as_deref(), taking)?;
-        let ordered = &medication.display;
+        let matched = order.matches(&Substance::new(existing.rxnorm_code.as_deref(), taking))?;
         // The same molecule twice is worth interrupting for. A shared class is often deliberate -
         // two antibiotics can be the plan - so it informs.
         let (action, relation) = match matched {

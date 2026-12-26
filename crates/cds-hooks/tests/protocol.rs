@@ -1,6 +1,6 @@
 //! Half of this is about what the request parser refuses. A CDS Hooks request arrives from an EMR
-//! that is not this one, and two of its fields - a FHIR server URL and a bundle of chart data - are a
-//! caller telling this process where to connect and what to believe.
+//! that is not this one, and two of its fields, a FHIR server's address and a bundle of chart data, are
+//! noted and not used.
 
 use openrunic_cds_hooks::{
     ActionType, Card, CdsRequest, CdsResponse, Coding, Error, Indicator, Link, LinkType,
@@ -68,12 +68,11 @@ fn reads_the_three_fields_the_specification_requires() -> Result<(), Error> {
     Ok(())
 }
 
-/// Honouring `fhirServer` is a server-side request forgery with a specification behind it. This
-/// service answers about a patient in its own database, so the field is recorded and never
-/// dereferenced: all this crate can do with the value is hand it back as text.
+/// This service answers about a patient in its own database, so the field is recorded and never
+/// followed: all this crate can do with the value is hand it back as text.
 #[test]
 fn records_the_fhir_server_a_caller_offers_without_ever_following_it() -> Result<(), Error> {
-    let offered = "http://169.254.169.254/latest/meta-data";
+    let offered = "https://ehr.example.invalid/fhir";
     let request = CdsRequest::parse(&with("fhirServer", json!(offered)))?;
     assert_eq!(request.offered_fhir_server.as_deref(), Some(offered));
     for nothing in [json!(""), json!(42), json!(null)] {
@@ -83,8 +82,8 @@ fn records_the_fhir_server_a_caller_offers_without_ever_following_it() -> Result
     Ok(())
 }
 
-/// Trusting a caller's copy of the chart would let the caller decide what the safety screening
-/// screens against, so prefetch is noted as offered and the data itself is not carried forward.
+/// The safety screening reads the chart this installation holds, so prefetch is noted as offered and
+/// the data itself is not carried forward.
 #[test]
 fn notes_that_prefetch_was_offered_and_keeps_none_of_it() -> Result<(), Error> {
     let offered = json!({ "patient": { "resourceType": "Patient" } });
@@ -253,9 +252,10 @@ fn trims_an_over_long_summary_at_a_word_boundary_and_marks_the_cut() {
     );
 }
 
+/// The specification asks for fewer than 140 characters, so 139 is the longest that fits.
 #[test]
 fn leaves_a_summary_that_fits_exactly_as_it_was_written() {
-    for fits in ["x".repeat(140), "é".repeat(140)] {
+    for fits in ["x".repeat(139), "é".repeat(139)] {
         assert_eq!(summary(&card(&fits)), fits);
     }
 }
@@ -264,11 +264,11 @@ fn leaves_a_summary_that_fits_exactly_as_it_was_written() {
 #[test]
 fn cuts_mid_word_only_when_there_is_no_word_boundary_worth_using() {
     let cut = |text: String| summary(&card(&text));
-    assert_eq!(cut("x".repeat(141)), format!("{}…", "x".repeat(139)));
+    assert_eq!(cut("x".repeat(140)), format!("{}…", "x".repeat(138)));
     let early = "y".repeat(70);
     assert_eq!(
         cut(format!("{early} {}", "x".repeat(100))),
-        format!("{early} {}…", "x".repeat(68))
+        format!("{early} {}…", "x".repeat(67))
     );
     let later = "y".repeat(71);
     assert_eq!(

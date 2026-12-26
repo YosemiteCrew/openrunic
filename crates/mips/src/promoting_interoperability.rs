@@ -1,7 +1,7 @@
 //! Promoting Interoperability: the category an EMR actually knows about.
 //!
 //! Unlike Quality, these measures are about what the software did rather than what the clinician
-//! achieved, so an EMR is the only thing that can answer them. Each is a numerator over a denominator
+//! achieved, so an EMR is the only thing that can answer them. Most are a numerator over a denominator
 //! of eligible acts.
 //!
 //! # An unmet measure is not the same as an unattested one
@@ -30,7 +30,7 @@ pub enum PiMeasureKind {
 pub struct PiMeasure {
     /// CMS identifier.
     pub id: &'static str,
-    /// The published title.
+    /// Its title, in this project's spelling.
     pub title: &'static str,
     /// Points available, out of the category's 100.
     pub points: u8,
@@ -67,11 +67,18 @@ pub const PI_MEASURES: &[PiMeasure] = &[
         "Provide Patients Electronic Access to Their Health Information",
         25,
     ),
-    rate("PI_PHCDRR_1", "Immunisation Registry Reporting", 25),
+    // A practice that is still being connected to a registry has nothing to count and may say yes.
+    PiMeasure {
+        id: "PI_PHCDRR_1",
+        title: "Immunisation Registry Reporting",
+        points: 25,
+        kind: PiMeasureKind::Attestation,
+        required: false,
+    },
     // Worth no points and able to zero the category, which is how CMS defines it. A practice that has
     // not done one does not get a smaller score; it gets none.
     PiMeasure {
-        id: "PI_SRA_1",
+        id: "PI_PPHI_1",
         title: "Security Risk Analysis",
         points: 0,
         kind: PiMeasureKind::Attestation,
@@ -104,6 +111,13 @@ impl PiAnswer {
     fn measure_id(&self) -> &str {
         match self {
             Self::Rate { measure_id, .. } | Self::Attestation { measure_id, .. } => measure_id,
+        }
+    }
+
+    const fn kind(&self) -> PiMeasureKind {
+        match self {
+            Self::Rate { .. } => PiMeasureKind::Rate,
+            Self::Attestation { .. } => PiMeasureKind::Attestation,
         }
     }
 }
@@ -151,7 +165,8 @@ pub struct PiCategoryScore {
     pub zeroed_by_requirement: bool,
 }
 
-/// Scores the category. Where a measure is answered twice, the later answer stands.
+/// Scores the category. Where a measure is answered twice, the later answer stands. A count is no
+/// answer to a question only the practice can answer, and a yes is no count.
 ///
 /// A rate measure with no eligible acts is unscored rather than zero. A practice that wrote no
 /// prescriptions at all did not fail to send them electronically, and scoring it as though it did
@@ -169,7 +184,7 @@ pub fn score_promoting_interoperability(answers: &[PiAnswer]) -> PiCategoryScore
         let answer = answers
             .iter()
             .rev()
-            .find(|answer| answer.measure_id() == measure.id);
+            .find(|answer| answer.measure_id() == measure.id && answer.kind() == measure.kind);
 
         let result = match answer {
             None => {

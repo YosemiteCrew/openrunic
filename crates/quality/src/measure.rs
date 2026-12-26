@@ -7,14 +7,9 @@ pub struct CodedEvent {
     pub system: String,
     /// The code within it.
     pub code: String,
-    /// When it was recorded. Measures care about order and about the period.
+    /// When it happened or began, or when it was recorded where nobody knows. Measures care about
+    /// order and about the period.
     pub at: DateTime<Utc>,
-}
-
-impl AsRef<Self> for CodedEvent {
-    fn as_ref(&self) -> &Self {
-        self
-    }
 }
 
 /// A numeric observation, such as a blood pressure or a lab result.
@@ -24,14 +19,9 @@ pub struct NumericEvent {
     pub event: CodedEvent,
     /// The number.
     pub value: f64,
-    /// The unit it was recorded in.
+    /// The unit it was recorded in. The measures here do not read it: they take a blood pressure to
+    /// be in mmHg and an `HbA1c` to be a percentage.
     pub unit: Option<String>,
-}
-
-impl AsRef<CodedEvent> for NumericEvent {
-    fn as_ref(&self) -> &CodedEvent {
-        &self.event
-    }
 }
 
 /// One patient, projected down to what measures actually read.

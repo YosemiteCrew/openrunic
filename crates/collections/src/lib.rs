@@ -219,8 +219,8 @@ pub fn age_balance(
 /// Checks a practice-configured policy before it is saved, and reports every problem at once.
 ///
 /// Every rule here describes a policy that would misbehave silently. An empty schedule sends no
-/// notice ever while looking configured; a zero interval dunns a patient every time a job runs; a
-/// negative threshold writes off balances the practice is owed.
+/// notice ever while looking configured; with neither an interval nor a gap a patient is dunned every
+/// time a job runs; a negative threshold looks like a limit and writes nothing off.
 #[must_use]
 pub fn validate_dunning_policy(policy: &DunningPolicy) -> Vec<&'static str> {
     [

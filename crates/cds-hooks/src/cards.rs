@@ -8,13 +8,14 @@
 //! something routine has spent the word. `info` is for things worth knowing and not worth
 //! interrupting for, and most cards are `info`.
 //!
-//! The summary is capped at 140 characters by the specification, and the cap is enforced here rather
-//! than left to a receiving system to truncate wherever it likes - a summary cut mid-clause by
+//! The specification asks for a summary of fewer than 140 characters, and a longer one is cut here
+//! rather than left to a receiving system to truncate wherever it likes - a summary cut mid-clause by
 //! somebody else's renderer can invert its meaning.
 
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+/// A summary has fewer characters than this.
 const SUMMARY_LIMIT: usize = 140;
 
 /// How loudly a card is shown. `Critical` interrupts; `Info` does not.
@@ -238,10 +239,11 @@ pub struct CdsResponse {
 /// A summary sliced mid-word reads as a rendering fault; one that ends in an ellipsis reads as
 /// "there is more in the detail", which is true.
 fn truncate(summary: &str) -> String {
-    if summary.chars().count() <= SUMMARY_LIMIT {
+    if summary.chars().count() < SUMMARY_LIMIT {
         return summary.to_owned();
     }
-    let mut cut: String = summary.chars().take(SUMMARY_LIMIT - 1).collect();
+    // The longest that fits, less one for the mark.
+    let mut cut: String = summary.chars().take(SUMMARY_LIMIT - 2).collect();
     // A cut that would throw away half the sentence is worse than one in the middle of a word.
     if let Some((kept, _)) = cut.rsplit_once(' ')
         && kept.chars().count() > SUMMARY_LIMIT / 2

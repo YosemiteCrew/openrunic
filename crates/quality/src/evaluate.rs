@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use chrono::{DateTime, Datelike, Utc};
 
 use crate::measure::{
-    CodedEvent, CriterionContext, CriterionResult, MeasureDefinition, MeasureSubject,
+    CodedEvent, Criterion, CriterionContext, CriterionResult, MeasureDefinition, MeasureSubject,
     MeasurementPeriod,
 };
 
@@ -156,7 +156,7 @@ pub fn evaluate_measure(
 
 /// Adds one patient to every group they belong to.
 fn count(measure: &MeasureDefinition, context: &CriterionContext<'_>, report: &mut MeasureReport) {
-    let met = |criterion: crate::Criterion| criterion(context) == CriterionResult::Met;
+    let met = |criterion: Criterion| criterion(context) == CriterionResult::Met;
 
     if !met(measure.initial_population) {
         return;
@@ -194,23 +194,6 @@ fn count(measure: &MeasureDefinition, context: &CriterionContext<'_>, report: &m
 pub fn age_at(birth_date: DateTime<Utc>, at: DateTime<Utc>) -> i32 {
     let had_birthday = (at.month(), at.day()) >= (birth_date.month(), birth_date.day());
     at.year() - birth_date.year() - i32::from(!had_birthday)
-}
-
-/// The most recent matching event in the period, if any. The first listed breaks a tie.
-///
-/// Measures say "most recent" far more often than "any", and the difference is the whole point of
-/// several of them: a patient whose blood pressure was controlled in March and uncontrolled in
-/// November is not controlled.
-#[must_use]
-pub fn most_recent<T: AsRef<CodedEvent>>(
-    events: &[T],
-    period: MeasurementPeriod,
-    matches: impl Fn(&CodedEvent) -> bool,
-) -> Option<&T> {
-    events
-        .iter()
-        .filter(|event| period.contains((*event).as_ref().at) && matches((*event).as_ref()))
-        .min_by_key(|event| std::cmp::Reverse((*event).as_ref().at))
 }
 
 /// Whether any event in the period is in the value set.

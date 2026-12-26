@@ -33,9 +33,9 @@ mode of decision support is not a missing card - it is a stream of them that tra
 dismiss without looking.
 
 The indicator is a promise: `Critical` means stop, and a system that says critical about something
-routine has spent the word. The summary is capped at 140 characters by the specification, and the
-cap is applied here, between words, rather than left to a receiving system to cut wherever it likes:
-a summary cut mid-clause by somebody else's renderer can invert its meaning.
+routine has spent the word. The specification asks for a summary of fewer than 140 characters, and a
+longer one is cut here, between words where it can be, rather than left to a receiving system to cut
+wherever it likes: a summary cut mid-clause by somebody else's renderer can invert its meaning.
 
 The specification requires a card with suggestions to say whether one or several may be taken, and a
 receiving EMR that finds it missing has no defined way to render the choice. `Card::suggest` takes

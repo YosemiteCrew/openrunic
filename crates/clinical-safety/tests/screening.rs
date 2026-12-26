@@ -6,6 +6,7 @@
 use std::{
     future::ready,
     task::{Context, Poll, Waker},
+    time::Instant,
 };
 
 use openrunic_clinical_safety::{
@@ -182,6 +183,133 @@ fn knows_the_classes_that_are_taught() {
     }
 }
 
+/// Many charts say "NSAIDs" and nothing else. Whoever orders ibuprofen for that patient expects to be
+/// told, and to hear nothing of the other classes.
+#[test]
+fn takes_an_allergy_to_a_class_as_one_to_its_members_and_no_others() {
+    let chart = [
+        "Penicillins",
+        "Cephalosporins",
+        "Sulfonamide antibiotics",
+        "NSAIDs",
+        "Nonsteroidal Anti-inflammatory Drug",
+        "Macrolides",
+        "Opioids",
+        "Opiates",
+        "Quinolones",
+        "Fluoroquinolones",
+        "Latex",
+    ]
+    .map(|name| allergy(name, name, Criticality::High));
+
+    for (ordered, expected) in [
+        ("Amoxicillin 500mg", &["Penicillins", "Cephalosporins"][..]),
+        ("Sulfamethoxazole", &["Sulfonamide antibiotics"]),
+        (
+            "Ibuprofen 400mg",
+            &["NSAIDs", "Nonsteroidal Anti-inflammatory Drug"],
+        ),
+        ("Clarithromycin", &["Macrolides"]),
+        ("Codeine", &["Opioids", "Opiates"]),
+        ("Ciprofloxacin", &["Quinolones", "Fluoroquinolones"]),
+        ("Metformin 500mg", &[]),
+    ] {
+        let result = screen_against_allergies(&order(ordered), &chart);
+        let found = result.findings.iter();
+        let found: Vec<_> = found.map(|finding| finding.allergy_id.as_str()).collect();
+        assert_eq!(found, expected, "{ordered}");
+    }
+}
+
+/// A sulfate is a salt. A patient with a sulfa allergy can take iron and use an inhaler, and a prompt
+/// about either is one more prompt that is dismissed unread.
+#[test]
+fn does_not_take_a_sulfate_for_a_sulfonamide() {
+    for recorded in ["Sulfa", "Sulfa drugs", "Sulfamethoxazole"] {
+        let chart = [allergy("a", recorded, Criticality::High)];
+        for ordered in ["Ferrous sulfate 325 mg", "Clopidogrel bisulfate"] {
+            let result = screen_against_allergies(&order(ordered), &chart);
+            assert_eq!(result, ScreenResult::default(), "{ordered}, {recorded}");
+        }
+        for ordered in ["Sulfadiazine", "Ferrous sulfate with sulfadiazine"] {
+            let result = screen_against_allergies(&order(ordered), &chart);
+            assert!(result.requires_acknowledgement(), "{ordered}, {recorded}");
+        }
+    }
+}
+
+/// What it is a sulfate of still counts, and a chart that abbreviates the salt still matches.
+#[test]
+fn still_matches_two_sulfates_by_what_they_are_sulfates_of() {
+    let chart = [allergy("a", "Codeine sulfate", Criticality::Low)];
+    let result = screen_against_allergies(&order("Morphine sulfate"), &chart);
+    assert_eq!(
+        result.findings[0].message,
+        "Morphine sulfate may cross-react with a recorded allergy to Codeine sulfate (opioids)."
+    );
+
+    for recorded in ["Ferrous sulf", "Sulfate", "Ferrous sulfate"] {
+        let chart = [allergy("a", recorded, Criticality::Low)];
+        let result = screen_against_allergies(&order("Ferrous sulfate 325 mg"), &chart);
+        assert_eq!(result.findings[0].kind, MatchKind::Name, "{recorded}");
+    }
+}
+
+/// People say sulfate and mean sulfa. Nobody loses a warning about a sulfonamide because their chart
+/// has the other word, and nobody is warned that iron tablets are one.
+#[test]
+fn warns_about_a_sulfonamide_whichever_sulfate_the_chart_names() {
+    for recorded in ["Allergic to sulfate antibiotics", "Morphine sulfate"] {
+        let chart = [allergy("a", recorded, Criticality::High)];
+        let result = screen_against_allergies(&order("Sulfamethoxazole"), &chart);
+        assert_eq!(
+            result.findings[0].message,
+            format!(
+                "Sulfamethoxazole may cross-react with a recorded allergy to {recorded} \
+                 (sulfonamides)."
+            )
+        );
+        let result = screen_against_allergies(&order("Ferrous sulfate"), &chart);
+        assert_eq!(result, ScreenResult::default(), "{recorded}");
+    }
+
+    // In a list of medicines it is never the other word.
+    let taking = [order("Ferrous sulfate")];
+    assert_eq!(
+        screen_for_duplicates(&order("Sulfamethoxazole"), &taking),
+        []
+    );
+}
+
+/// Where the chart does not say of what it is a sulfate, either may be meant, and it warns about both.
+#[test]
+fn stays_careful_when_the_chart_says_sulfates_and_not_of_what() {
+    for recorded in ["Sulfate allergy", "Sulfates", "All sulfates"] {
+        let chart = [allergy("a", recorded, Criticality::High)];
+        for ordered in ["Sulfamethoxazole", "Ferrous sulfate 325 mg"] {
+            let result = screen_against_allergies(&order(ordered), &chart);
+            assert!(result.requires_acknowledgement(), "{ordered}, {recorded}");
+        }
+    }
+}
+
+/// A name can come from another EMR and be of any length. The order is made ready once: two hundred
+/// entries on the chart take a few times as long as one of them, and not two hundred times.
+#[test]
+fn a_very_long_name_does_not_hold_up_the_screening() {
+    let endless = order(&"İ".repeat(100_000));
+    let time = |entries| {
+        let chart = vec![allergy("a", "Latex", Criticality::Low); entries];
+        let taking = vec![order("Metformin"); entries];
+        let started = Instant::now();
+        let result = screen_against_allergies(&endless, &chart);
+        assert_eq!(result, ScreenResult::default());
+        assert_eq!(screen_for_duplicates(&endless, &taking), []);
+        started.elapsed()
+    };
+    assert!(time(200) < time(1) * 50);
+}
+
 #[test]
 fn says_nothing_about_an_unrelated_drug() {
     let chart = [penicillin_anaphylaxis(), sulfa_rash()];
@@ -230,6 +358,21 @@ fn screens_against_every_recorded_allergy_not_just_the_first() {
 fn is_not_confused_by_casing_or_surrounding_whitespace() {
     let result = screen_against_allergies(&order("  PENICILLIN g  "), &[penicillin_anaphylaxis()]);
     assert_eq!(result.findings[0].kind, MatchKind::Name);
+}
+
+/// It cannot be seen, so nobody could tell why the chart and the order did not match.
+#[test]
+fn is_not_confused_by_a_byte_order_mark() {
+    for (ordered, recorded) in [
+        ("\u{feff}Metformin", "Metformin 500mg"),
+        ("Metformin 500mg", "Metformin \u{feff}"),
+    ] {
+        let chart = [allergy("a", recorded, Criticality::Low)];
+        let result = screen_against_allergies(&order(ordered), &chart);
+        assert_eq!(result.findings.len(), 1, "{ordered:?}");
+        let found = screen_for_duplicates(&order(ordered), &[order(recorded)]);
+        assert_eq!(found.len(), 1, "{ordered:?}");
+    }
 }
 
 #[test]
@@ -294,7 +437,10 @@ fn reports_a_shared_class_as_information_rather_than_an_interruption() {
 /// Neither an empty name nor two blank codes say anything about being the same drug.
 #[test]
 fn does_not_match_on_what_was_left_blank() {
-    assert_eq!(screen_for_duplicates(&order("Metformin"), &[order("")]), []);
+    for nothing in ["", " ", "\u{feff}"] {
+        let taking = [order(nothing)];
+        assert_eq!(screen_for_duplicates(&order("Metformin"), &taking), []);
+    }
     let blank = [coded("", "Lisinopril")];
     assert_eq!(screen_for_duplicates(&coded("", "Metformin"), &blank), []);
 }

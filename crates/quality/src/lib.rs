@@ -37,7 +37,6 @@ mod measures;
 
 pub use evaluate::{
     EvaluateOptions, MeasureReport, MeasureUnavailable, age_at, evaluate_measure, has_coded_event,
-    most_recent,
 };
 pub use measure::{
     CodedEvent, Criterion, CriterionContext, CriterionResult, MeasureDefinition, MeasureSubject,

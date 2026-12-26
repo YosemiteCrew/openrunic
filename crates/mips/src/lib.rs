@@ -1,8 +1,9 @@
 //! MIPS scoring: the categories an EMR can compute, and the one it cannot.
 //!
-//! MIPS has four categories. This computes three. Cost is calculated by CMS from submitted claims
-//! across every setting a patient was seen in, so no EMR can produce it, and
-//! [`composite_score`] says so rather than leaving it out.
+//! MIPS has four categories. Quality and Promoting Interoperability are scored here, and the result
+//! for Improvement Activities is supplied. Cost is calculated by CMS from submitted claims across
+//! every setting a patient was seen in, so no EMR can produce it, and [`composite_score`] says so
+//! rather than leaving it out.
 //!
 //! Unscored is not zero anywhere in this crate, and every unscored answer names why, because "no
 //! points" has several completely different causes and a practice acts on each of them differently.
@@ -24,7 +25,6 @@ pub use quality_score::{
     score_quality_measure,
 };
 
-/// To one decimal, which is how these scores are published.
 fn to_tenth(value: f64) -> f64 {
     (value * 10.0).round() / 10.0
 }

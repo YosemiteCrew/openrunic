@@ -79,18 +79,25 @@ fn places_a_rate_in_a_decile_and_never_scores_a_reported_measure_below_the_floor
         }
     );
 
-    for (rate, expected) in [
-        (0.05, scored(1, 3)),
-        (0.2, scored(2, 3)),
-        (0.4, scored(4, 4)),
-        (1.0, scored(10, 10)),
+    // The floor of three points ended with the performance year 2022.
+    for (year, rate, expected) in [
+        (2022, 0.05, scored(1, 3)),
+        (2022, 0.2, scored(2, 3)),
+        (2022, 0.4, scored(4, 4)),
+        (2023, 0.05, scored(1, 1)),
+        (2026, 0.2, scored(2, 2)),
+        (2026, 1.0, scored(10, 10)),
     ] {
         let report = MeasureReport {
             performance_rate: Some(rate),
             ..report()
         };
-        let score = score_quality_measure(&report, Some(&ascending()));
-        assert_eq!(score.outcome, expected, "{rate}");
+        let benchmark = Benchmark {
+            year,
+            ..ascending()
+        };
+        let score = score_quality_measure(&report, Some(&benchmark));
+        assert_eq!(score.outcome, expected, "{rate} in {year}");
     }
 }
 
@@ -152,7 +159,8 @@ fn names_why_a_measure_was_not_scored() {
 }
 
 /// The failure worth catching: a benchmark loaded the wrong way round scores every practice backwards.
-/// The best performers get three points, the worst get ten, and nothing about the output looks wrong.
+/// The best performers get the fewest points, the worst get ten, and nothing about the output looks
+/// wrong.
 #[test]
 fn checks_a_benchmark_before_trusting_it() {
     const NINE: &str =
@@ -205,7 +213,7 @@ fn averages_the_measures_it_could_score_and_leaves_the_rest_out() {
 
 fn attest(attested: bool) -> PiAnswer {
     PiAnswer::Attestation {
-        measure_id: "PI_SRA_1".into(),
+        measure_id: "PI_PPHI_1".into(),
         attested,
     }
 }
@@ -282,9 +290,64 @@ fn tells_a_refused_requirement_from_one_nobody_asked_about() {
     assert_eq!(unasked.achieved, None);
     assert!(!unasked.zeroed_by_requirement);
     assert_eq!(
-        outcome_of(&unasked, "PI_SRA_1"),
+        outcome_of(&unasked, "PI_PPHI_1"),
         Some(PiOutcome::Unscored(PiUnscored::Unattested))
     );
+}
+
+/// The practice says whether it works with a registry. A no was answered, so it counts, and it earns
+/// nothing.
+#[test]
+fn takes_a_yes_or_a_no_for_the_immunisation_registry() {
+    for (attested, points, achieved) in [(true, 25.0, 1.0), (false, 0.0, 0.0)] {
+        let registry = PiAnswer::Attestation {
+            measure_id: "PI_PHCDRR_1".into(),
+            attested,
+        };
+        let score = score_promoting_interoperability(&[attest(true), registry]);
+        assert_eq!(
+            outcome_of(&score, "PI_PHCDRR_1"),
+            Some(PiOutcome::Scored(points))
+        );
+        assert_eq!(score.achieved, Some(achieved));
+        assert!(!score.zeroed_by_requirement);
+    }
+}
+
+/// Only the practice can say whether it did the analysis, so a count under the same identifier is not
+/// an answer, and it does not replace one either.
+#[test]
+fn takes_no_count_for_an_attestation() {
+    let count = counted("PI_PPHI_1", 1, 1);
+    let prescriptions = counted("PI_EP_1", 50, 50);
+
+    let unasked = score_promoting_interoperability(&[
+        count.clone(),
+        counted("PI_PHCDRR_1", 45, 60),
+        prescriptions.clone(),
+    ]);
+    assert_eq!(unasked.achieved, None);
+    for measure in ["PI_PPHI_1", "PI_PHCDRR_1"] {
+        assert_eq!(
+            outcome_of(&unasked, measure),
+            Some(PiOutcome::Unscored(PiUnscored::Unattested)),
+            "{measure}"
+        );
+    }
+
+    let refused = score_promoting_interoperability(&[attest(false), count, prescriptions]);
+    assert_eq!(refused.achieved, Some(0.0));
+}
+
+/// Ten points for prescribing electronically take a count, not a word.
+#[test]
+fn takes_no_yes_for_a_count() {
+    let yes = PiAnswer::Attestation {
+        measure_id: "PI_EP_1".into(),
+        attested: true,
+    };
+    let score = score_promoting_interoperability(&[attest(true), counted("PI_EP_1", 1, 2), yes]);
+    assert_eq!(outcome_of(&score, "PI_EP_1"), Some(PiOutcome::Scored(5.0)));
 }
 
 #[test]
@@ -305,7 +368,13 @@ fn reports_every_measure_it_knows_in_order() {
 
     assert_eq!(
         reported,
-        ["PI_EP_1", "PI_HIE_1", "PI_PEA_1", "PI_PHCDRR_1", "PI_SRA_1"]
+        [
+            "PI_EP_1",
+            "PI_HIE_1",
+            "PI_PEA_1",
+            "PI_PHCDRR_1",
+            "PI_PPHI_1"
+        ]
     );
     assert_eq!(
         PI_MEASURES
@@ -377,7 +446,8 @@ fn counts_a_category_that_scored_zero_and_names_the_ones_not_reported() {
             Category::ImprovementActivities,
         ]
     );
-    assert!(near(composite_score(&[], &WEIGHTS).covered_weight, 0.0));
+    let nothing = composite_score(&[], &WEIGHTS);
+    assert!(near(nothing.points, 0.0) && near(nothing.covered_weight, 0.0));
 }
 
 #[test]

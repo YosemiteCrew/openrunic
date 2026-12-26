@@ -4,10 +4,10 @@
 //! including hospitals and specialists this practice has no record of. No EMR has the data. One that
 //! produced a Cost score would be inventing it.
 //!
-//! So a composite reports the weight it covered and the weight it did not, and it never renormalises
-//! the three categories to 100. A number presented as a final score that silently omits thirty per cent
-//! of the weight is the kind of wrong that gets acted on, because it looks exactly like the real thing
-//! and it is the number a practice plans around.
+//! So a composite reports the weight it covered and names the categories it did not, and it never
+//! renormalises the rest to 100. A number presented as a final score that silently omits thirty per
+//! cent of the weight is the kind of wrong that gets acted on, because it looks exactly like the real
+//! thing and it is the number a practice plans around.
 
 use crate::quality_score::{QualityOutcome, QualityScore};
 use crate::to_tenth;

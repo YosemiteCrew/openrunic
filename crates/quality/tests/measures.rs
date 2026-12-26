@@ -9,7 +9,7 @@ use chrono::{DateTime, Utc};
 use openrunic_quality::{
     CMS122, CMS165, CodedEvent, CriterionResult, EvaluateOptions, MEASURES, MeasureDefinition,
     MeasureReport, MeasureSubject, MeasureUnavailable, MeasurementPeriod, NumericEvent, age_at,
-    evaluate_measure, measure_by_id, most_recent, value_sets as vs,
+    evaluate_measure, measure_by_id, value_sets as vs,
 };
 
 const SYSTEM: &str = "http://example.invalid/codes";
@@ -32,8 +32,12 @@ fn in_value_set(url: &str, event: &CodedEvent) -> bool {
     event.system == SYSTEM && CODES.contains(&(url, event.code.as_str()))
 }
 
+fn at(instant: &str) -> DateTime<Utc> {
+    instant.parse().unwrap_or_default()
+}
+
 fn day(date: &str) -> DateTime<Utc> {
-    format!("{date}T00:00:00Z").parse().unwrap_or_default()
+    at(&format!("{date}T00:00:00Z"))
 }
 
 fn period() -> MeasurementPeriod {
@@ -55,12 +59,19 @@ fn coded(code: &str) -> CodedEvent {
     coded_on(code, "2026-06-01")
 }
 
-fn reading_on(code: &str, value: f64, date: &str) -> NumericEvent {
+fn reading_at(code: &str, value: f64, instant: &str) -> NumericEvent {
     NumericEvent {
-        event: coded_on(code, date),
+        event: CodedEvent {
+            at: at(instant),
+            ..coded(code)
+        },
         value,
         unit: None,
     }
+}
+
+fn reading_on(code: &str, value: f64, date: &str) -> NumericEvent {
+    reading_at(code, value, &format!("{date}T00:00:00Z"))
 }
 
 fn pressure_on(systolic: f64, diastolic: f64, date: &str) -> Vec<NumericEvent> {
@@ -103,13 +114,14 @@ fn all_loaded() -> HashSet<String> {
 fn evaluate(
     measure: &MeasureDefinition,
     subjects: &[MeasureSubject],
+    period: MeasurementPeriod,
     loaded: &HashSet<String>,
 ) -> Result<MeasureReport, MeasureUnavailable> {
     let options = EvaluateOptions {
         in_value_set: &in_value_set,
         loaded_value_sets: loaded,
     };
-    evaluate_measure(measure, subjects, period(), &options)
+    evaluate_measure(measure, subjects, period, &options)
 }
 
 /// Every count, in the order a report lists them, and the rate.
@@ -125,7 +137,15 @@ struct Counts {
 }
 
 fn run(measure: &MeasureDefinition, subjects: &[MeasureSubject]) -> Option<Counts> {
-    evaluate(measure, subjects, &all_loaded())
+    run_over(period(), measure, subjects)
+}
+
+fn run_over(
+    period: MeasurementPeriod,
+    measure: &MeasureDefinition,
+    subjects: &[MeasureSubject],
+) -> Option<Counts> {
+    evaluate(measure, subjects, period, &all_loaded())
         .ok()
         .map(|report| Counts {
             population: report.initial_population,
@@ -159,7 +179,7 @@ fn carries_what_it_was_computed_to() {
     // These change annually. A measure computed to last year's rules and labelled with this year's is
     // worse than no measure.
     assert_eq!(
-        evaluate(&CMS165, &[], &all_loaded()),
+        evaluate(&CMS165, &[], period(), &all_loaded()),
         Ok(MeasureReport {
             measure_id: "CMS165".into(),
             title: "Controlling High Blood Pressure".into(),
@@ -186,26 +206,50 @@ fn refuses_to_compute_from_code_lists_it_does_not_have_and_names_them() {
     loaded.remove(vs::PREGNANCY);
 
     assert_eq!(
-        evaluate(&CMS165, &[hypertensive(vec![])], &loaded),
+        evaluate(&CMS165, &[hypertensive(vec![])], period(), &loaded),
         Err(MeasureUnavailable {
             measure_id: "CMS165".into(),
             missing_value_sets: vec![vs::PREGNANCY.into()],
         })
     );
     // It is not one of the lists the other measure reads.
-    assert!(evaluate(&CMS122, &[], &loaded).is_ok());
+    assert!(evaluate(&CMS122, &[], period(), &loaded).is_ok());
 }
 
+/// A deployment loads a value set under the identifier the 2026 specification gives it. A wrong digit
+/// here is a measure it can never compute, or one that leaves out the wrong patients.
 #[test]
 fn names_every_value_set_by_its_canonical_url_and_declares_the_ones_it_reads() {
-    for measure in MEASURES {
-        for url in measure.value_sets {
-            assert!(url.starts_with("http://cts.nlm.nih.gov/fhir/ValueSet/2.16.840."));
-            assert!(CODES.iter().any(|(known, _)| known == url));
-        }
-    }
-    assert_eq!(CMS165.value_sets.len(), 8);
-    assert_eq!(CMS122.value_sets.len(), 5);
+    let identifiers = |measure: &MeasureDefinition| -> Vec<_> {
+        let within_vsac = "http://cts.nlm.nih.gov/fhir/ValueSet/2.16.840.1.113883.3.";
+        let urls = measure.value_sets.iter();
+        urls.filter_map(|url| url.strip_prefix(within_vsac))
+            .collect()
+    };
+
+    assert_eq!(
+        identifiers(&CMS165),
+        [
+            "464.1003.104.12.1011", // Essential Hypertension
+            "526.3.1032",           // Two LOINC codes in the specification
+            "526.3.1033",
+            "464.1003.101.12.1001", // Office Visit
+            "526.3.378",            // Pregnancy
+            "526.3.353",            // End Stage Renal Disease
+            "526.3.1584",           // Hospice Care Ambulatory
+            "464.1003.198.12.1135", // Palliative Care Intervention
+        ]
+    );
+    assert_eq!(
+        identifiers(&CMS122),
+        [
+            "464.1003.103.12.1001", // Diabetes
+            "464.1003.198.12.1013", // HbA1c Laboratory Test
+            "464.1003.101.12.1001",
+            "526.3.1584",
+            "464.1003.198.12.1135",
+        ]
+    );
 }
 
 /// The specification says under 140 and under 90, so 140/89 is not controlled. An inclusive
@@ -240,6 +284,10 @@ fn never_counts_a_patient_with_no_complete_reading_as_controlled() {
         half("DBP"),
         pressure_on(120.0, 76.0, "2025-06-01"),
         pressure_on(120.0, 76.0, "2027-01-01"),
+        vec![
+            reading_on("SBP", 120.0, "2026-06-01"),
+            reading_on("DBP", 76.0, "2026-06-02"),
+        ],
     ] {
         assert_eq!(run(&CMS165, &[hypertensive(observations)]), one(0, 1));
     }
@@ -249,12 +297,84 @@ fn never_counts_a_patient_with_no_complete_reading_as_controlled() {
 /// is read in order.
 #[test]
 fn takes_the_most_recent_reading_whatever_order_the_chart_is_in() {
-    let mut readings = pressure_on(118.0, 74.0, "2026-03-01");
-    readings.extend(pressure_on(168.0, 98.0, "2026-11-01"));
-    assert_eq!(run(&CMS165, &[hypertensive(readings.clone())]), one(0, 0));
+    let mut pressures = pressure_on(118.0, 74.0, "2026-03-01");
+    pressures.extend(pressure_on(168.0, 98.0, "2026-11-01"));
+    let mut tests = vec![
+        reading_on("A1C", 12.0, "2026-02-01"),
+        reading_on("A1C", 7.1, "2026-10-01"),
+    ];
 
-    readings.reverse();
-    assert_eq!(run(&CMS165, &[hypertensive(readings)]), one(0, 0));
+    for _ in ["as written", "the other way round"] {
+        let hypertensive = hypertensive(pressures.clone());
+        assert_eq!(run(&CMS165, &[hypertensive]), one(0, 0));
+        let diabetic = patient(&["DM"], tests.clone());
+        assert_eq!(run(&CMS122, &[diabetic]), one(0, 0));
+        pressures.reverse();
+        tests.reverse();
+    }
+}
+
+/// A pressure that is high is taken again at the same visit. The specifications count the lowest
+/// systolic and the lowest diastolic of the day, whichever cuff they came from and whichever was last.
+#[test]
+fn takes_the_lowest_reading_of_the_most_recent_day() {
+    let mut pressures = pressure_on(118.0, 74.0, "2026-03-01");
+    for (minute, systolic, diastolic) in [(10, 152.0, 94.0), (20, 138.0, 92.0), (30, 144.0, 88.0)] {
+        let instant = format!("2026-11-01T09:{minute}:00Z");
+        pressures.push(reading_at("SBP", systolic, &instant));
+        pressures.push(reading_at("DBP", diastolic, &instant));
+    }
+    assert_eq!(run(&CMS165, &[hypertensive(pressures.clone())]), one(1, 0));
+
+    // Low on another day does not help.
+    pressures.extend(pressure_on(152.0, 94.0, "2026-11-02"));
+    assert_eq!(run(&CMS165, &[hypertensive(pressures)]), one(0, 0));
+
+    let tests = vec![
+        reading_at("A1C", 8.9, "2026-11-01T09:00:00Z"),
+        reading_at("A1C", 9.4, "2026-11-01T15:00:00Z"),
+    ];
+    assert_eq!(run(&CMS122, &[patient(&["DM"], tests)]), one(0, 0));
+}
+
+/// A systolic from November and a diastolic from March are not a blood pressure anybody had.
+#[test]
+fn takes_both_halves_of_a_blood_pressure_from_one_day() {
+    for (march, controlled) in [(118.0, 1), (152.0, 0)] {
+        let mut readings = pressure_on(march, 74.0, "2026-03-01");
+        readings.push(reading_on("SBP", 130.0, "2026-11-01"));
+        assert_eq!(
+            run(&CMS165, &[hypertensive(readings)]),
+            one(controlled, 0),
+            "{march}"
+        );
+    }
+}
+
+/// Midnight in Los Angeles is eight in the morning here. The period says so, and a birthday or an
+/// afternoon's readings must not land on the wrong side of a day because of it.
+#[test]
+fn counts_days_from_the_midnight_the_period_starts_at() {
+    let practice_year = MeasurementPeriod {
+        start: at("2026-01-01T08:00:00Z"),
+        end: at("2027-01-01T08:00:00Z"),
+    };
+
+    let afternoon = vec![
+        reading_at("A1C", 8.9, "2026-06-01T23:50:00Z"),
+        reading_at("A1C", 9.4, "2026-06-02T00:10:00Z"),
+    ];
+    assert_eq!(
+        run_over(practice_year, &CMS122, &[patient(&["DM"], afternoon)]),
+        one(0, 0)
+    );
+
+    // Eighteen on the first day of the next year.
+    let too_young = MeasureSubject {
+        birth_date: Some(day("2009-01-01")),
+        ..patient(&["DM"], vec![])
+    };
+    assert_eq!(run_over(practice_year, &CMS122, &[too_young]), nobody());
 }
 
 #[test]
@@ -269,14 +389,14 @@ fn places_a_patient_in_the_population_by_age_visit_and_being_alive() {
     };
     let in_population = |measure, subject| run(measure, &[subject]) != nobody();
 
-    // Eighteen on the day the period starts, and a day short of it.
-    assert!(in_population(&CMS165, born("2008-01-01")));
-    assert!(!in_population(&CMS165, born("2008-01-02")));
+    // Eighteen on the last day of the period, and a day short of it.
+    assert!(in_population(&CMS165, born("2008-12-31")));
+    assert!(!in_population(&CMS165, born("2009-01-01")));
     // Each measure has its own upper bound.
-    assert!(in_population(&CMS165, born("1940-01-02")));
-    assert!(!in_population(&CMS165, born("1940-01-01")));
-    assert!(in_population(&CMS122, born("1950-01-02")));
-    assert!(!in_population(&CMS122, born("1950-01-01")));
+    assert!(in_population(&CMS165, born("1941-01-01")));
+    assert!(!in_population(&CMS165, born("1940-12-31")));
+    assert!(in_population(&CMS122, born("1951-01-01")));
+    assert!(!in_population(&CMS122, born("1950-12-31")));
 
     // A measure asking whether a year's blood pressure was brought under control cannot sensibly be
     // asked about somebody who died in March.
@@ -330,6 +450,30 @@ fn keeps_a_diagnosis_made_before_the_period() {
     assert_eq!(run(&CMS165, &[long_standing]), one(1, 0));
 }
 
+/// A year that is over keeps its number when somebody is diagnosed, or becomes pregnant, the year
+/// after.
+#[test]
+fn leaves_out_a_diagnosis_made_after_the_period() {
+    let diagnosed_on = |date| MeasureSubject {
+        conditions: vec![coded_on("DM", date)],
+        ..patient(&[], vec![])
+    };
+    assert_eq!(run(&CMS122, &[diagnosed_on("2026-12-31")]), one(1, 1));
+    assert_eq!(
+        run(&CMS122, &[diagnosed_on("2027-01-01")]),
+        Some(Counts {
+            population: 1,
+            ..Counts::default()
+        })
+    );
+
+    let pregnant_later = MeasureSubject {
+        conditions: vec![coded("HTN"), coded_on("PREG", "2027-02-01")],
+        ..patient(&[], pressure(120.0, 70.0))
+    };
+    assert_eq!(run(&CMS165, &[pregnant_later]), one(1, 0));
+}
+
 /// Removed from the denominator, not counted as a failure.
 #[test]
 fn excludes_patients_the_measure_was_never_about() {
@@ -379,6 +523,26 @@ fn counts_poor_diabetes_control_and_untested_patients_and_tells_them_apart() {
         [CMS122.higher_is_better, CMS165.higher_is_better],
         [false, true]
     );
+}
+
+/// Both count against the practice, and it works on them in completely different ways.
+#[test]
+fn separates_a_patient_who_was_not_measured_from_one_whose_reading_was_bad() {
+    let together = |numerator, rate| {
+        Some(Counts {
+            population: 2,
+            denominator: 2,
+            numerator,
+            unknown: 1,
+            rate: Some(rate),
+            ..Counts::default()
+        })
+    };
+
+    let hypertensive = [hypertensive(pressure(190.0, 120.0)), hypertensive(vec![])];
+    assert_eq!(run(&CMS165, &hypertensive), together(0, 0.0));
+    let diabetic = [patient(&["DM"], a1c(11.0)), patient(&["DM"], vec![])];
+    assert_eq!(run(&CMS122, &diabetic), together(2, 1.0));
 }
 
 /// Subtracting from the numerator moves the rate in the flattering direction, which is how it
@@ -455,31 +619,13 @@ fn treats_the_end_of_the_period_as_exclusive() {
 }
 
 #[test]
-fn takes_the_first_listed_of_two_events_at_the_same_instant() {
-    let readings = [
-        reading_on("SBP", 1.0, "2026-06-01"),
-        reading_on("SBP", 2.0, "2026-06-01"),
-    ];
-
-    assert_eq!(most_recent(&readings, period(), |_| true), readings.first());
-    assert_eq!(most_recent::<NumericEvent>(&[], period(), |_| true), None);
-
-    // Any coded event will do, not only a reading.
-    let visits = [
-        coded_on("VISIT", "2026-02-01"),
-        coded_on("VISIT", "2026-05-01"),
-    ];
-    assert_eq!(most_recent(&visits, period(), |_| true), visits.last());
-}
-
-#[test]
 fn looks_a_measure_up_by_its_identifier() {
     let title = |id| measure_by_id(id).map(|measure| measure.title);
 
     assert_eq!(title("CMS165"), Some("Controlling High Blood Pressure"));
     assert_eq!(
         title("CMS122"),
-        Some("Diabetes: Haemoglobin A1c Poor Control (>9%)")
+        Some("Diabetes: Glycemic Status Assessment Greater Than 9%")
     );
     assert_eq!(title("CMS999"), None);
 }

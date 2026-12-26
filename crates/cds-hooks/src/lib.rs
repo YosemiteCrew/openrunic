@@ -3,8 +3,8 @@
 //!
 //! This crate is the protocol half - types, request validation, discovery and card construction -
 //! and holds no clinical logic and no chart access. What the cards actually say is decided by the
-//! API, where the repositories are, so that this can be tested without a database and so the
-//! security-relevant reading of a request has one place to be reviewed.
+//! API, where the repositories are, so that this can be tested without a database and so the reading
+//! of a request has one place to be reviewed.
 //!
 //! It is the only standard way a third party's decision support can appear inside somebody else's
 //! chart, which is why it is worth implementing exactly rather than approximately: a client written

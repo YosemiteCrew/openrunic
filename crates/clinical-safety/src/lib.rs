@@ -24,9 +24,10 @@
 //! supervision. Refusing outright would be clinically wrong and would train people to record
 //! allergies less carefully so the software stops arguing.
 //!
-//! So a finding is surfaced, and a high-criticality finding additionally requires the prescriber to
-//! say they mean it. The override is recorded with its reason, because "who overrode what, and why"
-//! is the question asked after harm, and it is not answerable from a prescription alone.
+//! So a finding is surfaced, and a high-criticality allergy, or the same medicine twice, additionally
+//! requires the prescriber to say they mean it. Keeping that answer and its reason belongs to the
+//! caller, and is worth doing: "who overrode what, and why" is the question asked after harm, and it
+//! is not answerable from a prescription alone.
 
 mod port;
 mod screen;

@@ -51,7 +51,8 @@ pub enum QualityOutcome {
     Scored {
         /// Which decile the rate fell in, 1 to 10.
         decile: u8,
-        /// 3 to 10. The floor is 3 for a measure that was reported at all.
+        /// The decile, and at least 3 up to the performance year 2022. The fraction of a point CMS
+        /// adds within a decile is not computed.
         points: u8,
     },
     /// It was not, and this is why.
@@ -72,8 +73,11 @@ pub struct QualityScore {
 /// Below it a rate is noise: one patient in a denominator of three moves the number by 33 points.
 pub const CASE_MINIMUM: u32 = 20;
 
-/// The points a reported measure cannot go below, once it is scored at all.
-const FLOOR_POINTS: u8 = 3;
+/// The points a reported measure cannot go below, once it is scored at all. CMS took the floor of
+/// three away for the performance year 2023.
+const fn floor_points(year: u16) -> u8 {
+    if year < 2023 { 3 } else { 1 }
+}
 
 /// Checks a benchmark before it is used, and returns everything wrong with it, so a settings screen
 /// can list every problem in one pass.
@@ -90,7 +94,7 @@ pub fn benchmark_problems(benchmark: &Benchmark, higher_is_better: bool) -> Vec<
         problems.push("Every decile boundary is a rate between 0 and 1.");
     }
     // Direction is checked rather than assumed. A benchmark loaded in the wrong order scores every
-    // practice backwards: the best performers get three points and the worst get ten, and nothing
+    // practice backwards: the best performers get the fewest points and the worst get ten, and nothing
     // about the output looks wrong.
     if higher_is_better && !deciles.is_sorted() {
         problems.push("Decile boundaries must ascend for a measure where a higher rate is better.");
@@ -139,7 +143,7 @@ pub fn score_quality_measure(
             let decile = decile_of(rate, benchmark, report.higher_is_better);
             QualityOutcome::Scored {
                 decile,
-                points: decile.max(FLOOR_POINTS),
+                points: decile.max(floor_points(benchmark.year)),
             }
         }
     };

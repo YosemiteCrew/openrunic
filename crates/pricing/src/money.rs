@@ -6,7 +6,6 @@ pub type Cents = i64;
 const LARGEST_EXACT: f64 = 9_007_199_254_740_991.0;
 
 /// An amount as a floating-point number, for multiplying by a unit count or a percentage.
-#[allow(clippy::cast_precision_loss)]
 pub(crate) const fn as_float(cents: Cents) -> f64 {
     cents as f64
 }
@@ -17,7 +16,6 @@ pub(crate) const fn as_float(cents: Cents) -> f64 {
 ///
 /// `None` for anything that is not a usable amount. A cast on its own would turn a value that is
 /// not a number into zero, and a charge of nothing looks like an answer.
-#[allow(clippy::cast_possible_truncation)]
 pub(crate) fn to_cents(value: f64) -> Option<Cents> {
     let rounded = round_half_up(value);
     // The range check is what makes the cast exact.

@@ -18,10 +18,10 @@ use crate::Error;
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServiceDefinition {
-    /// The hook it answers: `patient-view`, `order-select`, `order-sign`.
-    pub hook: &'static str,
     /// The last part of the address it is called at.
     pub id: &'static str,
+    /// The hook it answers: `patient-view`, `order-select`, `order-sign`.
+    pub hook: &'static str,
     /// A name for whoever is configuring the EMR.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<&'static str>,

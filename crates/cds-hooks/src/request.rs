@@ -1,20 +1,19 @@
-//! Reading a hook request, and the one field this server refuses to honour.
+//! Reading a hook request, and the one field this server does not honour.
 //!
 //! A CDS Hooks request arrives from an EMR that is not this one. Two fields in it are worth stopping
 //! over:
 //!
-//! `fhirServer` is a URL the calling EMR offers so a service can fetch more of the chart. Honouring
-//! it is a server-side request forgery with a specification behind it: the caller names a host and
-//! this process connects to it. Some CDS services genuinely need it. This one does not - it answers
-//! about a patient in its own database - so the field is read, recorded, and never dereferenced, and
-//! `fhirAuthorization` is not read at all because there is nothing to authenticate to.
+//! `fhirServer` is the address of a server the calling EMR offers so a service can fetch more of the
+//! chart. Some CDS services genuinely need it. This one does not, because it answers about a patient
+//! in its own database. So the field is read, recorded and never followed, and `fhirAuthorization` is
+//! not read at all because there is nothing to authenticate to.
 //!
-//! `prefetch` is chart data the EMR supplies to save a round trip. It is accepted and ignored for the
-//! same reason: this server already holds the chart, and trusting a caller's copy of it would let the
-//! caller decide what the safety screening screens against.
+//! `prefetch` is chart data the EMR supplies to save a round trip. It is noted as offered and not
+//! used: the safety screening reads the chart this installation holds, not the copy of it that came
+//! with the question.
 //!
-//! Both decisions are recorded on the parsed request rather than hidden, so a route can audit that a
-//! caller offered a server and was not followed.
+//! Both are recorded on the parsed request rather than hidden, so a route can write in the audit trail
+//! that a caller offered them.
 
 use serde_json::{Map, Value};
 use uuid::Uuid;
@@ -31,8 +30,8 @@ pub struct CdsRequest {
     pub hook: String,
     /// A UUID the EMR generates per invocation, for correlating logs.
     pub hook_instance: String,
-    /// The FHIR server the caller offered, if any. Recorded, never dereferenced: following it would
-    /// let a caller choose what this process connects to.
+    /// The FHIR server the caller offered, if any. Recorded and never followed, because this service
+    /// answers from its own chart.
     pub offered_fhir_server: Option<String>,
     /// True when the caller sent prefetch data, which this server does not use.
     pub prefetch_offered: bool,

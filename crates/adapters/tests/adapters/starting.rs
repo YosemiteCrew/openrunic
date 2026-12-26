@@ -45,7 +45,7 @@ fn a_configuration_has_no_room_for_a_secret() {
 fn an_adapter_starts_with_the_secrets_that_its_configuration_refers_to() {
     let found = start(&config::<dyn Erx>()).ok().unwrap();
     assert_eq!(found.credential, "synthetic-credential");
-    assert_eq!(found.callback.as_deref(), Some(CALLBACK_SECRET));
+    assert_eq!(found.callback.as_deref(), Some(CALLBACK_SECRET.as_str()));
 
     let without_callbacks = ErxConfig {
         callback_secret_ref: None,

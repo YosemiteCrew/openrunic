@@ -1,6 +1,7 @@
 //! A practice with a partner in memory at every seam, and what its partners are asked.
 
 use std::{
+    hash::{BuildHasher, RandomState},
     pin::pin,
     sync::{
         Arc, LazyLock, Mutex,
@@ -37,7 +38,12 @@ pub const MOST: i64 = 9_007_199_254_740_991;
 /// When the partners in memory begin.
 pub const EPOCH: &str = "2026-01-01T00:00:00.000Z";
 /// What every partner in memory signs its callbacks with.
-pub const CALLBACK_SECRET: &str = "synthetic-callback-secret";
+pub static CALLBACK_SECRET: LazyLock<String> = LazyLock::new(new_secret);
+
+/// Something to sign with that nobody else has.
+pub fn new_secret() -> String {
+    format!("{:016x}", RandomState::new().hash_one(()))
+}
 
 /// Runs a future that never waits, which is every future of a partner in memory.
 pub fn now<F: Future>(future: F) -> F::Output {
@@ -143,7 +149,7 @@ impl Host for Memory {
     fn secret<'a>(&'a self, reference: &'a str) -> BoxFuture<'a, Option<String>> {
         let secret = match reference {
             "secret://partner-credential" => Some("synthetic-credential"),
-            "secret://callback-signing" => Some(CALLBACK_SECRET),
+            "secret://callback-signing" => Some(CALLBACK_SECRET.as_str()),
             "secret://empty" => Some(""),
             _ => None,
         };

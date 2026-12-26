@@ -43,11 +43,13 @@ async fn a_password_may_be_pasted_into_an_address_as_it_is() {
     administrator.batch_execute(&create).await.unwrap();
     let address = testing::address(&role).await.unwrap();
     let (_, host) = address.rsplit_once('@').unwrap();
-    // The second is the same password the way an address should have it.
-    for password in ["p@s:s@", "p%40s%3As%40"] {
+    for (how, password) in [
+        ("as it is", "p@s:s@"),
+        ("as an address should have it", "p%40s%3As%40"),
+    ] {
         let address = format!("postgresql://{role}:{password}@{host}");
         let answer = Database::at(&address).unwrap().ping().await;
-        assert!(answer.is_ok(), "{password}: {answer:?}");
+        assert!(answer.is_ok(), "{how}: {answer:?}");
     }
     let drop = format!("DROP ROLE {role}");
     administrator.batch_execute(&drop).await.unwrap();

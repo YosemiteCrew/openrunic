@@ -7,7 +7,7 @@ use openrunic_adapters::{
 };
 use serde_json::json;
 
-use crate::support::{CALLBACK_SECRET, EPOCH, config, network};
+use crate::support::{CALLBACK_SECRET, EPOCH, config, network, new_secret};
 
 const FILLED: &str = r#"{
     "eventId": "evt-0001",
@@ -27,24 +27,25 @@ fn signed_with(signature: Option<&str>, body: &str) -> CallbackRequest {
 
 /// What becomes of a body that the partner signed.
 fn signed(body: &str) -> Result<VerifiedCallback, Failure> {
-    let signature = sign_callback(CALLBACK_SECRET, body.as_bytes());
-    signed_with(Some(&signature), body).verify(Some(CALLBACK_SECRET))
+    let signature = sign_callback(&CALLBACK_SECRET, body.as_bytes());
+    signed_with(Some(&signature), body).verify(Some(CALLBACK_SECRET.as_str()))
 }
 
 #[test]
 fn a_signature_is_the_one_that_every_other_implementation_makes() {
-    // The second example of RFC 4231, whose key is a name and not a secret.
-    let signature = sign_callback("Jefe", b"what do ya want for nothing?");
+    // The first example of RFC 4231, whose key is the same control character twenty times.
+    let key: String = (0..20).map(|_| '\u{b}').collect();
+    let signature = sign_callback(&key, b"Hi There");
     let expected = [
-        "5bdcc146bf60754e6a042426089575c7",
-        "5a003f089d2739839dec58b964ec3843",
+        "b0344c61d8db38535ca8afceaf0bf12b",
+        "881dc200c9833da726e9376c2e32cff7",
     ];
     assert_eq!(signature, expected.concat());
 }
 
 #[test]
 fn a_callback_of_the_partner_is_read_and_its_data_handed_on_as_it_is() {
-    let signature = sign_callback(CALLBACK_SECRET, FILLED.as_bytes());
+    let signature = sign_callback(&CALLBACK_SECRET, FILLED.as_bytes());
     let request = signed_with(Some(&signature), FILLED);
     let callback = network(config::<dyn Erx>()).verify_callback(&request);
     let expected = VerifiedCallback {
@@ -66,9 +67,9 @@ fn a_callback_does_not_have_to_have_data() {
 
 #[test]
 fn a_callback_without_the_partners_signature_is_refused_whatever_is_wrong_with_it() {
-    let right = sign_callback(CALLBACK_SECRET, FILLED.as_bytes());
-    let somebody_elses = sign_callback("another-synthetic-one", FILLED.as_bytes());
-    let of_another_body = sign_callback(CALLBACK_SECRET, b"{}");
+    let right = sign_callback(&CALLBACK_SECRET, FILLED.as_bytes());
+    let somebody_elses = sign_callback(&new_secret(), FILLED.as_bytes());
+    let of_another_body = sign_callback(&CALLBACK_SECRET, b"{}");
     let shorter = &right[..62];
     for wrong in [
         None,
@@ -93,7 +94,7 @@ fn a_callback_without_the_partners_signature_is_refused_whatever_is_wrong_with_i
             reason: UnauthorizedReason::BadSignature,
         };
         assert_eq!(
-            request.verify(Some(CALLBACK_SECRET)),
+            request.verify(Some(CALLBACK_SECRET.as_str())),
             Err(expected),
             "{wrong:?}"
         );
@@ -117,13 +118,14 @@ fn a_signed_body_that_is_no_callback_is_refused_by_the_names_of_its_fields() {
 
 #[test]
 fn an_empty_secret_is_no_secret() {
-    let signature = sign_callback("", FILLED.as_bytes());
+    let empty = String::new();
+    let signature = sign_callback(&empty, FILLED.as_bytes());
     let request = signed_with(Some(&signature), FILLED);
     let expected = Failure::Misconfigured {
         reason: MisconfiguredReason::SecretUnresolved,
         issue_paths: vec!["callbackSecretRef".to_owned()],
     };
-    assert_eq!(request.verify(Some("")), Err(expected));
+    assert_eq!(request.verify(Some(&empty)), Err(expected));
 }
 
 #[test]
@@ -132,7 +134,7 @@ fn without_a_secret_for_callbacks_none_is_accepted() {
         callback_secret_ref: None,
         ..config::<dyn Erx>()
     };
-    let signature = sign_callback("", FILLED.as_bytes());
+    let signature = sign_callback(&String::new(), FILLED.as_bytes());
     let request = signed_with(Some(&signature), FILLED);
     let expected = AdapterError {
         capability: Capability::Erx,

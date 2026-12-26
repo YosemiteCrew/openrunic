@@ -287,7 +287,7 @@ fn every_call_is_recorded_whatever_it_is_for() {
     let partner = practice.partners.erx.as_ref().unwrap();
     now(partner.health());
     let body = br#"{"eventId":"evt-1","eventType":"ping","occurredAt":"2026-01-01T00:00:00Z"}"#;
-    let signature = sign_callback(CALLBACK_SECRET, body);
+    let signature = sign_callback(&CALLBACK_SECRET, body);
     let callback = CallbackRequest {
         headers: [(SIGNATURE_HEADER.to_owned(), signature)].into(),
         body: body.to_vec(),

@@ -1,0 +1,123 @@
+//! Where openrunic is installed on this machine, and how its containers are reached.
+
+use std::{
+    env, fs, io,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+use crate::{
+    Error, Output,
+    environment::Settings,
+    process::{run, stream},
+};
+
+/// The file that describes the containers.
+pub(crate) const COMPOSE_FILE: &str = "docker-compose.yml";
+
+/// The migrations of the release that is checked out.
+pub(crate) const MIGRATIONS: &str = "packages/database/prisma/migrations";
+
+/// The two ways Docker Compose comes: as a part of `docker`, and as a program of its own.
+const FORMS: [Form; 2] = [
+    Form {
+        name: "docker compose (plugin)",
+        program: "docker",
+        first: &["compose"],
+    },
+    Form {
+        name: "docker-compose (standalone)",
+        program: "docker-compose",
+        first: &[],
+    },
+];
+
+/// One way to run Docker Compose.
+pub(crate) struct Form {
+    /// What `doctor` calls it.
+    pub name: &'static str,
+    program: &'static str,
+    first: &'static [&'static str],
+}
+
+impl Form {
+    /// The form this machine has. Both are asked instead of looked for, because a part of `docker`
+    /// can still be listed after the application it came with is gone.
+    pub(crate) fn find() -> Result<&'static Self, Error> {
+        let answers = |form: &&Self| run(form.command().arg("version"), "").is_ok();
+        FORMS.iter().find(answers).ok_or(Error::NoCompose)
+    }
+
+    fn command(&self) -> Command {
+        let mut command = Command::new(self.program);
+        command.args(self.first);
+        command
+    }
+}
+
+/// An installation, and what is needed to work on it.
+pub(crate) struct Installation {
+    pub root: PathBuf,
+    pub settings: Settings,
+    form: &'static Form,
+}
+
+impl Installation {
+    /// The installation this command is about.
+    pub(crate) fn open() -> Result<Self, Error> {
+        Self::at(find()?.ok_or(Error::NoInstallation)?)
+    }
+
+    pub(crate) fn at(root: PathBuf) -> Result<Self, Error> {
+        Ok(Self {
+            settings: Settings::read(&root)?,
+            form: Form::find()?,
+            root,
+        })
+    }
+
+    /// Docker Compose for the containers of this installation, and of no other.
+    pub(crate) fn compose(&self, arguments: &[&str]) -> Command {
+        let mut command = self.form.command();
+        command.arg("-f").arg(self.root.join(COMPOSE_FILE));
+        command.args(arguments);
+        command
+    }
+
+    /// Runs the step that every start of the stack begins with, and answers whether that worked. It
+    /// brings the tables up to date and gives the role the API connects as its rights.
+    ///
+    /// It is built from what is checked out. The image that is there can be the one of another
+    /// release, and would bring the tables to where that has them.
+    pub(crate) fn migrate(&self, output: &mut Output) -> Result<bool, Error> {
+        let arguments = ["--build", "--exit-code-from", "migrate", "migrate"];
+        self.up(&arguments, output)
+    }
+
+    /// Starts containers and shows what they say. Answers whether that worked.
+    pub(crate) fn up(&self, arguments: &[&str], output: &mut Output) -> Result<bool, Error> {
+        let mut command = self.compose(&["up"]);
+        command.args(arguments);
+        stream(command, output.0, &mut io::stderr(), Error::Output)
+    }
+}
+
+/// The folder openrunic is installed in: the one this program was built in or, when that is none,
+/// the one it was called from. Either can be somewhere inside of it.
+///
+/// A folder only counts with openrunic's own compose file. Another application could have one too, and
+/// a service in it that is called `postgres`.
+pub(crate) fn find() -> Result<Option<PathBuf>, Error> {
+    let program = env::current_exe().and_then(|program| program.canonicalize());
+    let from = [program.ok(), Some(current_folder()?)];
+    let mut folders = from.iter().flatten().flat_map(|path| path.ancestors());
+    let installation = folders.find(|folder| {
+        let compose = fs::read_to_string(folder.join(COMPOSE_FILE));
+        compose.is_ok_and(|compose| compose.contains("OPENRUNIC_DB_APP_USER"))
+    });
+    Ok(installation.map(Path::to_owned))
+}
+
+pub(crate) fn current_folder() -> Result<PathBuf, Error> {
+    env::current_dir().map_err(Error::file(Path::new(".")))
+}

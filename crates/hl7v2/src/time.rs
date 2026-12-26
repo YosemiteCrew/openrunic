@@ -44,7 +44,11 @@ impl Timestamp {
     /// A date of birth sent as `19940302233000-0500` is the second of March. Taking the day out of
     /// the instant would make it the third, and a date of birth that moves stops matching the patient
     /// on the other side.
-    pub(crate) fn read_day(value: &str) -> Result<Option<NaiveDate>, Error> {
+    ///
+    /// # Errors
+    ///
+    /// As [`Timestamp::read`].
+    pub fn read_day(value: &str) -> Result<Option<NaiveDate>, Error> {
         Ok(Written::read(value)?.map(|written| written.day))
     }
 

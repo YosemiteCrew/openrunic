@@ -26,6 +26,7 @@ indexing_slicing = "deny"
 
 [workspace.dependencies]
 chrono = { version = "0.4", default-features = false, features = ["std"] }
+openrunic-hl7v2 = { path = "crates/hl7v2" }
 openrunic-quality = { path = "crates/quality" }
 openrunic-schema = { path = "crates/schema" }
 schemars = { version = "1.2", features = ["chrono04", "preserve_order"] }

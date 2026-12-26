@@ -21,8 +21,8 @@ Two rules keep this file true:
 **Carried by:** `packages/database/src/seed/data.ts` (the demo vitals and laboratory panels).
 
 LOINC codes and their names also appear as literals in tests and fixtures across the repository,
-`packages/adapters`, `packages/ccda`, `packages/fhir`, `packages/hl7v2`, `apps/api` and the mock
-data in `apps/web` among them. This notice covers all of them.
+`packages/adapters`, `packages/ccda`, `crates/ccda`, `packages/fhir`, `packages/hl7v2`, `apps/api`
+and the mock data in `apps/web` among them. This notice covers all of them.
 
 > This material contains content from LOINC (https://loinc.org). LOINC is copyright © 1995 to the
 > present, Regenstrief Institute, Inc. and the Logical Observation Identifiers Names and Codes
@@ -75,7 +75,7 @@ system is not redistributing it, and the distinction is the reason these are lis
   requires an affiliate licence in most countries.
 - **Procedure and service code sets used for billing.** Their canonical system URIs appear as
   column defaults in `packages/database/prisma/schema.prisma`, and their names appear in comments
-  and in `packages/ccda/src/oids.ts`, `packages/fhir/src/systems.ts` and
+  and in `packages/ccda/src/oids.ts`, `crates/ccda/src/oids.rs`, `packages/fhir/src/systems.ts` and
   `apps/api/src/repositories/specs/financial.ts`. **No release, subset or descriptor file from any
   of them is committed, and nothing a deployment runs bills one of their codes**: the demo seed
   bills invented codes under a system URI on `example.invalid`, and the comment on

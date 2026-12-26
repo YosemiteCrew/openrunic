@@ -40,7 +40,7 @@ packages/adapters     Partner seams (eRx, payments, video, clearinghouse), demo 
 crates/pricing        Fee schedules and sliding-scale discounts; what is billed, what is allowed (Rust)
 crates/mips           MIPS scoring: the categories an EMR can compute, and the one it cannot (Rust)
 crates/schema         What a value has to look like, said once: checked on the way in and published (Rust)
-crates/{cds-hooks,clinical-safety,collections,growth,hl7v2,inventory,quality,terminology}
+crates/{ccda,cds-hooks,clinical-safety,collections,growth,hl7v2,inventory,quality,terminology}
                       The packages of the same name in Rust; each package goes when the API moves
 crates/x12            X12 eligibility, claims, remittance and prior-authorisation codecs (Rust)
 

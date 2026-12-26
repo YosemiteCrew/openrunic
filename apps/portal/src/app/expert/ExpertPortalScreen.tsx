@@ -193,8 +193,7 @@ export function ExpertPortalScreen({ api = getPortalApi() }: Readonly<ExpertPort
                     </ul>
                     <form
                       className="expert-form"
-                      onSubmit={async (event) => {
-                        event.preventDefault();
+                      action={async () => {
                         try {
                           const saved = await run(() =>
                             api.submitExpertDeliverable(engagement.id, deliverable)

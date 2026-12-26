@@ -1299,6 +1299,169 @@ describe('POST /bff/v0/notes/:id/sign', () => {
   });
 });
 
+describe('POST /bff/v0/notes/:id/cosign', () => {
+  it('stamps the assigned cosigner and preserves the original signature', async () => {
+    const { app, dataset } = createTestApp();
+    authorise(dataset, PATIENT_ID);
+    seed(
+      dataset,
+      'ClinicalNote',
+      makeNoteRow({
+        state: 'SIGNED',
+        signedAt: FIXED_NOW,
+        signedById: PROVIDER_ID,
+        lockedAt: FIXED_NOW,
+        cosignerId: CLINICIAN_A,
+      })
+    );
+
+    const res = await move(app, `/bff/v0/notes/${NOTE_ID}/cosign`);
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as NoteDto;
+    expect(body.signedById).toBe(PROVIDER_ID);
+    expect(body.cosignerId).toBe(CLINICIAN_A);
+    expect(body.cosignedAt).toMatch(/T.*Z$/);
+  });
+
+  it('returns the existing cosignature when the assigned cosigner retries', async () => {
+    const { app, dataset } = createTestApp();
+    authorise(dataset, PATIENT_ID);
+    seed(
+      dataset,
+      'ClinicalNote',
+      makeNoteRow({
+        state: 'SIGNED',
+        signedAt: FIXED_NOW,
+        signedById: PROVIDER_ID,
+        lockedAt: FIXED_NOW,
+        cosignerId: CLINICIAN_A,
+        cosignedAt: FIXED_NOW,
+      })
+    );
+
+    const res = await move(app, `/bff/v0/notes/${NOTE_ID}/cosign`);
+
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as NoteDto).cosignedAt).toBe(FIXED_NOW.toISOString());
+  });
+
+  it('cosigns a signed note that gained an addendum first, and answers a retry on it', async () => {
+    const { app, dataset } = createTestApp();
+    authorise(dataset, PATIENT_ID);
+    seed(
+      dataset,
+      'ClinicalNote',
+      makeNoteRow({
+        state: 'AMENDED',
+        signedAt: FIXED_NOW,
+        signedById: PROVIDER_ID,
+        lockedAt: FIXED_NOW,
+        cosignerId: CLINICIAN_A,
+      })
+    );
+
+    const res = await move(app, `/bff/v0/notes/${NOTE_ID}/cosign`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as NoteDto;
+    expect(body.state).toBe('AMENDED');
+    expect(body.cosignedAt).toMatch(/T.*Z$/);
+
+    const retry = await move(app, `/bff/v0/notes/${NOTE_ID}/cosign`);
+    expect(retry.status).toBe(200);
+    expect(((await retry.json()) as NoteDto).cosignedAt).toBe(body.cosignedAt);
+  });
+
+  it('keeps the cosigner who attested: a cosigned note cannot be reassigned', async () => {
+    const { app, dataset } = createTestApp();
+    authorise(dataset, PATIENT_ID);
+    seed(
+      dataset,
+      'ClinicalNote',
+      makeNoteRow({
+        state: 'SIGNED',
+        signedAt: FIXED_NOW,
+        signedById: PROVIDER_ID,
+        lockedAt: FIXED_NOW,
+        cosignerId: CLINICIAN_A,
+        cosignedAt: FIXED_NOW,
+      })
+    );
+    const reassign = (cosignerId: string): Promise<Response> =>
+      Promise.resolve(
+        app.request(`/bff/v0/notes/${NOTE_ID}`, {
+          method: 'PATCH',
+          headers: { ...bearer(TOKENS.clinicianA), 'content-type': 'application/json' },
+          body: JSON.stringify({ cosignerId }),
+        })
+      );
+
+    expect((await reassign(PROVIDER_ID)).status).toBe(409);
+    expect(dataset.table('ClinicalNote')[0]?.cosignerId).toBe(CLINICIAN_A);
+    // Naming the same cosigner again changes nothing and is not refused.
+    expect((await reassign(CLINICIAN_A)).status).toBe(200);
+  });
+
+  it('still lets a cosigner be reassigned before anybody has cosigned', async () => {
+    const { app, dataset } = createTestApp();
+    authorise(dataset, PATIENT_ID);
+    seed(
+      dataset,
+      'ClinicalNote',
+      makeNoteRow({
+        state: 'SIGNED',
+        signedAt: FIXED_NOW,
+        signedById: PROVIDER_ID,
+        lockedAt: FIXED_NOW,
+        cosignerId: CLINICIAN_A,
+      })
+    );
+
+    const res = await app.request(`/bff/v0/notes/${NOTE_ID}`, {
+      method: 'PATCH',
+      headers: { ...bearer(TOKENS.clinicianA), 'content-type': 'application/json' },
+      body: JSON.stringify({ cosignerId: PROVIDER_ID }),
+    });
+    expect(res.status).toBe(200);
+    expect(dataset.table('ClinicalNote')[0]?.cosignerId).toBe(PROVIDER_ID);
+  });
+
+  it('refuses a note that was entered in error, signed or not', async () => {
+    const { app, dataset } = createTestApp();
+    authorise(dataset, PATIENT_ID);
+    seed(
+      dataset,
+      'ClinicalNote',
+      makeNoteRow({
+        state: 'ENTERED_IN_ERROR',
+        signedAt: FIXED_NOW,
+        signedById: PROVIDER_ID,
+        lockedAt: FIXED_NOW,
+        cosignerId: CLINICIAN_A,
+      })
+    );
+
+    expect((await move(app, `/bff/v0/notes/${NOTE_ID}/cosign`)).status).toBe(409);
+  });
+
+  it('refuses a note that is unsigned or assigned to somebody else', async () => {
+    const { app, dataset } = createTestApp();
+    authorise(dataset, PATIENT_ID);
+    seed(dataset, 'ClinicalNote', makeNoteRow({ cosignerId: PROVIDER_ID }));
+
+    expect((await move(app, `/bff/v0/notes/${NOTE_ID}/cosign`)).status).toBe(409);
+
+    dataset.table('ClinicalNote')[0] = makeNoteRow({
+      state: 'SIGNED',
+      signedAt: FIXED_NOW,
+      signedById: PROVIDER_ID,
+      lockedAt: FIXED_NOW,
+      cosignerId: PROVIDER_ID,
+    });
+    expect((await move(app, `/bff/v0/notes/${NOTE_ID}/cosign`)).status).toBe(403);
+  });
+});
+
 describe('PATCH /bff/v0/notes/:id, once a note is signed', () => {
   it.each([['SIGNED'], ['AMENDED']] as const)(
     'refuses to rewrite the text of a %s note',
@@ -2318,14 +2481,14 @@ describe('the published contracts', () => {
       (contract) => `${contract.method} ${toHonoPath(contract.path)}`
     );
 
-    // Eight aggregates with four operations each, plus the seven transitions
+    // Eight aggregates with four operations each, plus the eight transitions
     // and nested routes that are written by hand, plus the medication screen,
     // the growth chart, the three registry-submission steps, and the two
     // prescription-fill read routes plus the refills-remaining route.
-    expect(documented).toHaveLength(47);
+    expect(documented).toHaveLength(48);
     for (const route of documented) {
       expect(registered, route).toContain(route);
     }
-    expect(new Set(clinicalRouteContracts().map((c) => c.operationId)).size).toBe(47);
+    expect(new Set(clinicalRouteContracts().map((c) => c.operationId)).size).toBe(48);
   });
 });

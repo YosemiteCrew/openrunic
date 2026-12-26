@@ -16,6 +16,7 @@ import type {
   Patient,
   PortalApi,
   Statement,
+  ExpertWorkspace,
 } from './types';
 import { SESSION_FETCH_HEADER, SESSION_FETCH_MARKER } from '@/lib/auth/routes';
 
@@ -83,5 +84,14 @@ export function createHttpApi(options: HttpApiOptions): PortalApi {
     submitForm: unsupported,
     getStatements: () => request<Statement[]>('/portal/statements'),
     payStatement: unsupported,
+    getExpertWorkspace: () => request<ExpertWorkspace>('/expert/workspace'),
+    proposeExpertProfileValue: (field, value) =>
+      post('/expert/profile-proposals', { field, value }),
+    signExpertAgreement: (agreementId) =>
+      post(`/expert/agreements/${encodeURIComponent(agreementId)}/signature`),
+    submitExpertDeliverable: (engagementId, title) =>
+      post(`/expert/engagements/${encodeURIComponent(engagementId)}/deliverables`, { title }),
+    disputeExpertTransfer: (transferId, reason) =>
+      post(`/expert/transfers/${encodeURIComponent(transferId)}/disputes`, { reason }),
   };
 }

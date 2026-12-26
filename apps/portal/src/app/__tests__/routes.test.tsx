@@ -21,6 +21,7 @@ import HealthRecordPage, {
 } from '@/app/health-record/page';
 import MessagesPage, { generateMetadata as messagesMetadata } from '@/app/messages/page';
 import AssistantPage, { generateMetadata as assistantMetadata } from '@/app/assistant/page';
+import ExpertPortalPage, { generateMetadata as expertMetadata } from '@/app/expert/page';
 
 /* The layout mounts the shell, which reads the route and renders next/link. Neither has a
    router in a unit test, so both are stubbed down to what these assertions need. */
@@ -111,6 +112,7 @@ describe.each([
   ['Appointments', AppointmentsPage, appointmentsMetadata, 'Appointments'],
   ['Forms', FormsPage, formsMetadata, 'Forms'],
   ['Bills', BillsPage, billsMetadata, 'Bills'],
+  ['Expert workspace', ExpertPortalPage, expertMetadata, 'Expert workspace'],
 ] as const)('%s route', (_name, Page, pageMetadata, title) => {
   it('carries its own title and description', async () => {
     const metadata = await pageMetadata();
@@ -186,6 +188,7 @@ describe('tab titles in the language the reader chose', () => {
         formsMetadata,
         billsMetadata,
         assistantMetadata,
+        expertMetadata,
       ].map(async (metadata) => (await metadata()).title)
     );
 

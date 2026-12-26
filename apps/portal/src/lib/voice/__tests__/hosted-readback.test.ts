@@ -15,6 +15,9 @@ describe('createPortalHostedSynthesiser', () => {
     process.env = { ...originalEnv };
     globalThis.fetch = originalFetch;
     globalThis.Audio = originalAudio;
+    // The module under test only passes the URL on to Audio, which every test
+    // here replaces, so a fixed string stands in for a real object URL.
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:hosted-readback-test');
   });
 
   afterAll(() => {

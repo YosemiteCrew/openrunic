@@ -1,6 +1,6 @@
 {
   "name": "@openrunic/e2e",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "description": "The full-day clinical drill: the acceptance test for the whole product.",
   "license": "AGPL-3.0-only",
@@ -11,13 +11,13 @@
     "drill": "node scripts/run-drill.mjs"
   },
   "devDependencies": {
-    "@axe-core/playwright": "^4.11.2",
+    "@axe-core/playwright": "^4.13.0",
     "@eslint/js": "^9.39.5",
-    "@playwright/test": "^1.58.1",
-    "@types/node": "^22.20.1",
+    "@playwright/test": "^1.63.0",
+    "@types/node": "^22.20.4",
     "axe-core": "^4.11.2",
     "eslint": "^9.39.5",
     "typescript": "^5.9.3",
-    "typescript-eslint": "^8.66.0"
+    "typescript-eslint": "^8.77.0"
   }
 }

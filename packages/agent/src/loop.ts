@@ -795,9 +795,7 @@ function toolResultMessage(call: ModelToolCall, output: unknown): ModelTurnMessa
 export function sourceLedger(executed: readonly ExecutedCall[]): SourceLedgerEntry[] {
   const entries: SourceLedgerEntry[] = [];
   for (const { output } of executed) {
-    const parsed = ledgerShape.safeParse(output);
-    if (!parsed.success) continue;
-    for (const row of parsed.data.rows) {
+    for (const row of ledgerRows(output)) {
       entries.push({
         resourceType: row.source.resourceType,
         resourceId: row.source.resourceId,
@@ -809,14 +807,25 @@ export function sourceLedger(executed: readonly ExecutedCall[]): SourceLedgerEnt
   return entries;
 }
 
-const ledgerShape = z.object({
-  rows: z.array(
-    z.object({
-      label: z.string(),
-      source: z.object({ resourceType: z.string(), resourceId: z.string() }),
-    })
-  ),
+const ledgerRow = z.object({
+  label: z.string(),
+  source: z.object({ resourceType: z.string(), resourceId: z.string() }),
 });
+
+/** A flat retrieval, or one grouped into sections: the two shapes tools return. */
+const ledgerShape = z.union([
+  z.object({ rows: z.array(ledgerRow) }),
+  z.object({ sections: z.array(z.object({ items: z.array(ledgerRow) })) }),
+]);
+
+/** The cited records in a tool's output, whichever of the two shapes it has. */
+function ledgerRows(output: unknown): z.infer<typeof ledgerRow>[] {
+  const parsed = ledgerShape.safeParse(output);
+  if (!parsed.success) return [];
+  return 'rows' in parsed.data
+    ? parsed.data.rows
+    : parsed.data.sections.flatMap((section) => section.items);
+}
 
 /** Content a patient or an outside party authored. Marked, and never trusted. */
 const UNTRUSTED_RESOURCES: readonly string[] = [
@@ -827,8 +836,7 @@ const UNTRUSTED_RESOURCES: readonly string[] = [
 ];
 
 function resultIdsOf(output: unknown): string[] {
-  const parsed = ledgerShape.safeParse(output);
-  return parsed.success ? parsed.data.rows.map((row) => row.source.resourceId) : [];
+  return ledgerRows(output).map((row) => row.source.resourceId);
 }
 
 /**

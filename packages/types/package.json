@@ -1,6 +1,6 @@
 {
   "name": "@openrunic/types",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Shared primitive types for Openrunic: environments, branded identifiers, and Result.",
   "license": "AGPL-3.0-only",
   "type": "module",
@@ -28,10 +28,10 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
-    "@vitest/coverage-v8": "^4.1.11",
+    "@vitest/coverage-v8": "^4.1.12",
     "eslint": "^9.39.5",
     "typescript": "^5.9.3",
-    "typescript-eslint": "^8.66.0",
-    "vitest": "^4.1.11"
+    "typescript-eslint": "^8.77.0",
+    "vitest": "^4.1.12"
   }
 }

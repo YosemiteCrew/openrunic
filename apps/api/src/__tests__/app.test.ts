@@ -143,3 +143,67 @@ describe('createApp', () => {
     }
   });
 });
+
+describe('browser calls from another web address', () => {
+  const WEB = 'https://emr.example.invalid';
+  const preflight = (origin: string): RequestInit => ({
+    method: 'OPTIONS',
+    headers: {
+      origin,
+      'access-control-request-method': 'POST',
+      'access-control-request-headers': 'authorization,content-type',
+    },
+  });
+
+  it('are told nothing when no address is allowed, which is the default', async () => {
+    const { app } = createTestApp();
+
+    const pre = await app.request('/bff/v0/patients', preflight(WEB));
+    expect(pre.status).toBe(401);
+    expect(pre.headers.get('access-control-allow-origin')).toBeNull();
+
+    const res = await app.request('/healthz', { headers: { origin: WEB } });
+    expect(res.headers.get('access-control-allow-origin')).toBeNull();
+  });
+
+  it('answers the preflight of an allowed address without a token', async () => {
+    const { app } = createTestApp({ allowedOrigins: [WEB] });
+    const res = await app.request('/bff/v0/patients', preflight(WEB));
+
+    expect(res.status).toBe(204);
+    expect(res.headers.get('access-control-allow-origin')).toBe(WEB);
+    expect(res.headers.get('access-control-allow-headers')).toBe('authorization,content-type');
+    expect(res.headers.get('access-control-allow-methods')).toContain('POST');
+    expect(res.headers.get('access-control-allow-credentials')).toBeNull();
+    expect(res.headers.get('vary')).toContain('Origin');
+  });
+
+  it('names the allowed address on the real response, and still requires the token', async () => {
+    const { app } = createTestApp({ allowedOrigins: [WEB] });
+
+    const ok = await app.request('/bff/v0/patients', {
+      headers: { ...bearer(TOKENS.clinicianA), origin: WEB },
+    });
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get('access-control-allow-origin')).toBe(WEB);
+
+    const signedOut = await app.request('/bff/v0/patients', { headers: { origin: WEB } });
+    expect(signedOut.status).toBe(401);
+    expect(signedOut.headers.get('access-control-allow-origin')).toBe(WEB);
+  });
+
+  it.each(['https://other.example.invalid', 'https://emr.example.invalid.evil.invalid', 'null'])(
+    'never names an address that is not on the list: %s',
+    async (origin) => {
+      const { app } = createTestApp({ allowedOrigins: [WEB] });
+
+      const pre = await app.request('/bff/v0/patients', preflight(origin));
+      expect(pre.headers.get('access-control-allow-origin')).toBeNull();
+
+      const res = await app.request('/bff/v0/patients', {
+        headers: { ...bearer(TOKENS.clinicianA), origin },
+      });
+      expect(res.headers.get('access-control-allow-origin')).toBeNull();
+    }
+  );
+});

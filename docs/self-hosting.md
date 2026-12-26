@@ -376,6 +376,17 @@ configured. All of these are read at runtime, so changing one means
 `docker compose up -d` and not a rebuild - unlike `NEXT_PUBLIC_API_BASE_URL`,
 which Next.js inlines into the image.
 
+**Tell the API which web address is yours.** The web application runs in the
+browser and calls the API directly, and the API answers a browser only when the
+page it came from is on its list. `OPENRUNIC_ALLOWED_ORIGINS` is that list:
+the address staff type to reach the web application, exactly as the browser
+shows it, comma separated if there is more than one. Left blank it allows
+`http://localhost:3000` (or whatever `WEB_PORT` is), which is right on a laptop.
+Once the stack has a hostname, set it, for example
+`OPENRUNIC_ALLOWED_ORIGINS=https://emr.example.org`, and run
+`docker compose up -d`. Every screen saying it has no connection to the server
+while `/readyz` reports `ok` is this setting.
+
 **Do not put it on the internet.** Not behind a password-protected reverse
 proxy either. The gap is not the front door; there is no lock on any of the
 rooms.

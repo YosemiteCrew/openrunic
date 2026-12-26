@@ -22,6 +22,8 @@ import type {
   PortalApi,
   Receipt,
   Statement,
+  ExpertProfileValue,
+  ExpertWorkspace,
 } from './types';
 
 /** The mock's own error type, so a screen can tell "not found" from a transport failure. */
@@ -160,6 +162,53 @@ export function createMockApi(fixtures: Fixtures = buildFixtures()): PortalApi {
         amount: { amountMinor: paid, currency: statement.balance.currency },
         cardLast4: '4242',
       });
+    },
+
+    getExpertWorkspace(): Promise<ExpertWorkspace> {
+      return Promise.resolve(fixtures.expertWorkspace);
+    },
+
+    proposeExpertProfileValue(field: ExpertProfileValue['field'], value: string): Promise<void> {
+      const profileValue = fixtures.expertWorkspace.profile.find((item) => item.field === field);
+      if (!profileValue)
+        return Promise.reject(new MockDataError('That profile field is unavailable.'));
+      profileValue.proposedValue = value;
+      profileValue.proposalStatus = 'pending';
+      profileValue.rejectionReason = null;
+      return Promise.resolve();
+    },
+
+    signExpertAgreement(agreementId: string): Promise<void> {
+      const agreement = fixtures.expertWorkspace.engagements
+        .map((engagement) => engagement.agreement)
+        .find((candidate) => candidate.id === agreementId);
+      if (!agreement) return Promise.reject(new MockDataError('That agreement is unavailable.'));
+      agreement.status = 'signed';
+      agreement.signedAt = new Date().toISOString();
+      return Promise.resolve();
+    },
+
+    submitExpertDeliverable(engagementId: string, title: string): Promise<void> {
+      const engagement = fixtures.expertWorkspace.engagements.find(
+        (candidate) => candidate.id === engagementId
+      );
+      if (!engagement) return Promise.reject(new MockDataError('That engagement is unavailable.'));
+      engagement.deliverables.push({
+        id: nextId('deliverable', engagement.deliverables.length + 1),
+        title,
+        submittedAt: new Date().toISOString(),
+        paymentStatus: 'pending',
+      });
+      return Promise.resolve();
+    },
+
+    disputeExpertTransfer(transferId: string): Promise<void> {
+      const transfer = fixtures.expertWorkspace.transfers.find(
+        (candidate) => candidate.id === transferId
+      );
+      if (!transfer) return Promise.reject(new MockDataError('That transfer is unavailable.'));
+      transfer.disputeOpen = true;
+      return Promise.resolve();
     },
   };
 }

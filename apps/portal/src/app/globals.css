@@ -17,6 +17,35 @@ output {
   margin: 0;
 }
 
+.expert-portal {
+  width: min(100% - 2 * var(--space-4), var(--content-max));
+  margin-inline: auto;
+  padding-block: var(--space-6) var(--space-8);
+}
+
+.expert-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: var(--space-4);
+}
+
+.expert-form {
+  display: grid;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+}
+
+.expert-form input,
+.expert-form textarea {
+  width: 100%;
+  border: var(--hairline) solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--surface-field);
+  color: var(--text-ink);
+  padding: var(--space-3);
+  font: inherit;
+}
+
 /* ---------------------------------------------------------------- shell */
 
 .portal {

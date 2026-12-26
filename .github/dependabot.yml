@@ -101,6 +101,23 @@ updates:
       # explicitly. (2026-08-14)
       - dependency-name: 'jsdom'
         update-types: ['version-update:semver-major']
+      # Vitest 5 changed both the assertion type parameters and the runtime
+      # promise-matcher chain. The current DOM matcher declarations augment the
+      # old assertion shape, while rejects.toThrow throws inside Vitest before
+      # it can inspect a rejected promise. All five packages move as one test
+      # stack, so holding only one leaves peer dependencies split across majors.
+      # Revisit: when the DOM matchers support Vitest 5 and the web rejection
+      # tests pass unchanged on the new runtime. (2026-10-05)
+      - dependency-name: 'vitest'
+        update-types: ['version-update:semver-major']
+      - dependency-name: '@vitest/browser'
+        update-types: ['version-update:semver-major']
+      - dependency-name: '@vitest/browser-playwright'
+        update-types: ['version-update:semver-major']
+      - dependency-name: '@vitest/coverage-istanbul'
+        update-types: ['version-update:semver-major']
+      - dependency-name: '@vitest/coverage-v8'
+        update-types: ['version-update:semver-major']
     groups:
       # TWO pools, split by blast radius rather than by package.
       #

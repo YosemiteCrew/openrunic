@@ -1140,6 +1140,7 @@ export interface ApiClient {
       signal?: AbortSignal
     ) => Promise<ClinicalNoteDto>;
     sign: (id: string, signal?: AbortSignal) => Promise<ClinicalNoteDto>;
+    cosign: (id: string, signal?: AbortSignal) => Promise<ClinicalNoteDto>;
     listAddenda: (
       noteId: string,
       query?: PaginationQuery,

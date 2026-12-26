@@ -199,6 +199,25 @@ jobs:
           # resolves the owner case-insensitively, so the lowercased name is the
           # same namespace, but `docker build` does not.
           IMAGE="ghcr.io/$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')/${IMAGE_NAME}"
+
+          # A published image is never built again over its tag. An operator
+          # verifies what they run against the digest this workflow attested;
+          # pushing a second build under the same tag would move the tag to a
+          # digest nobody verified against, with the first one still out there.
+          # So an existing tag stops the job before anything is built. The
+          # registry's answer is read, not just its exit code: only "there is no
+          # such manifest" means the tag is free, and anything else - a timeout,
+          # a refused login - is not evidence of that.
+          if existing=$(docker manifest inspect "${IMAGE}:${TAG}" 2>&1); then
+            echo "::error::${IMAGE}:${TAG} is already published. Nothing was built or pushed." >&2
+            echo "::error::A fix ships as a new version (see RELEASING.md, Rolling back a release)." >&2
+            exit 1
+          elif ! printf '%s' "$existing" | grep -qiE 'manifest unknown|no such manifest|name unknown'; then
+            echo "::error::Could not tell whether ${IMAGE}:${TAG} exists, so nothing was pushed:" >&2
+            printf '%s\n' "$existing" >&2
+            exit 1
+          fi
+
           # Repository root as the build context: these are pnpm workspace
           # images and need the lockfile and the sibling packages.
           docker build --file "$DOCKERFILE" --tag "${IMAGE}:${TAG}" .

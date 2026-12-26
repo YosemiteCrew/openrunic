@@ -28,13 +28,14 @@ fn in_source(text: &str) -> Vec<&'static str> {
     found.into_iter().map(|(_, what)| what).collect()
 }
 
-/// Every one of the first is found and called what it is. In the others nothing is.
-fn told_apart(what: &str, secrets: &[&str], fine: &[&str]) {
-    for text in secrets {
-        assert_eq!(in_source(text), [what], "{text}");
+/// Every one of the first is found and called what it is. In the others nothing is. A failure says
+/// which one it was by its place in the list, because nothing that looks like a secret is printed.
+fn told_apart(what: &str, real: &[&str], fine: &[&str]) {
+    for (place, text) in real.iter().enumerate() {
+        assert_eq!(in_source(text), [what], "number {place} of the real ones");
     }
-    for text in fine {
-        assert_eq!(in_source(text), [""; 0], "{text}");
+    for (place, text) in fine.iter().enumerate() {
+        assert_eq!(in_source(text), [""; 0], "number {place} of the others");
     }
 }
 

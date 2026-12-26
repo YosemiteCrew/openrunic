@@ -1372,6 +1372,60 @@ describe('POST /bff/v0/notes/:id/cosign', () => {
     expect(((await retry.json()) as NoteDto).cosignedAt).toBe(body.cosignedAt);
   });
 
+  it('keeps the cosigner who attested: a cosigned note cannot be reassigned', async () => {
+    const { app, dataset } = createTestApp();
+    authorise(dataset, PATIENT_ID);
+    seed(
+      dataset,
+      'ClinicalNote',
+      makeNoteRow({
+        state: 'SIGNED',
+        signedAt: FIXED_NOW,
+        signedById: PROVIDER_ID,
+        lockedAt: FIXED_NOW,
+        cosignerId: CLINICIAN_A,
+        cosignedAt: FIXED_NOW,
+      })
+    );
+    const reassign = (cosignerId: string): Promise<Response> =>
+      Promise.resolve(
+        app.request(`/bff/v0/notes/${NOTE_ID}`, {
+          method: 'PATCH',
+          headers: { ...bearer(TOKENS.clinicianA), 'content-type': 'application/json' },
+          body: JSON.stringify({ cosignerId }),
+        })
+      );
+
+    expect((await reassign(PROVIDER_ID)).status).toBe(409);
+    expect(dataset.table('ClinicalNote')[0]?.cosignerId).toBe(CLINICIAN_A);
+    // Naming the same cosigner again changes nothing and is not refused.
+    expect((await reassign(CLINICIAN_A)).status).toBe(200);
+  });
+
+  it('still lets a cosigner be reassigned before anybody has cosigned', async () => {
+    const { app, dataset } = createTestApp();
+    authorise(dataset, PATIENT_ID);
+    seed(
+      dataset,
+      'ClinicalNote',
+      makeNoteRow({
+        state: 'SIGNED',
+        signedAt: FIXED_NOW,
+        signedById: PROVIDER_ID,
+        lockedAt: FIXED_NOW,
+        cosignerId: CLINICIAN_A,
+      })
+    );
+
+    const res = await app.request(`/bff/v0/notes/${NOTE_ID}`, {
+      method: 'PATCH',
+      headers: { ...bearer(TOKENS.clinicianA), 'content-type': 'application/json' },
+      body: JSON.stringify({ cosignerId: PROVIDER_ID }),
+    });
+    expect(res.status).toBe(200);
+    expect(dataset.table('ClinicalNote')[0]?.cosignerId).toBe(PROVIDER_ID);
+  });
+
   it('refuses a note that was entered in error, signed or not', async () => {
     const { app, dataset } = createTestApp();
     authorise(dataset, PATIENT_ID);

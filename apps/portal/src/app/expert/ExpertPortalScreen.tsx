@@ -191,10 +191,9 @@ export function ExpertPortalScreen({ api = getPortalApi() }: Readonly<ExpertPort
                         </li>
                       ))}
                     </ul>
-                    <div
+                    <form
                       className="expert-form"
-                      onSubmit={async (event) => {
-                        event.preventDefault();
+                      action={async () => {
                         try {
                           const saved = await run(() =>
                             api.submitExpertDeliverable(engagement.id, deliverable)
@@ -214,22 +213,10 @@ export function ExpertPortalScreen({ api = getPortalApi() }: Readonly<ExpertPort
                         value={deliverable}
                         onChange={(event) => setDeliverable(event.target.value)}
                       />
-                      <Button
-                        disabled={busy}
-                        onClick={async () => {
-                          try {
-                            const saved = await run(() =>
-                              api.submitExpertDeliverable(engagement.id, deliverable)
-                            );
-                            if (saved) setDeliverable('');
-                          } catch {
-                            setActionFailed(true);
-                          }
-                        }}
-                      >
+                      <Button type="submit" disabled={busy}>
                         {t('portal.expert.deliverables.submit')}
                       </Button>
-                    </div>
+                    </form>
                   </Card>
                 ))}
               </div>

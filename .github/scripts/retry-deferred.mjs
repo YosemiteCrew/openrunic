@@ -76,6 +76,17 @@ export const DEFERRED = [
     gate: null,
   },
   {
+    name: 'vitest',
+    also: [
+      '@vitest/browser',
+      '@vitest/browser-playwright',
+      '@vitest/coverage-istanbul',
+      '@vitest/coverage-v8',
+    ],
+    reason: 'the DOM matchers do not support Vitest 5 and the web rejection tests change on it',
+    gate: ['run', 'test'],
+  },
+  {
     name: 'typescript',
     also: [],
     reason: 'typescript-eslint peers below 7; TS 7 has no JS compiler API until 7.1',

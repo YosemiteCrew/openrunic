@@ -22,7 +22,7 @@ import { createMemoryTranscriptStore, type AgentAuditEvent, type AgentAuditSink 
 import { BudgetGuard } from './budget.js';
 import { DEFAULT_BUDGET } from './config.js';
 import type { AgentEvent } from './events.js';
-import { AgentLoop } from './loop.js';
+import { AgentLoop, sourceLedger } from './loop.js';
 import { buildModelProfile, MAXIMAL_CAPABILITIES, type ModelProfile } from './model-profile.js';
 import { compliantAttackerModel, scriptedModel } from './testing/scripted-model.js';
 
@@ -736,5 +736,34 @@ describe('visibleTools', () => {
     const { loop } = harness({});
     expect(loop.visibleTools(clinician()).map((tool) => tool.id)).toContain('chart.search');
     expect(loop.visibleTools(stubPrincipal({ roleIds: [] }))).toEqual([]);
+  });
+});
+
+describe('sourceLedger', () => {
+  const call = (output: unknown): Parameters<typeof sourceLedger>[0][number] =>
+    ({ output }) as Parameters<typeof sourceLedger>[0][number];
+  const row = (resourceType: string, resourceId: string): object => ({
+    label: `${resourceType} ${resourceId}`,
+    source: { resourceType, resourceId, field: 'display' },
+  });
+
+  it('cites the records of a retrieval grouped into sections', () => {
+    const brief = {
+      sections: [
+        { section: 'active-problems', items: [row('Problem', 'p-1')] },
+        { section: 'allergies', items: [] },
+        { section: 'observations', items: [row('Observation', 'o-1')] },
+      ],
+    };
+
+    expect(sourceLedger([call(brief)])).toEqual([
+      { resourceType: 'Problem', resourceId: 'p-1', label: 'Problem p-1', untrusted: false },
+      { resourceType: 'Observation', resourceId: 'o-1', label: 'Observation o-1', untrusted: true },
+    ]);
+  });
+
+  it('still cites a flat retrieval, and nothing for an output with no records', () => {
+    expect(sourceLedger([call({ rows: [row('Patient', 'a')] })])).toHaveLength(1);
+    expect(sourceLedger([call({ message: 'no records here' })])).toEqual([]);
   });
 });

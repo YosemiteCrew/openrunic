@@ -134,7 +134,8 @@ fn without_a_secret_for_callbacks_none_is_accepted() {
         callback_secret_ref: None,
         ..config::<dyn Erx>()
     };
-    let signature = sign_callback(&String::new(), FILLED.as_bytes());
+    let empty = String::new();
+    let signature = sign_callback(&empty, FILLED.as_bytes());
     let request = signed_with(Some(&signature), FILLED);
     let expected = AdapterError {
         capability: Capability::Erx,

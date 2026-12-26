@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::{
     code::Coded,
-    element::{coding, concept, given, newest, quantity, reference, resource},
+    element::{coding, concept, content, given, newest, quantity, reference, resource, said},
     system,
 };
 
@@ -68,7 +68,7 @@ pub fn care_plan(row: &CarePlan, goals: &[Goal]) -> Value {
             }),
             "status": row.status.code(),
             "intent": row.intent.code(),
-            "category": [concept(system::US_CORE_CATEGORY, "assess-plan")],
+            "category": [concept(system::CARE_PLAN_CATEGORY, "assess-plan")],
             "title": row.title,
             "subject": reference("Patient", row.patient_id),
             "encounter": reference("Encounter", row.encounter_id),
@@ -83,12 +83,17 @@ pub fn care_plan(row: &CarePlan, goals: &[Goal]) -> Value {
 /// nothing to read in it.
 ///
 /// Characters that XML cannot carry are left out. They come along when text is copied out of something
-/// else, and one of them would stop whoever receives the plan from reading any of it.
+/// else, and one of them would stop whoever receives the plan from reading any of it. So is a byte-order
+/// mark, which nobody sees and which would make a paragraph of an empty line.
 fn xhtml(text: &str) -> Option<String> {
     let text: String = text
         .chars()
         .filter(|character| {
-            matches!(character, '\t' | '\n' | '\r' | ' '..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..)
+            matches!(
+                character,
+                '\t' | '\n' | '\r' | ' '..='\u{D7FF}' | '\u{E000}'..='\u{FEFE}'
+                    | '\u{FF00}'..='\u{FFFD}' | '\u{10000}'..
+            )
         })
         .collect();
     let lines: Vec<&str> = text.split('\n').collect();
@@ -121,17 +126,13 @@ pub fn goal(row: &Goal) -> Value {
         .or(row.target_low)
         .or(row.target_high)
         .is_some();
-    let measure = match &row.target_measure_code {
-        Some(code) => concept(
-            row.target_measure_system
-                .as_deref()
-                .unwrap_or(system::LOINC),
-            code,
-        ),
-        // FHIR has no number to aim for without what is measured. Here only the goal itself says that.
-        None if is_measured => json!({ "text": row.description }),
-        None => Value::Null,
-    };
+    // FHIR has no number to aim for without what is measured. When nobody coded that, only the goal
+    // itself says it.
+    let measure = content(concept(
+        said(&row.target_measure_system).unwrap_or(system::LOINC),
+        &row.target_measure_code,
+    ))
+    .or_else(|| is_measured.then(|| json!({ "text": row.description })));
     // FHIR has room for one, and so does the table.
     let (kind, detail) = match row.target_value {
         Some(value) => ("detailQuantity", quantity(value, &row.target_unit)),
@@ -155,7 +156,7 @@ pub fn goal(row: &Goal) -> Value {
             "priority": concept(system::GOAL_PRIORITY, row.priority.map(Coded::code)),
             "description": {
                 "coding": [coding(
-                    row.description_system.as_deref().unwrap_or(system::SNOMED),
+                    said(&row.description_system).unwrap_or(system::SNOMED),
                     &row.description_code,
                 )],
                 "text": row.description,
@@ -192,7 +193,7 @@ pub fn device(row: &Device) -> Value {
             "modelNumber": row.model_number,
             "type": {
                 "coding": [coding(
-                    row.type_system.as_deref().unwrap_or(system::SNOMED),
+                    said(&row.type_system).unwrap_or(system::SNOMED),
                     &row.type_code,
                 )],
                 "text": row.type_text,

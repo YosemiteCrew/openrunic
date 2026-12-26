@@ -15,6 +15,8 @@ mod codes;
 #[cfg(test)]
 mod financial;
 #[cfg(test)]
+mod forms;
+#[cfg(test)]
 mod inbox;
 #[cfg(test)]
 mod incoming;

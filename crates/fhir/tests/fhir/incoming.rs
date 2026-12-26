@@ -178,22 +178,24 @@ fn a_date_of_death_starts_when_the_day_does() {
 
 #[test]
 fn the_gender_counts_when_the_extension_says_something_else() {
-    let birth_sex = json!([{
-        "url": "http://hl7.org/fhir/us/core/StructureDefinition/us-core-birthsex",
-        "valueCode": "M",
-    }]);
+    let birth_sex = |code: &str| {
+        json!([{
+            "url": "http://hl7.org/fhir/us/core/StructureDefinition/us-core-birthsex",
+            "valueCode": code,
+        }])
+    };
 
     assert_eq!(
-        columns_of(json!({ "gender": "female", "extension": birth_sex }))["sexAtBirth"],
+        columns_of(json!({ "gender": "female", "extension": birth_sex("M") }))["sexAtBirth"],
         "FEMALE"
     );
     assert_eq!(
-        columns_of(json!({ "extension": birth_sex }))["sexAtBirth"],
+        columns_of(json!({ "extension": birth_sex("M") }))["sexAtBirth"],
         "MALE"
     );
     // Neither of them says anything that we have a word for.
     assert_eq!(
-        columns_of(json!({ "gender": "nonbinary" })).get("sexAtBirth"),
+        columns_of(json!({ "gender": "nonbinary", "extension": birth_sex("X") })).get("sexAtBirth"),
         None
     );
 }

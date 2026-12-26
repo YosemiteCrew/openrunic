@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 openrunic-database.workspace = true
+openrunic-forms-engine.workspace = true
 openrunic-schema.workspace = true
 schemars.workspace = true
 serde.workspace = true

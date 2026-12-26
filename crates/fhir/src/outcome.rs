@@ -24,6 +24,8 @@ pub enum Severity {
 pub enum IssueCode {
     /// The request cannot be read.
     Invalid,
+    /// It can be read, and something that has to be there is missing.
+    Required,
     /// It can be read, and what it says breaks a rule.
     Invariant,
     /// Nobody is signed in.
@@ -38,12 +40,16 @@ pub enum IssueCode {
     BusinessRule,
     /// This server does not do that.
     NotSupported,
+    /// It is more than this server does at once.
+    TooCostly,
     /// Something is missing from the answer.
     Incomplete,
     /// Somebody else did not answer, and might in a moment.
     Transient,
     /// Something broke here.
     Exception,
+    /// It did not work, and that is all there is to say.
+    Processing,
     /// Nothing went wrong.
     Informational,
 }
@@ -61,8 +67,17 @@ pub struct Issue {
     pub expression: Vec<String>,
 }
 
-/// An answer that is about the request and not what was asked for. FHIR wants at least one issue.
+/// An answer that is about the request and not what was asked for.
+///
+/// FHIR wants at least one issue, so when there is none to give, the answer has one that says so.
 #[must_use]
 pub fn operation_outcome(issues: &[Issue]) -> Value {
+    let unsaid = [Issue {
+        severity: Severity::Error,
+        code: IssueCode::Processing,
+        diagnostics: "Unspecified processing error.".to_owned(),
+        expression: Vec::new(),
+    }];
+    let issues = if issues.is_empty() { &unsaid } else { issues };
     content(json!({ "resourceType": "OperationOutcome", "issue": issues })).into()
 }

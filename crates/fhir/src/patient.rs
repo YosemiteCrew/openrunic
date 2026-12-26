@@ -5,7 +5,9 @@ use serde_json::{Value, json};
 
 use crate::{
     code::Coded,
-    element::{address, coding, concept, contact, extension, given, resource, typed_identifier},
+    element::{
+        address, coding, concept, contact, extension, given, resource, typed_identifier, used,
+    },
     system,
 };
 
@@ -46,15 +48,7 @@ pub fn patient(row: &Patient) -> Value {
                     concept("", &row.gender_identity_code),
                 ),
             ],
-            "identifier": [given(
-                typed_identifier("MR", system::MRN, &row.mrn),
-                |mut mrn| {
-                    if let Some(parts) = mrn.as_object_mut() {
-                        parts.insert("use".to_owned(), json!("official"));
-                    }
-                    mrn
-                },
-            )],
+            "identifier": [used(typed_identifier("MR", system::MRN, &row.mrn), "official")],
             "active": row.active,
             "name": [
                 {
@@ -108,6 +102,7 @@ fn background(url: &str, codes: &[String]) -> Value {
     let words: Vec<&str> = codes
         .iter()
         .map(|code| name(code).unwrap_or(code))
+        .filter(|words| !words.is_empty())
         .collect();
     parts.push(extension("text", "valueString", words.join(", ")));
     given(parts, |parts| json!({ "url": url, "extension": parts }))

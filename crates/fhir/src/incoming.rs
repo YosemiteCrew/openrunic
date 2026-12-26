@@ -1,8 +1,9 @@
 //! A patient that another program sends.
 //!
-//! FHIR says more about a person than there are columns for, and what has none is passed over. What has
-//! one is never dropped without a word. A telephone number in the wrong shape is refused, because nobody
-//! would notice that it is missing until somebody wants to call.
+//! FHIR says more about a person than there are columns for, and what has none is passed over: a third
+//! given name, the telephone number at work, a code from a list that is not the one kept here. What is
+//! in the wrong shape is refused, because nobody would notice that a number is missing until somebody
+//! wants to call.
 
 use std::{fmt, sync::LazyLock};
 

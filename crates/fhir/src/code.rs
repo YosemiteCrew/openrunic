@@ -12,6 +12,7 @@ use openrunic_database::tables::{
         MedicationStatementStatus, ObservationStatus, ProcedureStatus, ReactionSeverity,
     },
     financial::ClaimStatus,
+    forms::{FormStatus, FormSubmissionStatus},
     inbox::{TaskPriority, TaskStatus},
     orders::{
         DiagnosticReportStatus, ImagingStudyStatus, OrderPriority, ServiceRequestIntent,
@@ -198,6 +199,18 @@ codes! {
         OnHold: "onleave",
         Completed: "finished",
         Cancelled: "cancelled",
+        EnteredInError: "entered-in-error",
+    }
+    FormStatus {
+        Draft: "draft",
+        Published: "active",
+        Retired: "retired",
+    }
+    FormSubmissionStatus {
+        InProgress: "in-progress",
+        Completed: "completed",
+        Signed: "completed",
+        Amended: "amended",
         EnteredInError: "entered-in-error",
     }
     GoalAchievementStatus {

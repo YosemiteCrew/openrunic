@@ -72,22 +72,23 @@ pub fn to(kind: &str, id: &str) -> Value {
 /// Two that give the same resource are two that whoever reads it cannot tell apart.
 ///
 /// Empty text and an empty list count as nothing, because FHIR has neither. What is made around them has
-/// to go with them, so every column that takes empty text is tried with that as well.
+/// to go with them, so every column that takes empty text is tried with that as well, and nothing that
+/// is written may be half there.
 pub fn lost<Row: DeserializeOwned>(row: &Value, write: impl Fn(&Row) -> Value) -> Vec<String> {
     let is_lost = |column: &&String| {
-        let mut resources = Vec::new();
-        for value in values::<Row>(row, column) {
+        let written = |value: Value| {
             let mut changed = row.clone();
             changed[column] = value;
-            if let Ok(row) = serde_json::from_value(changed) {
-                resources.push(write(&row));
-            }
-        }
-        let mut empty = row.clone();
-        empty[column] = json!("");
-        if let Ok(row) = serde_json::from_value(empty) {
-            assert_whole(&write(&row), column);
-        }
+            let resource = write(&serde_json::from_value(changed).ok()?);
+            assert_whole(&resource, column);
+            Some(resource)
+        };
+        written(json!(""));
+        written(json!([""]));
+        let resources: Vec<_> = values::<Row>(row, column)
+            .into_iter()
+            .filter_map(written)
+            .collect();
         assert!(resources.len() > 1, "{column} has only one value here");
         (1..resources.len()).any(|index| resources[..index].contains(&resources[index]))
     };
@@ -103,23 +104,26 @@ pub fn lost<Row: DeserializeOwned>(row: &Value, write: impl Fn(&Row) -> Value) -
     lost
 }
 
-/// Nothing is half there: a system without what is from it, an extension without a value, the start of a
-/// reference or a number without the rest.
+/// Nothing is empty, and nothing is half there: a system without what is from it, a number in a list or
+/// a use without what it is of, an extension without a value, the start of a reference without the rest.
 fn assert_whole(part: &Value, column: &str) {
-    match part {
-        Value::Object(members) => {
-            let has = |name: &str| members.contains_key(name);
-            assert!(
-                !has("system") || has("code") || has("value"),
-                "{column}: {part}"
-            );
-            assert!(!has("url") || members.len() > 1, "{column}: {part}");
-            members.values().for_each(|part| assert_whole(part, column));
+    let is_whole = match part {
+        Value::Null => false,
+        Value::Bool(_) | Value::Number(_) => true,
+        Value::String(text) => !text.is_empty() && !text.ends_with([':', '/']),
+        Value::Array(items) => {
+            items.iter().for_each(|part| assert_whole(part, column));
+            !items.is_empty()
         }
-        Value::Array(items) => items.iter().for_each(|part| assert_whole(part, column)),
-        Value::String(text) => assert!(!text.ends_with([':', '/']), "{column}: {part}"),
-        _ => {}
-    }
+        Value::Object(members) => {
+            members.values().for_each(|part| assert_whole(part, column));
+            let has = |name: &str| members.contains_key(name);
+            let says =
+                |name: &String| !["sequence", "status", "url", "use"].contains(&name.as_str());
+            members.keys().any(says) && (!has("system") || has("code") || has("value"))
+        }
+    };
+    assert!(is_whole, "{column}: {part}");
 }
 
 /// What the column holds now, and values of every kind there is. The row refuses the ones that are not

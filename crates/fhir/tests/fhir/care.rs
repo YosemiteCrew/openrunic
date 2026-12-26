@@ -183,7 +183,7 @@ fn a_plan_is_a_care_plan_with_its_goals() {
             "intent": "plan",
             "category": [{
                 "coding": [{
-                    "system": "http://hl7.org/fhir/us/core/CodeSystem/us-core-category",
+                    "system": "http://hl7.org/fhir/us/core/CodeSystem/careplan-category",
                     "code": "assess-plan",
                 }],
             }],
@@ -200,6 +200,34 @@ fn a_plan_is_a_care_plan_with_its_goals() {
         lost(&sparse::<tables::CarePlan>(&row), alone),
         ["createdAt", "tenantId"]
     );
+}
+
+#[test]
+fn members_and_goals_keep_their_order() {
+    let ids = [ANOTHER_ROW, ROW];
+    let members = ids.map(|id| read(&with(&a_member(), json!({ "id": id }))));
+    let goals = ids.map(|id| read(&with(&a_goal(), json!({ "id": id }))));
+
+    let team = sent(care_team(&read(&a_team()), &members));
+    let plan = sent(care_plan(&read(&a_plan()), &goals));
+
+    assert_eq!(team["participant"][0]["id"], ANOTHER_ROW);
+    assert_eq!(team["participant"][1]["id"], ROW);
+    assert_eq!(
+        plan["goal"],
+        json!([to("Goal", ANOTHER_ROW), to("Goal", ROW)])
+    );
+}
+
+#[test]
+fn a_team_can_have_nobody_in_it_and_a_plan_no_goals() {
+    let team = sent(care_team(&read(&a_team()), &[]));
+    let plan = sent(care_plan(&read(&a_plan()), &[]));
+
+    assert_eq!(team["subject"], to("Patient", PATIENT));
+    assert_eq!(team.get("participant"), None);
+    assert_eq!(plan["subject"], to("Patient", PATIENT));
+    assert_eq!(plan.get("goal"), None);
 }
 
 #[test]
@@ -227,6 +255,11 @@ fn a_plan_reads_the_way_it_was_written() {
         narrative_of("  One.\nStill one.  \n\n \n\t\nTwo.\n"),
         "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p>One.\nStill one.</p><p>Two.</p></div>"
     );
+    // Some programs put a mark that nobody sees in front of what is copied out of them.
+    assert_eq!(
+        narrative_of("\u{feff}One.\n\u{feff}\nTwo."),
+        "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p>One.</p><p>Two.</p></div>"
+    );
 }
 
 #[test]
@@ -248,7 +281,7 @@ fn characters_that_xml_cannot_carry_are_left_out_of_a_plan() {
 
 #[test]
 fn a_plan_with_nothing_to_read_has_no_text() {
-    for nothing in ["", " \n\n\t", "\u{1}"] {
+    for nothing in ["", " \n\n\t", "\u{1}", "\u{feff}"] {
         assert_eq!(narrative_of(nothing), Value::Null, "{nothing:?}");
     }
 }
@@ -358,6 +391,15 @@ fn a_goal_aims_for_a_number_or_for_between_two() {
         target_of(json!({ "targetHigh": 130, "targetUnit": "mm[Hg]" })),
         json!([{ "measure": itself, "detailRange": { "high": millimetres(130) } }])
     );
+    // An empty code says no more than none does.
+    assert_eq!(
+        target_of(json!({
+            "targetMeasureCode": "",
+            "targetValue": 130,
+            "targetUnit": "mm[Hg]",
+        })),
+        json!([{ "measure": itself, "detailQuantity": millimetres(130) }])
+    );
     // Without a number, a day is all there is to aim for.
     assert_eq!(
         target_of(json!({ "dueDate": "2026-11-17" })),
@@ -368,27 +410,43 @@ fn a_goal_aims_for_a_number_or_for_between_two() {
 
 #[test]
 fn a_code_without_a_system_is_from_the_usual_one() {
-    let goal = sent(goal(&read(&with(
-        &a_goal(),
-        json!({ "descriptionSystem": null, "targetMeasureSystem": null }),
-    ))));
-    let device = sent(device(&read(&with(
-        &an_implant(),
-        json!({ "typeSystem": null }),
-    ))));
+    for nothing in [json!(null), json!("")] {
+        let goal = sent(goal(&read(&with(
+            &a_goal(),
+            json!({ "descriptionSystem": nothing, "targetMeasureSystem": nothing }),
+        ))));
+        let device = sent(device(&read(&with(
+            &an_implant(),
+            json!({ "typeSystem": nothing }),
+        ))));
+
+        assert_eq!(
+            goal["description"]["coding"][0]["system"],
+            "http://snomed.info/sct"
+        );
+        assert_eq!(
+            goal["target"][0]["measure"]["coding"][0]["system"],
+            "http://loinc.org"
+        );
+        assert_eq!(
+            device["type"]["coding"][0]["system"],
+            "http://snomed.info/sct"
+        );
+    }
+}
+
+#[test]
+fn what_nobody_coded_is_said_in_words() {
+    let goal = sent(goal(&read(&sparse::<tables::Goal>(&a_goal()))));
+    let device = sent(device(&read(&sparse::<tables::Device>(&an_implant()))));
 
     assert_eq!(
-        goal["description"]["coding"][0]["system"],
-        "http://snomed.info/sct"
+        goal["description"],
+        json!({ "text": "Blood pressure below 130" })
     );
-    assert_eq!(
-        goal["target"][0]["measure"]["coding"][0]["system"],
-        "http://loinc.org"
-    );
-    assert_eq!(
-        device["type"]["coding"][0]["system"],
-        "http://snomed.info/sct"
-    );
+    assert_eq!(device["type"], json!({ "text": "Cardiac pacemaker" }));
+    // Nor did anybody scan the implant, so it has no barcode.
+    assert_eq!(device.get("udiCarrier"), None);
 }
 
 #[test]

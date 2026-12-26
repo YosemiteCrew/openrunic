@@ -131,6 +131,20 @@ fn a_mother_is_a_related_person() {
 }
 
 #[test]
+fn only_somebody_who_may_use_the_portal_is_said_to() {
+    let row = with(&a_mother(), json!({ "isPortalProxy": false }));
+
+    assert_eq!(sent(related_person(&read(&row))).get("extension"), None);
+}
+
+#[test]
+fn somebody_whose_name_nobody_knows_has_none() {
+    let row = with(&a_mother(), json!({ "givenName": "", "familyName": "" }));
+
+    assert_eq!(sent(related_person(&read(&row))).get("name"), None);
+}
+
+#[test]
 fn a_role_that_was_recorded_is_not_said_twice() {
     let roles_of = |columns: Value| {
         let person = sent(related_person(&read(&with(&a_mother(), columns))));

@@ -8,7 +8,9 @@ use serde_json::{Value, json};
 
 use crate::{
     code::Coded,
-    element::{coding, concept, concepts, extension, money, newest, quantity, reference, resource},
+    element::{
+        coding, concept, concepts, extension, given, money, newest, quantity, reference, resource,
+    },
     system,
 };
 
@@ -16,9 +18,10 @@ use crate::{
 ///
 /// Without a visit there is no clinician to name, and the practice bills in its own name.
 ///
-/// Left out is what came of the claim: what was allowed, paid and written off, which FHIR has in the
-/// insurer's answer. So are the numbers and the text of the message it was sent in, the claims it
-/// replaces or follows, and the visit, which FHIR would have on every line.
+/// Left out is what came of the claim: when it was sent, received and answered, and what was allowed,
+/// paid, written off or left to the patient, which FHIR has in the insurer's answer. So are the numbers
+/// and the text of the message it was sent in, the claims it replaces or follows, and the visit, which
+/// FHIR would have on every line.
 #[must_use]
 pub fn claim(row: &Claim, lines: &[ClaimLine], visit: Option<&Encounter>) -> Value {
     let provider = visit.map_or_else(
@@ -26,10 +29,10 @@ pub fn claim(row: &Claim, lines: &[ClaimLine], visit: Option<&Encounter>) -> Val
         |visit| reference("Practitioner", visit.provider_id),
     );
     let diagnosis = |(index, code): (usize, &String)| {
-        json!({
-            "sequence": index + 1,
-            "diagnosisCodeableConcept": concept(system::ICD_10_CM, code),
-        })
+        given(
+            concept(system::ICD_10_CM, code),
+            |concept| json!({ "sequence": index + 1, "diagnosisCodeableConcept": concept }),
+        )
     };
 
     resource(

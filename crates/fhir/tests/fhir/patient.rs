@@ -241,6 +241,7 @@ fn race_and_ethnicity_are_said_in_words_as_well() {
     }
     // No terminology comes with openrunic, so a more detailed code is all there is to say.
     assert_eq!(words_for(json!(["2028-9", "2034-7"])), "Asian, 2034-7");
+    assert_eq!(words_for(json!(["", "2028-9", ""])), "Asian");
 }
 
 #[test]

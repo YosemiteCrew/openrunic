@@ -11,7 +11,7 @@ use crate::{
     code::Coded,
     element::{
         coding, concept, concepts, count, extension, given, identifier, quantity, reference,
-        resource,
+        resource, said,
     },
     system,
 };
@@ -301,7 +301,7 @@ pub fn observation(row: &Observation) -> Value {
         ObservationCategory::Activity => (system::OBSERVATION_CATEGORY, "activity"),
     };
     let words = json!(row.value_text);
-    let (kind, value, note) = match (row.value_number, &row.value_code, row.value_boolean) {
+    let (kind, value, note) = match (row.value_number, said(&row.value_code), row.value_boolean) {
         (Some(number), _, _) => ("valueQuantity", quantity(number, &row.unit), words),
         (_, Some(code), _) => ("valueCodeableConcept", concept("", code), words),
         (_, _, Some(answer)) => ("valueBoolean", json!(answer), words),

@@ -750,6 +750,12 @@ fn an_observation_has_one_value_and_words_beside_it_are_a_note() {
     let written = observation_of(json!({}));
     assert_eq!(written["valueString"], "sitting");
     assert_eq!(written.get("note"), None);
+
+    // An empty code is no value, and does not stand in the way of one.
+    let answered = observation_of(json!({ "valueCode": "", "valueBoolean": false }));
+    assert_eq!(answered["valueBoolean"], false);
+    let written = observation_of(json!({ "valueCode": "" }));
+    assert_eq!(written["valueString"], "sitting");
 }
 
 #[test]

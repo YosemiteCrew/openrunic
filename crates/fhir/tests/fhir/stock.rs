@@ -244,16 +244,18 @@ fn a_dispense_out_of_two_lots_names_both() {
 
 #[test]
 fn a_package_that_came_from_two_lots_is_said_once() {
-    let usual = with(&a_lot(), json!({ "ndcCode": null }));
-    let dispense = dispensed(&[a_movement()], &[usual.clone(), usual]);
+    for nothing in [json!(null), json!("")] {
+        let usual = with(&a_lot(), json!({ "ndcCode": nothing }));
+        let dispense = dispensed(&[a_movement()], &[usual.clone(), usual]);
 
-    assert_eq!(
-        dispense["medicationCodeableConcept"]["coding"]
-            .as_array()
-            .unwrap()
-            .len(),
-        2
-    );
+        assert_eq!(
+            dispense["medicationCodeableConcept"]["coding"],
+            json!([
+                { "system": "http://www.nlm.nih.gov/research/umls/rxnorm", "code": "314076" },
+                { "system": "http://hl7.org/fhir/sid/ndc", "code": "00071-0222-23" },
+            ])
+        );
+    }
 }
 
 #[test]
@@ -269,6 +271,20 @@ fn quantities_add_up_as_the_ledger_counts_them() {
         2.000_001
     );
     assert_eq!(dispensed(&[of(0.0)], &[a_lot()])["quantity"]["value"], 0);
+}
+
+#[test]
+fn what_is_not_in_the_ledger_is_not_made_up() {
+    let dispense = dispensed(&[], &[]);
+
+    // That nobody wrote down how much it was does not make it none.
+    assert_eq!(dispense.get("quantity"), None);
+    assert_eq!(dispense.get("extension"), None);
+    // Which package the practice usually orders is still known.
+    assert_eq!(
+        dispense["medicationCodeableConcept"]["coding"][1],
+        json!({ "system": "http://hl7.org/fhir/sid/ndc", "code": "00071-0222-23" })
+    );
 }
 
 #[test]

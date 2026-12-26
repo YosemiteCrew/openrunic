@@ -3,8 +3,8 @@ use openrunic_fhir::provenance;
 use serde_json::{Value, json};
 
 use crate::support::{
-    CHANGED, CLINICIAN, PATIENT, ROW, SITE, SOMETHING, VISIT, lost, read, row, sent, sparse, to,
-    with,
+    CHANGED, CLINICIAN, PATIENT, PRACTICE, ROW, SITE, SOMETHING, VISIT, lost, read, row, sent,
+    sparse, to, with,
 };
 
 fn an_entry() -> Value {
@@ -77,6 +77,7 @@ fn an_entry_of_the_audit_log_is_a_provenance() {
                     "reference": format!("Practitioner/{CLINICIAN}"),
                     "display": "Testina Patientsson",
                 },
+                "onBehalfOf": to("Organization", PRACTICE),
             }],
         })
     );
@@ -90,7 +91,6 @@ fn an_entry_of_the_audit_log_is_a_provenance() {
         "prevHash",
         "seq",
         "sourceIp",
-        "tenantId",
         "userAgent",
     ];
     assert_eq!(lost(&row, provenance), left_out);

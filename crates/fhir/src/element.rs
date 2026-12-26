@@ -52,6 +52,12 @@ pub(crate) fn content(value: Value) -> Option<Value> {
     }
 }
 
+/// A text, unless it is empty. Where something else is used when there is no text, an empty one must not
+/// stand in the way of it.
+pub(crate) fn said(text: &Option<String>) -> Option<&str> {
+    text.as_deref().filter(|text| !text.is_empty())
+}
+
 /// What is made of a value, and nothing when there is no value to make it of.
 pub(crate) fn given(value: impl Serialize, make: impl FnOnce(Value) -> Value) -> Value {
     content(json!(value)).map(make).into()
@@ -85,6 +91,16 @@ pub(crate) fn typed_identifier(kind: &str, system: &str, value: impl Serialize) 
             "system": system,
             "value": value,
         })
+    })
+}
+
+/// A name or a number, and what it is used for.
+pub(crate) fn used(part: Value, purpose: &str) -> Value {
+    given(part, |mut part| {
+        if let Some(members) = part.as_object_mut() {
+            members.insert("use".to_owned(), json!(purpose));
+        }
+        part
     })
 }
 

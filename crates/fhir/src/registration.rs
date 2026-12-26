@@ -7,7 +7,9 @@ use serde_json::{Value, json};
 
 use crate::{
     code::Coded,
-    element::{address, coding, concept, contact, extension, given, money, reference, resource},
+    element::{
+        address, coding, concept, contact, extension, given, money, reference, resource, used,
+    },
     system,
 };
 
@@ -40,11 +42,10 @@ pub fn related_person(row: &RelatedPerson) -> Value {
                 role(row.is_guardian, "GUARD"),
                 role(row.is_emergency_contact, "ECON"),
             ],
-            "name": [{
-                "use": "official",
-                "family": row.family_name,
-                "given": [row.given_name],
-            }],
+            "name": [used(
+                json!({ "family": row.family_name, "given": [row.given_name] }),
+                "official",
+            )],
             "telecom": [
                 contact("phone", &row.phone, None),
                 contact("email", &row.email, None),

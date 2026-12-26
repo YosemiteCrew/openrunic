@@ -24,13 +24,10 @@ pub fn searchset(
 ) -> Value {
     let base_url = base_url.trim_end_matches('/');
     let matched = found.into_iter().map(|resource| {
-        let part = |name| {
-            resource
-                .get(name)
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-        };
-        let url = format!("{base_url}/{}/{}", part("resourceType"), part("id"));
+        let part = |name| resource.get(name).and_then(Value::as_str);
+        let url = part("resourceType")
+            .zip(part("id"))
+            .map(|(kind, id)| format!("{base_url}/{kind}/{id}"));
         json!({ "fullUrl": url, "resource": resource, "search": { "mode": "match" } })
     });
     // Nobody can fetch this one, so it has no address.

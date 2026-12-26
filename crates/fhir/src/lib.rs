@@ -12,6 +12,7 @@ mod clinical;
 mod code;
 mod element;
 mod financial;
+mod forms;
 mod inbox;
 mod incoming;
 mod kind;
@@ -33,6 +34,7 @@ pub use clinical::{
 };
 pub use code::Coded;
 pub use financial::claim;
+pub use forms::{FormError, Gap, form, questionnaire, questionnaire_response};
 pub use inbox::task;
 pub use incoming::{PatientError, read_patient};
 pub use kind::{kind_of, tables_of};

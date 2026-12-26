@@ -159,6 +159,20 @@ fn a_claim_is_a_claim_with_its_lines() {
 }
 
 #[test]
+fn a_diagnosis_without_a_code_is_no_diagnosis() {
+    let row = with(
+        &a_claim(),
+        json!({ "diagnosisCodes": ["I10", "", "E78.5"] }),
+    );
+    let diagnoses = sent(claim(&read(&row), &[], None))["diagnosis"].clone();
+
+    // The lines go by these numbers, so the third stays the third.
+    assert_eq!(diagnoses.as_array().unwrap().len(), 2);
+    assert_eq!(diagnoses[0]["sequence"], 1);
+    assert_eq!(diagnoses[1]["sequence"], 3);
+}
+
+#[test]
 fn a_line_of_a_claim_says_what_was_asked_for() {
     let write = |row: &tables::ClaimLine| claim(&read(&a_claim()), std::slice::from_ref(row), None);
     // What came of it is in the insurer's answer.

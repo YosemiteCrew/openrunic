@@ -21,6 +21,10 @@ pub const RXNORM: &str = "http://www.nlm.nih.gov/research/umls/rxnorm";
 pub const SNOMED: &str = "http://snomed.info/sct";
 /// Vaccines.
 pub const CVX: &str = "http://hl7.org/fhir/sid/cvx";
+/// What a clinician is trained in.
+pub const NUCC: &str = "http://nucc.org/provider-taxonomy";
+/// Kinds of care plan, of which US Core has one: assessment and plan.
+pub const CARE_PLAN_CATEGORY: &str = "http://hl7.org/fhir/us/core/CodeSystem/careplan-category";
 /// A practice's own kinds of appointment.
 pub const APPOINTMENT_TYPE: &str = "https://openrunic.org/fhir/CodeSystem/appointment-type";
 
@@ -64,7 +68,6 @@ pub(crate) const MARITAL_STATUS: &str = "http://terminology.hl7.org/CodeSystem/v
 pub(crate) const MVX: &str = "http://terminology.hl7.org/CodeSystem/v2-0227";
 pub(crate) const NCPDP: &str =
     "http://terminology.hl7.org/NamingSystem/NCPDPProviderIdentificationNumber";
-pub(crate) const NUCC: &str = "http://nucc.org/provider-taxonomy";
 pub(crate) const OBSERVATION_CATEGORY: &str =
     "http://terminology.hl7.org/CodeSystem/observation-category";
 pub(crate) const OMB_RACE_ETHNICITY: &str = "urn:oid:2.16.840.1.113883.6.238";

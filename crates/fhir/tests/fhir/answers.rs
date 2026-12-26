@@ -72,6 +72,17 @@ fn a_page_with_nothing_on_it_says_that_nothing_was_found() {
 }
 
 #[test]
+fn what_has_no_id_has_no_address() {
+    let somebody = json!({ "resourceType": "Patient" });
+    let found = vec![somebody.clone()];
+
+    assert_eq!(
+        searchset("https://ehr.example.org/fhir", 1, &[], found, &[])["entry"],
+        json!([{ "resource": somebody, "search": { "mode": "match" } }])
+    );
+}
+
+#[test]
 fn what_cannot_be_shown_is_said_after_what_can() {
     let page = searchset(
         "https://ehr.example.org/fhir",
@@ -124,6 +135,21 @@ fn an_outcome_names_what_it_is_about() {
 }
 
 #[test]
+fn an_outcome_without_an_issue_says_that_nobody_knows_more() {
+    assert_eq!(
+        operation_outcome(&[]),
+        json!({
+            "resourceType": "OperationOutcome",
+            "issue": [{
+                "severity": "error",
+                "code": "processing",
+                "diagnostics": "Unspecified processing error.",
+            }],
+        })
+    );
+}
+
+#[test]
 fn every_severity_and_kind_of_issue_is_one_that_fhir_has() {
     for (severity, code) in [
         (Severity::Error, "error"),
@@ -134,6 +160,7 @@ fn every_severity_and_kind_of_issue_is_one_that_fhir_has() {
     }
     for (issue, code) in [
         (IssueCode::Invalid, "invalid"),
+        (IssueCode::Required, "required"),
         (IssueCode::Invariant, "invariant"),
         (IssueCode::Login, "login"),
         (IssueCode::Forbidden, "forbidden"),
@@ -141,9 +168,11 @@ fn every_severity_and_kind_of_issue_is_one_that_fhir_has() {
         (IssueCode::Duplicate, "duplicate"),
         (IssueCode::BusinessRule, "business-rule"),
         (IssueCode::NotSupported, "not-supported"),
+        (IssueCode::TooCostly, "too-costly"),
         (IssueCode::Incomplete, "incomplete"),
         (IssueCode::Transient, "transient"),
         (IssueCode::Exception, "exception"),
+        (IssueCode::Processing, "processing"),
         (IssueCode::Informational, "informational"),
     ] {
         assert_eq!(json!(issue), code);

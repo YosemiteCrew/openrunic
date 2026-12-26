@@ -6,7 +6,7 @@ use openrunic_database::tables::stock::{StockItem, StockLot, StockMovement, Stoc
 use serde_json::{Value, json};
 
 use crate::{
-    element::{coding, count, extension, newest, reference, resource},
+    element::{coding, count, extension, newest, reference, resource, said},
     system,
 };
 
@@ -17,7 +17,8 @@ use crate::{
 ///
 /// It is always complete, because the ledger only has what already left the shelf.
 ///
-/// Left out are the site, who was there as a witness, and the practice's own notes and references.
+/// Left out are the site, who was there as a witness, the practice's own notes and references, and how
+/// it keeps its stock. A posting can also be about a vaccine, which goes out as an `Immunization`.
 #[must_use]
 pub fn medication_dispense(
     row: &StockPosting,
@@ -30,11 +31,15 @@ pub fn medication_dispense(
         .iter()
         .map(|movement| (movement.quantity * 1e6).round())
         .sum();
+    // Without a movement nobody knows how much it was, which is not the same as nothing.
+    let quantity = (!movements.is_empty()).then_some(millionths / 1e6);
     // A lot that came from another supplier says which package it was, and any other is what the practice
     // usually orders.
+    let usual = said(&item.ndc_code);
     let packages: BTreeSet<_> = lots
         .iter()
-        .map(|lot| lot.ndc_code.as_ref().or(item.ndc_code.as_ref()))
+        .map(|lot| said(&lot.ndc_code).or(usual))
+        .chain(lots.is_empty().then_some(usual))
         .collect();
     let mut codes = vec![coding(system::RXNORM, &item.rxnorm_code)];
     codes.extend(packages.iter().map(|package| coding(system::NDC, package)));
@@ -65,7 +70,7 @@ pub fn medication_dispense(
             "context": reference("Encounter", row.encounter_id),
             "performer": [{ "actor": reference("Practitioner", row.posted_by_id) }],
             "authorizingPrescription": [reference("MedicationRequest", row.prescription_id)],
-            "quantity": count(millionths / 1e6, &item.unit),
+            "quantity": count(quantity, &item.unit),
             // The day is all the ledger has. A time with it would be made up, and midnight in one
             // place is the day before in another.
             "whenHandedOver": row.occurred_on,

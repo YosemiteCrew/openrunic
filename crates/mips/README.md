@@ -1,13 +1,13 @@
-# `@openrunic/mips`
+# `openrunic-mips`
 
 MIPS scoring: the categories an EMR can compute, and the one it cannot.
 
-| Question                                       | Entry point                                    |
-| ---------------------------------------------- | ---------------------------------------------- |
-| What is this quality measure worth in points?  | `scoreQualityMeasure(report, benchmark)`       |
-| Is this benchmark safe to score against?       | `benchmarkProblems(benchmark, higherIsBetter)` |
-| How did the practice do on interoperability?   | `scorePromotingInteroperability(answers)`      |
-| What is the score so far, and what is missing? | `compositeScore(results, weights)`             |
+| Question                                       | Entry point                                       |
+| ---------------------------------------------- | ------------------------------------------------- |
+| What is this quality measure worth in points?  | `score_quality_measure(report, benchmark)`        |
+| Is this benchmark safe to score against?       | `benchmark_problems(benchmark, higher_is_better)` |
+| How did the practice do on interoperability?   | `score_promoting_interoperability(answers)`       |
+| What is the score so far, and what is missing? | `composite_score(results, weights)`               |
 
 Pure and IO-free.
 
@@ -24,7 +24,7 @@ the three categories to 100**. A number presented as a final score that silently
 cent of the weight is the kind of wrong that gets acted on, because it looks exactly like the real
 thing and it is the number a practice plans around.
 
-`notComputed` always contains Cost, present rather than absent, so a screen rendering this cannot
+`not_computed` always contains Cost, present rather than absent, so a screen rendering this cannot
 leave it out by accident.
 
 ## Unscored is not zero
@@ -48,7 +48,7 @@ worse than reporting less.
 
 Decile boundaries change every performance year and differ by collection type. A build carrying last
 year's benchmarks would score this year's care against them and produce a number that looks exactly
-like a real one. So they are data the deployment supplies, and `benchmarkProblems` checks one before
+like a real one. So they are data the deployment supplies, and `benchmark_problems` checks one before
 it is trusted.
 
 The check that matters most is direction. CMS publishes boundaries in the direction of improving

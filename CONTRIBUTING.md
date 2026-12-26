@@ -100,7 +100,6 @@ packages/growth           Growth percentiles from CDC LMS reference data
 packages/forms-engine     Form definitions, validation, rendering, promotion
 packages/inventory        Stock, lots and dispensing from an append-only ledger
 packages/collections      Patient-balance collections: dunning schedule, ageing, write-off
-packages/mips             MIPS scoring on top of the quality measures
 packages/quality          Electronic clinical quality measures (eCQM)
 packages/adapters         Partner seams (eRx, payments, video, clearinghouse) with demo mocks
 
@@ -108,6 +107,8 @@ packages/agent            The assistant loop, approval gating and budget caps (A
 packages/agent-tools      The tool catalogue and compartment rules the loop may reach
 
 crates/pricing            Fee schedules and sliding-scale discounts (Rust, ADR-0009)
+crates/mips               MIPS scoring on top of the quality measures (Rust)
+crates/quality            The quality measures in Rust; replaces packages/quality when the API moves
 
 docs/                     ADRs, the capability map, self-hosting, and the gate documentation
 ```

@@ -27,7 +27,6 @@ packages/agent        The assistant loop and provider wiring (ADR-0005)
 packages/agent-tools  The tool catalogue, allowlist and compartment rules the loop may reach
 packages/x12          X12 eligibility, claims, remittance and prior-authorisation codecs
 packages/collections  Chasing an unpaid patient balance: when the next notice is due, when to stop
-packages/mips         MIPS scoring: the categories an EMR can compute, and the one it cannot
 packages/quality      Electronic clinical quality measures; what a practice did, and what this will not claim
 packages/ccda         C-CDA R2.1 document codec; generate and import, with its own XML reader
 packages/inventory    Stock, lots and dispensing: what is on the shelf, which lot it leaves from
@@ -40,6 +39,8 @@ packages/terminology  Bring-your-own terminology; nothing licence-restricted is 
 packages/adapters     Partner seams (eRx, payments, video, clearinghouse), demo implementations
 
 crates/pricing        Fee schedules and sliding-scale discounts; what is billed, what is allowed (Rust)
+crates/mips           MIPS scoring: the categories an EMR can compute, and the one it cannot (Rust)
+crates/quality        The same measures in Rust; packages/quality goes when the API moves
 
 docs/adr              Architecture decisions. Read them before the code they govern:
                       0002 relational Postgres with FHIR at the boundary (schema and FHIR work)

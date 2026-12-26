@@ -215,6 +215,9 @@ fn traffic_is_real_unless_the_sender_says_it_is_not() {
         ("D", ProcessingId::Debugging),
         ("", ProcessingId::Production),
         ("p", ProcessingId::Production),
+        // The second part says whether it is a live message or one out of an archive.
+        ("T^A", ProcessingId::Training),
+        ("P^T", ProcessingId::Production),
     ] {
         let read = AdtMessage::decode(&edit(&raw, "|P|2.5.1", &format!("|{code}|2.5.1"))).unwrap();
         assert_eq!(read.header.processing_id, id, "{code}");
@@ -251,4 +254,14 @@ fn reads_as_much_of_a_patient_as_was_sent() {
     };
     assert_eq!(read.visit.as_ref().unwrap().attending_provider, provider);
     round_trips(&read);
+}
+
+/// Some senders say of a visit that goes on that its end is erased. A date that cannot be read would
+/// cost the whole admission.
+#[test]
+fn reads_what_a_sender_erased_as_not_there() {
+    let raw = edit(&adt().encode(), "|+15550100", "|\"\"");
+    let read = AdtMessage::decode(&format!("{raw}|\"\"")).unwrap();
+    assert_eq!(read.patient.phone, None);
+    assert_eq!(read.visit, adt().visit);
 }

@@ -45,25 +45,23 @@ impl Provider {
 }
 
 impl MessageHeader {
-    /// MSH, for a message of this type, event and structure.
+    /// MSH, for a message of this type, event and structure, and whatever else that type has in it.
     ///
     /// All three are written. A receiver that routes on the structure and does not find it has to
     /// guess from the event, and guesses wrong for the events that share one.
-    pub(crate) fn write(&self, kind: [&str; 3]) -> Segment {
-        Segment::build(
-            "MSH",
-            &[
-                (3, &[&self.sending_application]),
-                (4, &[&self.sending_facility]),
-                (5, &[&self.receiving_application]),
-                (6, &[&self.receiving_facility]),
-                (7, &[&time(self.sent_at)]),
-                (9, &kind),
-                (10, &[&self.control_id]),
-                (11, &[self.processing_id.code()]),
-                (12, &[&self.version]),
-            ],
-        )
+    pub(crate) fn write(&self, kind: [&str; 3], more: &[(usize, &[&str])]) -> Segment {
+        let fields: [(usize, &[&str]); 9] = [
+            (3, &[&self.sending_application]),
+            (4, &[&self.sending_facility]),
+            (5, &[&self.receiving_application]),
+            (6, &[&self.receiving_facility]),
+            (7, &[&time(self.sent_at)]),
+            (9, &kind),
+            (10, &[&self.control_id]),
+            (11, &[self.processing_id.code()]),
+            (12, &[&self.version]),
+        ];
+        Segment::build("MSH", &[&fields[..], more].concat())
     }
 
     pub(crate) fn read(message: &Message) -> Result<Self, Error> {
@@ -77,7 +75,8 @@ impl MessageHeader {
             control_id: msh.field(10),
             // Anything but the defined values is production. Treating real traffic as a test is the
             // failure that loses a result silently.
-            processing_id: ProcessingId::read(&msh.field(11)).unwrap_or(ProcessingId::Production),
+            processing_id: ProcessingId::read(&msh.component(11, 1))
+                .unwrap_or(ProcessingId::Production),
             version: msh.field(12),
         })
     }
@@ -88,7 +87,11 @@ impl Patient {
     ///
     /// The identifier list and the name both repeat in the standard. One of each is written, which is
     /// what a practice with a single medical record number has.
-    pub(crate) fn write(&self) -> Segment {
+    ///
+    /// A registry has patients from many practices. It is also told which `practice` gave out the
+    /// number, and that the name is the legal one.
+    pub(crate) fn write(&self, practice: Option<&str>) -> Segment {
+        let (practice, name_type) = practice.map_or(("", ""), |practice| (practice, "L"));
         let Address {
             line1,
             city,
@@ -102,10 +105,18 @@ impl Patient {
                 (1, &["1"]),
                 // `MR` says it is a medical record number, and not a social security number or a
                 // driving licence, which the same field can carry.
-                (3, &[&self.mrn, "", "", "", "MR"]),
+                (3, &[&self.mrn, "", "", practice, "MR"]),
                 (
                     5,
-                    &[&self.family_name, &self.given_name, text(&self.middle_name)],
+                    &[
+                        &self.family_name,
+                        &self.given_name,
+                        text(&self.middle_name),
+                        "",
+                        "",
+                        "",
+                        name_type,
+                    ],
                 ),
                 (7, &[&time(self.birth_date.map(Timestamp::Date))]),
                 (8, &[self.sex.map_or("", Sex::code)]),

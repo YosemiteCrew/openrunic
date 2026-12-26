@@ -102,12 +102,11 @@ pub const WHOLE_PLAN: &str = "30";
 /// [`write_interchange`](crate::write_interchange) refuses.
 pub fn encode(inquiry: &Inquiry, options: &EnvelopeOptions) -> Result<String, Error> {
     check_npi(&inquiry.provider.npi, "provider.npi")?;
-    if inquiry.subscriber.member_id.is_empty() {
-        return Err(Error::precondition(
-            "subscriber.member_id",
-            "an eligibility inquiry must carry the subscriber member id",
-        ));
-    }
+    check_member(
+        "an eligibility inquiry",
+        &inquiry.subscriber,
+        inquiry.dependent.as_ref(),
+    )?;
     write_single(
         options,
         inquiry.created,
@@ -116,6 +115,27 @@ pub fn encode(inquiry: &Inquiry, options: &EnvelopeOptions) -> Result<String, Er
         IMPLEMENTATION,
         build(inquiry),
     )
+}
+
+/// Refuses a question about a member nobody could find, or about one who is named twice.
+pub(crate) fn check_member(
+    question: &str,
+    subscriber: &Subscriber,
+    dependent: Option<&Dependent>,
+) -> Result<(), Error> {
+    if subscriber.member_id.is_empty() {
+        return Err(Error::precondition(
+            "subscriber.member_id",
+            format!("{question} must carry the subscriber member id"),
+        ));
+    }
+    if dependent.is_some_and(|found| found.relationship == SubscriberRelationship::Myself) {
+        return Err(Error::precondition(
+            "dependent.relationship",
+            "a self-insured patient must not also be sent as a dependent",
+        ));
+    }
+    Ok(())
 }
 
 fn build(inquiry: &Inquiry) -> Vec<Segment> {
@@ -139,16 +159,38 @@ fn build(inquiry: &Inquiry) -> Vec<Segment> {
         organisation("PR", &payer.name, "PI", &payer.identifier),
         segment!("HL", "2", "1", "21", "1"),
         organisation("1P", &provider.name, "XX", &provider.npi),
-        subscriber_level(dependent.is_some()),
-        segment!(
-            "TRN",
-            "1",
-            &inquiry.trace_number,
-            &inquiry.originator_company_id
-        ),
     ];
-    out.extend(subscriber_segments(subscriber));
-    out.extend(dependent.iter().flat_map(dependent_segments));
+    let trace = segment!(
+        "TRN",
+        "1",
+        &inquiry.trace_number,
+        &inquiry.originator_company_id
+    );
+    let member = person("IL", &subscriber.name, None, "MI", &subscriber.member_id);
+    let born = demographics(subscriber.birth_date, subscriber.gender.map(gender_code));
+    // The trace goes on the level of the patient, because that is the one the payer answers about.
+    if let Some(dependent) = dependent {
+        out.extend([segment!("HL", "3", "2", "22", "1"), member]);
+        out.extend(born);
+        out.extend([
+            segment!("HL", "4", "3", "23", "0"),
+            trace,
+            person("03", &dependent.name, None, "", ""),
+        ]);
+        out.extend(demographics(
+            Some(dependent.birth_date),
+            Some(gender_code(dependent.gender)),
+        ));
+        // An inquiry has its own code for somebody who is neither the spouse nor a child.
+        let relationship = match dependent.relationship {
+            SubscriberRelationship::Other => "34",
+            known => known.code(),
+        };
+        out.push(segment!("INS", "N", relationship));
+    } else {
+        out.extend([segment!("HL", "3", "2", "22", "0"), trace, member]);
+        out.extend(born);
+    }
 
     out.extend(inquiry.service_date.map(|day| dated_day("291", day)));
     // One EQ per service type rather than one EQ with a repeating element. Both are legal; separate
@@ -165,28 +207,12 @@ fn build(inquiry: &Inquiry) -> Vec<Segment> {
     out
 }
 
-/// The 2000C level. Its child code flips when a dependent level follows.
-pub(crate) fn subscriber_level(has_dependent: bool) -> Segment {
-    segment!("HL", "3", "2", "22", if has_dependent { "1" } else { "0" })
-}
-
-pub(crate) fn subscriber_segments(subscriber: &Subscriber) -> impl Iterator<Item = Segment> {
-    let named = person("IL", &subscriber.name, None, "MI", &subscriber.member_id);
-    std::iter::once(named).chain(demographics(subscriber.birth_date, subscriber.gender))
-}
-
-/// The 2000D level.
-pub(crate) fn dependent_segments(dependent: &Dependent) -> impl Iterator<Item = Segment> + use<> {
-    [
-        segment!("HL", "4", "3", "23", "0"),
-        person("03", &dependent.name, None, "", ""),
-    ]
-    .into_iter()
-    .chain(demographics(
-        Some(dependent.birth_date),
-        Some(dependent.gender),
-    ))
-    .chain([segment!("INS", "N", dependent.relationship.code())])
+/// The DMG03 of an inquiry, which has no code for an unknown gender. The birth date then goes alone.
+const fn gender_code(gender: Gender) -> &'static str {
+    match gender {
+        Gender::Unknown => "",
+        known => known.code(),
+    }
 }
 
 /// One EB segment: a single benefit statement.
@@ -220,10 +246,10 @@ pub struct Benefit {
 
 /// EB01 codes that mean the policy is live.
 ///
-/// `1` is plain active coverage. `2` active, pending investigation and `3` active, pending eligibility
-/// both mean the payer expects to pay, so treating them as inactive would turn away patients the payer
-/// would have covered.
-pub const ACTIVE_CODES: &[&str] = &["1", "2", "3"];
+/// `1` is plain active coverage. `2`, `3` and `4` are active coverage the payer has capitated, in full
+/// or in part, and `5` is active while the payer looks into something. Treating any of them as inactive
+/// would turn away patients the payer covers. The inactive ones are `6`, `7` and `8`.
+pub const ACTIVE_CODES: &[&str] = &["1", "2", "3", "4", "5"];
 
 impl Benefit {
     /// Whether this statement says the policy is live.
@@ -242,6 +268,16 @@ pub struct Rejection {
     pub reason_code: String,
     /// AAA04, the follow-up action code, e.g. `C` correct and resubmit.
     pub follow_up_action_code: Option<String>,
+}
+
+impl Rejection {
+    pub(crate) fn read(current: Placed<'_>) -> Self {
+        Self {
+            valid_request: current.simple(1).to_owned(),
+            reason_code: current.simple(3).to_owned(),
+            follow_up_action_code: current.text(4),
+        }
+    }
 }
 
 /// A party in the response, with whatever demographics the payer echoed back about a person.
@@ -351,13 +387,20 @@ fn map(
         dates: Vec::new(),
         control_numbers,
     };
-    // HL03: 20 payer, 21 provider, 22 subscriber, 23 dependent.
+    // HL03: 20 payer, 21 provider, 22 subscriber, 23 dependent. The first NM1 of a level says who it
+    // is about. A later one belongs to a benefit and names somebody else, such as another payer or the
+    // primary care provider.
     let mut level = "";
+    let mut named = false;
 
     for current in transaction.body() {
         match current.tag() {
-            "HL" => level = current.simple(3),
-            "NM1" => {
+            "HL" => {
+                level = current.simple(3);
+                named = false;
+            }
+            "NM1" if !named => {
+                named = true;
                 let party = Party {
                     name: current.party_name(),
                     identifier: current.text(9),
@@ -371,7 +414,10 @@ fn map(
                     _ => {}
                 }
             }
-            "TRN" => response.trace_number = Some(current.simple(2).to_owned()),
+            // `2` is the number we sent. `1` is one the payer or a clearinghouse gave its own answer.
+            "TRN" if current.simple(1) == "2" => {
+                response.trace_number = Some(current.simple(2).to_owned());
+            }
             "DMG" => {
                 if let Some(birth_date) = current.date(2)? {
                     let person = match &mut response.dependent {
@@ -398,11 +444,7 @@ fn map(
                     benefit.messages.push(current.simple(1).to_owned());
                 }
             }
-            "AAA" => response.rejections.push(Rejection {
-                valid_request: current.simple(1).to_owned(),
-                reason_code: current.simple(3).to_owned(),
-                follow_up_action_code: current.text(4),
-            }),
+            "AAA" => response.rejections.push(Rejection::read(current)),
             _ => {}
         }
     }

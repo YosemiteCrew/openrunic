@@ -1,10 +1,10 @@
 //! What matters most here is the derived answer, `accepted`: a decision the lifecycle acts on, computed
 //! from a code list rather than reported by the sender.
 
-use openrunic_x12::ServiceDates;
 use openrunic_x12::claim_status::{ClaimStatus, Entity, Status, StatusReport, decode};
+use openrunic_x12::{Error, ServiceDates};
 
-use crate::{Outcome, day, edit, fixture, invalid, kind_of, refused};
+use crate::{Outcome, day, edit, fixture, invalid, kind_of, refused, resize};
 
 fn some(text: &str) -> Option<String> {
     Some(text.into())
@@ -67,6 +67,19 @@ fn reads_an_accepted_claim_whole() -> Outcome {
     Ok(())
 }
 
+/// Not everybody has two names, and a sender may put the one there is in either place.
+#[test]
+fn reads_a_patient_who_goes_by_one_name() -> Outcome {
+    let base = fixture("277-accepted");
+    for (written, read) in [("*PATIENTSSON**", "PATIENTSSON"), ("**TESTINA*", "TESTINA")] {
+        let report = decode(&edit(&base, "*PATIENTSSON*TESTINA*", written))?;
+        for claim in report.claims {
+            assert_eq!(claim.patient_name.as_deref(), Some(read));
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn says_a_rejected_claim_did_not_advance_and_why() -> Outcome {
     let report = decode(&fixture("277-rejected"))?;
@@ -109,6 +122,71 @@ fn says_a_rejected_claim_did_not_advance_and_why() -> Outcome {
             ))
         );
     }
+    Ok(())
+}
+
+/// The first says that something is missing. What is missing stands in the other two.
+#[test]
+fn reads_all_three_statuses_of_a_segment() -> Outcome {
+    let base = fixture("277-accepted");
+    let status = "STC*A2:20:PR*20260317*WQ*148*0~";
+    let of = |to: &str| -> Result<Vec<Vec<Status>>, Error> {
+        let claims = decode(&edit(&base, status, to))?.claims;
+        Ok(claims.into_iter().map(|claim| claim.statuses).collect())
+    };
+    let because = |status_code: &str, entity_code: Option<&str>| Status {
+        category_code: "A6".into(),
+        status_code: status_code.into(),
+        entity_code: entity_code.map(Into::into),
+        effective_date: Some(day("2026-03-17")),
+        action_code: some("U"),
+        amount: Some(14_800),
+        paid: None,
+        free_text: some("SEND AGAIN"),
+    };
+
+    assert_eq!(
+        of("STC*A6:21*20260317*U*148******A6:187*A6:562:85*SEND AGAIN~")?,
+        [[
+            because("21", None),
+            because("187", None),
+            because("562", Some("85")),
+        ]]
+    );
+    // One of them is enough to send a claim back.
+    let mixed = decode(&edit(
+        &base,
+        status,
+        "STC*A2:20*20260317*WQ*148******A7:187~",
+    ))?;
+    let refused: Vec<_> = mixed
+        .claims
+        .iter()
+        .filter_map(ClaimStatus::rejection)
+        .collect();
+    let refused: Vec<_> = refused.iter().map(|status| &status.status_code).collect();
+    assert_eq!(refused, ["187"]);
+    Ok(())
+}
+
+/// A payer that explains a line repeats its date below the claim's own.
+#[test]
+fn keeps_the_dates_of_the_claim_when_a_line_has_its_own() -> Outcome {
+    let base = fixture("277-accepted");
+    let own = "DTP*472*RD8*20260312-20260312~";
+    let line = "SVC*HC:99213*148*0~STC*A2:20*20260317~DTP*472*D8*20260301~";
+    let dates = |document: &str| -> Result<Vec<_>, Error> {
+        let claims = decode(document)?.claims;
+        Ok(claims
+            .into_iter()
+            .map(|claim| claim.service_dates)
+            .collect())
+    };
+
+    assert_eq!(
+        dates(&resize(&base, own, &format!("{own}{line}")))?,
+        dates(&base)?
+    );
     Ok(())
 }
 

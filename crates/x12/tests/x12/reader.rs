@@ -4,10 +4,10 @@
 use openrunic_x12::{
     ControlNumbers, Delimiters, EnvelopeLevel, EnvelopeOptions, Error, FunctionalGroupDraft,
     Interchange, InterchangeDraft, TradingPartner, TransactionDraft, UsageIndicator,
-    read_interchange, read_segments, write_interchange, write_segment,
+    read_interchange, read_segments, remittance, write_interchange, write_segment,
 };
 
-use crate::{Outcome, WELL_FORMED, body, edit, error_of, fixture, instant};
+use crate::{Outcome, WELL_FORMED, body, edit, error_of, fixture, instant, kind_of};
 
 #[test]
 fn reconciles_the_envelope_of_every_well_formed_document() -> Outcome {
@@ -88,6 +88,45 @@ fn reports_a_transaction_set_the_interchange_does_not_carry() -> Outcome {
     assert_eq!(
         error_of(empty.transaction("835")),
         "[unsupported_transaction] expected a 835 transaction set, the interchange carries none"
+    );
+    Ok(())
+}
+
+/// Reading the first alone would leave the payments in the second unposted, and nobody would know.
+#[test]
+fn refuses_to_pass_over_a_second_document() -> Outcome {
+    let base = fixture("835-full-payment");
+    let (before, sets) = base.split_once("ST*").unwrap_or_default();
+    let (set, after) = sets.split_once("GE*1*").unwrap_or_default();
+    let two = format!("{before}ST*{set}ST*{set}GE*2*{after}");
+
+    let interchange = read_interchange(&two)?;
+    let carried: Vec<usize> = interchange
+        .groups
+        .iter()
+        .map(|group| group.transactions.len())
+        .collect();
+    assert_eq!(carried, [2]);
+    assert_eq!(
+        error_of(remittance::decode(&two)),
+        "[unexpected_segment] (segment ST #30) another 835 transaction set follows the first, and only one can be read"
+    );
+
+    let elsewhere = base.replace('*', "|").replace('~', "'");
+    for second in [base.clone(), format!("\r\n\u{1a}~{base}"), elsewhere] {
+        assert_eq!(
+            kind_of(remittance::decode(&format!("{base}{second}"))),
+            "unexpected_segment"
+        );
+    }
+    assert_eq!(
+        error_of(read_interchange(&format!("{base}{base}"))),
+        "[unexpected_segment] (segment ISA #32) another interchange follows the first, and only one can be read"
+    );
+    // What some systems put at the end of every file is not a document.
+    assert_eq!(
+        remittance::decode(&format!("{base}\r\n\u{1a}"))?,
+        remittance::decode(&base)?
     );
     Ok(())
 }

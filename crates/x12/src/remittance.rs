@@ -3,8 +3,8 @@
 //! An 835 is not a payment notice, it is an adjudication record. The money is the easy part; the
 //! reason codes decide whether a balance is written off, billed to the patient, appealed or rebilled
 //! to a secondary. So this decoder keeps every CAS triplet exactly as it arrived, stacking included.
-//! The lossy projection into flat ledger rows happens separately, in [`Remittance::lines`], and the
-//! full structure is what gets stored, so nothing is ever unrecoverable.
+//! The lossy projection into flat ledger rows happens separately, in [`Remittance::lines`], so that a
+//! row can be explained from the structure it came from.
 
 use chrono::NaiveDate;
 
@@ -68,7 +68,7 @@ pub struct ServiceLine {
     pub units: Option<f64>,
     /// `AMT*B6`.
     pub allowed: Option<Cents>,
-    /// `DTM*472`.
+    /// `DTM*472`, or `DTM*150`, the first day, for a service that ran over several.
     pub service_date: Option<NaiveDate>,
     /// `REF*6R`, the line control number the 837 sent, so a claim line can be matched.
     pub line_control_number: Option<String>,
@@ -273,7 +273,9 @@ fn map(transaction: &Transaction, control_numbers: ControlNumberEcho) -> Result<
                 let qualifier = current.simple(1);
                 match claim {
                     Some(claim) => match line_of(claim, inside) {
-                        Some(line) if qualifier == "472" => line.service_date = Some(date),
+                        Some(line) if matches!(qualifier, "472" | "150") => {
+                            line.service_date = Some(date);
+                        }
                         Some(_) => {}
                         None => claim.dates.push(QualifiedDate {
                             qualifier: qualifier.to_owned(),
@@ -300,13 +302,8 @@ fn map(transaction: &Transaction, control_numbers: ControlNumberEcho) -> Result<
             }
             "NM1" => {
                 if let Some(claim) = claim {
-                    let names = [current.simple(3), current.simple(4)];
                     let party = Party {
-                        name: names
-                            .into_iter()
-                            .filter(|name| !name.is_empty())
-                            .collect::<Vec<_>>()
-                            .join(", "),
+                        name: current.party_name(),
                         identifier_qualifier: current.text(8),
                         identifier: current.text(9),
                     };
@@ -497,14 +494,20 @@ impl Remittance {
         let mut rows: Vec<RemittanceLine> = Vec::new();
         for claim in &self.claims {
             if claim.lines.is_empty() {
-                rows.push(claim.row(&claim.adjustments));
+                let coverage = claim.amounts.iter().find(|found| found.qualifier == "AU");
+                let derived = claim.paid.saturating_add(claim.patient_responsibility);
+                rows.push(RemittanceLine {
+                    allowed: coverage.map_or(derived, |found| found.amount),
+                    ..claim.row(&claim.adjustments)
+                });
             }
             rows.extend(claim.lines.iter().map(|line| RemittanceLine {
                 code: Some(line.procedure_code.clone()),
                 charged: line.charged,
                 allowed: line.allowed.unwrap_or_else(|| {
                     // What the patient cannot be billed is what "allowed" nets out.
-                    line.charged - total(&line.adjustments, |group| group != "PR")
+                    let written_off = total(&line.adjustments, |group| group != "PR");
+                    line.charged.saturating_sub(written_off)
                 }),
                 paid: line.paid,
                 patient_responsibility: total(&line.adjustments, |group| group == "PR"),
@@ -525,16 +528,13 @@ impl Claim {
     /// The claim's own figures as a row, with the headline of the given adjustments.
     fn row(&self, adjustments: &[Adjustment]) -> RemittanceLine {
         let headline = headline(adjustments);
-        let coverage = self.amounts.iter().find(|found| found.qualifier == "AU");
         RemittanceLine {
             sequence: 0,
             payer_control_number: self.payer_control_number.clone(),
             patient_control_number: self.patient_control_number.clone(),
             code: None,
             charged: self.charged,
-            allowed: coverage.map_or(self.paid + self.patient_responsibility, |found| {
-                found.amount
-            }),
+            allowed: 0,
             paid: self.paid,
             patient_responsibility: self.patient_responsibility,
             adjustment_group_code: headline.map(|(group, _)| group.to_owned()),
@@ -558,11 +558,12 @@ fn headline(adjustments: &[Adjustment]) -> Option<(&str, &str)> {
         .map(|(adjustment, why)| (adjustment.group_code.as_str(), why.reason_code.as_str()))
 }
 
+/// The amounts of the matching groups together. A sum no amount can hold stops at the largest one,
+/// where wrapping around would turn money owed into money due.
 fn total(adjustments: &[Adjustment], matches: fn(&str) -> bool) -> Cents {
     adjustments
         .iter()
         .filter(|adjustment| matches(&adjustment.group_code))
         .flat_map(|adjustment| &adjustment.details)
-        .map(|detail| detail.amount)
-        .sum()
+        .fold(0, |sum: Cents, detail| sum.saturating_add(detail.amount))
 }

@@ -2,12 +2,15 @@
 //! and did the payer actually answer or merely refuse the question. "We cannot find this member" and
 //! "this member is not covered" look similar on a screen and are completely different facts.
 
+use openrunic_x12::SubscriberRelationship::{Child, Myself, Other, Spouse};
 use openrunic_x12::eligibility::{
-    Benefit, CoverageSummary, Inquiry, Party, Rejection, Response, decode, encode,
+    Benefit, CoverageSummary, Dependent, Inquiry, Party, Rejection, Response, decode, encode,
 };
-use openrunic_x12::{Cents, Error};
+use openrunic_x12::{Cents, Error, Gender};
 
-use crate::inputs::{dependent_inquiry, dependent_inquiry_options, inquiry, inquiry_options};
+use crate::inputs::{
+    dependent_inquiry, dependent_inquiry_options, inquiry, inquiry_options, juniper,
+};
 use crate::{Outcome, day, edit, fixture, invalid, kind_of, path_of, refused, resize};
 
 fn some(text: &str) -> Option<String> {
@@ -46,6 +49,29 @@ fn leaves_out_what_is_not_known() -> Outcome {
     Ok(())
 }
 
+/// An inquiry has no code for an unknown gender, and one of its own for a relationship that is neither
+/// spouse nor child.
+#[test]
+fn writes_the_codes_an_inquiry_has() -> Outcome {
+    for (gender, relationship, expected) in [
+        (Gender::Female, Spouse, "DMG*D8*20160702*F~INS*N*01~"),
+        (Gender::Male, Child, "DMG*D8*20160702*M~INS*N*19~"),
+        (Gender::Unknown, Other, "DMG*D8*20160702~INS*N*34~"),
+    ] {
+        let written = encoded(|inquiry| {
+            inquiry.dependent = Some(Dependent {
+                gender,
+                relationship,
+                ..juniper()
+            });
+        })?;
+        assert!(written.contains(expected), "{expected}");
+    }
+    let member = encoded(|inquiry| inquiry.subscriber.gender = Some(Gender::Unknown))?;
+    assert!(member.contains("~DMG*D8*19840311~"));
+    Ok(())
+}
+
 #[test]
 fn refuses_an_inquiry_the_payer_could_not_answer() {
     assert_eq!(
@@ -56,6 +82,13 @@ fn refuses_an_inquiry_the_payer_could_not_answer() {
         path_of(encoded(|inquiry| inquiry.subscriber.member_id.clear())),
         "subscriber.member_id"
     );
+    let twice = encoded(|inquiry| {
+        inquiry.dependent = Some(Dependent {
+            relationship: Myself,
+            ..juniper()
+        });
+    });
+    assert_eq!(path_of(twice), "dependent.relationship");
     let mut options = inquiry_options();
     options.receiver.qualifier = "Z".into();
     assert_eq!(path_of(encode(&inquiry(), &options)), "receiver.qualifier");
@@ -180,10 +213,16 @@ fn reduces_the_stack_to_what_a_check_in_screen_shows() -> Outcome {
         .map(|b| b.eligibility_code.as_str())
         .collect();
     assert_eq!(codes.first(), Some(&"6"));
+    let dates: Vec<_> = inactive
+        .dates
+        .iter()
+        .map(|found| (found.qualifier.as_str(), found.date))
+        .collect();
+    assert_eq!(dates, [("347", day("2026-01-31"))]);
     Ok(())
 }
 
-/// Two pending codes still mean the payer expects to pay.
+/// Coverage a payer has capitated or is looking into is coverage all the same.
 #[test]
 fn reads_coverage_as_live_only_on_the_codes_that_say_so() -> Outcome {
     let base = fixture("271-active-coverage");
@@ -191,7 +230,8 @@ fn reads_coverage_as_live_only_on_the_codes_that_say_so() -> Outcome {
         ("1", true),
         ("2", true),
         ("3", true),
-        ("4", false),
+        ("4", true),
+        ("5", true),
         ("6", false),
         ("7", false),
         ("8", false),
@@ -238,6 +278,30 @@ fn keeps_a_dependents_demographics_off_the_subscriber() -> Outcome {
     let orphaned = with_dependent_level("DMG*D8*20160702*M~")?;
     assert_eq!(orphaned.dependent, None);
     assert_eq!(orphaned.subscriber.birth_date, Some(day("2016-07-02")));
+    Ok(())
+}
+
+/// A benefit can name somebody of its own: another payer, or the doctor who has to refer.
+#[test]
+fn keeps_the_member_when_a_benefit_names_somebody_else() -> Outcome {
+    let base = fixture("271-active-coverage");
+    let message = "MSG*COINSURANCE APPLIES AFTER THE DEDUCTIBLE IS MET~";
+    let nested = format!(
+        "{message}LS*2120~NM1*PR*2*FOXGLOVE BENEFIT TRUST*****PI*FGBT9~NM1*P3*1*QUINTERO*MARISOL~LE*2120~"
+    );
+    let response = decode(&resize(&base, message, &nested))?;
+    assert_eq!(response, decode(&base)?);
+    Ok(())
+}
+
+/// A payer may put a number of its own beside the one it was asked under.
+#[test]
+fn matches_an_answer_by_the_number_it_was_asked_under() -> Outcome {
+    let base = fixture("271-active-coverage");
+    let ours = "TRN*2*ELG000000042*9861234567~";
+    let theirs = format!("{ours}TRN*1*NW20260316001*1861234567~");
+    let response = decode(&resize(&base, ours, &theirs))?;
+    assert_eq!(response.trace_number, some("ELG000000042"));
     Ok(())
 }
 

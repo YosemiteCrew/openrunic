@@ -9,12 +9,13 @@
 use chrono::{DateTime, NaiveDate, Utc};
 
 use crate::domain::{
-    Adjustment, ClaimFrequency, Gender, NamedParty, PayerResponsibility, PersonName, PostalAddress,
-    ServiceDates, SubscriberRelationship, adjustment_segments, check_npi, dated, dated_day,
-    demographics, diagnosis_qualifier, organisation, person, yes_no,
+    Adjustment, ClaimFrequency, Gender, MAX_DIAGNOSES, NamedParty, PayerResponsibility, PersonName,
+    PostalAddress, ServiceDates, SubscriberRelationship, adjustment_segments, check_limit,
+    check_npi, dated, dated_day, demographics, diagnoses, organisation, person, unpunctuated,
+    yes_no,
 };
 use crate::error::Error;
-use crate::format::{Cents, date8, format_amount, time4};
+use crate::format::{Cents, date8, format_amount, format_number, time4};
 use crate::segment::{Element, Segment, segment};
 use crate::writer::{EnvelopeOptions, write_single};
 
@@ -27,7 +28,7 @@ pub struct Submitter {
     pub identifier: String,
     /// PER02.
     pub contact_name: String,
-    /// PER04.
+    /// PER04, ten digits without a country code. What stands between them is not sent.
     pub contact_phone: String,
     /// PER06.
     pub contact_email: Option<String>,
@@ -40,11 +41,11 @@ pub struct BillingProvider {
     pub organization_name: String,
     /// Ten digits. Checked, because a mistyped NPI is rejected by every payer.
     pub npi: String,
-    /// Employer identification number for `REF*EI`.
+    /// Employer identification number for `REF*EI`, sent without its hyphen.
     pub tax_id: String,
     /// Healthcare provider taxonomy for `PRV*BI`.
     pub taxonomy_code: Option<String>,
-    /// Where they are.
+    /// Where they are. In the United States a payer wants all nine digits of the postal code.
     pub address: PostalAddress,
 }
 
@@ -81,17 +82,17 @@ pub struct Subscriber {
     pub member_id: String,
     /// SBR03.
     pub group_number: Option<String>,
-    /// SBR04.
+    /// SBR04, sent only when there is no number.
     pub group_name: Option<String>,
     /// SBR09, the claim filing indicator, e.g. `CI` commercial, `MC` Medicaid.
     pub claim_filing_code: String,
     /// Who they are.
     pub name: PersonName,
-    /// Required when the subscriber is the patient.
+    /// Required when the subscriber is the patient, and sent only then.
     pub birth_date: Option<NaiveDate>,
-    /// Required when the subscriber is the patient.
+    /// Required when the subscriber is the patient, and sent only then.
     pub gender: Option<Gender>,
-    /// Where they live.
+    /// Where they live. Required when the subscriber is the patient, and sent only then.
     pub address: Option<PostalAddress>,
 }
 
@@ -105,7 +106,7 @@ pub struct DependentPatient {
     /// DMG03.
     pub gender: Gender,
     /// Where they live.
-    pub address: Option<PostalAddress>,
+    pub address: PostalAddress,
 }
 
 /// CLM07: whether the provider accepts the payer's allowed amount.
@@ -238,15 +239,14 @@ pub struct OtherCoverage {
     pub payer: NamedParty,
     /// `AMT*D`, what that payer paid on this claim.
     pub payer_paid: Cents,
-    /// `AMT*B6`, what that payer allowed.
-    pub allowed: Option<Cents>,
     /// Claim-level CAS from that payer's adjudication.
     pub adjustments: Vec<Adjustment>,
     /// OI03.
     pub benefits_assigned: bool,
     /// OI06.
     pub release_of_information: ReleaseOfInformation,
-    /// `DTP*573` in loop 2330B.
+    /// `DTP*573` in loop 2330B. Written only when no service line carries that payer's decision,
+    /// because a line gives the date itself.
     pub adjudication_date: Option<NaiveDate>,
 }
 
@@ -286,7 +286,7 @@ pub struct Claim {
 /// The implementation convention this encoder writes, stamped into ST03 and GS08.
 pub const IMPLEMENTATION: &str = "005010X222A1";
 
-const MAX_DIAGNOSES: usize = 12;
+const MAX_LINES: usize = 50;
 const MAX_MODIFIERS: usize = 4;
 const MAX_POINTERS: usize = 4;
 
@@ -318,26 +318,28 @@ fn check_claim(claim: &Claim) -> Result<(), Error> {
     if claim.lines.is_empty() {
         return refuse("lines", "a claim must carry at least one service line");
     }
-    match header.diagnosis_codes.len() {
-        0 => {
-            return refuse(
-                "header.diagnosis_codes",
-                "a claim must carry at least one diagnosis code",
-            );
-        }
-        count if count > MAX_DIAGNOSES => {
-            return Err(Error::precondition(
-                "header.diagnosis_codes",
-                format!(
-                    "a claim carries at most {MAX_DIAGNOSES} diagnosis codes, received {count}"
-                ),
-            ));
-        }
-        _ => {}
+    if header.diagnosis_codes.is_empty() {
+        return refuse(
+            "header.diagnosis_codes",
+            "a claim must carry at least one diagnosis code",
+        );
     }
-    if header.frequency != ClaimFrequency::Original
-        && header.prior_payer_claim_control_number.is_none()
-    {
+    check_limit(
+        "a claim",
+        claim.lines.len(),
+        MAX_LINES,
+        "service lines",
+        "lines",
+    )?;
+    check_limit(
+        "a claim",
+        header.diagnosis_codes.len(),
+        MAX_DIAGNOSES,
+        "diagnosis codes",
+        "header.diagnosis_codes",
+    )?;
+    let prior = header.prior_payer_claim_control_number.as_deref();
+    if header.frequency != ClaimFrequency::Original && prior.unwrap_or_default().is_empty() {
         return refuse(
             "header.prior_payer_claim_control_number",
             "a replacement or void claim must carry the payer control number of the claim it acts on",
@@ -367,10 +369,22 @@ fn check_claim(claim: &Claim) -> Result<(), Error> {
             "a subscriber who is the patient must carry a birth date and a gender",
         );
     }
+    if self_insured && subscriber.address.is_none() {
+        return refuse(
+            "subscriber.address",
+            "a subscriber who is the patient must carry an address",
+        );
+    }
 
     check_npi(&claim.billing_provider.npi, "billing_provider.npi")?;
     if let Some(rendering) = &claim.rendering_provider {
         check_npi(&rendering.npi, "rendering_provider.npi")?;
+    }
+    if let Some(supervising) = &claim.supervising_provider {
+        check_npi(&supervising.npi, "supervising_provider.npi")?;
+    }
+    if let Some(ServiceFacility { npi: Some(npi), .. }) = &claim.service_facility {
+        check_npi(npi, "service_facility.npi")?;
     }
     check_lines(claim)
 }
@@ -423,8 +437,8 @@ fn check_lines(claim: &Claim) -> Result<(), Error> {
         }
     }
 
-    let total = claim.header.total_charge;
-    let sum: Cents = claim.lines.iter().map(|line| line.charge).sum();
+    let total = i128::from(claim.header.total_charge);
+    let sum: i128 = claim.lines.iter().map(|line| i128::from(line.charge)).sum();
     if sum == total {
         Ok(())
     } else {
@@ -449,7 +463,7 @@ fn build(claim: &Claim) -> Vec<Segment> {
     header(&mut out, &claim.header);
     providers(&mut out, claim);
     for other in &claim.other_coverage {
-        other_coverage(&mut out, other);
+        other_coverage(&mut out, other, &claim.lines);
     }
     for line in &claim.lines {
         service_line(&mut out, line);
@@ -471,7 +485,7 @@ fn parties(out: &mut Vec<Segment>, claim: &Claim) {
         "IC",
         &submitter.contact_name,
         "TE",
-        &submitter.contact_phone
+        unpunctuated(&submitter.contact_phone)
     );
     if let Some(email) = &submitter.contact_email {
         contact.elements.extend(["EM".into(), email.into()]);
@@ -497,7 +511,7 @@ fn parties(out: &mut Vec<Segment>, claim: &Claim) {
         &billing.npi,
     ));
     out.extend(address(&billing.address));
-    out.push(segment!("REF", "EI", &billing.tax_id));
+    out.push(segment!("REF", "EI", unpunctuated(&billing.tax_id)));
 
     // The hierarchical child code flips when a dependent loop follows, which is the one place the
     // patient relationship changes the document's shape rather than just a code.
@@ -506,13 +520,18 @@ fn parties(out: &mut Vec<Segment>, claim: &Claim) {
         Some(_) => ("1", ""),
         None => ("0", subscriber.relationship.code()),
     };
+    // The guide takes the name of a group only for one whose number is not known.
+    let group_number = subscriber.group_number.as_deref().unwrap_or_default();
+    let group_name = subscriber.group_name.as_deref();
     out.push(segment!("HL", "2", "1", "22", child_code));
     out.push(segment!(
         "SBR",
         subscriber.responsibility.code(),
         relationship,
-        subscriber.group_number.as_deref().unwrap_or_default(),
-        subscriber.group_name.as_deref().unwrap_or_default(),
+        group_number,
+        group_name
+            .filter(|_| group_number.is_empty())
+            .unwrap_or_default(),
         "",
         "",
         "",
@@ -526,8 +545,12 @@ fn parties(out: &mut Vec<Segment>, claim: &Claim) {
         "MI",
         &subscriber.member_id,
     ));
-    out.extend(subscriber.address.iter().flat_map(address));
-    out.extend(demographics(subscriber.birth_date, subscriber.gender));
+    // These describe the patient. A payer turns away a claim that has them about two people.
+    if claim.patient.is_none() {
+        out.extend(subscriber.address.iter().flat_map(address));
+        let gender = subscriber.gender.map(Gender::code);
+        out.extend(demographics(subscriber.birth_date, gender));
+    }
     out.push(organisation(
         "PR",
         &claim.payer.name,
@@ -546,8 +569,9 @@ fn parties(out: &mut Vec<Segment>, claim: &Claim) {
             "",
             "",
         ));
-        out.extend(patient.address.iter().flat_map(address));
-        out.extend(demographics(Some(patient.birth_date), Some(patient.gender)));
+        out.extend(address(&patient.address));
+        let gender = Some(patient.gender.code());
+        out.extend(demographics(Some(patient.birth_date), gender));
     }
 }
 
@@ -577,15 +601,7 @@ fn header(out: &mut Vec<Segment>, header: &ClaimHeader) {
     if let Some(prior) = &header.prior_payer_claim_control_number {
         out.push(segment!("REF", "F8", prior));
     }
-    out.push(Segment {
-        tag: "HI".into(),
-        elements: header
-            .diagnosis_codes
-            .iter()
-            .enumerate()
-            .map(|(index, code)| [diagnosis_qualifier(index), code].into())
-            .collect(),
-    });
+    out.push(diagnoses(&header.diagnosis_codes));
 }
 
 /// Loops 2310B to 2310D, in the order 5010 requires.
@@ -613,7 +629,7 @@ fn providers(out: &mut Vec<Segment>, claim: &Claim) {
     }
 }
 
-fn other_coverage(out: &mut Vec<Segment>, other: &OtherCoverage) {
+fn other_coverage(out: &mut Vec<Segment>, other: &OtherCoverage, lines: &[ServiceLine]) {
     out.push(segment!(
         "SBR",
         other.responsibility.code(),
@@ -628,9 +644,6 @@ fn other_coverage(out: &mut Vec<Segment>, other: &OtherCoverage) {
     ));
     out.extend(other.adjustments.iter().flat_map(adjustment_segments));
     out.push(segment!("AMT", "D", format_amount(other.payer_paid)));
-    if let Some(allowed) = other.allowed {
-        out.push(segment!("AMT", "B6", format_amount(allowed)));
-    }
     out.push(segment!(
         "OI",
         "",
@@ -647,7 +660,13 @@ fn other_coverage(out: &mut Vec<Segment>, other: &OtherCoverage) {
         "PI",
         &other.payer.identifier,
     ));
-    out.extend(other.adjudication_date.map(|day| dated_day("573", day)));
+    let decided_by_line = lines
+        .iter()
+        .filter_map(|line| line.prior_adjudication.as_ref())
+        .any(|prior| prior.other_payer_identifier == other.payer.identifier);
+    if !decided_by_line {
+        out.extend(other.adjudication_date.map(|day| dated_day("573", day)));
+    }
 }
 
 fn service_line(out: &mut Vec<Segment>, line: &ServiceLine) {
@@ -661,7 +680,7 @@ fn service_line(out: &mut Vec<Segment>, line: &ServiceLine) {
             UnitBasis::Units => "UN",
             UnitBasis::Minutes => "MJ",
         },
-        line.units.to_string(),
+        format_number(line.units),
         line.place_of_service_code.as_deref().unwrap_or_default(),
         "",
         pointers.collect::<Vec<_>>(),
@@ -680,7 +699,7 @@ fn service_line(out: &mut Vec<Segment>, line: &ServiceLine) {
             format_amount(prior.paid),
             procedure(&prior.procedure_code, &prior.modifiers),
             "",
-            prior.paid_units.to_string(),
+            format_number(prior.paid_units),
         ));
         out.extend(prior.adjustments.iter().flat_map(adjustment_segments));
         out.push(dated_day("573", prior.adjudication_date));
@@ -695,6 +714,7 @@ fn procedure(code: &str, modifiers: &[String]) -> Element {
 }
 
 fn address(address: &PostalAddress) -> [Segment; 2] {
+    let country = address.country_code.as_deref();
     [
         segment!(
             "N3",
@@ -705,8 +725,8 @@ fn address(address: &PostalAddress) -> [Segment; 2] {
             "N4",
             &address.city,
             &address.state,
-            &address.postal_code,
-            address.country_code.as_deref().unwrap_or_default(),
+            unpunctuated(&address.postal_code),
+            country.filter(|code| *code != "US").unwrap_or_default(),
         ),
     ]
 }

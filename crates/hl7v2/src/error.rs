@@ -13,6 +13,10 @@ pub enum Error {
     RepeatedDelimiter(String),
     /// A segment is too short to have a name. Counted from 1.
     NoIdentifier(usize),
+    /// Another message begins at this segment. Counted from 1.
+    SecondMessage(usize),
+    /// It is about more than one patient, and could only be read as if all of it were about the first.
+    SecondPatient,
     /// It does not say what became of the message it answers.
     NoMsa,
     /// It is another type of message.
@@ -50,6 +54,10 @@ impl fmt::Display for Error {
                 "This message declares a delimiter twice ({delimiters}), so its fields cannot be told apart."
             ),
             Self::NoIdentifier(position) => write!(f, "Segment {position} has no identifier."),
+            Self::SecondMessage(position) => {
+                write!(f, "Another message begins at segment {position}.")
+            }
+            Self::SecondPatient => f.write_str("This message is about more than one patient."),
             Self::NoMsa => f.write_str("This message has no MSA segment."),
             Self::WrongType { expected, received } => write!(
                 f,

@@ -14,21 +14,30 @@
 //! into yes or no either chases authorisations that are coming, or schedules against ones that never
 //! arrive.
 //!
+//! A payer that could not process the request sends no decision at all, only an AAA segment that says
+//! what to correct. That is not a denial, and it is kept apart from the decisions.
+//!
+//! # Where a request says what
+//!
+//! Who asks whom about which patient, then the patient event, then the service. The event carries what
+//! the whole request is about: its kind, its dates, the diagnoses. A procedure adds a level of its own
+//! underneath, and the count goes with the procedure when there is one.
+//!
 //! # What this deliberately does not do
 //!
 //! It does not decide whether a service needs authorisation. That is a payer policy question answered
 //! by a contract and a code list, not by a transaction.
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 
 use crate::domain::{
-    NamedParty, ServiceDates, check_npi, dated, diagnosis_qualifier, organisation,
+    Gender, MAX_DIAGNOSES, NamedParty, ServiceDates, check_limit, check_npi, dated, demographics,
+    diagnoses, organisation, person,
 };
-use crate::eligibility::{
-    Dependent, Provider, Subscriber, dependent_segments, subscriber_level, subscriber_segments,
-};
+use crate::eligibility::{Dependent, Provider, Rejection, Subscriber, check_member};
 use crate::error::Error;
-use crate::format::{date8, parse_date, parse_number, time4};
+use crate::format::{date8, format_number, parse_date, parse_number, time4};
+use crate::reader::Transaction;
 use crate::segment::{Placed, Segment, segment};
 use crate::writer::{EnvelopeOptions, write_single};
 
@@ -56,7 +65,7 @@ pub enum RequestCategory {
     SpecialtyCare,
     /// `AR`: admission review.
     Admission,
-    /// `IN`: individual.
+    /// `IN`: individual, which is how a service is reserved with the payer before it is given.
     Individual,
 }
 
@@ -65,9 +74,9 @@ pub enum RequestCategory {
 pub enum QuantityUnit {
     /// `VS`.
     Visits,
-    /// `UN`.
+    /// `FL`.
     Units,
-    /// `DA`.
+    /// `DY`.
     Days,
 }
 
@@ -82,11 +91,11 @@ pub struct Service {
     pub service_type_code: Option<String>,
     /// The procedure being requested. CPT or HCPCS.
     pub procedure_code: Option<String>,
-    /// ICD-10-CM codes justifying it.
+    /// Up to twelve ICD-10-CM codes justifying it. The first is the principal diagnosis.
     pub diagnosis_codes: Vec<String>,
     /// How many of the thing. A visit count, a unit count.
     pub quantity: Option<f64>,
-    /// What the count is of.
+    /// What the count is of. Without it, only a procedure carries the count.
     pub quantity_unit: Option<QuantityUnit>,
     /// When the service is proposed, or the span of a course of treatment.
     pub service_dates: Option<ServiceDates>,
@@ -125,16 +134,33 @@ pub struct Request {
 /// matched, and anything [`write_interchange`](crate::write_interchange) refuses.
 pub fn encode(request: &Request, options: &EnvelopeOptions) -> Result<String, Error> {
     check_npi(&request.requester.npi, "requester.npi")?;
-    if request.subscriber.member_id.is_empty() {
-        return Err(Error::precondition(
-            "subscriber.member_id",
-            "an authorisation request must carry the subscriber member id",
-        ));
+    if let Some(provider) = &request.service_provider {
+        check_npi(&provider.npi, "service_provider.npi")?;
     }
+    check_member(
+        "an authorisation request",
+        &request.subscriber,
+        request.dependent.as_ref(),
+    )?;
     if request.trace_number.is_empty() {
         return Err(Error::precondition(
             "trace_number",
             "an authorisation request must carry a trace number to match the response against",
+        ));
+    }
+    check_limit(
+        "an authorisation request",
+        request.service.diagnosis_codes.len(),
+        MAX_DIAGNOSES,
+        "diagnosis codes",
+        "service.diagnosis_codes",
+    )?;
+    if let Some(quantity) = request.service.quantity
+        && !(quantity.is_finite() && quantity > 0.0)
+    {
+        return Err(Error::precondition(
+            "service.quantity",
+            "an authorisation request must ask for a positive count, or leave it out",
         ));
     }
     write_single(
@@ -153,6 +179,7 @@ fn build(request: &Request) -> Vec<Segment> {
         requester,
         subscriber,
         dependent,
+        service,
         ..
     } = request;
     let mut out = vec![
@@ -165,37 +192,44 @@ fn build(request: &Request) -> Vec<Segment> {
             &request.originator_transaction_id,
             date8(request.created.date_naive()),
             time4(request.created),
+            // A reservation is the one kind of request that is named here as well.
+            match service.request_category {
+                RequestCategory::Individual => "RU",
+                _ => "",
+            },
         ),
         segment!("HL", "1", "", "20", "1"),
         organisation("X3", &payer.name, "PI", &payer.identifier),
         segment!("HL", "2", "1", "21", "1"),
         organisation("1P", &requester.name, "XX", &requester.npi),
-        subscriber_level(dependent.is_some()),
+        segment!("HL", "3", "2", "22", "1"),
+        person("IL", &subscriber.name, None, "MI", &subscriber.member_id),
     ];
-    out.extend(subscriber_segments(subscriber));
-    out.extend(dependent.iter().flat_map(dependent_segments));
+    let gender = subscriber.gender.map(Gender::code);
+    out.extend(demographics(subscriber.birth_date, gender));
 
-    // The service level. The trace number rides here, on the level the response answers about.
-    let (level, parent) = if dependent.is_some() {
-        ("5", "4")
-    } else {
-        ("4", "3")
-    };
-    out.push(segment!("HL", level, parent, "SS", "0"));
+    // The event sits under the patient, and the service under the event.
+    let mut patient = 3;
+    if let Some(dependent) = dependent {
+        patient = 4;
+        out.push(segment!("HL", "4", "3", "23", "1"));
+        out.push(person("QC", &dependent.name, None, "", ""));
+        let gender = Some(dependent.gender.code());
+        out.extend(demographics(Some(dependent.birth_date), gender));
+        out.push(segment!("INS", "N", dependent.relationship.code()));
+    }
+    let level = |below: usize| (patient + below).to_string();
+
+    let has_service = service.procedure_code.is_some();
+    let child_code = if has_service { "1" } else { "0" };
+    out.push(segment!("HL", level(1), level(0), "EV", child_code));
+    // The trace number rides here, on the level the response answers about.
     out.push(segment!(
         "TRN",
         "1",
         &request.trace_number,
         &request.originator_company_id
     ));
-    service(&mut out, &request.service);
-    if let Some(provider) = &request.service_provider {
-        out.push(organisation("SJ", &provider.name, "XX", &provider.npi));
-    }
-    out
-}
-
-fn service(out: &mut Vec<Segment>, service: &Service) {
     out.push(segment!(
         "UM",
         match service.request_category {
@@ -211,26 +245,40 @@ fn service(out: &mut Vec<Segment>, service: &Service) {
         },
         service.service_type_code.as_deref().unwrap_or_default(),
     ));
-    out.extend(
-        service
-            .diagnosis_codes
-            .iter()
-            .enumerate()
-            .map(|(index, code)| segment!("HI", [diagnosis_qualifier(index), code])),
-    );
-    out.extend(service.service_dates.map(|dates| dated("472", dates)));
+    let occasion = match service.request_category {
+        RequestCategory::Admission => "435",
+        _ => "AAH",
+    };
+    out.extend(service.service_dates.map(|dates| dated(occasion, dates)));
+    if !service.diagnosis_codes.is_empty() {
+        out.push(diagnoses(&service.diagnosis_codes));
+    }
+
+    let mut delivery = service
+        .quantity
+        .zip(service.quantity_unit)
+        .map(|(quantity, unit)| {
+            let unit = match unit {
+                QuantityUnit::Visits => "VS",
+                QuantityUnit::Units => "FL",
+                QuantityUnit::Days => "DY",
+            };
+            segment!("HSD", unit, format_number(quantity))
+        });
+    if !has_service {
+        out.extend(delivery.take());
+    }
+    if let Some(provider) = &request.service_provider {
+        out.push(organisation("SJ", &provider.name, "XX", &provider.npi));
+    }
     if let Some(code) = &service.procedure_code {
-        let quantity = service.quantity.unwrap_or(1.0).to_string();
+        out.push(segment!("HL", level(2), level(1), "SS", "0"));
+        out.extend(service.service_dates.map(|dates| dated("472", dates)));
+        let quantity = format_number(service.quantity.unwrap_or(1.0));
         out.push(segment!("SV1", ["HC", code], "", "UN", quantity));
+        out.extend(delivery);
     }
-    if let Some((quantity, unit)) = service.quantity.zip(service.quantity_unit) {
-        let unit = match unit {
-            QuantityUnit::Visits => "VS",
-            QuantityUnit::Units => "UN",
-            QuantityUnit::Days => "DA",
-        };
-        out.push(segment!("HSD", unit, quantity.to_string()));
-    }
+    out
 }
 
 /// What a payer answered.
@@ -246,8 +294,12 @@ pub enum Decision {
     Pended,
     /// `A6`.
     Modified,
-    /// `CT`.
+    /// `C`.
     Cancelled,
+    /// `CT`: the payer wants to be called before it decides.
+    ContactPayer,
+    /// `NA`: no action required, as a rule because the service needs no authorisation.
+    NotRequired,
 }
 
 impl Decision {
@@ -259,15 +311,18 @@ impl Decision {
             "A3" => Self::Denied,
             "A4" => Self::Pended,
             "A6" => Self::Modified,
-            "CT" => Self::Cancelled,
+            "C" => Self::Cancelled,
+            "CT" => Self::ContactPayer,
+            "NA" => Self::NotRequired,
             _ => return None,
         })
     }
 
-    /// Whether the practice may go ahead.
+    /// Whether the payer authorised the service, in full or in part.
     ///
     /// Named rather than left to each caller, because "is this approved" is a question with one right
-    /// answer and several plausible wrong ones.
+    /// answer and several plausible wrong ones. An answer that nothing was required is not an approval:
+    /// it comes without a number to quote on the claim.
     #[must_use]
     pub const fn is_authorised(self) -> bool {
         matches!(
@@ -290,7 +345,7 @@ pub struct Response {
     pub trace_number: String,
     /// The answer.
     pub decision: Decision,
-    /// The number to quote on the claim. Absent while pended or denied.
+    /// The number to quote on the claim. Absent unless the payer authorised something.
     pub authorisation_number: Option<String>,
     /// Why, in the payer's own code. Present on a denial, a modification and usually a pend.
     pub reason_code: Option<String>,
@@ -298,33 +353,67 @@ pub struct Response {
     pub certified_quantity: Option<f64>,
     /// What that count is of.
     pub certified_unit: Option<String>,
-    /// The span the authorisation is valid for.
-    pub effective: Option<ServiceDates>,
+    /// The first day the authorisation is valid.
+    pub effective_from: Option<NaiveDate>,
+    /// The last.
+    pub effective_to: Option<NaiveDate>,
     /// Free text the payer attached, when it did.
     pub message: Option<String>,
 }
 
-/// Reads the body of a 278 response, one entry per decision.
+/// Everything a payer sent back about a request.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Answer {
+    /// One per decision, in the order they came: about the patient event, then about its services.
+    pub decisions: Vec<Response>,
+    /// Why the payer could not process the request. It has decided nothing then, and waits for a
+    /// corrected one.
+    pub rejections: Vec<Rejection>,
+}
+
+/// Reads a 278 response.
 ///
-/// Takes the parsed segments rather than the raw string, so the envelope reader stays the one place
-/// that knows about ISA and GS.
+/// Takes the parsed transaction set rather than the raw string, so the envelope reader stays the one
+/// place that knows about ISA and GS.
 ///
 /// # Errors
 ///
-/// When a decision arrives with no trace of its own, or with an action code this does not know.
-pub fn decode(segments: &[Segment]) -> Result<Vec<Response>, Error> {
-    let mut responses: Vec<Response> = Vec::new();
+/// When a decision arrives with no trace number to match it by, or with an action code this does not
+/// know.
+pub fn decode(transaction: &Transaction) -> Result<Answer, Error> {
+    let mut answer = Answer::default();
+    let mut level = "";
+    // The trace of the patient event, and the one the next decision answers. A request is traced at
+    // the event, so a decision about one of its services may come without a trace of its own.
+    let mut event = "";
     let mut trace = "";
+    // Whether what follows still describes the last decision.
+    let mut open = false;
 
-    for (index, segment) in segments.iter().enumerate() {
-        let current = Placed { segment, index };
-        match (current.tag(), responses.last_mut()) {
-            ("TRN", _) => trace = current.simple(2),
+    for current in transaction.body() {
+        let decided = answer.decisions.last_mut().filter(|_| open);
+        match (current.tag(), decided) {
+            ("HL", _) => {
+                level = current.simple(3);
+                if level != "SS" {
+                    event = "";
+                    open = false;
+                }
+                trace = event;
+            }
+            // `2` is the number we sent. `1` is one the payer or a clearinghouse gave its own answer.
+            ("TRN", _) if current.simple(1) == "2" => {
+                trace = current.simple(2);
+                if level != "SS" {
+                    event = trace;
+                }
+            }
+            ("AAA", _) => answer.rejections.push(Rejection::read(current)),
             ("HCR", _) => {
-                // The trace is CONSUMED here, not merely read. It rides on the level the decision
-                // answers about, one per decision. Handing a second decision the first one's trace
-                // would post a denial or an authorisation number against a different patient: a wrong
-                // answer, where a refusal is only a missing one.
+                // The trace is CONSUMED here, not merely read: one per decision. Handing a second
+                // decision the first one's trace, or the trace of another event, would post a denial or
+                // an authorisation number against a different patient: a wrong answer, where a refusal
+                // is only a missing one.
                 let trace_number = std::mem::take(&mut trace).to_owned();
                 if trace_number.is_empty() {
                     return Err(Error::MissingSegment {
@@ -332,34 +421,45 @@ pub fn decode(segments: &[Segment]) -> Result<Vec<Response>, Error> {
                         tag: "TRN",
                     });
                 }
-                responses.push(Response {
+                let decision = read_decision(current)?;
+                answer.decisions.push(Response {
                     trace_number,
-                    decision: read_decision(current)?,
-                    authorisation_number: None,
+                    decision,
+                    authorisation_number: current.text(2).filter(|_| decision.is_authorised()),
                     reason_code: current.text(3),
                     certified_quantity: None,
                     certified_unit: None,
-                    effective: None,
+                    effective_from: None,
+                    effective_to: None,
                     message: None,
                 });
+                open = true;
             }
-            // `BB` is the authorisation number: the value that goes on the claim.
-            ("REF", Some(open)) if current.simple(1) == "BB" => {
-                open.authorisation_number = Some(current.simple(2).to_owned());
+            // `BB` names an earlier authorisation, the one a renewal or a revision is about. It stands
+            // when the payer gives no new number.
+            ("REF", Some(last)) if current.simple(1) == "BB" => {
+                if last.decision.is_authorised() && last.authorisation_number.is_none() {
+                    last.authorisation_number = current.text(2);
+                }
             }
-            ("HSD", Some(open)) => {
-                open.certified_unit = Some(current.simple(1).to_owned());
-                open.certified_quantity =
-                    parse_number(current.simple(2)).or(open.certified_quantity);
+            ("HSD", Some(last)) => {
+                last.certified_unit = current.text(1);
+                last.certified_quantity = parse_number(current.simple(2));
             }
-            ("DTP", Some(open)) if current.simple(1) == "007" => {
-                open.effective = read_span(current).or(open.effective);
-            }
-            ("MSG", Some(open)) => open.message = Some(current.simple(1).to_owned()),
+            ("DTP", Some(last)) => match (current.simple(1), read_span(current)) {
+                ("007", Some(span)) => {
+                    last.effective_from = Some(span.from);
+                    last.effective_to = span.to.or(last.effective_to);
+                }
+                // The day it expires, from a payer that sends the first day on its own.
+                ("036", Some(span)) => last.effective_to = Some(span.from),
+                _ => {}
+            },
+            ("MSG", Some(last)) => last.message = current.text(1),
             _ => {}
         }
     }
-    Ok(responses)
+    Ok(answer)
 }
 
 fn read_decision(current: Placed<'_>) -> Result<Decision, Error> {
@@ -370,7 +470,7 @@ fn read_decision(current: Placed<'_>) -> Result<Decision, Error> {
         ),
         at: current.at(Some(1)),
         value: code.to_owned(),
-        expected: "A1, A2, A3, A4, A6, CT".into(),
+        expected: "A1, A2, A3, A4, A6, C, CT, NA".into(),
     })
 }
 

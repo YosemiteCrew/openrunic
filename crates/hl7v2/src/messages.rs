@@ -18,15 +18,21 @@ const NOT_RECORDED: &str = "999";
 /// `ORC-3` for a dose that was not given, which a registry does not file.
 const NOT_GIVEN: &str = "9999";
 
-/// Reads a message that has to be of one type.
+/// Reads a message that has to be of one type, and about one patient.
 fn open(raw: &str, expected: &'static str) -> Result<Message, Error> {
     let message = Message::parse(raw)?;
     let received = message.first_or_empty("MSH").component(9, 1);
-    if received == expected {
-        Ok(message)
-    } else {
-        Err(Error::WrongType { expected, received })
+    if received != expected {
+        return Err(Error::WrongType { expected, received });
     }
+    // By number, family name and given name. Many a laboratory says who it is again before each order.
+    let named = |pid: &Segment| [(3, 1), (5, 1), (5, 2)].map(|(at, part)| pid.component(at, part));
+    let mut patients: Vec<_> = message.all("PID").map(named).collect();
+    patients.dedup();
+    if patients.len() > 1 {
+        return Err(Error::SecondPatient);
+    }
+    Ok(message)
 }
 
 /// The segments from each one with this identifier up to the next.
@@ -57,9 +63,9 @@ impl AdtMessage {
             AdtEvent::Admitted | AdtEvent::Registered | AdtEvent::Updated => "ADT_A01",
         };
         let mut segments = vec![
-            self.header.write(["ADT", event, structure]),
+            self.header.write(["ADT", event, structure], &[]),
             Segment::build("EVN", &[(1, &[event]), (2, &[&time(self.occurred_at)])]),
-            self.patient.write(),
+            self.patient.write(None),
         ];
         segments.extend(self.visit.as_ref().map(Visit::write));
         Message::new(segments).encode()
@@ -69,8 +75,8 @@ impl AdtMessage {
     ///
     /// # Errors
     ///
-    /// When it is not an ADT message, is about an event this does not handle, or has a date in it that
-    /// is not one.
+    /// When it is not an ADT message, is about an event this does not handle or more than one patient, or
+    /// has a date in it that is not one.
     pub fn decode(raw: &str) -> Result<Self, Error> {
         let message = open(raw, "ADT")?;
         let event = message.first_or_empty("MSH").component(9, 2);
@@ -93,8 +99,8 @@ impl OruMessage {
     #[must_use]
     pub fn encode(&self) -> String {
         let mut segments = vec![
-            self.header.write(["ORU", "R01", "ORU_R01"]),
-            self.patient.write(),
+            self.header.write(["ORU", "R01", "ORU_R01"], &[]),
+            self.patient.write(None),
         ];
         segments.extend(self.visit.as_ref().map(Visit::write));
         for (order, index) in self.orders.iter().zip(1..) {
@@ -111,7 +117,7 @@ impl OruMessage {
     ///
     /// # Errors
     ///
-    /// When it is not an ORU message, or has a date in it that is not one.
+    /// When it is not an ORU message, is about more than one patient, or has a date in it that is not one.
     pub fn decode(raw: &str) -> Result<Self, Error> {
         let message = open(raw, "ORU")?;
         Ok(Self {
@@ -210,8 +216,8 @@ impl OrmMessage {
     #[must_use]
     pub fn encode(&self) -> String {
         let mut segments = vec![
-            self.header.write(["ORM", "O01", "ORM_O01"]),
-            self.patient.write(),
+            self.header.write(["ORM", "O01", "ORM_O01"], &[]),
+            self.patient.write(None),
         ];
         segments.extend(self.visit.as_ref().map(Visit::write));
         for (order, index) in self.orders.iter().zip(1..) {
@@ -225,7 +231,7 @@ impl OrmMessage {
     ///
     /// # Errors
     ///
-    /// When it is not an ORM message, or has a date in it that is not one.
+    /// When it is not an ORM message, is about more than one patient, or has a date in it that is not one.
     pub fn decode(raw: &str) -> Result<Self, Error> {
         let message = open(raw, "ORM")?;
         Ok(Self {
@@ -298,11 +304,26 @@ impl VxuMessage {
     /// Writes the message, laid out as the CDC guide for reporting immunisations asks.
     #[must_use]
     pub fn encode(&self) -> String {
+        let practice = &self.header.sending_facility;
         let mut segments = vec![
-            self.header.write(["VXU", "V04", "VXU_V04"]),
-            self.patient.write(),
+            self.header.write(
+                ["VXU", "V04", "VXU_V04"],
+                &[
+                    // The answers this asks for: to its arrival only when that went wrong, and always
+                    // to what is in it.
+                    (15, &["ER"]),
+                    (16, &["AL"]),
+                    // The layout it keeps to.
+                    (21, &["Z22", "CDCPHINVS"]),
+                ],
+            ),
+            self.patient.write(Some(practice)),
         ];
-        segments.extend(self.immunisations.iter().flat_map(Immunisation::write));
+        segments.extend(
+            self.immunisations
+                .iter()
+                .flat_map(|dose| dose.write(practice)),
+        );
         Message::new(segments).encode()
     }
 
@@ -310,8 +331,8 @@ impl VxuMessage {
     ///
     /// # Errors
     ///
-    /// When it is not a VXU message, has a date in it that is not one, or does not say what became of
-    /// a dose in a way the standard defines.
+    /// When it is not a VXU message, is about more than one patient, has a date in it that is not one,
+    /// or does not say what became of a dose in a way the standard defines.
     pub fn decode(raw: &str) -> Result<Self, Error> {
         let message = open(raw, "VXU")?;
         let mut immunisations: Vec<Immunisation> = Vec::new();
@@ -340,14 +361,21 @@ impl VxuMessage {
 
 impl Immunisation {
     /// ORC names the dose, RXA describes it, and RXR says how and where it went in.
-    fn write(&self) -> impl Iterator<Item = Segment> {
-        let filed = match self.completion {
-            Completion::Complete | Completion::Partial => text(&self.id),
-            Completion::Refused | Completion::NotAdministered => NOT_GIVEN,
+    ///
+    /// A registry throws away a segment that lacks a field it requires, so RXR is there only when the
+    /// route is known.
+    fn write(&self, practice: &str) -> impl Iterator<Item = Segment> {
+        // Nothing went in of a dose that was not given, however much had been drawn up.
+        let (filed, amount) = match self.completion {
+            Completion::Complete | Completion::Partial => (text(&self.id), self.amount.as_deref()),
+            Completion::Refused | Completion::NotAdministered => (NOT_GIVEN, None),
         };
-        let amount = self.amount.as_deref().unwrap_or(NOT_RECORDED);
-        let given = [
-            Segment::build("ORC", &[(1, &["RE"]), (3, &[filed])]),
+        let units = match (amount, &self.units) {
+            (Some(_), Some(units)) => [units, "", "UCUM"],
+            _ => [""; 3],
+        };
+        let described = [
+            Segment::build("ORC", &[(1, &["RE"]), (3, &[filed, practice])]),
             Segment::build(
                 "RXA",
                 &[
@@ -356,18 +384,22 @@ impl Immunisation {
                     (2, &["1"]),
                     (3, &[&time(self.administered_at)]),
                     (5, &self.vaccine.parts()),
-                    (6, &[amount]),
-                    (7, &[text(&self.units)]),
+                    (6, &[amount.unwrap_or(NOT_RECORDED)]),
+                    (7, &units),
                     (10, &self.administering_provider.parts()),
                     (15, &[text(&self.lot_number)]),
                     (17, &coded(&self.manufacturer)),
                     (20, &[self.completion.code()]),
+                    // Add it. A registry finds out for itself whether it has the dose already.
+                    (21, &["A"]),
                 ],
             ),
         ];
-        let put = (self.route.is_some() || self.site.is_some())
-            .then(|| Segment::build("RXR", &[(1, &coded(&self.route)), (2, &coded(&self.site))]));
-        given.into_iter().chain(put)
+        let put = self
+            .route
+            .as_ref()
+            .map(|route| Segment::build("RXR", &[(1, &route.parts()), (2, &coded(&self.site))]));
+        described.into_iter().chain(put)
     }
 
     fn read(rxa: &Segment, id: Option<String>) -> Result<Self, Error> {
@@ -424,7 +456,7 @@ impl Acknowledgement {
     #[must_use]
     pub fn encode(&self) -> String {
         Message::new(vec![
-            self.header.write(["ACK", &self.event, "ACK"]),
+            self.header.write(["ACK", &self.event, "ACK"], &[]),
             Segment::build(
                 "MSA",
                 &[
@@ -451,7 +483,18 @@ impl Acknowledgement {
             header: MessageHeader::read(&message)?,
             event: message.first_or_empty("MSH").component(9, 2),
             control_id: msa.field(2),
-            text: msa.text(3),
+            text: reasons(&message, msa),
         })
     }
+}
+
+/// What the sender of an answer wrote for a person beside its code, and then in each ERR segment, which
+/// is where the standard has moved it and the only place a registry uses.
+fn reasons(message: &Message, msa: &Segment) -> Option<String> {
+    let errors = message.all("ERR").filter_map(|err| {
+        let code = || err.part(3, 2).or_else(|| err.part(3, 1));
+        err.text(8).or_else(code)
+    });
+    let reasons: Vec<_> = msa.text(3).into_iter().chain(errors).collect();
+    (!reasons.is_empty()).then(|| reasons.join("\n"))
 }

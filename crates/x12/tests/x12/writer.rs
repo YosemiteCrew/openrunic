@@ -186,28 +186,45 @@ fn refuses_an_envelope_a_partner_would_reject() {
 /// Zero is almost always an uninitialised counter, and ten digits do not fit.
 #[test]
 fn refuses_a_control_number_that_cannot_be_written() {
-    let numbered = |interchange, group_number, transaction_start| {
+    const LARGEST: u32 = 999_999_999;
+    let numbered = |interchange, group, transaction_start, groups| {
         let options = EnvelopeOptions {
             control_numbers: ControlNumbers {
                 interchange,
-                group: group_number,
+                group,
                 transaction_start,
             },
             ..options()
         };
-        write(&options, vec![group(vec![filler(1)])])
+        path_of(write(&options, groups))
     };
+    let one = || group(vec![filler(1)]);
+    let two = || group(vec![filler(1), filler(1)]);
 
-    assert_eq!(path_of(numbered(0, 1, 1)), "control_numbers.interchange");
-    assert_eq!(
-        path_of(numbered(1, 1_000_000_000, 1)),
-        "control_numbers.group"
-    );
-    assert_eq!(
-        path_of(numbered(1, 1, 0)),
-        "control_numbers.transaction_start"
-    );
-    assert!(numbered(999_999_999, 999_999_999, 999_999_999).is_ok());
+    for (numbers, groups, refused) in [
+        ((0, 1, 1), vec![one()], "control_numbers.interchange"),
+        ((1, LARGEST + 1, 1), vec![one()], "control_numbers.group"),
+        ((1, 1, 0), vec![one()], "control_numbers.transaction_start"),
+        ((LARGEST, LARGEST, LARGEST), vec![one()], "None"),
+        // The numbers after the first are written too.
+        ((1, LARGEST, 1), vec![one(), one()], "control_numbers.group"),
+        (
+            (1, 1, LARGEST),
+            vec![two()],
+            "control_numbers.transaction_start",
+        ),
+        // Nothing comes after the largest number there is.
+        ((1, u32::MAX, 1), vec![one()], "control_numbers.group"),
+        (
+            (1, 1, u32::MAX),
+            vec![one()],
+            "control_numbers.transaction_start",
+        ),
+    ] {
+        let (interchange, group, transaction_start) = numbers;
+        let found = numbered(interchange, group, transaction_start, groups);
+        assert_eq!(found, refused, "{numbers:?}");
+    }
 }
 
 /// X12 has no escape, so a separator inside an element IS a separator. Written out, a member id of

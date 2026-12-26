@@ -23,7 +23,7 @@ use openrunic_x12::{Cents, Error, Segment, read_interchange};
 type Outcome = Result<(), Error>;
 
 /// Every well-formed document, with the transaction set it carries.
-const WELL_FORMED: [(&str, &str); 21] = [
+const WELL_FORMED: [(&str, &str); 23] = [
     ("837p-single-line", "837"),
     ("837p-multiple-lines", "837"),
     ("837p-dependent-patient", "837"),
@@ -45,6 +45,8 @@ const WELL_FORMED: [(&str, &str); 21] = [
     ("999-rejected", "999"),
     ("271-active-coverage", "271"),
     ("271-inactive-coverage", "271"),
+    ("278-authorisation-request", "278"),
+    ("278-authorisation-response", "278"),
 ];
 
 const MALFORMED: [&str; 3] = [
@@ -165,7 +167,8 @@ fn sum(amounts: impl IntoIterator<Item = Cents>) -> Cents {
     amounts.into_iter().sum()
 }
 
-/// The README is the only place that says what each document is for, so it has to list all of them.
+/// The README is the only place that says what each document is for, so it has to say it of all of
+/// them. Two with the same purpose would be one too many.
 #[test]
 fn every_fixture_is_documented_and_used() {
     let readme = std::fs::read_to_string(fixtures().join("README.md")).unwrap_or_default();
@@ -181,7 +184,16 @@ fn every_fixture_is_documented_and_used() {
     listed.sort_unstable();
 
     assert_eq!(on_disk, listed);
+    let mut purposes = std::collections::BTreeSet::new();
     for name in listed {
-        assert!(readme.contains(&format!("`{name}`")), "{name}");
+        let mut rows = readme.lines().filter_map(|line| {
+            let [_, document, _, purpose, _] = line.split('|').collect::<Vec<_>>()[..] else {
+                return None;
+            };
+            (document.trim() == format!("`{name}`")).then(|| purpose.trim())
+        });
+        let purpose = rows.next().unwrap_or_default();
+        assert!(purpose.len() > 40, "{name} has no description");
+        assert!(purposes.insert(purpose), "{name} does nothing new");
     }
 }

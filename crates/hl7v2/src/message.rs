@@ -24,7 +24,8 @@ pub struct Message {
 /// One segment, by HL7's own field numbers.
 ///
 /// Every value is read unescaped. A field, a component or a whole segment that is not there reads as
-/// empty, which is how the format itself says that nothing was sent.
+/// empty, which is how the format itself says that nothing was sent. So does a value that was there
+/// and is gone, which the format writes as two quotation marks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Segment {
     id: String,
@@ -43,12 +44,17 @@ impl Message {
     ///
     /// # Errors
     ///
-    /// When it is empty, does not declare its delimiters, or has a segment with no name.
+    /// When it is empty, does not declare its delimiters, has a segment with no name, or is followed by
+    /// another message, whose segments would be taken for its own.
     pub fn parse(raw: &str) -> Result<Self, Error> {
         let mut lines = lines(raw).peekable();
         let delimiters = Delimiters::read(lines.peek().ok_or(Error::Empty)?)?;
         let segments = lines.zip(1..).map(|(line, position)| {
-            Segment::parse(line, delimiters).ok_or(Error::NoIdentifier(position))
+            let segment = Segment::parse(line, delimiters).ok_or(Error::NoIdentifier(position))?;
+            if position > 1 && segment.id == "MSH" {
+                return Err(Error::SecondMessage(position));
+            }
+            Ok(segment)
         });
         Ok(Self {
             segments: segments.collect::<Result<_, _>>()?,
@@ -108,7 +114,7 @@ pub(crate) fn lines(raw: &str) -> impl Iterator<Item = &str> {
     let padding = |character: char| character.is_whitespace() || character == '\u{feff}';
     raw.trim_matches(padding)
         .split(['\r', '\n'])
-        .filter(|line| !line.trim().is_empty())
+        .filter(move |line| !line.trim_matches(padding).is_empty())
 }
 
 impl Segment {
@@ -170,7 +176,7 @@ impl Segment {
     /// One field.
     #[must_use]
     pub fn field(&self, field: usize) -> String {
-        self.delimiters.unescape(self.raw(field))
+        self.value(self.raw(field))
     }
 
     /// One component of a field, counted from 1, so `component(5, 1)` of a PID is the family name.
@@ -183,7 +189,16 @@ impl Segment {
         let first = self.repetitions(field).next().unwrap_or_default();
         let mut components = first.split(self.delimiters.component);
         let value = component.checked_sub(1).and_then(|at| components.nth(at));
-        self.delimiters.unescape(value.unwrap_or_default())
+        self.value(value.unwrap_or_default())
+    }
+
+    fn value(&self, raw: &str) -> String {
+        // The sender says that what was there is gone. It is not a value made of quotation marks.
+        if raw == "\"\"" {
+            String::new()
+        } else {
+            self.delimiters.unescape(raw)
+        }
     }
 
     /// Every repetition of a field, as it was sent: components and escapes are still in it.

@@ -9,7 +9,7 @@ fn given() -> Immunisation {
     Immunisation {
         id: some("DOSE-1"),
         vaccine: coded("150", "Influenza, injectable", "CVX"),
-        administered_at: at("2025-10-12T00:00:00Z"),
+        administered_at: at("2025-10-12"),
         amount: some("0.5"),
         units: some("mL"),
         lot_number: some("LOT-000A"),
@@ -76,28 +76,29 @@ fn round_trips_a_dose_given_and_a_dose_refused() {
     assert_eq!(VxuMessage::decode(&sparse.encode()), Ok(sparse));
 }
 
-/// The layout registries ask for. The route and the site have a segment of their own: in the two
-/// fields of RXA they could be mistaken for, a registry reads where the record came from and which
-/// clinic gave the dose.
+/// The layout registries ask for. One that keeps to its guide throws a segment away when a field the
+/// guide requires is empty, and the whole message with it when that segment is MSH or PID.
+///
+/// The route and the site have a segment of their own: in the two fields of RXA they could be mistaken
+/// for, a registry reads where the record came from and which clinic gave the dose.
 #[test]
 fn puts_everything_where_a_registry_looks_for_it() {
-    let raw = vxu(vec![given(), refused()]).encode();
-    let (_, doses) = raw.split_once("\rORC").unwrap();
     assert_eq!(
-        format!("ORC{doses}"),
+        vxu(vec![given(), refused()]).encode(),
         message(&[
-            "ORC|RE||DOSE-1",
-            "RXA|0|1|20251012000000+0000||150^Influenza, injectable^CVX|0.5|mL|||NPI-1234|||||LOT-000A||PMC^Sanofi Pasteur^MVX|||CP",
+            "MSH|^~\\&|OPENRUNIC|EXAMPLE_PRACTICE|LABSYS|EXAMPLE_LAB|20260814093000+0000||VXU^V04^VXU_V04|MSG00001|P|2.5.1|||ER|AL|||||Z22^CDCPHINVS",
+            "PID|1||OR-100482^^^EXAMPLE_PRACTICE^MR||Patientsson^Testina^Q^^^^L||19940302|F|||1 Example Street^^Testville^CA^90001^US||+15550100",
+            "ORC|RE||DOSE-1^EXAMPLE_PRACTICE",
+            "RXA|0|1|20251012||150^Influenza, injectable^CVX|0.5|mL^^UCUM|||NPI-1234|||||LOT-000A||PMC^Sanofi Pasteur^MVX|||CP|A",
             "RXR|IM^Intramuscular^HL70162|LD^Left deltoid^HL70163",
-            "ORC|RE||9999",
-            "RXA|0|1|20260105||207^COVID-19 mRNA^CVX|999||||||||||||||RE",
+            "ORC|RE||9999^EXAMPLE_PRACTICE",
+            "RXA|0|1|20260105||207^COVID-19 mRNA^CVX|999||||||||||||||RE|A",
         ])
     );
-    assert_eq!(segment(&raw, "MSH", 0).field(9), "VXU^V04^VXU_V04");
 }
 
-/// A registry files a dose under this number. When the doses of a message were numbered 1, 2, 3, the
-/// first dose in every message had the same one.
+/// A registry files a dose under this number, so it is the dose's own and not its place in the message,
+/// and nothing is filed under the one that stands for a dose nobody was given.
 #[test]
 fn sends_the_practices_own_number_for_a_dose_that_was_given() {
     for (completion, number) in [
@@ -111,7 +112,7 @@ fn sends_the_practices_own_number_for_a_dose_that_was_given() {
             ..given()
         };
         let raw = vxu(vec![dose]).encode();
-        assert_eq!(segment(&raw, "ORC", 0).field(3), number);
+        assert_eq!(segment(&raw, "ORC", 0).component(3, 1), number);
         assert_eq!(segment(&raw, "RXA", 0).field(20), completion.code());
 
         let read = VxuMessage::decode(&raw).unwrap().immunisations.remove(0);
@@ -135,6 +136,30 @@ fn says_the_amount_was_not_recorded_rather_than_nothing() {
     );
 }
 
+/// Nothing went in of a dose that was not given, however much had been drawn up, and an amount that is
+/// not known has no unit.
+#[test]
+fn says_how_much_only_when_some_was_given() {
+    for (completion, amount, units, written) in [
+        (Completion::Complete, "0.5", "mL", ["0.5", "mL^^UCUM"]),
+        (Completion::Partial, "0.2", "mL", ["0.2", "mL^^UCUM"]),
+        (Completion::Complete, "0.5", "", ["0.5", ""]),
+        (Completion::Complete, "", "mL", ["999", ""]),
+        (Completion::Refused, "0.5", "mL", ["999", ""]),
+        (Completion::NotAdministered, "0.5", "mL", ["999", ""]),
+    ] {
+        let known = |text| some(text).filter(|text| !text.is_empty());
+        let dose = Immunisation {
+            amount: known(amount),
+            units: known(units),
+            ..bare(completion)
+        };
+        let rxa = segment(&vxu(vec![dose]).encode(), "RXA", 0);
+        assert_eq!([rxa.field(6), rxa.field(7)], written, "{completion:?}");
+    }
+}
+
+/// The segment that both are in may not come without a route.
 #[test]
 fn describes_only_what_is_known_about_how_it_was_given() {
     let route_only = Immunisation {
@@ -151,12 +176,14 @@ fn describes_only_what_is_known_about_how_it_was_given() {
     };
     for (dose, segments) in [
         (route_only, vec!["MSH", "PID", "ORC", "RXA", "RXR"]),
-        (site_only, vec!["MSH", "PID", "ORC", "RXA", "RXR"]),
+        (site_only, vec!["MSH", "PID", "ORC", "RXA"]),
         (neither, vec!["MSH", "PID", "ORC", "RXA"]),
     ] {
-        let vxu = vxu(vec![dose]);
-        assert_eq!(ids(&vxu.encode()), segments);
-        assert_eq!(VxuMessage::decode(&vxu.encode()), Ok(vxu));
+        let raw = vxu(vec![dose.clone()]).encode();
+        assert_eq!(ids(&raw), segments);
+        let site = dose.site.filter(|_| dose.route.is_some());
+        let read = VxuMessage::decode(&raw);
+        assert_eq!(read, Ok(vxu(vec![Immunisation { site, ..dose }])));
     }
 }
 
@@ -217,11 +244,7 @@ fn refuses_what_it_cannot_read() {
         error_of(doses(&["RXA|0|1|20251012||150|999||||||||||||||XX"])),
         "RXA-20 is XX, which does not say what became of the dose."
     );
-    let raw = edit(
-        &vxu(vec![given()]).encode(),
-        "20251012000000+0000",
-        "20250230",
-    );
+    let raw = edit(&vxu(vec![given()]).encode(), "|20251012|", "|20250230|");
     assert_eq!(
         VxuMessage::decode(&raw),
         Err(Error::ImpossibleTime("20250230".into()))

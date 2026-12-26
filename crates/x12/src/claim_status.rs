@@ -16,13 +16,17 @@ use crate::reader::{ControlNumberEcho, Transaction, decode as decode_document};
 use crate::segment::{Placed, non_empty};
 
 /// One STC composite: the category, the status, and who it is about.
+///
+/// A segment holds up to three, in STC01, STC10 and STC11, and they share everything else in it. The
+/// later ones are where a payer says what exactly is wrong: the first that a claim lacks information,
+/// the second that it is the date of service.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Status {
-    /// STC01-1, the health-care claim status category code, e.g. `A2`, `A3`.
+    /// The first component, the health-care claim status category code, e.g. `A2`, `A3`.
     pub category_code: String,
-    /// STC01-2, the status code that narrows the category.
+    /// The second, the status code that narrows the category.
     pub status_code: String,
-    /// STC01-3, the entity the status is about, when the payer names one.
+    /// The third, the entity the status is about, when the payer names one.
     pub entity_code: Option<String>,
     /// STC02.
     pub effective_date: Option<NaiveDate>,
@@ -63,7 +67,8 @@ pub struct ClaimStatus {
     pub payer_control_number: Option<String>,
     /// What the payer said, in order.
     pub statuses: Vec<Status>,
-    /// `DTP*472`. A range keeps both ends.
+    /// `DTP*472`. A range keeps both ends. The claim's own dates come before those of its lines, so
+    /// the first is kept.
     pub service_dates: Option<ServiceDates>,
 }
 
@@ -179,8 +184,8 @@ fn map(
                     _ => {}
                 }
             }
-            ("STC", Some(claim)) => claim.statuses.push(read_status(current)?),
-            ("STC", None) => report.batch_statuses.push(read_status(current)?),
+            ("STC", Some(claim)) => claim.statuses.extend(read_statuses(current)?),
+            ("STC", None) => report.batch_statuses.extend(read_statuses(current)?),
             ("TRN", Some(claim)) => {
                 current
                     .simple(2)
@@ -190,7 +195,8 @@ fn map(
                 claim.payer_control_number = Some(current.simple(2).to_owned());
             }
             ("DTP", Some(claim)) if current.simple(1) == "472" => {
-                claim.service_dates = Some(read_service_dates(current)?);
+                let dates = read_service_dates(current)?;
+                claim.service_dates.get_or_insert(dates);
             }
             _ => {}
         }
@@ -198,17 +204,24 @@ fn map(
     Ok(report)
 }
 
-fn read_status(current: Placed<'_>) -> Result<Status, Error> {
-    Ok(Status {
-        category_code: current.component(1, 1).to_owned(),
-        status_code: current.component(1, 2).to_owned(),
-        entity_code: non_empty(current.component(1, 3)),
-        effective_date: current.date(2)?,
-        action_code: current.text(3),
-        amount: current.amount(4)?,
-        paid: current.amount(5)?,
-        free_text: current.text(12),
-    })
+/// The statuses of one STC: the first, and the further ones a payer had to give.
+fn read_statuses(current: Placed<'_>) -> Result<Vec<Status>, Error> {
+    [1, 10, 11]
+        .into_iter()
+        .filter(|position| *position == 1 || !current.simple(*position).is_empty())
+        .map(|position| {
+            Ok(Status {
+                category_code: current.component(position, 1).to_owned(),
+                status_code: current.component(position, 2).to_owned(),
+                entity_code: non_empty(current.component(position, 3)),
+                effective_date: current.date(2)?,
+                action_code: current.text(3),
+                amount: current.amount(4)?,
+                paid: current.amount(5)?,
+                free_text: current.text(12),
+            })
+        })
+        .collect()
 }
 
 /// DTP03 is either a D8 date or an RD8 `CCYYMMDD-CCYYMMDD` range.

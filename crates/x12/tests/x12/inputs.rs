@@ -3,6 +3,9 @@
 //! Every identity here is obviously invented, and the usage indicator is `T` throughout, so a document
 //! that escaped into a transport would be rejected as a test file rather than adjudicated.
 
+use openrunic_x12::authorisation::{
+    self, CertificationType, QuantityUnit, RequestCategory, Service,
+};
 use openrunic_x12::claim::{
     Assignment, BillingProvider, Claim, ClaimHeader, DependentPatient, LineAdjudication,
     OtherCoverage, ProviderIndividual, ReleaseOfInformation, ServiceFacility, ServiceLine,
@@ -51,6 +54,10 @@ pub fn inquiry_options() -> EnvelopeOptions {
 
 pub fn dependent_inquiry_options() -> EnvelopeOptions {
     options("NWMH1", 100_003, 3)
+}
+
+pub fn authorisation_options() -> EnvelopeOptions {
+    options("NWMH1", 100_004, 4)
 }
 
 pub fn address(line1: &str, city: &str, postal_code: &str) -> PostalAddress {
@@ -223,7 +230,7 @@ pub fn dependent_patient() -> Claim {
         name: name("PATIENTSSON", "JUNIPER"),
         birth_date: day("2016-07-02"),
         gender: Gender::Male,
-        address: Some(home()),
+        address: home(),
     });
     claim
 }
@@ -262,7 +269,6 @@ pub fn secondary_coverage() -> Claim {
         name: testina(),
         payer: payer(),
         payer_paid: 9_240,
-        allowed: Some(11_550),
         adjustments: adjustments.clone(),
         benefits_assigned: true,
         release_of_information: ReleaseOfInformation::SignedStatement,
@@ -359,5 +365,42 @@ pub fn dependent_inquiry() -> Inquiry {
         trace_number: "ELG000000043".into(),
         originator_transaction_id: "ELGBATCH02".into(),
         ..inquiry()
+    }
+}
+
+/// A course of three visits to a specialist, asked for before the first of them.
+pub fn authorisation_request() -> authorisation::Request {
+    let Inquiry {
+        payer,
+        provider,
+        subscriber,
+        ..
+    } = inquiry();
+    authorisation::Request {
+        payer,
+        requester: provider,
+        subscriber,
+        dependent: None,
+        service_provider: Some(Provider {
+            name: "GRANITE FALLS ENDOSCOPY".into(),
+            npi: "1508293745".into(),
+        }),
+        service: Service {
+            certification_type: CertificationType::Initial,
+            request_category: RequestCategory::SpecialtyCare,
+            service_type_code: Some("2".into()),
+            procedure_code: Some("45378".into()),
+            diagnosis_codes: vec!["K92.2".into(), "D12.6".into()],
+            quantity: Some(3.0),
+            quantity_unit: Some(QuantityUnit::Visits),
+            service_dates: Some(ServiceDates {
+                from: day("2026-04-01"),
+                to: Some(day("2026-06-30")),
+            }),
+        },
+        trace_number: "AUT000000042".into(),
+        originator_company_id: "9861234567".into(),
+        originator_transaction_id: "AUTBATCH01".into(),
+        created: instant(CREATED),
     }
 }

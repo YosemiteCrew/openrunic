@@ -12,7 +12,7 @@ with a payer.
 | 270         | encode    | `eligibility::encode(&inquiry, &options)`   |
 | 271         | decode    | `eligibility::decode(raw)`                  |
 | 278         | encode    | `authorisation::encode(&request, &options)` |
-| 278         | decode    | `authorisation::decode(segments)`           |
+| 278         | decode    | `authorisation::decode(&transaction)`       |
 
 It reads and writes strings. It opens no sockets, touches no database and reads no clock, so every
 behaviour in it is reproducible from a golden file. Transport belongs to the clearinghouse adapter;
@@ -44,12 +44,14 @@ each.
 - **On encode**, the writer computes all three from what was actually emitted. No mapper counts
   anything, so no mapper can miscount. Control numbers are supplied by the caller rather than
   generated here, because encoding must stay a pure function and because the billing service owns
-  the durable sequence. One that would not fit the wire is refused, and so is zero, which is almost
+  the durable sequence. Any that would not fit the wire is refused, and so is zero, which is almost
   always a counter nobody initialised.
 - **On decode**, `read_interchange` reconciles all three plus the three control-number echoes
   (IEA02/ISA13, GE02/GS06, SE02/ST02) before any mapper runs. A document whose self-checks disagree
   with its contents has been truncated, concatenated or re-wrapped somewhere in transport, and it is
-  refused rather than partially mapped. Half a posted remittance is worse than none.
+  refused rather than partially mapped. Half a posted remittance is worse than none. The same goes
+  for a file that holds a second interchange, or a second set of the kind a decoder was asked for:
+  a decoder reads one, and reading the first alone would lose the other.
 
 ## Errors are an enum, not strings
 
@@ -68,17 +70,23 @@ and it names the segment by its place in the whole document.
 a real payer edit, so failing here turns a three-week feedback loop into an actionable error on the
 fee sheet:
 
-- at least one service line, and at least one but no more than twelve diagnosis codes;
+- one to fifty service lines, and one to twelve diagnosis codes;
 - service line sequences one-based and contiguous;
 - every diagnosis pointer references a diagnosis that exists, at most four per line;
 - at most four modifiers per line, and a positive unit count;
-- NPIs are ten digits;
+- the NPI of every provider on it is ten digits;
 - a replacement or void claim names the payer control number of the claim it acts on;
 - a self-insured patient is not also sent as a dependent, and a non-self subscriber has one;
+- the patient, whoever that is, has an address, a birth date and a gender;
 - **the claim total equals the sum of its lines.**
 
 X12 has no escape character, so a value that contains one of the document's own separators is refused
 too. Written out, it would shift every element after it.
+
+What people write in a number to read it more easily is left out: the hyphen of a tax id or a postal
+code, the brackets around an area code, the point of an ICD-10 code. So is what the guide takes only in
+other cases: the name of a group that has a number, the country of an address in the United States, and
+the address, birth date and gender of a policy holder who is not the patient.
 
 One CAS segment holds six adjustment reasons. A seventh starts another segment for the same group, so
 what a first payer did not pay is always explained in full.
@@ -98,7 +106,7 @@ claim for a Monday appointment reaches the payer dated Sunday.
 
 ## The golden-file corpus
 
-`tests/fixtures/` holds 24 documents. Every encoder is tested by byte-exact comparison against one,
+`tests/fixtures/` holds 26 documents. Every encoder is tested by byte-exact comparison against one,
 and every decoder by decoding one and asserting what came out. That is deliberate over asserting on
 in-memory structures: X12 is a wire format, the payer sees bytes, and an object-graph assertion will
 happily pass while emitting a document no clearinghouse will accept. Every well-formed document is
@@ -132,7 +140,8 @@ A decoded document answers the questions the rest of the system asks, beside the
   find this member" and "this member is not covered" look similar on a screen and are completely
   different facts.
 - `authorisation::Decision::is_authorised()` and `is_pending()` keep a pended request apart from both
-  a yes and a no.
+  a yes and a no. A request the payer could not process at all is no decision: `Answer::rejections`
+  says what to correct before it is sent again.
 
 ## What this crate does not do
 

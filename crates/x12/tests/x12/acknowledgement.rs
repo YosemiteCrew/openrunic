@@ -199,9 +199,10 @@ fn reads_the_five_codes_that_follow_a_verdict() -> Outcome {
 #[test]
 fn reads_an_unreadable_group_count_as_zero() -> Outcome {
     let base = fixture("999-rejected");
-    for counts in ["AK9*R**1*0*5~", "AK9*R*many*1*0*5~", "AK9*R*-1*1*0*5~"] {
-        let report = decode(&edit(&base, "AK9*R*1*1*0*5~", counts))?;
-        assert_eq!(report.group.sets_included, 0);
+    for count in ["", "many", "-1", "+1"] {
+        let counts = format!("AK9*R*{count}*1*0*5~");
+        let report = decode(&edit(&base, "AK9*R*1*1*0*5~", &counts))?;
+        assert_eq!(report.group.sets_included, 0, "{count}");
         assert_eq!(report.group.sets_received, 1);
     }
     Ok(())

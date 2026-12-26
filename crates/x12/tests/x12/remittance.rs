@@ -328,9 +328,25 @@ fn reads_a_corrected_name_beside_the_patient_and_an_adjustment_quantity() -> Out
 fn takes_only_the_service_date_and_the_allowed_amount_from_a_line() -> Outcome {
     let base = fixture("835-full-payment");
     let line = "AMT*B6*181.20~";
-    let other = format!("{line}DTM*150*20260101~AMT*T*9~REF*LU*11~LQ*RX*1~");
+    let other = format!("{line}DTM*151*20260101~AMT*T*9~REF*LU*11~LQ*RX*1~");
 
     assert_eq!(decode(&resize(&base, line, &other))?, decode(&base)?);
+    Ok(())
+}
+
+/// A service that ran over several days is dated by a start and an end instead of by one day.
+#[test]
+fn dates_a_service_of_several_days_by_its_first() -> Outcome {
+    let several = resize(
+        &fixture("835-full-payment"),
+        "DTM*472*20260312~",
+        "DTM*150*20260311~DTM*151*20260313~",
+    );
+    let rows = decode(&several)?.lines();
+    assert_eq!(
+        rows.first().map(|row| row.service_date),
+        Some(Some(day("2026-03-11")))
+    );
     Ok(())
 }
 
@@ -427,6 +443,59 @@ fn takes_a_claim_level_allowed_amount_when_the_payer_reports_one() -> Outcome {
         claim.patient_responsibility = 1_000;
     }
     assert_eq!(allowed(&remittance), [26_012]);
+    Ok(())
+}
+
+/// Wrapped around, a sum that does not fit would turn money owed into money due.
+#[test]
+fn stops_at_the_largest_amount_there_is() -> Outcome {
+    let base = fixture("835-full-payment");
+    let largest = "92233720368547758.07";
+    let allowed = |remittance: &Remittance| -> Vec<Cents> {
+        let rows = remittance.lines();
+        rows.iter().map(|row| row.allowed).collect()
+    };
+
+    // A line without an allowed amount: what was charged, less every write-off.
+    let raw = edit(&base, "AMT*B6*181.20~", "AMT*T*181.20~");
+    let raw = edit(
+        &raw,
+        "CAS*CO*45*32.80~",
+        &format!("CAS*CO*45*{largest}*1*96*{largest}~"),
+    );
+    let raw = edit(&raw, "*214*161.20*", &format!("*-{largest}*161.20*"));
+    assert_eq!(allowed(&decode(&raw)?), [Cents::MIN, 8_892]);
+
+    // A claim without lines or an allowed amount: what was paid and what the patient owes.
+    let mut remittance = decode(&edit(
+        &base,
+        "*303*250.12*20*",
+        &format!("*303*{largest}*{largest}*"),
+    ))?;
+    for claim in &mut remittance.claims {
+        claim.lines.clear();
+        claim.amounts.clear();
+    }
+    assert_eq!(allowed(&remittance), [Cents::MAX]);
+    Ok(())
+}
+
+/// A payer's file must not cost more than its length to turn into rows.
+#[test]
+fn projects_a_long_claim_in_linear_time() -> Outcome {
+    const MANY: usize = 20_000;
+    let mut remittance = decode(&fixture("835-full-payment"))?;
+    for claim in &mut remittance.claims {
+        claim.amounts = claim.amounts.iter().cycle().take(MANY).cloned().collect();
+        claim.lines = claim.lines.iter().cycle().take(MANY).cloned().collect();
+        for amount in &mut claim.amounts {
+            amount.qualifier = "ZZ".into();
+        }
+    }
+
+    let started = std::time::Instant::now();
+    assert_eq!(remittance.lines().len(), MANY);
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
     Ok(())
 }
 

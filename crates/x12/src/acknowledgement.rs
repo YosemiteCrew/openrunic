@@ -7,6 +7,7 @@
 //! the exact place that failed, which turns "the payer rejected it" into something fixable.
 
 use crate::error::Error;
+use crate::format::parse_count;
 use crate::reader::{ControlNumberEcho, Transaction, decode as decode_document};
 use crate::segment::Placed;
 
@@ -223,7 +224,7 @@ fn map(
                 inside = Loop::Transaction;
             }
             ("AK9", _) => {
-                let count = |at| current.simple(at).parse().unwrap_or_default();
+                let count = |at| parse_count(current.simple(at)).unwrap_or_default();
                 group = GroupAck {
                     acknowledgement_code: current.simple(1).to_owned(),
                     sets_included: count(2),
@@ -261,11 +262,8 @@ fn read_element_error(current: Placed<'_>) -> Result<ElementError, Error> {
 }
 
 fn position(current: Placed<'_>, element: usize, value: &str) -> Result<usize, Error> {
-    let digits = value.bytes().all(|byte| byte.is_ascii_digit());
-    value
-        .parse()
-        .ok()
-        .filter(|position| digits && *position > 0)
+    parse_count(value)
+        .filter(|position| *position > 0)
         .ok_or_else(|| current.invalid(element, value, "a positive integer position"))
 }
 

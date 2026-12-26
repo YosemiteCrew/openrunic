@@ -6,7 +6,7 @@
 //! is one where a laboratory believes a result was filed that never was.
 //!
 //! Each type has a `decode` and an `encode`. A message this crate does not model can still be read,
-//! looked at and written back unchanged, as a [`Message`].
+//! looked at and written back, as a [`Message`].
 //!
 //! What each partner requires - which fields they populate, which identifiers they match on - is
 //! configuration and lives with the interface rather than here.

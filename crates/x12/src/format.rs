@@ -15,22 +15,43 @@ pub type Cents = i64;
 
 /// Renders integer cents as an X12 monetary amount.
 ///
-/// Trailing zeros after the decimal point are dropped and a whole-dollar amount loses its point
-/// entirely, which is the conventional shape. Negative amounts keep their sign: stripping it from an
+/// Zeros that say nothing are left out on both sides of the point, as the standard requires: `148` for
+/// a whole-dollar amount, `.05` for five cents. Negative amounts keep their sign: stripping it from an
 /// 835 reversal would reverse the direction of money.
 #[must_use]
 pub fn format_amount(cents: Cents) -> String {
     let sign = if cents < 0 { "-" } else { "" };
     let dollars = cents.unsigned_abs() / 100;
-    match cents.unsigned_abs() % 100 {
-        0 => format!("{sign}{dollars}"),
-        tens if tens % 10 == 0 => format!("{sign}{dollars}.{}", tens / 10),
-        rest => format!("{sign}{dollars}.{rest:02}"),
+    let decimals = format!("{:02}", cents.unsigned_abs() % 100);
+    match (dollars, decimals.trim_end_matches('0')) {
+        (_, "") => format!("{sign}{dollars}"),
+        (0, decimals) => format!("{sign}.{decimals}"),
+        (_, decimals) => format!("{sign}{dollars}.{decimals}"),
     }
+}
+
+/// Renders a count or a quantity by the same rule: `.5` for a half.
+pub fn format_number(value: f64) -> String {
+    let sign = if value < 0.0 { "-" } else { "" };
+    let text = value.abs().to_string();
+    let decimals = text.strip_prefix('0').filter(|rest| !rest.is_empty());
+    format!("{sign}{}", decimals.unwrap_or(&text))
 }
 
 fn all_digits(value: &str) -> bool {
     !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// Whether a decimal is negative, its whole part and its fraction. A payer that follows the standard
+/// writes no zero in front of the point, and many write one anyway.
+fn decimal(value: &str) -> Option<(bool, &str, &str)> {
+    let digits = value.strip_prefix('-').unwrap_or(value);
+    let (whole, fraction) = match digits.split_once('.') {
+        Some(("", fraction)) => ("0", fraction),
+        Some(parts) => parts,
+        None => (digits, "0"),
+    };
+    (all_digits(whole) && all_digits(fraction)).then_some((digits != value, whole, fraction))
 }
 
 /// Reads an X12 monetary amount back into integer cents.
@@ -40,14 +61,7 @@ fn all_digits(value: &str) -> bool {
 /// is `None`, never zero: a silently zeroed payment is worse than a failed parse.
 #[must_use]
 pub fn parse_amount(value: &str) -> Option<Cents> {
-    let (negative, digits) = match value.strip_prefix('-') {
-        Some(rest) => (true, rest),
-        None => (false, value),
-    };
-    let (dollars, fraction) = digits.split_once('.').unwrap_or((digits, "0"));
-    if !all_digits(dollars) || !all_digits(fraction) {
-        return None;
-    }
+    let (negative, dollars, fraction) = decimal(value)?;
     let mut places = fraction
         .bytes()
         .map(|digit| Cents::from(digit - b'0'))
@@ -62,22 +76,15 @@ pub fn parse_amount(value: &str) -> Option<Cents> {
 }
 
 /// Reads a plain X12 numeric element, such as a unit count, a quantity or a percentage.
-///
-/// Accepts the leading-decimal form, `.2`, which [`parse_amount`] deliberately does not. Payers really
-/// do quote a twenty percent coinsurance that way, and rejecting it would fail an eligibility check
-/// over punctuation. Money is held to the stricter rule, because an amount that lost its leading digit
-/// is far more likely to be truncation than a house style.
 #[must_use]
 pub fn parse_number(value: &str) -> Option<f64> {
-    let digits = value.strip_prefix('-').unwrap_or(value);
-    let readable = match digits.split_once('.') {
-        Some((whole, fraction)) => (whole.is_empty() || all_digits(whole)) && all_digits(fraction),
-        None => all_digits(digits),
-    };
-    if !readable {
-        return None;
-    }
+    decimal(value)?;
     value.parse().ok().filter(|number: &f64| number.is_finite())
+}
+
+/// Reads a count or a position: digits, and nothing that could be a sign.
+pub fn parse_count(value: &str) -> Option<usize> {
+    value.parse().ok().filter(|_| all_digits(value))
 }
 
 /// Reads a CCYYMMDD element. A date that is not on the calendar is not a date.

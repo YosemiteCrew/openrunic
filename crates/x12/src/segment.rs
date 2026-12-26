@@ -310,10 +310,11 @@ impl<'a> Placed<'a> {
 
     /// The name an NM1 carries: `FAMILY, GIVEN` for a person, the organisation's name otherwise.
     pub fn party_name(self) -> String {
-        match (self.simple(3), self.simple(4)) {
-            (name, "") => name.to_owned(),
-            (family, given) => format!("{family}, {given}"),
-        }
+        [self.simple(3), self.simple(4)]
+            .into_iter()
+            .filter(|name| !name.is_empty())
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 }
 

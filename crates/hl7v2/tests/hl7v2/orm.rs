@@ -74,6 +74,8 @@ fn puts_everything_where_the_standard_says() {
         ])
     );
     assert_eq!(segment(&raw, "MSH", 0).field(9), "ORM^O01^ORM_O01");
+    // Only a registry asks whose number it is.
+    assert_eq!(segment(&raw, "PID", 0).field(3), "OR-100482^^^^MR");
 }
 
 #[test]

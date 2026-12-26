@@ -339,10 +339,14 @@ pub struct Immunisation {
     /// Which vaccine.
     pub vaccine: CodedValue,
     /// When it was given, or when it was recorded that it was not.
+    ///
+    /// A registry files it under the day that is written, and is told to pay no heed to an offset. An
+    /// instant is written in UTC, where an evening in the Americas is already the next day. A
+    /// [`Timestamp::Date`] is the day it says.
     pub administered_at: Option<Timestamp>,
-    /// How much, when that was recorded.
+    /// How much, when that was recorded. It is not sent for a dose that was not given.
     pub amount: Option<String>,
-    /// What the amount is measured in.
+    /// What the amount is measured in, by its UCUM code, such as `mL`.
     pub units: Option<String>,
     /// The lot printed on the vial.
     pub lot_number: Option<String>,
@@ -350,7 +354,7 @@ pub struct Immunisation {
     pub manufacturer: Option<CodedValue>,
     /// How it was given, such as into a muscle.
     pub route: Option<CodedValue>,
-    /// Where on the body.
+    /// Where on the body. It is sent only along with a route, without which a registry reads neither.
     pub site: Option<CodedValue>,
     /// What became of it.
     pub completion: Completion,
@@ -369,6 +373,6 @@ pub struct Acknowledgement {
     pub code: AcknowledgementCode,
     /// The control id of that message.
     pub control_id: String,
-    /// Why, for a person.
+    /// Why, for a person. Each reason has a line to itself.
     pub text: Option<String>,
 }

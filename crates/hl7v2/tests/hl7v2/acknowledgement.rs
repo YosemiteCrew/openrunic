@@ -75,6 +75,31 @@ fn answers_a_message_that_could_not_be_read() {
     }
 }
 
+/// A registry gives its reasons in segments of their own, because its layout has no text in MSA.
+#[test]
+fn says_why_a_registry_did_not_take_it() {
+    let raw = message(&[
+        &format!("{MSH}ACK^V04^ACK|C9|P|2.5.1"),
+        "MSA|AE|MSG00001",
+        "ERR||PID^1^5|101^Required field missing^HL70357|E||||The patient has no name",
+        "ERR||RXA^1^9|101^Required field missing^HL70357|E",
+        "ERR||PID^1^8|103|E",
+        "ERR||PID^1^2||W",
+    ]);
+    let read = Acknowledgement::decode(&raw).unwrap();
+    assert_eq!(read.code, AcknowledgementCode::Error);
+    assert_eq!(
+        read.text,
+        some("The patient has no name\nRequired field missing\n103")
+    );
+
+    let raw = edit(&raw, "|MSG00001", "|MSG00001|Not filed");
+    assert_eq!(
+        Acknowledgement::decode(&raw).unwrap().text,
+        some("Not filed\nThe patient has no name\nRequired field missing\n103")
+    );
+}
+
 #[test]
 fn refuses_what_does_not_say_what_became_of_a_message() {
     let raw = accepted().encode();

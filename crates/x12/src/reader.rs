@@ -9,6 +9,7 @@
 
 use crate::delimiters::Delimiters;
 use crate::error::{EnvelopeLevel, Error, Location};
+use crate::format::parse_count;
 use crate::segment::{Placed, Segment, read_segments};
 
 /// One transaction set.
@@ -83,14 +84,16 @@ pub struct ControlNumberEcho {
 }
 
 impl Interchange {
-    /// The first transaction set of the given type.
+    /// The one transaction set of the given type.
     ///
     /// Every decoder handles one transaction at a time, because the lifecycle services process one
-    /// remittance or one acknowledgement at a time.
+    /// remittance or one acknowledgement at a time. A second one is refused: reading the first alone
+    /// would leave the payments in the second unposted, and nobody would know.
     ///
     /// # Errors
     ///
-    /// [`Error::UnsupportedTransaction`] when the interchange does not carry one.
+    /// [`Error::UnsupportedTransaction`] when the interchange carries none, and
+    /// [`Error::UnexpectedSegment`] when it carries another.
     pub fn transaction(&self, set_identifier: &'static str) -> Result<&Transaction, Error> {
         self.find(set_identifier)
             .map(|(transaction, _)| transaction)
@@ -105,22 +108,34 @@ impl Interchange {
                 .iter()
                 .flat_map(|group| group.transactions.iter().map(move |found| (group, found)))
         };
-        all()
-            .find(|(_, transaction)| transaction.set_identifier == set_identifier)
-            .map(|(group, transaction)| {
-                let echo = ControlNumberEcho {
-                    interchange: self.control_number.clone(),
-                    group: group.control_number.clone(),
-                    transaction: transaction.control_number.clone(),
-                };
-                (transaction, echo)
-            })
-            .ok_or_else(|| Error::UnsupportedTransaction {
+        let mut wanted = all().filter(|(_, found)| found.set_identifier == set_identifier);
+        let Some((group, transaction)) = wanted.next() else {
+            return Err(Error::UnsupportedTransaction {
                 found: all()
                     .map(|(_, transaction)| transaction.set_identifier.clone())
                     .collect(),
                 expected: set_identifier,
-            })
+            });
+        };
+        if let Some((_, another)) = wanted.next() {
+            return Err(Error::UnexpectedSegment {
+                message: format!(
+                    "another {set_identifier} transaction set follows the first, and only one can be read"
+                ),
+                at: Location {
+                    segment_index: another.start_index,
+                    segment_tag: "ST".into(),
+                    element_position: None,
+                },
+                expected: &[],
+            });
+        }
+        let echo = ControlNumberEcho {
+            interchange: self.control_number.clone(),
+            group: group.control_number.clone(),
+            transaction: transaction.control_number.clone(),
+        };
+        Ok((transaction, echo))
     }
 }
 
@@ -172,7 +187,6 @@ pub fn read_interchange(raw: &str) -> Result<Interchange, Error> {
             });
         };
         match current.tag() {
-            // IEA closes the interchange, so anything after it is not part of this document.
             "IEA" => {
                 let control_number = isa.simple(13);
                 reconcile(
@@ -181,6 +195,16 @@ pub fn read_interchange(raw: &str) -> Result<Interchange, Error> {
                     current,
                     groups.len(),
                 )?;
+                // IEA closes the interchange, so what follows is not part of this document. Another
+                // one is refused all the same, because dropping it would lose whatever it carries. Its
+                // tag is only sure to begin with ISA: it may be written with other separators.
+                while let Some(next) = cursor.advance() {
+                    if next.tag().starts_with("ISA") {
+                        let message =
+                            "another interchange follows the first, and only one can be read";
+                        return Err(unexpected(next, message.into(), &[]));
+                    }
+                }
                 return Ok(Interchange {
                     delimiters,
                     isa: isa.segment.clone(),
@@ -290,9 +314,7 @@ fn reconcile(
             trailer: trailer.simple(2).to_owned(),
         });
     }
-    let count = trailer.simple(1);
-    let digits = count.bytes().all(|byte| byte.is_ascii_digit());
-    let declared = count.parse().ok().filter(|_| digits);
+    let declared = parse_count(trailer.simple(1));
     if declared == Some(actual) {
         Ok(())
     } else {

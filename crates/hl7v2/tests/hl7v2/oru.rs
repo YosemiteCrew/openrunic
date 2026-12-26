@@ -112,6 +112,8 @@ fn puts_everything_where_the_standard_says() {
         ])
     );
     assert_eq!(segment(&raw, "MSH", 0).field(9), "ORU^R01^ORU_R01");
+    // Only a registry asks whose number it is.
+    assert_eq!(segment(&raw, "PID", 0).field(3), "OR-100482^^^^MR");
 }
 
 /// Filing a result under the previous order is a wrong value on the right patient.
@@ -144,6 +146,34 @@ fn a_result_belongs_to_the_order_before_it() {
         [("ORD-1", "A1", 1), ("ORD-2", "B1", 0), ("ORD-2", "B2", 0)]
     );
     assert_eq!(read[0].results[0].notes, ["About A1"]);
+}
+
+/// A wrong value on the wrong patient, in a chart where nobody would look for it.
+#[test]
+fn refuses_the_results_of_a_second_patient() {
+    let read = |patient: &str| {
+        orders(&[
+            "OBR|1|ORD-1||A",
+            "OBX|1|NM|A1||1",
+            patient,
+            "OBR|2|ORD-2||B",
+            "OBX|1|NM|B1||2",
+        ])
+    };
+    for other in [
+        "PID|1||MRN456||Nullsson^Placeholder",
+        "PID|1||MRN123||Testdottir^Placeholder",
+        "PID|1||MRN123||Nullsson^Ada",
+        "PID|1",
+    ] {
+        assert_eq!(read(other), Err(Error::SecondPatient), "{other}");
+    }
+    assert_eq!(
+        error_of(read("PID|1")),
+        "This message is about more than one patient."
+    );
+    // Many a laboratory says who it is again before each order.
+    assert_eq!(read(PID).unwrap().len(), 2);
 }
 
 /// What every real sender means by leaving it out.

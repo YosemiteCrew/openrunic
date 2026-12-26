@@ -32,6 +32,8 @@ impl From<DateTime<Utc>> for Timestamp {
 impl Timestamp {
     /// Reads a timestamp at whatever precision it was written, or `None` when nothing was.
     ///
+    /// A year or a month without a day is its first day, and a time without an offset is one in UTC.
+    ///
     /// # Errors
     ///
     /// When it is not one, or names a day or a time that does not exist.

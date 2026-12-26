@@ -12,7 +12,7 @@ practice's interfaces actually carry, and the acknowledgement every one of them 
 | ACK     | What became of a message        | `Acknowledgement` |
 
 Each has `decode(raw)` and `encode()`. `Message` reads any other type, answers for its fields, and
-writes it back unchanged.
+writes it back.
 
 It reads and writes strings. It opens no sockets, touches no database and reads no clock, so every
 behaviour in it is reproducible from a fixture. Transport belongs to the interface engine;
@@ -33,23 +33,32 @@ message written back keeps its own. One built here uses the usual set.
 **Grouping is positional.** Every OBX after an OBR belongs to that OBR until the next OBR appears.
 Getting it wrong files a result under the previous order - a wrong value on the right patient, which
 is the worst shape of interface defect there is. A result that arrives before any order is dropped
-rather than attached to the one that follows it.
+rather than attached to the one that follows it. A message about two patients is refused, and so are
+two messages in one text, because all of it would be read as being about the first patient.
 
 **Some absences are assertions and some are not.** A date in `PID-29` with no `Y` in `PID-30` is not
 a death notification, and reading it as one puts a date of death on a living person's chart; a `Y`
 with no date is one. An amount of `999` in `RXA-6` is the code for "not recorded", not a dose of
 nine hundred and ninety-nine units. An unset processing id is read as production, because treating
-real traffic as a test is the failure that loses a result silently.
+real traffic as a test is the failure that loses a result silently. Two quotation marks say that a
+value which was there is gone, and are read as nothing.
 
 **A date is not an instant.** A date of birth is read as the day that was written, whatever time and
 offset came with it. One that moves a day stops matching the patient on the other side.
 
 ## Reporting a vaccine
 
-`VxuMessage` is laid out as the CDC's implementation guide for immunisation messaging asks. The
-sender's own identifier for the dose goes in `ORC-3`, where a registry files it and a later
-correction finds it. The route and the body site go in `RXR`. The two counters at the start of `RXA`
-are always 0 and 1, and neither is the number of the dose in its series.
+`VxuMessage` is laid out as the CDC's implementation guide for immunisation messaging asks, in the
+profile for sending a history, `Z22`. The sender's own identifier for the dose goes in `ORC-3`, where
+a registry files it and a later correction finds it. The route and the body site go in `RXR`, which
+is there only when the route is known. The two counters at the start of `RXA` are always 0 and 1, and
+neither is the number of the dose in its series. A registry has numbers from many practices, so the
+name of the sending facility stands beside each one this practice gave out.
+
+Some of what the guide asks for is not modelled, and a registry that insists on it says so in its
+answer: whether the dose was given here or is known from elsewhere (`RXA-9`), when the lot expires
+(`RXA-16`), why somebody refused (`RXA-18`), and the observations that can follow a dose, such as who
+pays for the vaccine.
 
 ## What it is lenient about
 
@@ -59,7 +68,7 @@ a file went through a text editor. Unknown escape sequences are carried through 
 dropped - `\Zxyz\` is somebody's local extension, and a value silently missing a run of characters
 is worse for the person reading the chart than one carrying a sequence they can look up. A test sent
 with a name and no code keeps its name. Segments this crate does not model survive a parse and a
-re-render unchanged.
+re-render with every value as it was sent; only empty fields at the end of a segment are left out.
 
 ## Testing
 

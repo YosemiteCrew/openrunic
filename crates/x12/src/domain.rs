@@ -6,7 +6,7 @@
 use chrono::NaiveDate;
 
 use crate::error::Error;
-use crate::format::{Cents, date8, format_amount};
+use crate::format::{Cents, date8, format_amount, format_number};
 use crate::segment::{Element, Segment, segment};
 
 /// A person's name as X12's NM1 segment carries it.
@@ -33,9 +33,10 @@ pub struct PostalAddress {
     pub city: String,
     /// N402.
     pub state: String,
-    /// N403.
+    /// N403. A hyphen or a blank in it is not sent.
     pub postal_code: String,
-    /// ISO 3166-1 alpha-2. Omitted for domestic addresses, which is what N4 expects.
+    /// N404, ISO 3166-1 alpha-2. It is sent only for an address outside the United States, because the
+    /// guide allows no other.
     pub country_code: Option<String>,
 }
 
@@ -128,7 +129,7 @@ pub enum SubscriberRelationship {
 }
 
 impl SubscriberRelationship {
-    /// The individual relationship code, for SBR02, PAT01 and INS02.
+    /// The individual relationship code, for SBR02, PAT01 and the INS02 of a 278.
     #[must_use]
     pub const fn code(self) -> &'static str {
         match self {
@@ -222,7 +223,7 @@ pub fn adjustment_segments(adjustment: &Adjustment) -> impl Iterator<Item = Segm
     adjustment.details.chunks(CAS_CAPACITY).map(|details| {
         let mut out = segment!("CAS", &adjustment.group_code);
         for detail in details {
-            let quantity = detail.quantity.map(|count| count.to_string());
+            let quantity = detail.quantity.map(format_number);
             out.elements.extend([
                 Element::from(&detail.reason_code),
                 format_amount(detail.amount).into(),
@@ -263,10 +264,12 @@ pub fn person(
 }
 
 /// The DMG segment, which carries a birth date and a gender or carries nothing.
-pub fn demographics(birth_date: Option<NaiveDate>, gender: Option<Gender>) -> Option<Segment> {
+///
+/// The gender arrives as its code, because an inquiry has fewer of them than a claim.
+pub fn demographics(birth_date: Option<NaiveDate>, gender: Option<&str>) -> Option<Segment> {
     birth_date
         .zip(gender)
-        .map(|(born, gender)| segment!("DMG", "D8", date8(born), gender.code()))
+        .map(|(born, gender)| segment!("DMG", "D8", date8(born), gender))
 }
 
 /// A DTP segment. A span is written as a range only when it has a second day.
@@ -289,17 +292,53 @@ pub fn dated_day(qualifier: &str, day: NaiveDate) -> Segment {
     )
 }
 
-/// The qualifier a diagnosis takes for its place in the list.
+/// A number or a code without what people write in it to read it more easily, as in `M25.511`,
+/// `05452-0114` or `(508) 555-0137`. The standard has no room for that, and a payer that finds it does
+/// not know the value.
+pub fn unpunctuated(value: &str) -> String {
+    value.replace(['.', '-', ' ', '(', ')'], "")
+}
+
+/// How many diagnoses one HI segment holds, and so how many a claim or a request can carry.
+pub const MAX_DIAGNOSES: usize = 12;
+
+/// The HI segment.
 ///
-/// The first is principal and the rest are not. A payer rejects a claim with two principal diagnoses,
-/// and reads a request with several as unrelated conditions, so this is assigned rather than accepted.
-pub const fn diagnosis_qualifier(index: usize) -> &'static str {
-    if index == 0 { "ABK" } else { "ABF" }
+/// The first diagnosis is principal and the rest are not. A payer rejects a claim with two principal
+/// diagnoses, and reads a request with several as unrelated conditions, so the qualifier is assigned
+/// rather than accepted.
+pub fn diagnoses(codes: &[String]) -> Segment {
+    let qualifiers = std::iter::once("ABK").chain(std::iter::repeat("ABF"));
+    Segment {
+        tag: "HI".into(),
+        elements: qualifiers
+            .zip(codes)
+            .map(|(qualifier, code)| [qualifier, &unpunctuated(code)].into())
+            .collect(),
+    }
 }
 
 /// `Y` or `N`.
 pub const fn yes_no(value: bool) -> &'static str {
     if value { "Y" } else { "N" }
+}
+
+/// Refuses more of something than one `document` can carry.
+pub fn check_limit(
+    document: &str,
+    count: usize,
+    limit: usize,
+    what: &str,
+    path: &str,
+) -> Result<(), Error> {
+    if count <= limit {
+        Ok(())
+    } else {
+        Err(Error::precondition(
+            path,
+            format!("{document} carries at most {limit} {what}, received {count}"),
+        ))
+    }
 }
 
 /// Refuses an NPI that is not ten digits.

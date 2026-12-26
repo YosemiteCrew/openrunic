@@ -53,29 +53,21 @@ pub struct ControlNumbers {
 
 const LARGEST_CONTROL_NUMBER: u32 = 999_999_999;
 
-impl ControlNumbers {
-    /// Rejects control numbers that cannot be written to the wire.
-    ///
-    /// Zero is excluded deliberately: X12 permits it, but a zero control number is almost always an
-    /// uninitialised counter, and an interchange numbered 0 is indistinguishable from a bug for the
-    /// rest of its life.
-    fn check(self) -> Result<(), Error> {
-        for (name, value) in [
-            ("interchange", self.interchange),
-            ("group", self.group),
-            ("transaction_start", self.transaction_start),
-        ] {
-            if !(1..=LARGEST_CONTROL_NUMBER).contains(&value) {
-                return Err(Error::precondition(
-                    format!("control_numbers.{name}"),
-                    format!(
-                        "control number must be an integer from 1 to {LARGEST_CONTROL_NUMBER}, received {value}"
-                    ),
-                ));
-            }
-        }
-        Ok(())
+/// Refuses a control number that cannot be written to the wire, the first of a run or a later one.
+///
+/// Zero is excluded deliberately: X12 permits it, but a zero control number is almost always an
+/// uninitialised counter, and an interchange numbered 0 is indistinguishable from a bug for the rest
+/// of its life.
+fn check_control_number(name: &str, value: u32) -> Result<(), Error> {
+    if (1..=LARGEST_CONTROL_NUMBER).contains(&value) {
+        return Ok(());
     }
+    Err(Error::precondition(
+        format!("control_numbers.{name}"),
+        format!(
+            "control number must be an integer from 1 to {LARGEST_CONTROL_NUMBER}, received {value}"
+        ),
+    ))
 }
 
 /// The interchange-level facts no transaction module owns.
@@ -168,7 +160,7 @@ pub fn write_interchange(draft: &InterchangeDraft<'_>) -> Result<String, Error> 
     }
     check_partner("sender", sender)?;
     check_partner("receiver", receiver)?;
-    control_numbers.check()?;
+    check_control_number("interchange", control_numbers.interchange)?;
 
     let (date, time) = (date8(draft.created.date_naive()), time4(draft.created));
     let interchange_control = format!("{:09}", control_numbers.interchange);
@@ -205,8 +197,13 @@ pub fn write_interchange(draft: &InterchangeDraft<'_>) -> Result<String, Error> 
     );
 
     let mut written = Vec::new();
-    for ((index, group), group_control) in
-        draft.groups.iter().enumerate().zip(control_numbers.group..)
+    // Both runs of numbers have an end, because one without works out the number after the one it
+    // gives, and the largest has none.
+    for ((index, group), group_control) in draft
+        .groups
+        .iter()
+        .enumerate()
+        .zip(control_numbers.group..=u32::MAX)
     {
         if group.transactions.is_empty() {
             return Err(Error::precondition(
@@ -214,6 +211,7 @@ pub fn write_interchange(draft: &InterchangeDraft<'_>) -> Result<String, Error> 
                 "a functional group must carry at least one transaction set",
             ));
         }
+        check_control_number("group", group_control)?;
         let group_control = group_control.to_string();
         written.push(segment!(
             "GS",
@@ -229,8 +227,9 @@ pub fn write_interchange(draft: &InterchangeDraft<'_>) -> Result<String, Error> 
         for (transaction, control) in group
             .transactions
             .iter()
-            .zip(control_numbers.transaction_start..)
+            .zip(control_numbers.transaction_start..=u32::MAX)
         {
+            check_control_number("transaction_start", control)?;
             // ST02 is a minimum of four characters, so short counters are zero padded.
             let control = format!("{control:04}");
             written.push(segment!(

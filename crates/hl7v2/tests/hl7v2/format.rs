@@ -73,6 +73,13 @@ fn refuses_what_does_not_say_how_to_read_it() {
     }
 }
 
+/// Everything after the first patient of a file with several messages in it would be filed under them.
+#[test]
+fn refuses_a_second_message() {
+    let joined = format!("{ADT}\rPID|1||MRN123\r\n{ADT}\rPID|1||MRN456");
+    assert_eq!(Message::parse(&joined), Err(Error::SecondMessage(3)));
+}
+
 /// Somebody is looking at a wall of pipe characters, trying to find the fault.
 #[test]
 fn says_what_is_wrong_and_where() {
@@ -88,6 +95,10 @@ fn says_what_is_wrong_and_where() {
             "This message declares a delimiter twice (|^~|&), so its fields cannot be told apart.",
         ),
         ("MSH|^~\\&|SENDER\rPI", "Segment 2 has no identifier."),
+        (
+            "MSH|^~\\&|SENDER\rMSH|^~\\&|SENDER",
+            "Another message begins at segment 2.",
+        ),
     ] {
         assert_eq!(error_of(Message::parse(raw)), says);
     }
@@ -97,7 +108,7 @@ fn says_what_is_wrong_and_where() {
 /// because a file went through a text editor.
 #[test]
 fn accepts_either_line_ending_or_both() {
-    for ending in ["\r", "\n", "\r\n", "\r\r", "\n  \n"] {
+    for ending in ["\r", "\n", "\r\n", "\r\r", "\n  \n", "\r\u{feff}\r"] {
         let raw = format!("{ADT}{ending}PID|1||MRN123{ending}PV1|1");
         assert_eq!(ids(&raw), ["MSH", "PID", "PV1"], "{ending:?}");
     }
@@ -200,6 +211,21 @@ fn a_component_is_the_first_repetitions() {
     let names: Vec<_> = pid.repetitions(5).collect();
     assert_eq!(names, ["Nullsson^Ada", "Testdottir^Adele^X"]);
     assert_eq!(pid.repetitions(1).collect::<Vec<_>>(), ["1"]);
+}
+
+/// Two quotation marks are how the format says that a value which was there is gone.
+#[test]
+fn reads_an_erased_value_as_nothing() {
+    let pid = segment(
+        &message(&[ADT, "PID|1||MRN||Nullsson^\"\"^\"Q\"|\"\""]),
+        "PID",
+        0,
+    );
+    assert_eq!(pid.component(5, 2), "");
+    assert_eq!(pid.component(5, 3), "\"Q\"");
+    assert_eq!(pid.field(6), "");
+    // Whoever has to tell it from a value that was not sent finds it here.
+    assert_eq!(pid.repetitions(6).collect::<Vec<_>>(), ["\"\""]);
 }
 
 #[test]

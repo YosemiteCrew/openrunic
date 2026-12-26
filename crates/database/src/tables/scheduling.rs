@@ -6,10 +6,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-/// One status model shared by the schedule and the Flow Board. FHIR
-/// Appointment.status is a subset; the intermediate front-desk states
-/// (CHECKED_IN, ROOMED, CHECKED_OUT) collapse to FHIR `arrived` / `fulfilled`
-/// at the boundary.
+/// One status model shared by the schedule and the Flow Board. It is finer than
+/// FHIR's: somebody who is in a room or being seen is `checked-in` there, and
+/// somebody who has checked out is `fulfilled`.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum AppointmentStatus {

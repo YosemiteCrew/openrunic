@@ -35,19 +35,19 @@ pub struct StockItem {
     pub sku: String,
     pub name: String,
     /// One of the nine units `openrunic-inventory` counts in. Text rather than an
-    /// enum because three of them are UCUM codes, and this schema never bakes in a
-    /// terminology.
+    /// enum because two of them, `mL` and `mg`, are UCUM codes, and this schema
+    /// never bakes in a terminology.
     pub unit: String,
     pub rxnorm_code: Option<String>,
     pub ndc_code: Option<String>,
     /// CDC CVX code, for a vaccine. Coded, so a plain string.
     pub cvx_code: Option<String>,
-    /// Stock units in one supplier pack. Null means the pack is the unit. The
-    /// conversion happens exactly once, at receipt: `packsToUnits` validates
-    /// nothing, and applying it twice silently squares it.
+    /// Stock units in one supplier pack. Null means the pack is the unit. A
+    /// delivery is converted once, when it is received, and the ledger only ever
+    /// has stock units: a figure that was multiplied twice looks like any other.
     pub pack_size: Option<f64>,
-    /// Flag the item when usable stock falls to or below this. Inclusive, matching
-    /// `needsReorder`. Null means never flag, which is a different fact from zero.
+    /// Flag the item when usable stock falls to or below this. Null means never
+    /// flag, which is a different fact from zero.
     pub reorder_level: Option<f64>,
     /// A controlled substance. Drives one rule today - destroying one is recorded
     /// with a witness - and is the column a controlled register would be built on.
@@ -116,9 +116,8 @@ pub struct StockLot {
     /// the clock this column exists to run down.
     pub opened_on: Option<NaiveDate>,
     /// Days the contents remain usable after opening. Meaningless without
-    /// `openedOn`, and never validated by the package - a negative value silently
-    /// produces a last-usable day earlier than the day the vial was opened - so
-    /// the write door bounds it.
+    /// `openedOn`. The column would take a number below zero, which would end the
+    /// window before the vial was opened, so it has to be refused on the way in.
     pub beyond_use_days: Option<i32>,
     pub manufacturer: Option<String>,
     /// The NDC of the package actually received, which can differ from the item's
@@ -140,23 +139,22 @@ pub struct StockLot {
 /// at nothing, because the lot that explained it had been filtered out of the
 /// answer. The direction is the dangerous one.
 ///
-/// Append-only by intent: the spec that reads it declares an empty patch, so a
-/// row cannot be edited into saying something else happened. A correction is a
-/// new row, which is also what makes the sequence readable as a history rather
-/// than as a current value with extra steps.
+/// Append-only: the application may add to this table and may not change or
+/// delete what is in it, so a row cannot be edited into saying something else
+/// happened. A correction is a new row, which is also what makes the sequence
+/// readable as a history rather than as a current value with extra steps.
 ///
 /// `effectiveOn` is a DATE and not a timestamp, because every other stock date
-/// is a day and the package compares them lexicographically. Two changes on one
-/// day are ordered by `lotSeq`, which is monotonic per lot: without it a recall
-/// and the quarantine it followed could not be told apart on the day they both
-/// happened.
+/// is a day. Two changes on one day are ordered by `lotSeq`, which is monotonic
+/// per lot: without it a recall and the quarantine it followed could not be told
+/// apart on the day they both happened.
 ///
 /// Indexes that are there for a reason:
 ///
 /// - `tenantId, lotId, lotSeq` (unique): one sequence number per lot, so the total order is
 ///   enforced rather than assumed by whatever wrote last.
-/// - `tenantId, lotId, effectiveOn`: the whole history of one lot, oldest first: what `toLot`
-///   fetches.
+/// - `tenantId, lotId, effectiveOn`: the whole history of one lot, oldest first, which says where
+///   the lot stood on any day.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StockLotStatusChange {
@@ -275,9 +273,8 @@ pub enum StockMovementKind {
 ///
 /// A mistake is corrected by a compensating row carrying `correctsMovementId`
 /// and a reason; both rows stay, the balance moves and the history does not.
-/// That is not left as a convention: the migration creating this table revokes
-/// UPDATE and DELETE from the application role, exactly as the row-level
-/// security migration already does for AuditEvent.
+/// That is not left as a convention: the application's database role has neither
+/// UPDATE nor DELETE on this table, just as on AuditEvent.
 ///
 /// Six indexes on a write-heavy table is more than this schema usually carries,
 /// and it is affordable because the table is append-only: index maintenance is
@@ -308,24 +305,22 @@ pub struct StockMovement {
     /// outlived its posting would be stock nobody can account for.
     pub posting_id: Uuid,
     pub lot_id: Uuid,
-    /// Denormalised from the lot, and it has to be: `balancesByLot` filters
-    /// movements on `itemId` and this layer does no joins. The composite foreign
-    /// key below keeps the copy true. The package cross-checks nothing here and
-    /// its failure is silent - a movement filed under the wrong item vanishes from
-    /// `balancesByLot`, and `allocate` then reports a shortfall against a full
-    /// shelf.
+    /// Denormalised from the lot, and it has to be: an item's balance is summed
+    /// from the movements with its id, and this layer does no joins. A composite
+    /// foreign key to the lot keeps the copy true. Nothing else would notice: a
+    /// movement filed under the wrong item is missing from the balance, and a
+    /// dispense then comes up short against a full shelf.
     pub item_id: Uuid,
     /// The same argument and the same key: the ledger has to be readable per site
     /// without a join.
     pub facility_id: Uuid,
     pub kind: StockMovementKind,
-    /// Always positive; direction is the kind's job. Scale 6 is exactly the grid
-    /// `toStockPrecision` rounds to, so a value the package accepted cannot be
-    /// re-rounded on the way into the column.
+    /// Always positive; direction is the kind's job. The column has six decimals,
+    /// which is what a `Quantity` of `openrunic-inventory` is counted in, so
+    /// nothing is rounded again on the way into it.
     pub quantity: f64,
     /// When it happened, not when it was typed. `createdAt` is when it was typed,
-    /// and the gap between the two is what a back-dated entry is made of - the
-    /// package has no field for it at all.
+    /// and the gap between the two is what a back-dated entry is made of.
     pub occurred_on: NaiveDate,
     /// Who did it, from the verified principal and never from a request body. A
     /// provenance stamp, so no relation.

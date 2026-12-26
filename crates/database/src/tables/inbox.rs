@@ -69,7 +69,7 @@ pub struct Task {
     pub priority: TaskPriority,
     pub patient_id: Option<Uuid>,
     pub encounter_id: Option<Uuid>,
-    /// Model name of the thing the task is about, e.g. "DiagnosticReport".
+    /// The table of the thing the task is about, e.g. "DiagnosticReport".
     pub subject_type: Option<String>,
     pub subject_id: Option<Uuid>,
     pub title: String,
@@ -88,8 +88,8 @@ pub struct Task {
     pub sla_state: TaskSlaState,
     /// FYI tasks auto-close at this instant so the inbox shrinks by default.
     pub expires_at: Option<Instant>,
-    /// Domain event id that created this task; makes routing idempotent under
-    /// at-least-once delivery, together with the unique constraint below.
+    /// The event that created this task. It is unique together with the type of
+    /// task, so an event that is delivered twice makes one of each and not two.
     pub source_event_id: Option<String>,
     pub completed_at: Option<Instant>,
     pub completed_by_id: Option<Uuid>,

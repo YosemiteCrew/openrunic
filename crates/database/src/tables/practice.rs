@@ -153,8 +153,8 @@ pub struct RolePermission {
 
 /// Binds a user to a role, optionally narrowed to one facility. A NULL
 /// facilityId means organisation-wide. Postgres treats NULLs as distinct in a
-/// unique index, so the organisation-wide duplicate check is enforced in the
-/// application layer rather than by this constraint.
+/// unique index, so the one on this table does not stop somebody from being given
+/// the same organisation-wide role twice, and whoever gives it has to look first.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RoleAssignment {

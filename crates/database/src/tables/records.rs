@@ -147,8 +147,8 @@ pub struct BreakGlassGrant {
 }
 
 /// Append-only, hash-chained audit log. Every security-relevant action lands
-/// here: who did what to which record, when, under which purpose of use. The
-/// chaining rule is documented at the top of this file.
+/// here: who did what to which record, when, under which purpose of use. How one
+/// row is chained to the next is in [`crate::audit`].
 ///
 /// Rows are never updated and never deleted. `updatedAt` exists only for
 /// convention; a differing `updatedAt` is itself evidence of tampering, because

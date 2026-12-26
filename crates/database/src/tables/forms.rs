@@ -111,9 +111,8 @@ pub struct FormSubmission {
 ///   4. Exactly one typed value column is populated, chosen by the field's
 ///      declared type. Quantity fields populate valueQuantity plus valueUnit;
 ///      coded fields populate valueCode plus valueCodeSystem.
-///   5. Null, undefined and empty-string answers produce no row at all, so
-///      "unanswered" and "answered blank" stay distinguishable and the table
-///      stays sparse.
+///   5. An answer that is null, missing or empty text produces no row at all,
+///      so every row is an answer and the table stays sparse.
 ///   6. `effectiveAt` is copied from the submission, so graphing a promoted
 ///      field over time is one index scan and never an EAV join tree.
 ///

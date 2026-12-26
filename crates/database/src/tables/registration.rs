@@ -187,7 +187,8 @@ pub struct Coverage {
     pub member_id: String,
     pub group_number: Option<String>,
     pub plan_name: Option<String>,
-    /// Subscriber relationship to the patient, HL7 v3 RoleCode. Coded.
+    /// What the patient is to the subscriber, in the codes FHIR has for that,
+    /// e.g. "self", "spouse", "child". Coded.
     pub subscriber_relationship_code: String,
     pub subscriber_given_name: Option<String>,
     pub subscriber_family_name: Option<String>,

@@ -28,9 +28,8 @@ use serde_json::{Map, Value};
 use uuid::{Uuid, uuid};
 
 use crate::{
-    Database, Error, Practice,
-    audit::{Entry, Tail},
-    filter::Statement,
+    Database, Error,
+    audit::Entry,
     tables::{Table, practice::Organisation, records::AuditEvent},
 };
 use openrunic_schema::Instant;
@@ -95,52 +94,19 @@ pub(crate) async fn write(
     for (table, rows) in tables {
         added.push((table.clone(), rows.len()));
         if table == AuditEvent::NAME {
-            let mut tail = None;
-            for row in rows {
-                tail = Some(record(&practice, tail.as_ref(), row.into()).await?);
-            }
+            // As if each had been written when it says it was.
+            let past = serde_json::from_value::<Vec<Past>>(rows.into())?;
+            let past = past.iter().map(|one| (&one.entry, one.id, one.occurred_at));
+            practice.follow(None, past).await?;
         } else {
-            add_all(&practice, &table, rows).await?;
+            let own = if table == Organisation::NAME {
+                Organisation::PRACTICE
+            } else {
+                "tenantId"
+            };
+            practice.add_all(&table, own, rows).await?;
         }
     }
     practice.commit().await?;
     Ok(added)
-}
-
-/// Adds the rows of one table, all that have the same columns in one step.
-async fn add_all(practice: &Practice, table: &str, rows: Vec<Row>) -> Result<(), Error> {
-    let own = if table == Organisation::NAME {
-        Organisation::PRACTICE
-    } else {
-        "tenantId"
-    };
-    let now = Value::from(Instant::now().to_string());
-    let mut alike: BTreeMap<Vec<String>, Vec<Value>> = BTreeMap::new();
-    for mut row in rows {
-        row.entry("updatedAt").or_insert_with(|| now.clone());
-        row.insert(own.to_owned(), practice.id().to_string().into());
-        let columns = row.keys().cloned().collect();
-        alike.entry(columns).or_default().push(row.into());
-    }
-    for (columns, rows) in alike {
-        let mut statement = Statement::new("INSERT INTO ".to_owned());
-        statement.name(table).push(" (").names(&columns);
-        statement.push(") SELECT ").names(&columns);
-        statement
-            .push(" FROM jsonb_populate_recordset(NULL::")
-            .name(table)
-            .push(", ")
-            .value(Some(Value::from(rows).to_string()))
-            .push(")");
-        practice.rows::<Value>(&statement).await?;
-    }
-    Ok(())
-}
-
-/// Writes an entry of the audit log as if it had been written when it says it was.
-async fn record(practice: &Practice, tail: Option<&Tail>, row: Value) -> Result<Tail, Error> {
-    let past: Past = serde_json::from_value(row)?;
-    let (id, at) = (past.id, past.occurred_at);
-    let event = practice.follow(tail, &past.entry, id, at).await?;
-    Ok(Tail::from(event))
 }

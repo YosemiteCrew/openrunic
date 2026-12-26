@@ -14,7 +14,7 @@ let booked = Filter::default().is("patientId", patient).is("status", Appointment
 let next: Vec<Appointment> = practice.list(&booked, &[Order::Rising("start")], 0..5).await?;
 
 let note: ClinicalNote = practice.insert(&new_note).await?;
-practice.record(&entry).await?;
+practice.record([&entry]).await?;
 practice.commit().await?;
 ```
 
@@ -178,8 +178,9 @@ nothing behind. The record is a table called `_prisma_migrations`, as earlier re
 ## The audit log
 
 An entry carries the hash of the one before it, so an entry that was changed, removed or put in
-later shows. `record` adds one in the same transaction as what it is about: either both are kept or
-neither. `audit::verify` follows the log and says where it breaks, or answers with the last entry it
+later shows. `record` adds entries in the same transaction as what they are about: either everything
+is kept or nothing. Whoever adds some waits for the others in the practice who are doing so, so hand
+over all of them at once, right before `commit`. `audit::verify` follows the log and says where it breaks, or answers with the last entry it
 checked. Keep that answer, and the next check goes on from there.
 
 What is hashed is fixed for good, down to the order of the names and the way a number is printed.

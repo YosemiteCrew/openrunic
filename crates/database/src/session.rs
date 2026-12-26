@@ -1,4 +1,9 @@
-use std::{collections::HashMap, ops::Range, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, HashMap},
+    ops::Range,
+    sync::Arc,
+    time::Duration,
+};
 
 use bytes::{BufMut, BytesMut};
 use deadpool_postgres::{Hook, HookError, Manager, Object, Pool, Runtime};
@@ -294,23 +299,36 @@ impl Practice {
         row.entry("updatedAt").or_insert(now);
         row.insert(practice.to_owned(), self.id.to_string().into());
 
-        let mut statement = Statement::new("INSERT INTO ".to_owned());
-        statement
-            .name(table)
-            .push(" AS t (")
-            .names(row.keys())
-            .push(") SELECT ")
-            .names(row.keys());
-        statement
-            .push(" FROM jsonb_populate_record(NULL::")
-            .name(table)
-            .push(", ");
-        statement
-            .value(Some(Value::Object(row).to_string()))
-            .push(") RETURNING to_json(t)::text");
+        let columns: Vec<_> = row.keys().cloned().collect();
+        let mut statement = adding(table, &columns, vec![row.into()]);
+        statement.push(" RETURNING to_json(t)::text");
         let mut rows = self.rows(&statement).await?;
         rows.pop()
             .ok_or_else(|| Error::Unavailable("the new row did not come back".to_owned()))
+    }
+
+    /// Adds many rows to a table that is only known by name, all with the same columns in one step.
+    ///
+    /// Only the practice and when they were changed is filled in.
+    pub(crate) async fn add_all(
+        &self,
+        table: &str,
+        practice: &str,
+        rows: impl IntoIterator<Item = impl Serialize>,
+    ) -> Result<(), Error> {
+        let now = Value::from(Instant::now().to_string());
+        let mut alike: BTreeMap<Vec<String>, Vec<Value>> = BTreeMap::new();
+        for row in rows {
+            let mut row = fields(&row)?;
+            row.entry("updatedAt").or_insert_with(|| now.clone());
+            row.insert(practice.to_owned(), self.id.to_string().into());
+            let columns = row.keys().cloned().collect();
+            alike.entry(columns).or_default().push(row.into());
+        }
+        for (columns, rows) in alike {
+            self.rows::<Value>(&adding(table, &columns, rows)).await?;
+        }
+        Ok(())
     }
 
     /// Changes every row that matches, and answers with those rows as they are now.
@@ -499,6 +517,20 @@ async fn within<T>(
         Ok(answer) => Ok(answer?),
         Err(_) => Err(Error::Unavailable("it does not answer".to_owned())),
     }
+}
+
+/// The statement that adds rows which have these columns.
+fn adding(table: &str, columns: &[String], rows: Vec<Value>) -> Statement {
+    let mut statement = Statement::new("INSERT INTO ".to_owned());
+    statement.name(table).push(" AS t (").names(columns);
+    statement.push(") SELECT ").names(columns);
+    statement
+        .push(" FROM jsonb_populate_recordset(NULL::")
+        .name(table)
+        .push(", ")
+        .value(Some(Value::from(rows).to_string()))
+        .push(")");
+    statement
 }
 
 /// The fields of a row that is being written.

@@ -299,9 +299,9 @@ async fn an_entry_is_added_after_the_last_one() {
     let opened = Opened::new().await;
     let open = opened.open().await;
     let mut entry = registered(&opened.patient);
-    let first = open.record(&entry).await.unwrap();
+    let first = open.record([&entry]).await.unwrap().remove(0);
     entry.outcome = Outcome::Failure;
-    let second = open.record(&entry).await.unwrap();
+    let second = open.record([&entry]).await.unwrap().remove(0);
     open.commit().await.unwrap();
 
     assert_eq!((first.seq, first.prev_hash.as_str()), (1, GENESIS));
@@ -324,11 +324,32 @@ async fn an_entry_is_added_after_the_last_one() {
 }
 
 #[tokio::test]
+async fn several_entries_are_added_in_the_order_they_are_given_in() {
+    let opened = Opened::new().await;
+    let actions = ["patient.registered", "coverage.created", "patient.updated"];
+    let entries = actions.map(|action| Entry {
+        action: action.to_owned(),
+        ..registered(&opened.patient)
+    });
+    let open = opened.open().await;
+    assert_eq!(open.record([]).await.unwrap(), []);
+    let first = open.record(&entries[..1]).await.unwrap();
+    let others = open.record(&entries[1..]).await.unwrap();
+    open.commit().await.unwrap();
+
+    let log = whole_log(&opened).await;
+    assert_eq!(log, [first, others].concat());
+    assert_eq!(verify(&log, None).unwrap().unwrap().seq, 3);
+    let written: Vec<_> = log.iter().map(|event| event.action.as_str()).collect();
+    assert_eq!(written, actions);
+}
+
+#[tokio::test]
 async fn an_entry_is_kept_with_what_it_is_about_or_not_at_all() {
     let opened = Opened::new().await;
     let open = opened.open().await;
     let patient: Patient = open.insert(&new_patient("OR-2")).await.unwrap();
-    open.record(&registered(&patient)).await.unwrap();
+    open.record([&registered(&patient)]).await.unwrap();
     drop(open);
     assert_eq!(whole_log(&opened).await, []);
 }
@@ -339,7 +360,7 @@ async fn entries_added_at_the_same_time_queue_up() {
     let entry = registered(&opened.patient);
     let add = async || {
         let open = opened.open().await;
-        open.record(&entry).await.unwrap();
+        open.record([&entry]).await.unwrap();
         open.commit().await.unwrap();
     };
     // Not more than two at once, because the last one waits for all the others, and that has a limit.
@@ -355,10 +376,11 @@ async fn entries_added_at_the_same_time_queue_up() {
 async fn one_practice_does_not_wait_for_the_log_of_another() {
     let (one, other) = (Opened::new().await, Opened::new().await);
     let busy = one.open().await;
-    busy.record(&registered(&one.patient)).await.unwrap();
+    busy.record([&registered(&one.patient)]).await.unwrap();
     // The first one is not committed, so this would wait for it if they shared a queue.
     let open = other.open().await;
-    let entry = open.record(&registered(&other.patient)).await.unwrap();
+    let entries = open.record([&registered(&other.patient)]).await.unwrap();
+    let entry = &entries[0];
     assert_eq!((entry.seq, entry.prev_hash.as_str()), (1, GENESIS));
 }
 
@@ -366,7 +388,7 @@ async fn one_practice_does_not_wait_for_the_log_of_another() {
 async fn the_application_cannot_change_an_entry() {
     let opened = Opened::new().await;
     let open = opened.open().await;
-    open.record(&registered(&opened.patient)).await.unwrap();
+    open.record([&registered(&opened.patient)]).await.unwrap();
     open.commit().await.unwrap();
     let client = connect(APPLICATION).await;
     for sql in [

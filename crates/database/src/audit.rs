@@ -23,7 +23,12 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::{Error, Filter, Order, Practice, filter::Statement, hex, tables::records::AuditEvent};
+use crate::{
+    Error, Filter, Order, Practice,
+    filter::Statement,
+    hex,
+    tables::{Table, records::AuditEvent},
+};
 
 /// What the first entry carries where the others have the hash of the one before.
 pub const GENESIS: &str = "0000000000000000000000000000000000000000000000000000000000000000";
@@ -229,17 +234,24 @@ fn position(name: &str) -> Option<u32> {
 }
 
 impl Practice {
-    /// Adds an entry to the audit log of this practice, in the same transaction as what it is about.
-    /// Either both are kept or neither.
+    /// Adds entries to the audit log of this practice, in the same transaction as what they are
+    /// about. Either everything is kept or nothing.
     ///
-    /// Whoever adds one waits for the others who are doing so, because an entry can only be hashed
+    /// Whoever adds some waits for the others who are doing so, because an entry can only be hashed
     /// once the one before it is certain. So this is the last thing to do before
-    /// [`commit`](Self::commit).
+    /// [`commit`](Self::commit), with all of them at once.
     ///
     /// # Errors
     ///
-    /// When the database refuses the entry or cannot be reached.
-    pub async fn record(&self, entry: &Entry) -> Result<AuditEvent, Error> {
+    /// When the database refuses an entry or cannot be reached.
+    pub async fn record<'a>(
+        &self,
+        entries: impl IntoIterator<Item = &'a Entry>,
+    ) -> Result<Vec<AuditEvent>, Error> {
+        let mut entries = entries.into_iter().peekable();
+        if entries.peek().is_none() {
+            return Ok(Vec::new());
+        }
         let mut lock = Statement::new(format!("SELECT (pg_advisory_xact_lock({LOCK}, hashtext("));
         lock.value(Some(self.id().to_string()))
             .push(")) IS NULL)::text");
@@ -247,49 +259,62 @@ impl Practice {
 
         let all = Filter::default();
         let last: Option<AuditEvent> = self.list(&all, &[Order::Falling("seq")], 0..1).await?.pop();
-        let tail = last.map(Tail::from);
-        self.follow(tail.as_ref(), entry, Uuid::now_v7(), Instant::now())
-            .await
+        let new = entries.map(|entry| (entry, Uuid::now_v7(), Instant::now()));
+        self.follow(last.map(Tail::from), new).await
     }
 
-    /// Adds the entry that comes after a tail.
-    pub(crate) async fn follow(
+    /// Adds the entries that come after a tail, each with its identifier and with when it was
+    /// written.
+    pub(crate) async fn follow<'a>(
         &self,
-        tail: Option<&Tail>,
-        entry: &Entry,
-        id: Uuid,
-        at: Instant,
-    ) -> Result<AuditEvent, Error> {
-        let (seq, prev_hash) = next(tail);
-        let mut event = AuditEvent {
-            id,
-            tenant_id: self.id(),
-            seq,
-            occurred_at: at,
-            actor_type: entry.actor_type.clone(),
-            actor_id: entry.actor_id.clone(),
-            actor_display: entry.actor_display.clone(),
-            action: entry.action.clone(),
-            target_type: entry.target_type.clone(),
-            target_id: entry.target_id.clone(),
-            patient_id: entry.patient_id,
-            encounter_id: entry.encounter_id,
-            facility_id: entry.facility_id,
-            purpose_of_use: entry.purpose_of_use.clone(),
-            breakglass: entry.breakglass,
-            outcome: match entry.outcome {
-                Outcome::Success => "success".to_owned(),
-                Outcome::Failure => "failure".to_owned(),
-            },
-            source_ip: entry.source_ip.clone(),
-            user_agent: entry.user_agent.clone(),
-            metadata: entry.metadata.clone().map(Value::Object),
-            prev_hash: prev_hash.to_owned(),
-            hash: String::new(),
-            created_at: at,
-            updated_at: at,
-        };
-        event.hash = hash(&event);
-        self.insert(&event).await
+        mut tail: Option<Tail>,
+        entries: impl IntoIterator<Item = (&'a Entry, Uuid, Instant)>,
+    ) -> Result<Vec<AuditEvent>, Error> {
+        let events: Vec<_> = entries
+            .into_iter()
+            .map(|(entry, id, at)| {
+                let event = event(self.id(), tail.as_ref(), entry, id, at);
+                tail = Some(event.clone().into());
+                event
+            })
+            .collect();
+        self.add_all(AuditEvent::NAME, AuditEvent::PRACTICE, &events)
+            .await?;
+        Ok(events)
     }
+}
+
+/// The entry that comes after a tail.
+fn event(practice: Uuid, tail: Option<&Tail>, entry: &Entry, id: Uuid, at: Instant) -> AuditEvent {
+    let (seq, prev_hash) = next(tail);
+    let mut event = AuditEvent {
+        id,
+        tenant_id: practice,
+        seq,
+        occurred_at: at,
+        actor_type: entry.actor_type.clone(),
+        actor_id: entry.actor_id.clone(),
+        actor_display: entry.actor_display.clone(),
+        action: entry.action.clone(),
+        target_type: entry.target_type.clone(),
+        target_id: entry.target_id.clone(),
+        patient_id: entry.patient_id,
+        encounter_id: entry.encounter_id,
+        facility_id: entry.facility_id,
+        purpose_of_use: entry.purpose_of_use.clone(),
+        breakglass: entry.breakglass,
+        outcome: match entry.outcome {
+            Outcome::Success => "success".to_owned(),
+            Outcome::Failure => "failure".to_owned(),
+        },
+        source_ip: entry.source_ip.clone(),
+        user_agent: entry.user_agent.clone(),
+        metadata: entry.metadata.clone().map(Value::Object),
+        prev_hash: prev_hash.to_owned(),
+        hash: String::new(),
+        created_at: at,
+        updated_at: at,
+    };
+    event.hash = hash(&event);
+    event
 }

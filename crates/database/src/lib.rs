@@ -16,6 +16,7 @@
 
 mod address;
 pub mod audit;
+mod day;
 pub mod demo;
 mod error;
 mod filter;

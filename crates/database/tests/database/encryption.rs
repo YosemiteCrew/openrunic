@@ -27,7 +27,7 @@ struct Encrypted {
 impl Encrypted {
     /// Starts one that shows a certificate for this name.
     async fn named(name: &str) -> Self {
-        let folder = env::temp_dir().join(format!("openrunic-{}", Uuid::now_v7()));
+        let folder = env::temp_dir().join(format!("openrunic {}", Uuid::now_v7()));
         fs::create_dir(&folder).unwrap();
         let request = format!(
             "[req]\nprompt = no\ndistinguished_name = who\nx509_extensions = what\n\
@@ -83,9 +83,11 @@ impl Encrypted {
         }
     }
 
-    /// Asks a client to believe the certificate of this one.
+    /// Asks a client to believe the certificate of this one. A space has to be written this way in an
+    /// address.
     fn authority(&self) -> String {
-        format!("&sslrootcert={}", self.folder.join("certificate").display())
+        let file = self.folder.join("certificate").display().to_string();
+        format!("&sslrootcert={}", file.replace(' ', "%20"))
     }
 
     async fn ping(&self, options: &str) -> Result<(), String> {

@@ -1,5 +1,6 @@
 use std::{fmt, iter::successors};
 
+use deadpool_postgres::{PoolError, TimeoutType};
 use tokio_postgres::error::SqlState;
 
 /// What can go wrong between here and the database.
@@ -10,6 +11,8 @@ pub enum Error {
     Unavailable(String),
     /// The database refused what it was asked, or went away while it was answering.
     Refused(tokio_postgres::Error),
+    /// These columns of a new or changed row name a row that the practice does not have.
+    Dangling(Vec<String>),
     /// A row is not what its struct says, or a value cannot be written as a row.
     Unreadable(serde_json::Error),
     /// A migration could not be applied, by name, and why.
@@ -18,14 +21,50 @@ pub enum Error {
 
 impl Error {
     /// The unique constraint this ran into, when it was refused because such a row is already there.
+    ///
+    /// Its name is empty when it was a trigger that refused, such as the one for a second declaration
+    /// of the same emergency.
     #[must_use]
     pub fn taken(&self) -> Option<&str> {
         let Self::Refused(error) = self else {
             return None;
         };
         let refusal = error.as_db_error()?;
-        (*refusal.code() == SqlState::UNIQUE_VIOLATION).then(|| refusal.constraint())?
+        (*refusal.code() == SqlState::UNIQUE_VIOLATION)
+            .then(|| refusal.constraint().unwrap_or_default())
     }
+
+    /// The columns that name a row which is not there, when it was refused because of that. There are
+    /// none when it is two columns that do not go together.
+    #[must_use]
+    pub fn dangling(&self) -> Option<&[String]> {
+        match self {
+            Self::Dangling(columns) => Some(columns),
+            Self::Refused(error) => {
+                let refusal = error.as_db_error()?;
+                (*refusal.code() == SqlState::FOREIGN_KEY_VIOLATION).then_some(&[])
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether it was refused because of what a value is: a number that is too large for its column, a
+    /// day in the year 0, a text with a character in it that Postgres cannot keep, or a row that breaks
+    /// a rule of its table.
+    #[must_use]
+    pub fn unfit(&self) -> bool {
+        let Self::Refused(error) = self else {
+            return false;
+        };
+        error
+            .code()
+            .is_some_and(|code| is_about_data(code) || *code == SqlState::CHECK_VIOLATION)
+    }
+}
+
+/// Whether Postgres says that it cannot use the data it was given. All such codes begin alike.
+fn is_about_data(code: &SqlState) -> bool {
+    code.code().starts_with("22")
 }
 
 /// Never a value that was sent or stored. These messages reach logs, and a value can be a patient's.
@@ -36,7 +75,7 @@ impl fmt::Display for Error {
             Self::Unavailable(problem) => write!(f, "no connection to the database: {problem}"),
             Self::Refused(error) => match error.as_db_error() {
                 // What the database says about data it cannot use quotes the data.
-                Some(refusal) if refusal.code().code().starts_with("22") => {
+                Some(refusal) if is_about_data(refusal.code()) => {
                     let code = refusal.code().code();
                     write!(f, "the database refused a value ({code})")
                 }
@@ -50,6 +89,13 @@ impl fmt::Display for Error {
                     reasons(error)
                 ),
             },
+            Self::Dangling(columns) => {
+                write!(
+                    f,
+                    "there is no such row as is named in {}",
+                    columns.join(", ")
+                )
+            }
             Self::Unreadable(error) => {
                 let (line, column) = (error.line(), error.column());
                 write!(f, "a row is not what it should be, at {line}:{column}")
@@ -81,9 +127,15 @@ impl From<serde_json::Error> for Error {
     }
 }
 
-impl From<deadpool_postgres::PoolError> for Error {
-    fn from(error: deadpool_postgres::PoolError) -> Self {
-        Self::Unavailable(reasons(&error))
+impl From<PoolError> for Error {
+    fn from(error: PoolError) -> Self {
+        // The pool says what it was doing at the time, which means nothing to whoever reads this.
+        Self::Unavailable(match &error {
+            PoolError::Backend(error) => reasons(error),
+            PoolError::Timeout(TimeoutType::Wait) => "all are in use".to_owned(),
+            PoolError::Timeout(_) => "it did not answer in time".to_owned(),
+            _ => reasons(&error),
+        })
     }
 }
 

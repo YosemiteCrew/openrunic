@@ -5,6 +5,12 @@ mod addresses;
 #[cfg(test)]
 mod audit;
 #[cfg(test)]
+mod command;
+#[cfg(test)]
+mod connections;
+#[cfg(test)]
+mod day;
+#[cfg(test)]
 mod demo;
 #[cfg(test)]
 mod encryption;

@@ -1,6 +1,12 @@
 //! Which addresses are understood, and that none is ever repeated.
 
+use std::net::TcpListener;
+
+use deadpool_postgres::{PoolError, TimeoutType};
 use openrunic_database::{Database, Error, testing};
+use uuid::Uuid;
+
+use crate::support::connect;
 
 fn refused(address: &str) -> String {
     match Database::at(address) {
@@ -11,7 +17,7 @@ fn refused(address: &str) -> String {
 
 #[test]
 fn an_address_may_say_these_things() {
-    // The password is an `@`, which has to be written this way in an address.
+    // The password is an `@`, written the way an address should have it.
     let server = "postgresql://openrunic_app:%40@db.example.com:5432/openrunic";
     for options in [
         "",
@@ -27,6 +33,24 @@ fn an_address_may_say_these_things() {
         );
     }
     assert!(Database::at("postgres://localhost/openrunic").is_ok());
+}
+
+#[tokio::test]
+async fn a_password_may_be_pasted_into_an_address_as_it_is() {
+    let administrator = connect(testing::OWNER).await;
+    let role = format!("openrunic_test_{}", Uuid::now_v7().simple());
+    let create = format!("SET ROLE NONE; CREATE ROLE {role} LOGIN PASSWORD 'p@s:s@'");
+    administrator.batch_execute(&create).await.unwrap();
+    let address = testing::address(&role).await.unwrap();
+    let (_, host) = address.rsplit_once('@').unwrap();
+    // The second is the same password the way an address should have it.
+    for password in ["p@s:s@", "p%40s%3As%40"] {
+        let address = format!("postgresql://{role}:{password}@{host}");
+        let answer = Database::at(&address).unwrap().ping().await;
+        assert!(answer.is_ok(), "{password}: {answer:?}");
+    }
+    let drop = format!("DROP ROLE {role}");
+    administrator.batch_execute(&drop).await.unwrap();
 }
 
 #[test]
@@ -75,10 +99,29 @@ async fn a_database_that_is_not_there_is_not_a_reason_to_stop() {
     let error = database.ping().await.unwrap_err();
     assert!(matches!(error, Error::Unavailable(_)), "{error}");
     assert!(!error.to_string().contains("secret"), "{error}");
-    let error = database.practice(uuid::Uuid::now_v7()).await.err().unwrap();
+    let expected = "no connection to the database: error connecting to server: ";
+    assert!(error.to_string().starts_with(expected), "{error}");
+    let error = database.practice(Uuid::now_v7()).await.err().unwrap();
     assert!(matches!(error, Error::Unavailable(_)), "{error}");
 
     testing::database().await.unwrap().ping().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_database_that_does_not_answer_is_not_waited_for_for_ever() {
+    // The system lets everybody in who comes to this port, and then nobody says a word to them.
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("postgres://user@{}/openrunic", silent.local_addr().unwrap());
+    let error = Database::at(&address).unwrap().ping().await.unwrap_err();
+    let expected = "no connection to the database: it did not answer in time";
+    assert_eq!(error.to_string(), expected);
+}
+
+#[test]
+fn a_busy_application_is_told_apart_from_a_database_that_is_away() {
+    let error = Error::from(PoolError::Timeout(TimeoutType::Wait));
+    let expected = "no connection to the database: all are in use";
+    assert_eq!(error.to_string(), expected);
 }
 
 #[tokio::test]

@@ -3,7 +3,7 @@ use std::str::FromStr;
 use openrunic_database::{
     Database, Practice,
     tables::registration::Patient,
-    testing::{address, database, practice},
+    testing::{OWNER, address, database, discard, empty, practice},
 };
 use serde_json::{Value, json};
 use tokio_postgres::{Client, Config, Error, NoTls, SimpleQueryMessage};
@@ -11,7 +11,12 @@ use uuid::Uuid;
 
 /// A connection for SQL of one's own, as the application or as the owner of the tables.
 pub async fn connect(role: &str) -> Client {
-    let config = Config::from_str(&address(role).await.unwrap()).unwrap();
+    connect_to(&address(role).await.unwrap()).await
+}
+
+/// The same to a database that is not the one all tests share.
+pub async fn connect_to(address: &str) -> Client {
+    let config = Config::from_str(address).unwrap();
     let (client, connection) = config.connect(NoTls).await.unwrap();
     tokio::spawn(connection);
     client
@@ -35,6 +40,40 @@ pub async fn ask_within(client: &Client, practice: Uuid, sql: &str) -> Result<Ve
         client.batch_execute("ROLLBACK").await?;
     }
     Ok(answer?.into_iter().flatten().collect())
+}
+
+/// Which rights on a table a role holds.
+pub async fn rights(client: &Client, role: &str, table: &str) -> String {
+    let sql = format!(
+        "SELECT string_agg(name, ' ' ORDER BY at) FROM unnest(
+            ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) WITH ORDINALITY x(name, at)
+        WHERE has_table_privilege('{role}', '\"{table}\"', name)"
+    );
+    ask(client, &sql)
+        .await
+        .unwrap()
+        .remove(0)
+        .unwrap_or_default()
+}
+
+/// A new database, the connection of somebody who administers it, and the name for a new role.
+pub async fn new_database() -> (String, Client, String) {
+    let address = empty().await.unwrap();
+    let administrator = connect_to(&address).await;
+    administrator.batch_execute("SET ROLE NONE").await.unwrap();
+    (
+        address,
+        administrator,
+        format!("openrunic_test_{}", Uuid::now_v7().simple()),
+    )
+}
+
+/// Deletes both. A role cannot go before the last thing it has rights on.
+pub async fn forget(address: &str, role: &str) {
+    discard(address).await.unwrap();
+    let administrator = connect(OWNER).await;
+    let drop = format!("SET ROLE NONE; DROP ROLE {role}");
+    administrator.batch_execute(&drop).await.unwrap();
 }
 
 /// What a patient needs to be registered with.

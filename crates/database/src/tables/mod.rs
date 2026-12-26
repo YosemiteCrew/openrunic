@@ -2,8 +2,9 @@
 //!
 //! What holds for all of them, unless the comment on one says otherwise:
 //!
-//! - **`id`** is a version 7 UUID made here and never by the database. Those are ordered by time, so
-//!   a table grows at one end and sorting by `id` is roughly sorting by age.
+//! - **`id`** is a version 7 UUID made here and not by the database, unless it was a migration that
+//!   added the row. Those are ordered by time, so a table grows at one end and sorting by `id` is
+//!   roughly sorting by age.
 //! - **`tenant_id`** is the practice the row belongs to. Deleting a practice deletes them all.
 //! - **`created_at` and `updated_at`** are on every table, the ones that are only added to included.
 //! - **Money is whole cents.** Amounts that really have fractions, such as a laboratory value or a

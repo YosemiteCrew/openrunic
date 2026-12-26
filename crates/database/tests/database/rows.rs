@@ -2,23 +2,26 @@
 
 use std::{sync::Arc, time::Duration};
 
-use chrono::NaiveDate;
+use jiff::{Timestamp, civil::date};
 use openrunic_database::{
-    Error, Filter, Order,
+    Database, Error, Filter, Order, Practice,
     tables::{
         Table,
+        care::{CarePlan, CareTeam, CareTeamParticipant, Device, Goal},
         practice::{Facility, Organisation, OrganisationMode, OrganisationStatus, Role, User},
-        registration::{AdministrativeGender, Patient},
-        scheduling::{Appointment, AppointmentStatus},
+        records::BreakGlassGrant,
+        registration::{AdministrativeGender, Patient, RelatedPerson},
+        scheduling::{Appointment, AppointmentStatus, TelehealthVisit},
         stock::StockItem,
     },
-    testing::OWNER,
+    testing::{self, APPLICATION, OWNER},
 };
+use openrunic_schema::Day;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::support::{Opened, ask, connect, new_patient};
+use crate::support::{Opened, ask, connect, connect_to, new_patient};
 
 const EVERYONE: fn() -> Filter = Filter::default;
 
@@ -28,17 +31,14 @@ async fn a_new_row_is_complete() {
     let patient = &opened.patient;
     assert_eq!(patient.tenant_id, opened.id);
     assert_eq!(patient.id.get_version_num(), 7);
-    assert_eq!(
-        patient.birth_date,
-        NaiveDate::from_ymd_opt(1994, 3, 2).unwrap()
-    );
+    assert_eq!(patient.birth_date, Day::from(date(1994, 3, 2)));
     // Left to the database.
     assert_eq!(patient.sex_at_birth, AdministrativeGender::Unknown);
     assert_eq!(patient.race_codes, [""; 0]);
-    let age = patient
-        .updated_at
-        .signed_duration_since(*patient.created_at);
-    assert!(age.abs() < chrono::Duration::seconds(30), "{age}");
+    let age = Timestamp::now().duration_since(*patient.created_at);
+    assert!(age.abs() < jiff::SignedDuration::from_secs(30), "{age}");
+    // So a row that was changed later can be told from one that never was.
+    assert_eq!(patient.updated_at, patient.created_at);
 
     let found = opened
         .open()
@@ -47,6 +47,15 @@ async fn a_new_row_is_complete() {
         .await
         .unwrap();
     assert_eq!(found.as_ref(), Some(patient));
+}
+
+#[test]
+fn identifiers_are_in_the_order_they_were_made_in() {
+    let ids: Vec<Uuid> = (0..10_000).map(|_| Uuid::now_v7()).collect();
+    assert!(ids.is_sorted_by(|earlier, later| earlier < later));
+    let (seconds, _) = ids[0].get_timestamp().unwrap().to_unix();
+    let age = Timestamp::now().as_second() - i64::try_from(seconds).unwrap();
+    assert!((0..30).contains(&age), "{age}");
 }
 
 #[tokio::test]
@@ -253,6 +262,7 @@ async fn a_row_that_is_there_already_is_told_from_other_failures() {
         .await;
     let twice = twice.unwrap_err();
     assert_eq!(twice.taken(), Some("Patient_tenantId_mrn_key"));
+    assert!(!twice.unfit());
     // The record number is somebody's, so it is not in the message.
     assert!(
         !format!("{twice} {twice:?}").contains("OR-100482"),
@@ -273,6 +283,24 @@ async fn a_row_that_is_there_already_is_told_from_other_failures() {
         .unwrap_err();
     assert_eq!(nowhere.taken(), None);
     assert!(matches!(nowhere, Error::Unreadable(_)), "{nowhere}");
+}
+
+/// What refuses it is a trigger, and that has no constraint to name.
+#[tokio::test]
+async fn an_emergency_that_was_declared_already_is_told_from_other_failures_too() {
+    let opened = Opened::new().await;
+    let open = opened.open().await;
+    let user = json!({ "email": "a@example.com", "givenName": "Testy", "familyName": "Readerson" });
+    let user: User = open.insert(&user).await.unwrap();
+    let emergency = json!({
+        "userId": user.id,
+        "patientId": opened.patient.id,
+        "reason": "Collapsed in reception.",
+        "expiresAt": "2099-01-01T00:00:00.000Z",
+    });
+    open.insert::<BreakGlassGrant>(&emergency).await.unwrap();
+    let twice = open.insert::<BreakGlassGrant>(&emergency).await;
+    assert_eq!(twice.unwrap_err().taken(), Some(""));
 }
 
 /// A patient as somebody might mistake it for.
@@ -380,6 +408,112 @@ async fn a_value_the_database_cannot_use_is_not_repeated() {
         .unwrap_err();
     assert_eq!(error.to_string(), "the database refused a value (22007)");
     assert_eq!(format!("{error:?}"), error.to_string());
+    assert!(error.unfit());
+}
+
+/// Adds the row with each of these changes to it, which the rule of that name has to refuse. The
+/// ones without a name are accepted.
+async fn keeps_to<T: Table>(opened: &Opened, mut row: Value, changes: Value) {
+    let plain = row.clone();
+    for change in changes.as_array().unwrap() {
+        let (rule, fields) = (change[0].as_str().unwrap(), change[1].as_object().unwrap());
+        row.clone_from(&plain);
+        row.as_object_mut().unwrap().extend(fields.clone());
+        let Err(refused) = opened.open().await.insert::<T>(&row).await else {
+            assert_eq!(rule, "", "{change}");
+            continue;
+        };
+        let expected = format!("violates check constraint \"{rule}\" (23514)");
+        let said = refused.to_string();
+        assert!(said.ends_with(&expected), "{change}: {said}");
+        assert!(refused.unfit());
+    }
+}
+
+/// Nothing reads these from outside yet, so what a table itself refuses is all that is refused.
+#[tokio::test]
+async fn a_row_that_makes_no_sense_is_refused_by_its_table() {
+    let opened = Opened::new().await;
+    let patient = opened.patient.id;
+    let open = opened.open().await;
+    let user = json!({ "email": "a@example.com", "givenName": "Testy", "familyName": "Readerson" });
+    let user = open.insert::<User>(&user).await.unwrap().id;
+    let mother = json!({ "patientId": patient, "relationshipCode": "MTH",
+                         "givenName": "Marta", "familyName": "Patientsson" });
+    let mother = open.insert::<RelatedPerson>(&mother).await.unwrap().id;
+    let team = json!({ "patientId": patient });
+    let team = open.insert::<CareTeam>(&team).await.unwrap().id;
+    open.commit().await.unwrap();
+
+    let goal = json!({ "patientId": patient, "description": "HbA1c below 7%" });
+    let changes = json!([
+        ["", {}],
+        ["", { "targetValue": 7, "targetUnit": "%" }],
+        ["", { "targetLow": 110, "targetHigh": 130, "targetUnit": "mm[Hg]" }],
+        ["", { "targetLow": 7, "targetHigh": 7, "targetUnit": "%" }],
+        // Whoever reads one of the two gets another answer than whoever reads the other.
+        ["Goal_target_value_or_range",
+            { "targetValue": 7, "targetLow": 6, "targetHigh": 8, "targetUnit": "%" }],
+        ["Goal_target_range_ordered",
+            { "targetLow": 130, "targetHigh": 110, "targetUnit": "mm[Hg]" }],
+        // Below seven of what?
+        ["Goal_target_needs_unit", { "targetValue": 7 }],
+        ["Goal_target_needs_unit", { "targetLow": 110, "targetHigh": 130 }],
+        ["Goal_description_not_blank", { "description": "   " }],
+    ]);
+    keeps_to::<Goal>(&opened, goal, changes).await;
+
+    let device = json!({ "patientId": patient, "typeText": "Cardiac pacemaker" });
+    let snomed = "http://snomed.info/sct";
+    let changes = json!([
+        // From a letter, as most older implants are.
+        ["", {}],
+        // From a scanner, which reads out more than anybody would type.
+        ["", { "deviceIdentifier": "08717648200274", "udiCarrierHrf": "+".repeat(300) }],
+        ["", { "typeCode": "14106009", "typeSystem": snomed }],
+        ["Device_type_code_with_system", { "typeCode": "14106009" }],
+        ["Device_type_code_with_system", { "typeSystem": snomed }],
+        ["Device_type_text_not_blank", { "typeText": "   " }],
+        ["Device_dates_ordered",
+            { "manufactureDate": "2026-01-05", "expirationDate": "2025-01-05" }],
+    ]);
+    keeps_to::<Device>(&opened, device, changes).await;
+
+    let plan = json!({ "patientId": patient, "narrative": "Continue metformin." });
+    let changes = json!([
+        ["", {}],
+        ["CarePlan_narrative_not_blank", { "narrative": "   " }],
+        ["CarePlan_period_ordered",
+            { "periodStart": "2026-03-01T00:00:00Z", "periodEnd": "2026-02-01T00:00:00Z" }],
+    ]);
+    keeps_to::<CarePlan>(&opened, plan, changes).await;
+
+    let member = json!({ "careTeamId": team, "patientId": patient, "roleCode": "207Q00000X",
+                         "roleSystem": "http://nucc.org/provider-taxonomy" });
+    // Each kind of member names somebody of that kind, and the patient is named by the team.
+    let rule = "CareTeamParticipant_member_matches_type";
+    let changes = json!([
+        ["", { "memberType": "USER", "memberUserId": user }],
+        ["", { "memberType": "RELATED_PERSON", "memberRelatedPersonId": mother }],
+        ["", { "memberType": "PATIENT" }],
+        [rule, { "memberType": "USER" }],
+        [rule, { "memberType": "RELATED_PERSON" }],
+        [rule, { "memberType": "USER", "memberUserId": user, "memberRelatedPersonId": mother }],
+        [rule, { "memberType": "PATIENT", "memberUserId": user }],
+    ]);
+    keeps_to::<CareTeamParticipant>(&opened, member, changes).await;
+
+    let emergency = json!({ "userId": user, "patientId": patient, "reason": "Collapsed.",
+                            "grantedAt": "2026-08-17T15:00:00Z",
+                            "expiresAt": "2026-08-17T16:00:00Z" });
+    let changes = json!([
+        ["", {}],
+        ["BreakGlassGrant_reason_not_blank", { "reason": "   " }],
+        ["BreakGlassGrant_window_ordered", { "expiresAt": "2026-08-17T14:00:00Z" }],
+        // It would look as if somebody had been let in, and nobody ever was.
+        ["BreakGlassGrant_window_ordered", { "expiresAt": "2026-08-17T15:00:00Z" }],
+    ]);
+    keeps_to::<BreakGlassGrant>(&opened, emergency, changes).await;
 }
 
 /// Three patients to look for.
@@ -453,6 +587,11 @@ async fn a_filter_finds_the_rows_it_describes() {
         (
             "none of none",
             filter().is_none_of("email", [""; 0]),
+            "AB_7",
+        ),
+        (
+            "none of these, one of which is absent",
+            filter().is_none_of("email", [none, Some("?")]),
             "AB_7",
         ),
         ("set", filter().is_set("email", true), "AB_7"),
@@ -545,6 +684,24 @@ async fn a_filter_finds_the_rows_it_describes() {
 }
 
 #[tokio::test]
+async fn a_filter_can_name_any_text_and_any_number_of_them() {
+    let opened = Opened::new().await;
+    let open = opened.open().await;
+    let odd = r#"{a,"b\ NULL}"#;
+    open.insert::<Patient>(&new_patient(odd)).await.unwrap();
+    let count = async |filter: Filter| open.count::<Patient>(&filter).await.unwrap();
+    let texts = [odd, "NULL", ""];
+    assert_eq!(count(EVERYONE().is_one_of("mrn", texts)).await, 1);
+    assert_eq!(count(EVERYONE().is_none_of("mrn", texts)).await, 1);
+
+    // A statement has room for fewer values than this.
+    let many = || (0..70_000).map(|_| Uuid::now_v7());
+    let with_one = many().chain([opened.patient.id]);
+    assert_eq!(count(EVERYONE().is_one_of("id", with_one)).await, 1);
+    assert_eq!(count(EVERYONE().is_none_of("id", many())).await, 2);
+}
+
+#[tokio::test]
 async fn a_list_is_in_order_and_in_parts() {
     let opened = three().await;
     let open = opened.open().await;
@@ -574,6 +731,64 @@ async fn a_list_is_in_order_and_in_parts() {
     assert_eq!(list(&[], 1..3).await, "AB_7 ABC7");
     assert_eq!(list(&[], 3..9).await, "");
     assert_eq!(list(&[], 2..2).await, "");
+}
+
+/// Such as a goal without a date, which is more urgent than any with one.
+#[tokio::test]
+async fn what_has_nothing_in_the_column_can_be_the_smallest() {
+    let opened = three().await;
+    let open = opened.open().await;
+    for (mrn, name) in [("AB_7", "Ada"), ("ABC7", "Bea")] {
+        let this = Filter::default().is("mrn", mrn);
+        let change = json!({ "preferredName": name });
+        open.update::<Patient>(&this, &change).await.unwrap();
+    }
+    for (order, expected) in [
+        (
+            Order::EmptyThenRising("preferredName"),
+            "OR-100482 AB_7 ABC7",
+        ),
+        (
+            Order::FallingThenEmpty("preferredName"),
+            "ABC7 AB_7 OR-100482",
+        ),
+    ] {
+        let found: Vec<Patient> = open.list(&EVERYONE(), &[order], 0..9).await.unwrap();
+        let found: Vec<_> = found.iter().map(|patient| patient.mrn.as_str()).collect();
+        assert_eq!(found.join(" "), expected, "{order:?}");
+    }
+}
+
+/// That is most of the work, and a practice can have a hundred thousand patients.
+#[tokio::test]
+async fn only_the_rows_that_are_asked_for_are_written_as_json() {
+    let address = testing::empty().await.unwrap();
+    let database = Database::at(&address).unwrap();
+    database.migrate(APPLICATION).await.unwrap();
+    let client = connect_to(&address).await;
+    // A column that counts how often it is written as JSON.
+    let counted = r#"CREATE TYPE counted AS ENUM ('it');
+        CREATE SEQUENCE written;
+        CREATE FUNCTION written(counted) RETURNS json LANGUAGE sql
+            AS $$ SELECT to_json(nextval('written')) $$;
+        CREATE CAST (counted AS json) WITH FUNCTION written(counted);
+        ALTER TABLE "Patient" ADD COLUMN "counted" counted NOT NULL DEFAULT 'it'"#;
+    client.batch_execute(counted).await.unwrap();
+    let id = testing::practice(&database).await.unwrap();
+    let open = database.practice(id).await.unwrap();
+    for mrn in ["OR-1", "OR-2", "OR-3"] {
+        open.insert::<Patient>(&new_patient(mrn)).await.unwrap();
+    }
+    client
+        .batch_execute("SELECT setval('written', 1)")
+        .await
+        .unwrap();
+    let last = [Order::Falling("mrn")];
+    let last: Vec<Patient> = open.list(&EVERYONE(), &last, 0..1).await.unwrap();
+    assert_eq!(last[0].mrn, "OR-3");
+    let written = ask(&client, "SELECT last_value FROM written").await;
+    assert_eq!(written.unwrap(), [Some("2".to_owned())]);
+    testing::discard(&address).await.unwrap();
 }
 
 #[tokio::test]
@@ -619,4 +834,203 @@ async fn numbers_moments_and_documents_come_back_as_they_went() {
     assert_eq!(appointment.start.to_string(), "2026-08-17T07:30:00.125Z");
     assert_eq!(appointment.status, AppointmentStatus::CheckedIn);
     assert_eq!(appointment.recurrence_rule, Some(rule));
+}
+
+/// Two people take the last chair in a waiting room. The second has to see that it is gone.
+#[tokio::test]
+async fn a_row_that_is_held_waits_for_nobody_but_its_holder() {
+    let opened = Opened::new().await;
+    let mrn = |mrn: &'static str| Filter::default().is("mrn", mrn);
+    let first = opened.open().await;
+    let held: Patient = first.hold(&mrn("OR-100482")).await.unwrap().unwrap();
+    assert_eq!(held, opened.patient);
+    assert_eq!(first.hold::<Patient>(&mrn("?")).await.unwrap(), None);
+
+    // Reading does not wait, and neither does holding another row.
+    let second = opened.open().await;
+    let other: Patient = second.insert(&new_patient("OR-2")).await.unwrap();
+    assert_eq!(second.hold(&mrn("OR-2")).await.unwrap(), Some(other));
+    let unchanged: Patient = second.find(&mrn("OR-100482")).await.unwrap().unwrap();
+    assert_eq!(unchanged.preferred_name, None);
+
+    let waits = tokio::spawn(async move {
+        let held: Option<Patient> = second.hold(&mrn("OR-100482")).await.unwrap();
+        held.unwrap().preferred_name
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!waits.is_finished());
+
+    let change = json!({ "preferredName": "Tess" });
+    first
+        .update::<Patient>(&mrn("OR-100482"), &change)
+        .await
+        .unwrap();
+    first.commit().await.unwrap();
+    assert_eq!(waits.await.unwrap().as_deref(), Some("Tess"));
+}
+
+#[tokio::test]
+async fn a_column_can_be_asked_for_by_itself() {
+    let opened = three().await;
+    let open = opened.open().await;
+    let day = Filter::default().is("birthDate", "1994-03-02");
+    let days: Vec<Day> = open.values::<Patient, _>("birthDate", &day).await.unwrap();
+    assert_eq!(days, [Day::from(date(1994, 3, 2))]);
+
+    let named = Filter::default().is_set("email", true);
+    let emails: Vec<String> = open.values::<Patient, _>("email", &named).await.unwrap();
+    assert_eq!(emails, ["quux@example.com"]);
+    let every = open.values::<Patient, _>("email", &EVERYONE()).await;
+    let mut every: Vec<Option<String>> = every.unwrap();
+    every.sort_unstable();
+    assert_eq!(every, [None, Some("quux@example.com".to_owned())]);
+    // One practice never answers for another here either.
+    let other = Opened::new().await;
+    let ids: Vec<Uuid> = other
+        .open()
+        .await
+        .values::<Patient, _>("id", &EVERYONE())
+        .await
+        .unwrap();
+    assert_eq!(ids, [other.patient.id]);
+}
+
+#[test]
+fn a_filter_says_which_values_it_names() {
+    let names = |filter: Filter| filter.names("mrn").map(str::to_owned).collect::<Vec<_>>();
+    let none: Option<&str> = None;
+    assert_eq!(names(Filter::default()), [""; 0]);
+    assert_eq!(names(Filter::default().is("mrn", "A").is("id", "B")), ["A"]);
+    assert_eq!(names(Filter::default().is("mrn", none)), [""; 0]);
+    let both = Filter::default()
+        .is_one_of("mrn", ["A", "B"])
+        .is("mrn", "C");
+    assert_eq!(names(both), ["A", "B", "C"]);
+    let others = Filter::default()
+        .is_none_of("mrn", ["A"])
+        .contains("mrn", "B")
+        .after("mrn", "C")
+        .is_set("mrn", true)
+        .either([Filter::default().is("mrn", "D")]);
+    assert_eq!(names(others), [""; 0]);
+}
+
+#[tokio::test]
+async fn a_row_can_be_found_by_the_row_it_points_at() {
+    let opened = Opened::new().await;
+    let open = opened.open().await;
+    let (facility, provider) = site_and_provider(&open).await;
+    let mut visits = Vec::new();
+    for day in [17, 18] {
+        let start = format!("2026-08-{day}T07:30:00Z");
+        let booked = booking(facility, provider, &start);
+        let booked: Appointment = open.insert(&booked).await.unwrap();
+        let visit = json!({
+            "appointmentId": booked.id,
+            "vendorId": "demo",
+            "roomRef": format!("room-{day}"),
+            "joinUrl": "https://video.example.org/room",
+            "scheduledStart": start,
+            "expiresAt": start,
+        });
+        visits.push(open.insert::<TelehealthVisit>(&visit).await.unwrap());
+    }
+
+    let later = Filter::default().after("start", "2026-08-17T12:00:00.000Z");
+    let theirs = Filter::default().whose::<Appointment>("appointmentId", later.clone());
+    let found: Vec<TelehealthVisit> = open.list(&theirs, &[], 0..9).await.unwrap();
+    assert_eq!(found, visits[1..]);
+    // The condition is about the appointment, so it goes together with others about the visit.
+    let both = theirs.is("roomRef", "room-17");
+    assert_eq!(open.count::<TelehealthVisit>(&both).await.unwrap(), 0);
+    let nobody = later.is("providerId", Uuid::now_v7());
+    let nobody = Filter::default().whose::<Appointment>("appointmentId", nobody);
+    assert_eq!(open.count::<TelehealthVisit>(&nobody).await.unwrap(), 0);
+    let every = Filter::default().whose::<Appointment>("appointmentId", EVERYONE());
+    assert_eq!(open.count::<TelehealthVisit>(&every).await.unwrap(), 2);
+    // Only the visit has such a column. So this is a mistake, and not one more condition on it.
+    let mistaken = Filter::default().is("roomRef", "room-17");
+    let mistaken = Filter::default().whose::<Appointment>("appointmentId", mistaken);
+    let error = open.count::<TelehealthVisit>(&mistaken).await.unwrap_err();
+    assert!(error.to_string().contains("(42703)"), "{error}");
+}
+
+/// Postgres would take the first of these: there is such a provider, only not in this practice.
+#[tokio::test]
+async fn a_row_cannot_point_at_one_of_another_practice() {
+    let opened = Opened::new().await;
+    let elsewhere = Opened::new().await;
+    let there = elsewhere.open().await;
+    let (_, stranger) = site_and_provider(&there).await;
+    there.commit().await.unwrap();
+
+    let open = opened.open().await;
+    let (facility, provider) = site_and_provider(&open).await;
+    let start = "2026-08-17T07:30:00Z";
+    let theirs = booking(facility, stranger, start);
+    let error = open.insert::<Appointment>(&theirs).await.unwrap_err();
+    assert_eq!(error.dangling().unwrap(), ["providerId"]);
+    assert_eq!(
+        error.to_string(),
+        "there is no such row as is named in providerId"
+    );
+    assert_eq!(error.taken(), None);
+
+    let nowhere = booking(Uuid::now_v7(), Uuid::now_v7(), start);
+    let error = open.insert::<Appointment>(&nowhere).await.unwrap_err();
+    let mut columns = error.dangling().unwrap().to_vec();
+    columns.sort_unstable();
+    assert_eq!(columns, ["facilityId", "providerId"]);
+
+    // Nothing was asked of the table yet, so the transaction goes on, and what is there is taken.
+    let booked = booking(facility, provider, start);
+    let booked: Appointment = open.insert(&booked).await.unwrap();
+    let this = Filter::default().is("id", booked.id);
+    let change = json!({ "providerId": stranger });
+    let error = open.update::<Appointment>(&this, &change).await;
+    assert_eq!(error.unwrap_err().dangling().unwrap(), ["providerId"]);
+    let change = json!({ "patientId": opened.patient.id });
+    let changed: Vec<Appointment> = open.update(&this, &change).await.unwrap();
+    assert_eq!(changed[0].patient_id, Some(opened.patient.id));
+}
+
+/// Both are there, but the member would be in the team of somebody else.
+#[tokio::test]
+async fn two_columns_that_do_not_go_together_are_told_apart_from_a_failure() {
+    let opened = Opened::new().await;
+    let open = opened.open().await;
+    let other: Patient = open.insert(&new_patient("OR-2")).await.unwrap();
+    let team = json!({ "patientId": opened.patient.id, "name": "Diabetes", "status": "ACTIVE" });
+    let team: CareTeam = open.insert(&team).await.unwrap();
+    let member = json!({
+        "careTeamId": team.id,
+        "patientId": other.id,
+        "memberType": "PATIENT",
+        "roleCode": "116154003",
+        "roleSystem": "http://snomed.info/sct",
+    });
+    let error = open.insert::<CareTeamParticipant>(&member).await;
+    let error = error.unwrap_err();
+    assert_eq!(error.dangling().unwrap(), [""; 0], "{error}");
+}
+
+/// Where to book, and with whom.
+async fn site_and_provider(open: &Practice) -> (Uuid, Uuid) {
+    let facility = json!({ "name": "Main street", "code": "MAIN" });
+    let facility: Facility = open.insert(&facility).await.unwrap();
+    let user = json!({ "email": "a@example.com", "givenName": "Testy", "familyName": "Carer" });
+    let user: User = open.insert(&user).await.unwrap();
+    (facility.id, user.id)
+}
+
+fn booking(facility: Uuid, provider: Uuid, start: &str) -> Value {
+    json!({
+        "facilityId": facility,
+        "providerId": provider,
+        "typeCode": "FU",
+        "typeDisplay": "Follow-up",
+        "start": start,
+        "end": start,
+        "durationMinutes": 30,
+    })
 }

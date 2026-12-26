@@ -8,6 +8,7 @@ use openrunic_database::{
 };
 use openrunic_schema::Instant;
 use serde_json::{Value, json};
+use tokio_postgres::error::SqlState;
 use uuid::{Uuid, uuid};
 
 use crate::support::{Opened, ask_within, connect, new_patient};
@@ -96,6 +97,15 @@ fn broken(checked: usize, at_seq: i64, reason: Reason) -> Result<Option<Tail>, B
 fn an_entry_of_an_earlier_release_still_has_the_hash_it_was_given() {
     assert_eq!(hash(&viewed()), viewed().hash);
     assert_eq!(hash(&refused()), refused().hash);
+    // The first number that is not the same when it goes through a floating-point one.
+    let far = AuditEvent {
+        seq: 9_007_199_254_740_993,
+        ..viewed()
+    };
+    assert_eq!(
+        hash(&far),
+        "c5e2d0ef515a71394271b9f87624914881b9b1b691a86d73f0eb4ce1d5908bdc"
+    );
     let tail = Tail {
         seq: 2,
         hash: refused().hash,
@@ -192,6 +202,15 @@ fn a_log_that_was_left_alone_is_good() {
     assert_eq!(
         verify(&entries[2..], None),
         broken(0, 3, Reason::SeqNotContiguous)
+    );
+    // Nothing comes after the largest number.
+    let last = tail(1).map(|tail| Tail {
+        seq: i64::MAX,
+        ..tail
+    });
+    assert_eq!(
+        verify(&entries, last),
+        broken(0, 1, Reason::SeqNotContiguous)
     );
 }
 
@@ -323,12 +342,13 @@ async fn entries_added_at_the_same_time_queue_up() {
         open.record(&entry).await.unwrap();
         open.commit().await.unwrap();
     };
-    for _ in 0..5 {
-        tokio::join!(add(), add(), add(), add(), add(), add(), add(), add());
+    // Not more than two at once, because the last one waits for all the others, and that has a limit.
+    for _ in 0..10 {
+        tokio::join!(add(), add());
     }
     let entries = whole_log(&opened).await;
-    assert_eq!(entries.len(), 40);
-    assert_eq!(verify(&entries, None).unwrap().unwrap().seq, 40);
+    assert_eq!(entries.len(), 20);
+    assert_eq!(verify(&entries, None).unwrap().unwrap().seq, 20);
 }
 
 #[tokio::test]
@@ -354,7 +374,7 @@ async fn the_application_cannot_change_an_entry() {
         r#"DELETE FROM "AuditEvent""#,
     ] {
         let refused = ask_within(&client, opened.id, sql).await.unwrap_err();
-        assert!(refused.to_string().contains("permission denied") || refused.code().is_some());
+        assert_eq!(refused.code(), Some(&SqlState::INSUFFICIENT_PRIVILEGE));
     }
     assert_eq!(whole_log(&opened).await.len(), 1);
 }

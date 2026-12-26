@@ -1,7 +1,6 @@
 //! What is planned for a patient, by whom, and what they carry with them.
 
-use chrono::NaiveDate;
-use openrunic_schema::Instant;
+use openrunic_schema::{Day, Instant};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -280,10 +279,10 @@ pub struct Goal {
     pub target_high: Option<f64>,
     /// UCUM unit for whichever of the two is set. Coded.
     pub target_unit: Option<String>,
-    pub start_date: Option<NaiveDate>,
+    pub start_date: Option<Day>,
     /// When the target is meant to be reached. The one target element US Core
     /// requires support for.
-    pub due_date: Option<NaiveDate>,
+    pub due_date: Option<Day>,
     /// Why it was given up on, for a goal that was. Only meaningful when the
     /// lifecycle status says so.
     pub status_reason: Option<String>,
@@ -361,8 +360,8 @@ pub struct Device {
     pub serial_number: Option<String>,
     pub manufacturer: Option<String>,
     pub model_number: Option<String>,
-    pub manufacture_date: Option<NaiveDate>,
-    pub expiration_date: Option<NaiveDate>,
+    pub manufacture_date: Option<Day>,
+    pub expiration_date: Option<Day>,
     pub created_at: Instant,
     pub updated_at: Instant,
 }

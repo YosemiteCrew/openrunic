@@ -66,6 +66,16 @@ const LEDGER: &str = r#"CREATE TABLE IF NOT EXISTS "_prisma_migrations" (
     "applied_steps_count" INTEGER NOT NULL DEFAULT 0
 )"#;
 
+/// Stops when there are tables here and no record of any migration. Then this is the database of
+/// something else, and what comes next would let the application read and change all that is in it.
+const STRANGERS: &str = r#"DO $$ BEGIN
+    IF to_regclass('"_prisma_migrations"') IS NULL
+        AND EXISTS (SELECT FROM pg_tables WHERE schemaname = 'public')
+    THEN
+        RAISE EXCEPTION 'it has tables, and no record that openrunic made them; openrunic needs a database of its own';
+    END IF;
+END $$"#;
+
 /// The tables that are only ever added to.
 const LEDGERS: [&str; 4] = [
     "AuditEvent",
@@ -79,8 +89,10 @@ const LEDGERS: [&str; 4] = [
 pub struct Migrated {
     /// The migrations this database did not have yet, in the order they were applied.
     pub added: Vec<&'static str>,
-    /// Whether the role the application connects as is there. When it is not, somebody still has to
-    /// make it and then do this again.
+    /// The role the application connects as.
+    pub role: String,
+    /// Whether that role is there. When it is not, somebody still has to make it and then do this
+    /// again.
     pub has_role: bool,
 }
 
@@ -97,19 +109,21 @@ impl Database {
     /// # Errors
     ///
     /// The migration that failed, and why. An earlier release could leave one half done, and then
-    /// nothing is applied until somebody has looked at it. A role that the walls between practices
-    /// would not hold is refused as well.
+    /// nothing is applied until somebody has looked at it. The database of another program is left as
+    /// it is, and a role that the walls between practices would not hold is refused as well.
     pub async fn migrate(&self, role: &str) -> Result<Migrated, Error> {
         // The lock belongs to the connection, so it is let go of by closing it.
         let owner = deadpool_postgres::Object::take(self.pool.get().await?);
         let lock = format!(
-            "SET lock_timeout = '60s'; SELECT pg_advisory_lock({LOCK}); RESET lock_timeout; {LEDGER}"
+            "SET search_path = public;
+            SET lock_timeout = '60s'; SELECT pg_advisory_lock({LOCK}); RESET lock_timeout;
+            {STRANGERS}; {LEDGER}"
         );
         owner.batch_execute(&lock).await?;
         // The migration that brought in the policies reads the name from here, too.
         let name = "SELECT set_config('openrunic.app_role',
             coalesce(nullif(current_setting('openrunic.app_role', true), ''), $1), false)";
-        owner.query(name, &[&role]).await?;
+        let role = owner.query_one(name, &[&role]).await?.try_get(0)?;
 
         let ledger = r#"SELECT "migration_name", "finished_at" IS NOT NULL
             FROM "_prisma_migrations" WHERE "rolled_back_at" IS NULL"#;
@@ -147,7 +161,11 @@ impl Database {
         let has_role = "SELECT EXISTS (SELECT FROM pg_roles
             WHERE rolname = current_setting('openrunic.app_role'))";
         let has_role = owner.query_one(has_role, &[]).await?.try_get(0)?;
-        Ok(Migrated { added, has_role })
+        Ok(Migrated {
+            added,
+            role,
+            has_role,
+        })
     }
 }
 
@@ -171,9 +189,10 @@ fn rights() -> String {
                 RAISE EXCEPTION 'the role % is not held to any policy; make it again with NOSUPERUSER NOBYPASSRLS', application;
             END IF;
             IF EXISTS (
-                SELECT FROM pg_tables WHERE schemaname = 'public' AND tableowner = application
+                SELECT FROM pg_tables
+                WHERE schemaname = 'public' AND pg_has_role(application, tableowner, 'MEMBER')
             ) THEN
-                RAISE EXCEPTION 'the role % owns tables, so it could take the policies off them; the application needs a role of its own', application;
+                RAISE EXCEPTION 'the role % owns tables or belongs to a role that does, so it could take the policies off them; the application needs a role of its own', application;
             END IF;
             IF NOT has_table_privilege(application, '"Patient"', 'SELECT') THEN
                 EXECUTE format('GRANT USAGE ON SCHEMA public TO %I', application);

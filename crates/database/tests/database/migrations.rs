@@ -7,9 +7,7 @@ use openrunic_database::{
     testing::{self, APPLICATION, OWNER},
 };
 
-use tokio_postgres::Client;
-
-use crate::support::ask;
+use crate::support::{ask, connect_to, forget, new_database, rights};
 
 const FOLDER: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -17,7 +15,7 @@ const FOLDER: &str = concat!(
 );
 
 /// The name of every migration in the folder, in order.
-fn folder() -> Vec<String> {
+pub fn folder() -> Vec<String> {
     let entries = fs::read_dir(FOLDER).unwrap().map(|entry| entry.unwrap());
     let folders = entries.filter(|entry| entry.path().is_dir());
     let mut names: Vec<_> = folders
@@ -25,13 +23,6 @@ fn folder() -> Vec<String> {
         .collect();
     names.sort_unstable();
     names
-}
-
-async fn connect(address: &str) -> Client {
-    let config: tokio_postgres::Config = address.parse().unwrap();
-    let (client, connection) = config.connect(tokio_postgres::NoTls).await.unwrap();
-    tokio::spawn(connection);
-    client
 }
 
 #[tokio::test]
@@ -47,7 +38,7 @@ async fn a_new_database_gets_every_migration_once() {
     let ledger = r#"SELECT concat_ws(' ', "migration_name", "checksum", "applied_steps_count",
             "finished_at" >= "started_at", "rolled_back_at" IS NULL, "logs" IS NULL)
         FROM "_prisma_migrations" ORDER BY "started_at""#;
-    let recorded = ask(&connect(&address).await, ledger).await.unwrap();
+    let recorded = ask(&connect_to(&address).await, ledger).await.unwrap();
     let expected = folder().into_iter().map(|name| {
         let script = fs::read(Path::new(FOLDER).join(&name).join("migration.sql")).unwrap();
         Some(format!("{name} {} 1 t t t", sha256(&script)))
@@ -62,6 +53,21 @@ fn sha256(bytes: &[u8]) -> String {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
+}
+
+#[tokio::test]
+async fn the_tables_are_in_public_whatever_the_server_would_choose() {
+    let address = testing::empty().await.unwrap();
+    let client = connect_to(&address).await;
+    client.batch_execute("CREATE SCHEMA other").await.unwrap();
+    let chosen = format!("{address}%20-c%20search_path%3Dother,public");
+    let database = Database::at(&chosen).unwrap();
+    database.migrate(APPLICATION).await.unwrap();
+    let schemas = "SELECT DISTINCT schemaname FROM pg_tables
+        WHERE schemaname IN ('other', 'public')";
+    let schemas = ask(&client, schemas).await.unwrap();
+    assert_eq!(schemas, [Some("public".to_owned())]);
+    testing::discard(&address).await.unwrap();
 }
 
 #[tokio::test]
@@ -82,10 +88,10 @@ async fn two_that_migrate_at_once_take_turns() {
 #[tokio::test]
 async fn a_migration_that_fails_leaves_nothing_behind_and_can_be_tried_again() {
     let address = testing::empty().await.unwrap();
-    let (database, client) = (Database::at(&address).unwrap(), connect(&address).await);
+    let (database, client) = (Database::at(&address).unwrap(), connect_to(&address).await);
     // In the way of the second migration, after much of it has run.
     client
-        .batch_execute(r#"CREATE TABLE "TerminologyCode" ()"#)
+        .batch_execute(r#"CREATE VIEW "TerminologyCode" AS SELECT 1"#)
         .await
         .unwrap();
     let names = folder();
@@ -94,12 +100,12 @@ async fn a_migration_that_fails_leaves_nothing_behind_and_can_be_tried_again() {
     assert!(error.starts_with(&expected), "{error}");
 
     let tables = "SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace
-        AND relkind = 'r' AND relname IN ('Patient', 'TerminologyCode')";
+        AND relname IN ('Patient', 'TerminologyCode')";
     let left = ask(&client, tables).await.unwrap();
     assert_eq!(left, [Some("TerminologyCode".to_owned())]);
 
     client
-        .batch_execute(r#"DROP TABLE "TerminologyCode""#)
+        .batch_execute(r#"DROP VIEW "TerminologyCode""#)
         .await
         .unwrap();
     assert_eq!(
@@ -110,9 +116,29 @@ async fn a_migration_that_fails_leaves_nothing_behind_and_can_be_tried_again() {
 }
 
 #[tokio::test]
+async fn the_database_of_another_program_is_left_as_it_is() {
+    let address = testing::empty().await.unwrap();
+    let (database, client) = (Database::at(&address).unwrap(), connect_to(&address).await);
+    client
+        .batch_execute("CREATE TABLE theirs ()")
+        .await
+        .unwrap();
+    let error = database.migrate(APPLICATION).await.unwrap_err().to_string();
+    let expected = "the database refused: it has tables, and no record that openrunic made them; \
+                    openrunic needs a database of its own (P0001)";
+    assert_eq!(error, expected);
+
+    let tables = "SELECT tablename FROM pg_tables WHERE schemaname = 'public'";
+    let tables = ask(&client, tables).await.unwrap();
+    assert_eq!(tables, [Some("theirs".to_owned())]);
+    assert_eq!(rights(&client, APPLICATION, "theirs").await, "");
+    testing::discard(&address).await.unwrap();
+}
+
+#[tokio::test]
 async fn a_migration_that_was_left_half_done_is_for_somebody_to_look_at() {
     let address = testing::empty().await.unwrap();
-    let (database, client) = (Database::at(&address).unwrap(), connect(&address).await);
+    let (database, client) = (Database::at(&address).unwrap(), connect_to(&address).await);
     database.migrate(APPLICATION).await.unwrap();
     let last = folder().pop().unwrap();
     let unfinished = format!(
@@ -133,43 +159,9 @@ async fn a_migration_that_was_left_half_done_is_for_somebody_to_look_at() {
     testing::discard(&address).await.unwrap();
 }
 
-/// Which rights on a table a role holds.
-async fn rights(client: &Client, role: &str, table: &str) -> String {
-    let sql = format!(
-        "SELECT string_agg(name, ' ' ORDER BY at) FROM unnest(
-            ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) WITH ORDINALITY x(name, at)
-        WHERE has_table_privilege('{role}', '\"{table}\"', name)"
-    );
-    ask(client, &sql)
-        .await
-        .unwrap()
-        .remove(0)
-        .unwrap_or_default()
-}
-
-/// A new database, the connection of somebody who administers it, and the name for a new role.
-async fn new() -> (String, Client, String) {
-    let address = testing::empty().await.unwrap();
-    let administrator = connect(&address).await;
-    administrator.batch_execute("SET ROLE NONE").await.unwrap();
-    (
-        address,
-        administrator,
-        format!("openrunic_test_{}", uuid::Uuid::now_v7().simple()),
-    )
-}
-
-/// Deletes both. A role cannot go before the last thing it has rights on.
-async fn forget(address: &str, role: &str) {
-    testing::discard(address).await.unwrap();
-    let administrator = connect(&testing::address(OWNER).await.unwrap()).await;
-    let drop = format!("SET ROLE NONE; DROP ROLE {role}");
-    administrator.batch_execute(&drop).await.unwrap();
-}
-
 #[tokio::test]
 async fn a_role_that_was_made_late_gets_its_rights_the_next_time() {
-    let (address, administrator, role) = new().await;
+    let (address, administrator, role) = new_database().await;
     let database = Database::at(&address).unwrap();
     let migrated = database.migrate(&role).await.unwrap();
     assert!(!migrated.has_role);
@@ -181,6 +173,7 @@ async fn a_role_that_was_made_late_gets_its_rights_the_next_time() {
         migrated,
         Migrated {
             added: Vec::new(),
+            role: role.clone(),
             has_role: true
         }
     );
@@ -212,7 +205,7 @@ async fn a_role_that_was_made_late_gets_its_rights_the_next_time() {
 
 #[tokio::test]
 async fn a_role_with_another_name_has_the_same_rights() {
-    let (address, administrator, role) = new().await;
+    let (address, administrator, role) = new_database().await;
     administrator
         .batch_execute(&format!("CREATE ROLE {role}"))
         .await
@@ -225,6 +218,7 @@ async fn a_role_with_another_name_has_the_same_rights() {
         .await
         .unwrap();
     assert!(migrated.has_role);
+    assert_eq!(migrated.role, role);
     let everything = "SELECT INSERT UPDATE DELETE";
     assert_eq!(rights(&administrator, &role, "Patient").await, everything);
     assert_eq!(
@@ -237,7 +231,7 @@ async fn a_role_with_another_name_has_the_same_rights() {
 
 #[tokio::test]
 async fn what_an_operator_took_away_is_not_given_back() {
-    let (address, administrator, role) = new().await;
+    let (address, administrator, role) = new_database().await;
     let database = Database::at(&address).unwrap();
     administrator
         .batch_execute(&format!("CREATE ROLE {role}"))
@@ -256,17 +250,19 @@ async fn what_an_operator_took_away_is_not_given_back() {
 
 #[tokio::test]
 async fn a_role_that_no_policy_would_hold_is_refused() {
-    let (address, administrator, role) = new().await;
+    let (address, administrator, role) = new_database().await;
     let database = Database::at(&address).unwrap();
     database.migrate(&role).await.unwrap();
-    for attribute in ["SUPERUSER", "BYPASSRLS"] {
+    let member = format!("IN ROLE {OWNER}");
+    for (attribute, problem) in [
+        ("SUPERUSER", "is not held to any policy"),
+        ("BYPASSRLS", "is not held to any policy"),
+        (&member, "belongs to a role that does"),
+    ] {
         let create = format!("DROP ROLE IF EXISTS {role}; CREATE ROLE {role} {attribute}");
         administrator.batch_execute(&create).await.unwrap();
         let refused = database.migrate(&role).await.unwrap_err().to_string();
-        assert!(
-            refused.contains("is not held to any policy"),
-            "{attribute}: {refused}"
-        );
+        assert!(refused.contains(problem), "{attribute}: {refused}");
     }
     forget(&address, &role).await;
 

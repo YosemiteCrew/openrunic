@@ -3,13 +3,18 @@
 //! Most of this is asked in plain SQL, because the point is what the database itself refuses when
 //! everything in front of it has gone wrong.
 
-use openrunic_database::testing::{APPLICATION, OWNER, practice};
-use openrunic_database::{Error, Filter, tables::registration::Patient};
+use std::time::{Duration, Instant};
+
+use openrunic_database::testing::{self, APPLICATION, OWNER, practice};
+use openrunic_database::{
+    Database, Filter,
+    tables::{practice::Organisation, registration::Patient},
+};
 use serde_json::json;
 use tokio_postgres::{Client, error::SqlState};
 use uuid::Uuid;
 
-use crate::support::{Opened, ask, ask_within, connect};
+use crate::support::{Opened, ask, ask_within, connect, connect_to};
 
 /// Every patient the connection can see, which other tests add to all the time.
 const PATIENTS: &str = r#"SELECT "id" FROM "Patient""#;
@@ -135,6 +140,60 @@ async fn a_practice_sees_its_own_patients_and_nobody_elses() {
 }
 
 #[tokio::test]
+async fn only_the_owner_is_told_how_many_practices_there_are() {
+    let address = testing::empty().await.unwrap();
+    let owner = Database::at(&address).unwrap();
+    owner.migrate(APPLICATION).await.unwrap();
+    assert_eq!(owner.practices().await.unwrap(), 0);
+    let ids = [
+        practice(&owner).await.unwrap(),
+        practice(&owner).await.unwrap(),
+    ];
+    assert_eq!(owner.practices().await.unwrap(), 2);
+
+    // The policies hold the owner again as soon as that has been answered, on this connection too.
+    for id in ids {
+        let own = owner.practice(id).await.unwrap();
+        let count = own.count::<Organisation>(&Filter::default()).await;
+        assert_eq!(count.unwrap(), 1);
+    }
+    let client = connect_to(&address).await;
+    let count = ask(&client, r#"SELECT count(*) FROM "Organisation""#).await;
+    assert_eq!(count.unwrap(), [Some("0".to_owned())]);
+
+    let application = Database::at(&address.replace(OWNER, APPLICATION)).unwrap();
+    let refused = application.practices().await.unwrap_err().to_string();
+    let expected = "the database refused: must be owner of table Organisation (42501)";
+    assert_eq!(refused, expected);
+    testing::discard(&address).await.unwrap();
+}
+
+#[tokio::test]
+async fn counting_the_practices_never_holds_up_the_application_for_long() {
+    let address = testing::empty().await.unwrap();
+    let owner = Database::at(&address).unwrap();
+    owner.migrate(APPLICATION).await.unwrap();
+    // Such as a backup, which keeps every table as it is until it is done.
+    let client = connect_to(&address).await;
+    let hold = r#"BEGIN; LOCK TABLE "Organisation" IN ACCESS SHARE MODE"#;
+    client.batch_execute(hold).await.unwrap();
+    let started = Instant::now();
+    let refused = owner.practices().await.unwrap_err().to_string();
+    let expected = "the database refused: canceling statement due to statement timeout (57014)";
+    assert_eq!(refused, expected);
+    // Everybody who needs the table waits behind this. It gives up after five seconds, and a machine
+    // that is busy can take a few more to say so.
+    assert!(started.elapsed() < Duration::from_secs(20));
+
+    // Without the owner in the address this is a superuser, whom no policy binds. That one does not
+    // have to wait for anybody.
+    let (superuser, _) = address.split_once("&options").unwrap();
+    let superuser = Database::at(superuser).unwrap();
+    assert_eq!(superuser.practices().await.unwrap(), 0);
+    testing::discard(&address).await.unwrap();
+}
+
+#[tokio::test]
 async fn a_practice_cannot_change_or_delete_what_belongs_to_another() {
     for role in [APPLICATION, OWNER] {
         let (client, a, b) = two(role).await;
@@ -247,15 +306,31 @@ async fn an_opened_practice_cannot_reach_another_either() {
     let change = json!({ "familyName": "Rewritten" });
     let changed: Vec<Patient> = open.update(&theirs, &change).await.unwrap();
     assert!(changed.is_empty());
+}
 
-    let refused = open
-        .update::<Patient>(&everyone, &json!({ "tenantId": b.id }))
-        .await;
-    let refused = refused.unwrap_err();
-    assert!(
-        matches!(&refused, Error::Refused(error)
-        if error.code() == Some(&SqlState::INSUFFICIENT_PRIVILEGE)),
-        "{refused}"
+/// The administrator, whom no policy holds, stands in for one that was forgotten.
+#[tokio::test]
+async fn an_opened_practice_keeps_to_itself_even_without_a_policy() {
+    let (_, a, b) = two(APPLICATION).await;
+    let administrator = testing::address("none").await.unwrap();
+    let open = Database::at(&administrator).unwrap();
+    let open = open.practice(a.id).await.unwrap();
+    let everyone = Filter::default;
+    let seen: Vec<Patient> = open.list(&everyone(), &[], 0..10).await.unwrap();
+    assert_eq!(seen, [a.patient]);
+    assert_eq!(open.count::<Patient>(&everyone()).await.unwrap(), 1);
+    let either = everyone().either([everyone(), everyone().is("id", b.patient.id)]);
+    assert_eq!(open.count::<Patient>(&either).await.unwrap(), 1);
+    let theirs = everyone().is("tenantId", b.id);
+    assert_eq!(open.count::<Patient>(&theirs).await.unwrap(), 0);
+    assert_eq!(open.count::<Organisation>(&everyone()).await.unwrap(), 1);
+
+    let move_away = json!({ "mrn": "OR-2", "tenantId": b.id });
+    let changed: Vec<Patient> = open.update(&everyone(), &move_away).await.unwrap();
+    assert_eq!(changed.len(), 1);
+    assert_eq!(
+        (changed[0].tenant_id, changed[0].mrn.as_str()),
+        (a.id, "OR-2")
     );
 }
 

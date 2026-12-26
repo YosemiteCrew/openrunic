@@ -1,7 +1,6 @@
 //! What is on the shelf.
 
-use chrono::NaiveDate;
-use openrunic_schema::Instant;
+use openrunic_schema::{Day, Instant};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -110,11 +109,11 @@ pub struct StockLot {
     /// sites is two boxes counted separately.
     pub lot_number: String,
     pub status: StockLotStatus,
-    pub expires_on: Option<NaiveDate>,
+    pub expires_on: Option<Day>,
     /// When the vial was first pierced. Stamped by the server on the open
     /// transition and refused a second time, because opening twice would restart
     /// the clock this column exists to run down.
-    pub opened_on: Option<NaiveDate>,
+    pub opened_on: Option<Day>,
     /// Days the contents remain usable after opening. Meaningless without
     /// `openedOn`. The column would take a number below zero, which would end the
     /// window before the vial was opened, so it has to be refused on the way in.
@@ -125,7 +124,7 @@ pub struct StockLot {
     pub ndc_code: Option<String>,
     /// The day it landed. Also FEFO's tie-break and the "not yet on the shelf"
     /// gate, so it is not nullable.
-    pub received_on: NaiveDate,
+    pub received_on: Day,
     pub created_at: Instant,
     pub updated_at: Instant,
 }
@@ -163,7 +162,7 @@ pub struct StockLotStatusChange {
     pub lot_id: Uuid,
     pub status: StockLotStatus,
     /// The first day this status was in force, inclusive.
-    pub effective_on: NaiveDate,
+    pub effective_on: Day,
     /// Order within one lot, so two changes on the same day still have a sequence.
     pub lot_seq: i32,
     /// Why. A recall notice number, a cold-chain excursion, an inspection outcome.
@@ -237,7 +236,7 @@ pub struct StockPosting {
     /// up, and refusing the clinical record because the ledger disagreed would be
     /// the wrong failure in the wrong direction.
     pub immunization_id: Option<Uuid>,
-    pub occurred_on: NaiveDate,
+    pub occurred_on: Day,
     pub posted_by_id: Uuid,
     /// The second person on the destruction of a controlled substance. Recorded
     /// rather than derived, because who watched is a fact about the event.
@@ -321,7 +320,7 @@ pub struct StockMovement {
     pub quantity: f64,
     /// When it happened, not when it was typed. `createdAt` is when it was typed,
     /// and the gap between the two is what a back-dated entry is made of.
-    pub occurred_on: NaiveDate,
+    pub occurred_on: Day,
     /// Who did it, from the verified principal and never from a request body. A
     /// provenance stamp, so no relation.
     pub actor_id: Uuid,

@@ -1,7 +1,6 @@
 //! From a charge to a payment.
 
-use chrono::NaiveDate;
-use openrunic_schema::Instant;
+use openrunic_schema::{Day, Instant};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -42,7 +41,7 @@ pub struct ChargeItem {
     pub rendering_provider_id: Uuid,
     pub supervising_provider_id: Option<Uuid>,
     pub place_of_service_code: Option<String>,
-    pub service_date: NaiveDate,
+    pub service_date: Day,
     pub status: ChargeItemStatus,
     pub void_reason: Option<String>,
     pub voided_by_id: Option<Uuid>,
@@ -133,8 +132,8 @@ pub struct ClaimLine {
     pub adjusted_cents: i32,
     #[serde(deserialize_with = "super::list")]
     pub diagnosis_pointers: Vec<i32>,
-    pub service_date_from: NaiveDate,
-    pub service_date_to: Option<NaiveDate>,
+    pub service_date_from: Day,
+    pub service_date_to: Option<Day>,
     pub status_reason: Option<String>,
     pub created_at: Instant,
     pub updated_at: Instant,
@@ -294,7 +293,7 @@ pub struct RemittanceLine {
     /// X12 RARC remark codes. Repeating by definition.
     #[serde(deserialize_with = "super::list")]
     pub remark_codes: Vec<String>,
-    pub service_date_from: Option<NaiveDate>,
+    pub service_date_from: Option<Day>,
     pub matched: bool,
     pub created_at: Instant,
     pub updated_at: Instant,
@@ -344,8 +343,8 @@ pub struct Statement {
     pub hold_reason: Option<String>,
     /// Why pursuit stopped, recorded when the statement is written off.
     pub closed_reason: Option<String>,
-    pub period_start: Option<NaiveDate>,
-    pub period_end: Option<NaiveDate>,
+    pub period_start: Option<Day>,
+    pub period_end: Option<Day>,
     pub generated_at: Instant,
     pub delivered_via: Option<StatementDelivery>,
     pub delivered_at: Option<Instant>,

@@ -156,7 +156,9 @@ pub fn verify(events: &[AuditEvent], after: Option<Tail>) -> Result<Option<Tail>
 
 /// The number of the entry that comes after a tail, and the hash it has to carry on from.
 fn next(tail: Option<&Tail>) -> (i64, &str) {
-    tail.map_or((1, GENESIS), |tail| (tail.seq + 1, tail.hash.as_str()))
+    tail.map_or((1, GENESIS), |tail| {
+        (tail.seq.saturating_add(1), &tail.hash)
+    })
 }
 
 /// The hash an entry has to have.

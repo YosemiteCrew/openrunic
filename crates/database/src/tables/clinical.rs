@@ -1,7 +1,6 @@
 //! What happened at a visit, and what is known about the patient because of it.
 
-use chrono::NaiveDate;
-use openrunic_schema::Instant;
+use openrunic_schema::{Day, Instant};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -155,8 +154,8 @@ pub struct Condition {
     pub snomed_code: Option<String>,
     pub clinical_status: ConditionClinicalStatus,
     pub verification_status: ConditionVerificationStatus,
-    pub onset_date: Option<NaiveDate>,
-    pub abatement_date: Option<NaiveDate>,
+    pub onset_date: Option<Day>,
+    pub abatement_date: Option<Day>,
     pub severity_code: Option<String>,
     pub body_site_code: Option<String>,
     pub note: Option<String>,
@@ -264,8 +263,8 @@ pub struct MedicationStatement {
     pub sig_text: Option<String>,
     pub status: MedicationStatementStatus,
     pub source: MedicationSource,
-    pub effective_start: Option<NaiveDate>,
-    pub effective_end: Option<NaiveDate>,
+    pub effective_start: Option<Day>,
+    pub effective_end: Option<Day>,
     pub reported_at: Instant,
     pub note: Option<String>,
     pub created_at: Instant,
@@ -349,7 +348,7 @@ pub struct PrescriptionFill {
     pub patient_id: Uuid,
     pub prescription_id: Uuid,
     pub stock_posting_id: Uuid,
-    pub filled_on: NaiveDate,
+    pub filled_on: Day,
     pub created_at: Instant,
     pub updated_at: Instant,
 }
@@ -413,7 +412,7 @@ pub struct AllergyIntolerance {
     pub reaction_codes: Vec<String>,
     pub reaction_text: Option<String>,
     pub severity: Option<ReactionSeverity>,
-    pub onset_date: Option<NaiveDate>,
+    pub onset_date: Option<Day>,
     pub note: Option<String>,
     pub recorded_at: Instant,
     pub recorded_by_id: Option<Uuid>,
@@ -444,7 +443,7 @@ pub struct Immunization {
     pub ndc_code: Option<String>,
     pub display: String,
     pub lot_number: Option<String>,
-    pub expiration_date: Option<NaiveDate>,
+    pub expiration_date: Option<Day>,
     pub site_code: Option<String>,
     pub route_code: Option<String>,
     pub dose_quantity: Option<f64>,
@@ -452,7 +451,7 @@ pub struct Immunization {
     pub administered_at: Instant,
     pub administered_by_id: Option<Uuid>,
     /// Vaccine Information Statement publication date, required for reporting.
-    pub vis_date: Option<NaiveDate>,
+    pub vis_date: Option<Day>,
     pub refusal_reason_code: Option<String>,
     pub reported_to_registry_at: Option<Instant>,
     pub created_at: Instant,

@@ -5,6 +5,8 @@ use std::ops::Range;
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::tables::Table;
+
 /// Conditions on the rows of one table. All of them have to hold, and none at all means every row
 /// of the practice.
 ///
@@ -19,10 +21,12 @@ pub struct Filter(Vec<Condition>);
 #[derive(Clone, Debug, PartialEq)]
 enum Condition {
     Compare(&'static str, &'static str, Option<String>),
-    OneOf(&'static str, Vec<Option<String>>),
-    NoneOf(&'static str, Vec<Option<String>>),
+    OneOf(&'static str, Vec<String>),
+    NoneOf(&'static str, Vec<String>),
     Set(&'static str, bool),
     Either(Vec<Filter>),
+    /// The column, the table it points at and that table's column for the practice.
+    Whose(&'static str, [&'static str; 2], Filter),
 }
 
 impl Filter {
@@ -62,7 +66,7 @@ impl Filter {
     ) -> Self {
         self.and(Condition::OneOf(
             column,
-            values.into_iter().map(text).collect(),
+            values.into_iter().filter_map(text).collect(),
         ))
     }
 
@@ -75,7 +79,7 @@ impl Filter {
     ) -> Self {
         self.and(Condition::NoneOf(
             column,
-            values.into_iter().map(text).collect(),
+            values.into_iter().filter_map(text).collect(),
         ))
     }
 
@@ -122,6 +126,27 @@ impl Filter {
         self.and(Condition::Compare(column, "ILIKE", Some(pattern)))
     }
 
+    /// The values this names for a column, with [`is`](Self::is) or [`is_one_of`](Self::is_one_of).
+    ///
+    /// For whoever has to know what is being asked for before it is asked, such as whether
+    /// somebody may see a site they name. What is inside [`either`](Self::either) or
+    /// [`whose`](Self::whose) is not among them.
+    pub fn names(&self, column: &str) -> impl Iterator<Item = &str> {
+        let conditions = self.0.iter().flat_map(move |condition| match condition {
+            Condition::Compare(of, "=", value) if *of == column => value.as_slice(),
+            Condition::OneOf(of, values) if *of == column => values,
+            _ => &[],
+        });
+        conditions.map(String::as_str)
+    }
+
+    /// The column names a row of another table for which this holds: the visits whose appointment is
+    /// tomorrow.
+    #[must_use]
+    pub fn whose<T: Table>(self, column: &'static str, filter: Self) -> Self {
+        self.and(Condition::Whose(column, [T::NAME, T::PRACTICE], filter))
+    }
+
     /// At least one of these holds.
     #[must_use]
     pub fn either(self, filters: impl IntoIterator<Item = Self>) -> Self {
@@ -139,6 +164,17 @@ fn text(value: impl Serialize) -> Option<String> {
         Value::String(text) => Some(text),
         other => Some(other.to_string()),
     }
+}
+
+/// Several values as one, the way Postgres writes a list. A statement has room for 65,535 values,
+/// and a practice can have more patients than that.
+fn list(values: &[String]) -> String {
+    let quoted = values.iter().map(|value| {
+        let value = value.replace('\\', r"\\").replace('"', r#"\""#);
+        format!("\"{value}\"")
+    });
+    let quoted: Vec<_> = quoted.collect();
+    format!("{{{}}}", quoted.join(","))
 }
 
 /// Text with what means something to `ILIKE` made to mean itself.
@@ -163,6 +199,10 @@ pub enum Order {
     Rising(&'static str),
     /// From large to small, and from late to early.
     Falling(&'static str),
+    /// First what has nothing in the column, and then like `Rising`.
+    EmptyThenRising(&'static str),
+    /// Like `Falling`, and last what has nothing in the column.
+    FallingThenEmpty(&'static str),
 }
 
 /// A statement being put together, and the values that go with it.
@@ -205,50 +245,66 @@ impl Statement {
         self.push(&format!("${position}"))
     }
 
-    fn values(&mut self, values: &[Option<String>]) -> &mut Self {
-        for (index, value) in values.iter().enumerate() {
-            self.push(if index == 0 { "" } else { ", " })
-                .value(value.clone());
-        }
-        self
-    }
-
-    /// Adds every condition of a filter, each after an `AND`.
+    /// Adds every condition of a filter on the rows that this statement calls `t`, each after an
+    /// `AND`.
     pub fn filter(&mut self, filter: &Filter) -> &mut Self {
+        self.conditions("t", filter)
+    }
+
+    fn conditions(&mut self, table: &str, filter: &Filter) -> &mut Self {
         for condition in &filter.0 {
-            self.push(" AND ").condition(condition);
+            self.push(" AND ").condition(table, condition);
         }
         self
     }
 
-    fn condition(&mut self, condition: &Condition) -> &mut Self {
+    /// Adds a column, and which table it is in. Postgres would look for one that the table of an
+    /// inner question does not have in the outer one, and compare with that instead.
+    fn column(&mut self, table: &str, column: &str) -> &mut Self {
+        self.name(table).push(".").name(column)
+    }
+
+    fn condition(&mut self, table: &str, condition: &Condition) -> &mut Self {
         match condition {
             Condition::Compare(column, operator, value) => self
-                .name(column)
+                .column(table, column)
                 .push(" ")
                 .push(operator)
                 .push(" ")
                 .value(value.clone()),
-            Condition::OneOf(_, values) if values.is_empty() => self.push("FALSE"),
-            Condition::OneOf(column, values) => {
-                self.name(column).push(" IN (").values(values).push(")")
-            }
-            Condition::NoneOf(column, values) if values.is_empty() => {
-                self.condition(&Condition::Set(column, true))
-            }
+            Condition::OneOf(column, values) => self
+                .column(table, column)
+                .push(" = ANY (")
+                .value(Some(list(values)))
+                .push(")"),
             Condition::NoneOf(column, values) => {
-                self.name(column).push(" NOT IN (").values(values).push(")")
+                // By itself, the second half holds for an empty column when the list is empty.
+                self.condition(table, &Condition::Set(column, true))
+                    .push(" AND ");
+                self.column(table, column)
+                    .push(" <> ALL (")
+                    .value(Some(list(values)))
+                    .push(")")
             }
             Condition::Set(column, set) => {
                 let test = if *set { " IS NOT NULL" } else { " IS NULL" };
-                self.name(column).push(test)
+                self.column(table, column).push(test)
             }
             Condition::Either(filters) => {
                 self.push("(FALSE");
                 for filter in filters {
-                    self.push(" OR (TRUE").filter(filter).push(")");
+                    self.push(" OR (TRUE").conditions(table, filter).push(")");
                 }
                 self.push(")")
+            }
+            Condition::Whose(column, [other, practice], filter) => {
+                self.column(table, column)
+                    .push(" IN (SELECT \"id\" FROM ")
+                    .name(other);
+                self.push(" WHERE ")
+                    .name(practice)
+                    .push(" = t.\"tenantId\"");
+                self.conditions(other, filter).push(")")
             }
         }
     }
@@ -258,10 +314,13 @@ impl Statement {
     pub fn part(&mut self, order: &[Order], range: Range<u32>) -> &mut Self {
         self.push(" ORDER BY ");
         for order in order {
-            match order {
-                Order::Rising(column) => self.name(column).push(", "),
-                Order::Falling(column) => self.name(column).push(" DESC, "),
+            let (column, direction) = match order {
+                Order::Rising(column) => (column, ", "),
+                Order::Falling(column) => (column, " DESC, "),
+                Order::EmptyThenRising(column) => (column, " NULLS FIRST, "),
+                Order::FallingThenEmpty(column) => (column, " DESC NULLS LAST, "),
             };
+            self.name(column).push(direction);
         }
         let (skip, take) = (range.start, range.end.saturating_sub(range.start));
         self.push(&format!("\"id\" LIMIT {take} OFFSET {skip}"))

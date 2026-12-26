@@ -13,12 +13,13 @@
 use std::env;
 
 use deadpool_postgres::Object;
+use openrunic_schema::Day;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use tokio::sync::OnceCell;
 use uuid::Uuid;
 
-use crate::{Database, Error, demo, hex, migrate::MIGRATIONS, tables::practice::Organisation};
+use crate::{Database, Error, day, demo, hex, migrate::MIGRATIONS, tables::practice::Organisation};
 
 /// The role the application connects as.
 pub const APPLICATION: &str = "openrunic_app";
@@ -62,13 +63,31 @@ pub async fn practice(database: &Database) -> Result<Uuid, Error> {
 ///
 /// When the database refuses it.
 pub async fn demo(database: &Database) -> Result<Uuid, Error> {
-    // The identifiers in it all end alike, so another ending makes others of them.
-    let (all, own) = (demo::PRACTICE.to_string(), Uuid::new_v4().to_string());
-    let rows = demo::ROWS.replace(&all[19..], &own[19..]);
-    let rows = rows.replace("runic-demo-practice", &own);
-    let id = Uuid::try_parse(&format!("{}{}", &all[..19], &own[19..])).unwrap_or_default();
+    let (id, rows) = copied(demo::ROWS);
     demo::add(database, id, &rows).await?;
     Ok(id)
+}
+
+/// The same in the middle of the clinic day that is given, as [`Database::demonstrate`] has it. On 12
+/// August 2026 it is the day the tests of the screens know.
+///
+/// # Errors
+///
+/// When the database refuses it.
+pub async fn demonstration(database: &Database, today: Day) -> Result<Uuid, Error> {
+    let (id, rows) = copied(&day::rows());
+    day::add(database, id, &rows, today).await?;
+    Ok(id)
+}
+
+/// Rows of the demo practice for another one, and which one that is.
+fn copied(rows: &str) -> (Uuid, String) {
+    // The identifiers in it all end alike, so another ending makes others of them.
+    let (all, own) = (demo::PRACTICE.to_string(), Uuid::new_v4().to_string());
+    let rows = rows.replace(&all[19..], &own[19..]);
+    let rows = rows.replace("runic-demo-practice", &own);
+    let id = Uuid::try_parse(&format!("{}{}", &all[..19], &own[19..])).unwrap_or_default();
+    (id, rows)
 }
 
 /// The address of the database, for [`APPLICATION`] or for [`OWNER`].
@@ -79,7 +98,7 @@ pub async fn demo(database: &Database) -> Result<Uuid, Error> {
 pub async fn address(role: &str) -> Result<String, Error> {
     static NAME: OnceCell<String> = OnceCell::const_new();
     let name = NAME.get_or_try_init(prepare).await?;
-    Ok(format!("{}?options=-c%20role%3D{role}", server(name)?))
+    Ok(format!("{}&options=-c%20role%3D{role}", server(name)?))
 }
 
 /// The address of a new database without any tables, for its [`OWNER`]. [`discard`] it afterwards.
@@ -93,7 +112,7 @@ pub async fn empty() -> Result<String, Error> {
     address(OWNER).await?;
     let create = format!("CREATE DATABASE {name} OWNER {OWNER}");
     administrator().await?.batch_execute(&create).await?;
-    Ok(format!("{}?options=-c%20role%3D{OWNER}", server(&name)?))
+    Ok(format!("{}&options=-c%20role%3D{OWNER}", server(&name)?))
 }
 
 /// Deletes a database that [`empty`] made.
@@ -112,7 +131,8 @@ pub async fn discard(address: &str) -> Result<(), Error> {
     Ok(administrator().await?.batch_execute(&drop).await?)
 }
 
-/// The address of one database on the server that is kept for tests.
+/// The address of one database on the server that is kept for tests. With many tests at once,
+/// connecting can take longer than anybody would wait for it otherwise.
 fn server(name: &str) -> Result<String, Error> {
     let address = env::var("DATABASE_URL").map_err(|_| {
         let problem = "is missing. These tests need a Postgres of their own: set DATABASE_URL as \
@@ -123,7 +143,7 @@ fn server(name: &str) -> Result<String, Error> {
     let server = address
         .rsplit_once('/')
         .map_or(address, |(server, _)| server);
-    Ok(format!("{server}/{name}"))
+    Ok(format!("{server}/{name}?connect_timeout=60"))
 }
 
 /// A connection of its own, so that what it holds is let go of when it closes.
@@ -170,7 +190,7 @@ async fn prepare() -> Result<String, Error> {
         let create = format!("CREATE DATABASE {name} OWNER {OWNER}");
         administrator.batch_execute(&create).await?;
     }
-    let owner = format!("{}?options=-c%20role%3D{OWNER}", server(&name)?);
+    let owner = format!("{}&options=-c%20role%3D{OWNER}", server(&name)?);
     Database::at(&owner)?.migrate(APPLICATION).await?;
     Ok(name)
 }

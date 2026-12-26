@@ -1,7 +1,6 @@
 //! Who the patients are, who speaks for them, who pays for them, and the papers they bring.
 
-use chrono::NaiveDate;
-use openrunic_schema::Instant;
+use openrunic_schema::{Day, Instant};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -45,7 +44,7 @@ pub struct Patient {
     pub prefix: Option<String>,
     pub suffix: Option<String>,
     pub preferred_name: Option<String>,
-    pub birth_date: NaiveDate,
+    pub birth_date: Day,
     pub deceased_at: Option<Instant>,
     pub sex_at_birth: AdministrativeGender,
     /// Coded gender identity (SNOMED CT / US Core value set), so a string.
@@ -192,9 +191,9 @@ pub struct Coverage {
     pub subscriber_relationship_code: String,
     pub subscriber_given_name: Option<String>,
     pub subscriber_family_name: Option<String>,
-    pub subscriber_birth_date: Option<NaiveDate>,
-    pub effective_from: Option<NaiveDate>,
-    pub effective_to: Option<NaiveDate>,
+    pub subscriber_birth_date: Option<Day>,
+    pub effective_from: Option<Day>,
+    pub effective_to: Option<Day>,
     pub copay_cents: Option<i32>,
     pub deductible_cents: Option<i32>,
     pub accept_assignment: bool,

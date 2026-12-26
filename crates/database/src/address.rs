@@ -2,6 +2,7 @@
 
 use std::{path::Path, sync::Arc};
 
+use percent_encoding::percent_decode_str;
 use rustls::{ClientConfig, RootCertStore, crypto::aws_lc_rs::default_provider};
 use rustls_native_certs::{load_certs_from_paths, load_native_certs};
 use tokio_postgres::config::{Config, SslMode};
@@ -62,7 +63,15 @@ impl Address {
             }
         };
 
-        let Ok(mut config) = format!("{server}?{}", kept.join("&")).parse::<Config>() else {
+        // The host comes after the last `@`. Those before it are part of a password that was pasted in
+        // as it is, and the driver would stop at the first.
+        let mut parts: Vec<_> = server.splitn(4, '/').map(str::to_owned).collect();
+        if let Some(server) = parts.get_mut(2) {
+            let extra = server.matches('@').count().saturating_sub(1);
+            *server = server.replacen('@', "%40", extra);
+        }
+        let address = format!("{}?{}", parts.join("/"), kept.join("&"));
+        let Ok(mut config) = address.parse::<Config>() else {
             return refuse("is not one");
         };
         config.ssl_mode(if tls.is_some() {
@@ -78,7 +87,10 @@ impl Address {
 fn encrypted(authority: Option<&str>) -> Result<MakeRustlsConnect, Error> {
     let refuse = |problem: &str| Error::Address(problem.to_owned());
     let found = match authority {
-        Some(file) => load_certs_from_paths(Some(Path::new(file)), None),
+        Some(file) => {
+            let file = percent_decode_str(file).decode_utf8_lossy();
+            load_certs_from_paths(Some(Path::new(file.as_ref())), None)
+        }
         None => load_native_certs(),
     };
     let mut roots = RootCertStore::empty();

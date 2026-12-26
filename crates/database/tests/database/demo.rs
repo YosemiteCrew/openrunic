@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{Days, NaiveDate};
+use jiff::{SignedDuration, civil::date};
 use openrunic_database::{
     Database, Filter, Order, audit, demo,
     tables::{
@@ -18,6 +18,7 @@ use openrunic_database::{
     },
     testing,
 };
+use openrunic_schema::{Day, Instant};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
@@ -87,7 +88,12 @@ fn every_identifier_is_used_once_and_the_time_is_in_it() {
         .iter()
         .map(|(_, row)| row["id"].as_str().unwrap().parse().unwrap())
         .collect();
-    assert!(ids.iter().all(|id| id.get_version_num() == 7));
+    // All of them are from the second in which the practice was made up.
+    let made: Instant = "2026-07-18T00:00:00Z".parse().unwrap();
+    assert!(ids.iter().all(|id| {
+        let (seconds, _) = id.get_timestamp().unwrap().to_unix();
+        id.get_version_num() == 7 && i64::try_from(seconds) == Ok(made.as_second())
+    }));
     let count = ids.len();
     ids.sort_unstable();
     ids.dedup();
@@ -161,8 +167,8 @@ async fn the_shelf_can_be_counted_and_dispensed_from() {
 
     // What expires within thirty days is asked for from today, so something has to do so by then
     // and not have done so already.
-    let today = NaiveDate::from_ymd_opt(2026, 8, 17).unwrap();
-    let until = today + Days::new(30);
+    let today = Day::from(date(2026, 8, 17));
+    let until = Day::from(*today + SignedDuration::from_hours(24 * 30));
     let expires_soon = |lot: &StockLot| lot.expires_on.is_some_and(|on| on > today && on <= until);
     assert!(lots.iter().any(expires_soon));
 

@@ -26,6 +26,7 @@ let visit: NewVisit = openrunic_schema::read(body)?;
 | Is this value a `T`, and if not, everything wrong with it | `read::<T>(value)`                   |
 | The same, for many values of one kind                     | `Reader::<T>::default().read(value)` |
 | What does a `T` look like, as JSON Schema?                | `document::<T>()`                    |
+| A value as JSON, with numbers the way JavaScript has them | `json::write(&value)`                |
 
 Reading gives a `T` or a list of `Issue`, each with the field as `lines.0.quantity` and a sentence.
 Serde alone stops at the first problem, and somebody correcting a form or a manifest needs the list.
@@ -41,6 +42,7 @@ Serde alone stops at the first problem, and somebody correcting a form or a mani
   as an accepted one, and these messages reach logs.
 - **A number has to fit the type that keeps it.** An `i32` refuses what an `i32` cannot hold, by
   name, before a database does. `2.0` is a whole number.
+- **Text has no null character in it**, whatever the description says. Postgres cannot keep one.
 - **A shape that names itself is checked as what it says it is.** For an enum with a tag the
   problems are those of the variant that was named. Without a tag, they are those of the one variant
   the value fits apart from its rules, or a plain "Invalid input" when that is none or several.
@@ -54,6 +56,12 @@ A type can refuse a value while it is read, by implementing `Deserialize` itself
 too many decimals, a code that is not in a list. Its message is reported at its own path, once the
 shape of the whole value is right. A rule between two fields belongs to the code that uses them.
 
+## Writing
+
+`json::write` is `serde_json::to_vec` for whoever has been reading these answers from a JavaScript
+program all along: `30.0` is written as `30` and a very large number as `1e+21`. The hashes of the
+audit log depend on it as well.
+
 ## Text formats
 
 | Format      | What it accepts                                                                   |
@@ -64,5 +72,6 @@ shape of the whole value is right. A rule between two fields belongs to the code
 | `email`     | An address with a domain that has a dot in it                                     |
 | `uri`       | Whatever a URL parser reads, kept as it was written without spaces or line breaks |
 
-`NaiveDate` and `DateTime` declare their formats themselves. For text there are
+`NaiveDate`, `DateTime` and `Instant` declare their formats themselves. An `Instant` is a moment to
+the millisecond, and is always written as `2026-08-17T09:30:00.000Z`. For text there are
 `#[schemars(url)]`, `#[schemars(email)]` and `#[schemars(extend("format" = "uuid"))]`.

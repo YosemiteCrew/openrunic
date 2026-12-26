@@ -1,5 +1,9 @@
-//! What is refused, what is said about it, and what is published.
+//! What is refused, what is said about it, what is published, and how it is written.
 
+#[cfg(test)]
+mod instant;
+#[cfg(test)]
+mod json;
 #[cfg(test)]
 mod kinds;
 #[cfg(test)]

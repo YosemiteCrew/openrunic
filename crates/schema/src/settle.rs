@@ -89,9 +89,12 @@ impl Node {
     pub fn settle(&self, value: Option<&mut Value>, at: &str, findings: &mut Findings) {
         let mut report = Report { at, findings };
         match (self, value) {
-            (Self::Any, Some(_))
-            | (Self::OrNull(_), Some(Value::Null))
-            | (Self::Flag, Some(Value::Bool(_))) => {}
+            (Self::Any, Some(value)) => {
+                if holds_a_null_character(value) {
+                    report.add(NULL_CHARACTER.to_owned());
+                }
+            }
+            (Self::OrNull(_), Some(Value::Null)) | (Self::Flag, Some(Value::Bool(_))) => {}
             (Self::Any, None) => report.expected("nonoptional", None),
             (Self::OrNull(node), value) => node.settle(value, at, findings),
             (Self::Flag, value) => report.expected("boolean", value),
@@ -198,10 +201,28 @@ pub(crate) fn whole(number: &Number) -> Option<i128> {
     number.as_i128().or_else(|| from_float(number.as_f64()?))
 }
 
+/// Postgres keeps no such character, so text with one in it could be accepted and never stored.
+const NULL_CHARACTER: &str = "Invalid string: must not contain a null character";
+
+/// Whether there is a null character anywhere in a value whose shape nobody described.
+fn holds_a_null_character(value: &Value) -> bool {
+    match value {
+        Value::String(text) => text.contains('\0'),
+        Value::Array(items) => items.iter().any(holds_a_null_character),
+        Value::Object(fields) => fields
+            .iter()
+            .any(|(name, value)| name.contains('\0') || holds_a_null_character(value)),
+        _ => false,
+    }
+}
+
 fn settle_text(shape: &Text, text: &mut String, report: &mut Report<'_>) {
     if shape.format.is_some_and(|format| format.pattern.is_none()) {
         // The parser passes over these wherever they are, so keep the address that it read.
         *text = text.trim().replace(['\t', '\n', '\r'], "");
+    }
+    if text.contains('\0') {
+        report.add(NULL_CHARACTER.to_owned());
     }
     let length = text.chars().count();
     report.size(["string", "characters"], length, shape.least, shape.most);
@@ -242,6 +263,9 @@ fn settle_object(
         Others::Ignored => {}
         Others::Each(node) => {
             for (name, value) in undeclared {
+                if name.contains('\0') {
+                    report.add(NULL_CHARACTER.to_owned());
+                }
                 node.settle(Some(value), &join(report.at, name), report.findings);
             }
         }

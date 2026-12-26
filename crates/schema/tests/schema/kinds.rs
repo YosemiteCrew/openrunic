@@ -1,6 +1,6 @@
 //! One value at a time.
 
-use std::fmt;
+use std::{collections::BTreeMap, fmt};
 
 use chrono::{DateTime, FixedOffset, NaiveDate};
 use openrunic_schema::read;
@@ -81,6 +81,30 @@ fn text_is_measured_in_characters() {
     assert_eq!(
         problems::<Country>(json!("GBR")),
         ["Too big: expected string to have exactly 2 characters"]
+    );
+}
+
+#[test]
+fn a_null_character_is_refused_wherever_it_hides() {
+    #[derive(Deserialize, JsonSchema)]
+    #[expect(dead_code, reason = "only whether it can be read is of interest")]
+    struct Kept {
+        name: String,
+        answers: BTreeMap<String, Value>,
+        anything: Value,
+    }
+    let refused = |value| problems::<Kept>(value);
+    let fine = json!({ "name": "a", "answers": { "b": ["c", 1, null] }, "anything": { "d": "e" } });
+    assert_eq!(refused(fine), [""; 0]);
+
+    let message = "Invalid string: must not contain a null character";
+    assert_eq!(
+        refused(json!({ "name": "a\0", "answers": { "b": "\0c" }, "anything": [["\0"]] })),
+        ["name", "answers.b", "anything"].map(|path| format!("{path}: {message}")),
+    );
+    assert_eq!(
+        refused(json!({ "name": "a", "answers": { "b\0": 1 }, "anything": { "c": { "\0": 1 } } })),
+        ["answers", "anything"].map(|path| format!("{path}: {message}")),
     );
 }
 

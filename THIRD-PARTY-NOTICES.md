@@ -18,7 +18,8 @@ Two rules keep this file true:
 
 ## LOINC
 
-**Carried by:** `packages/database/src/seed/data.ts` (the demo vitals and laboratory panels).
+**Carried by:** `packages/database/src/seed/data.ts` and `crates/database/seed/demo.jsonl` (the demo
+vitals and laboratory panels).
 
 LOINC codes and their names also appear as literals in tests and fixtures across the repository,
 `packages/adapters`, `packages/ccda`, `crates/ccda`, `packages/fhir`, `packages/hl7v2`, `apps/api`
@@ -48,7 +49,8 @@ reference produced it.
 
 ## ICD-10-CM and CVX
 
-**Carried by:** `packages/database/src/seed/data.ts` (demo problem list and immunisations).
+**Carried by:** `packages/database/src/seed/data.ts` and `crates/database/seed/demo.jsonl` (demo
+problem list and immunisations).
 
 ICD-10-CM is maintained by the National Center for Health Statistics and the Centers for Medicare
 and Medicaid Services. CVX vaccine codes are maintained by the CDC's National Center for
@@ -58,7 +60,8 @@ appear, as demonstration data rather than as a release.
 
 ## RxNorm
 
-**Carried by:** `packages/database/src/seed/data.ts` (demo medications and allergy substances).
+**Carried by:** `packages/database/src/seed/data.ts` and `crates/database/seed/demo.jsonl` (demo
+medications and allergy substances).
 
 RxNorm is produced by the United States National Library of Medicine. The RxNorm concept
 identifiers and names used here are the freely available part of it. The full RxNorm release draws
@@ -79,7 +82,8 @@ system is not redistributing it, and the distinction is the reason these are lis
   `apps/api/src/repositories/specs/financial.ts`. **No release, subset or descriptor file from any
   of them is committed, and nothing a deployment runs bills one of their codes**: the demo seed
   bills invented codes under a system URI on `example.invalid`, and the comment on
-  `PROCEDURE_SYSTEM` in `packages/database/src/seed/data.ts` says why that must not be changed back.
+  `PROCEDURE_SYSTEM` in `packages/database/src/seed/data.ts` and the one at the top of
+  `crates/database/src/demo.rs` say why that must not be changed back.
 
   What does appear, and is deliberately not claimed away: individual five-digit billing code
   numbers are used as test data in the X12, pricing, C-CDA and FHIR suites and in the web layer's

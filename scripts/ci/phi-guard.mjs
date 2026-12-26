@@ -248,6 +248,7 @@ const STRUCTURED_EXTENSIONS = new Set([
   '.mjs',
   '.cjs',
   '.json',
+  '.jsonl',
   '.yaml',
   '.yml',
   '.csv',
@@ -628,12 +629,15 @@ function scanTierB(text, filePath, findings) {
     });
   }
 
-  if (!STRUCTURED_EXTENSIONS.has(path.extname(filePath).toLowerCase())) return;
+  const extension = path.extname(filePath).toLowerCase();
+  if (!STRUCTURED_EXTENSIONS.has(extension)) return;
 
+  // In JSON lines every line is a record, so the lines around one are other people.
+  const radius = extension === '.jsonl' ? 0 : DOB_WINDOW;
   const lines = text.split('\n');
   for (const match of text.matchAll(DOB_KEY)) {
     const dobLine = lineOf(text, match.index);
-    const window = recordWindow(lines, dobLine - 1);
+    const window = recordWindow(lines, dobLine - 1, radius);
     if (QUERY_CONTEXT.test(window)) continue;
     const names = [...window.matchAll(NAME_VALUE)].flatMap((nameMatch) =>
       properNouns(nameMatch[1])

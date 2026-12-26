@@ -11,7 +11,9 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+chrono = { workspace = true, features = ["now"] }
 regex = "1"
+ryu-js = "1"
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true

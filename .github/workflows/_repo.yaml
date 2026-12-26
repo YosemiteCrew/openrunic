@@ -183,6 +183,26 @@ jobs:
     permissions:
       contents: read
 
+    # What the tests of the database run against. They make a database of their
+    # own in it, so it starts out empty.
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          # Not a secret: this server is made for the job and gone when it ends,
+          # and only the runner can reach it.
+          POSTGRES_PASSWORD: ${{ github.run_id }}
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql://postgres:${{ github.run_id }}@localhost:5432/postgres
+
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

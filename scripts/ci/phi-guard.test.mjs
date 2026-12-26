@@ -304,6 +304,21 @@ describe('Tier B: an identity next to a date of birth', () => {
     assert.deepEqual(rules(rows), []);
   });
 
+  it('reads every line of a JSON lines file as somebody else', () => {
+    const row = (givenName, familyName) =>
+      JSON.stringify({ Patient: { givenName, familyName, birthDate: '1984-03-11' } });
+    const rows = [
+      row('Testina', 'Patientsson'),
+      row('Marisol', 'Quintero'),
+      row('Exampla', 'Testperson'),
+    ];
+    const findings = scanText(rows.join('\n'), 'crates/database/seed/demo.jsonl');
+    assert.deepEqual(
+      findings.map(({ rule, line }) => ({ rule, line })),
+      [{ rule: 'name-with-dob', line: 2 }]
+    );
+  });
+
   it('does not treat a lone surname as an identity', () => {
     const fixture = ["  familyName: 'Bravo',", "  birthDate: '1990-01-01',"].join('\n');
     assert.deepEqual(rules(fixture), []);

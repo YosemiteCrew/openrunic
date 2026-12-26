@@ -1,0 +1,36 @@
+[package]
+name = "openrunic-database"
+description = "Every table, and the one way to reach a practice's rows"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# A real database for the tests of this crate and of those that use it.
+testing = ["tokio/sync", "uuid/v4"]
+
+[dependencies]
+bytes = "1"
+chrono = { workspace = true, features = ["serde"] }
+deadpool-postgres = "0.15"
+openrunic-schema.workspace = true
+rustls = "0.23"
+rustls-native-certs = "0.8"
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+tokio = { version = "1", features = ["rt"] }
+tokio-postgres = "0.7"
+tokio-postgres-rustls = { version = "0.14", features = ["aws-lc-rs"] }
+uuid = { workspace = true, features = ["serde", "v7"] }
+
+[dev-dependencies]
+openrunic-database = { path = ".", features = ["testing"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs"] }

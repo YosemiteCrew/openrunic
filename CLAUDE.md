@@ -40,6 +40,7 @@ packages/adapters     Partner seams (eRx, payments, video, clearinghouse), demo 
 crates/pricing        Fee schedules and sliding-scale discounts; what is billed, what is allowed (Rust)
 crates/mips           MIPS scoring: the categories an EMR can compute, and the one it cannot (Rust)
 crates/schema         What a value has to look like, said once: checked on the way in and published (Rust)
+crates/database       Every table, the migrations, and the one way to reach a practice's rows (Rust)
 crates/{ccda,cds-hooks,clinical-safety,collections,growth,hl7v2,inventory,quality,terminology}
                       The packages of the same name in Rust; each package goes when the API moves
 crates/x12            X12 eligibility, claims, remittance and prior-authorisation codecs (Rust)
@@ -68,6 +69,9 @@ pnpm verify                     # every gate that runs from this repo's own depe
 cargo test -p openrunic-<crate>
 pnpm run check:rust             # formatting, Clippy and tests over the whole Cargo workspace
 ```
+
+The tests of `crates/database`, and so `check:rust`, need a Postgres of their own. Its README has the
+commands that start one.
 
 ## Repo-wide gates
 

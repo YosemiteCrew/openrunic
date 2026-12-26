@@ -131,13 +131,13 @@ These cannot be started inside this repository. Each needs an external body, and
 
 ## Workspace
 
-39 workspaces, all at 0.5.0.
+45 workspaces, all at 0.5.0.
 
 **apps/** `api`, `@openrunic/e2e`, `portal`, `web`.
 
 **packages/** `@openrunic/adapters`, `@openrunic/agent`, `@openrunic/agent-tools`, `@openrunic/ccda`, `@openrunic/cds-hooks`, `@openrunic/clinical-safety`, `@openrunic/collections`, `@openrunic/database`, `@openrunic/fhir`, `@openrunic/forms-engine`, `@openrunic/growth`, `@openrunic/hl7v2`, `@openrunic/i18n`, `@openrunic/inventory`, `@openrunic/ops`, `@openrunic/quality`, `@openrunic/terminology`, `@openrunic/types`, `@openrunic/ui`, `@openrunic/voice`.
 
-**crates/** `openrunic-ccda`, `openrunic-cds-hooks`, `openrunic-clinical-safety`, `openrunic-collections`, `openrunic-database`, `openrunic-fhir`, `openrunic-growth`, `openrunic-hl7v2`, `openrunic-inventory`, `openrunic-mips`, `openrunic-pricing`, `openrunic-quality`, `openrunic-schema`, `openrunic-terminology`, `openrunic-x12`.
+**crates/** `openrunic-adapters`, `openrunic-agent-tools`, `openrunic-ccda`, `openrunic-cds-hooks`, `openrunic-clinical-safety`, `openrunic-collections`, `openrunic-database`, `openrunic-fhir`, `openrunic-forms-engine`, `openrunic-growth`, `openrunic-hl7v2`, `openrunic-i18n`, `openrunic-inventory`, `openrunic-mips`, `openrunic-ops`, `openrunic-pricing`, `openrunic-quality`, `openrunic-schema`, `openrunic-terminology`, `openrunic-ui`, `openrunic-x12`.
 
 ---
 

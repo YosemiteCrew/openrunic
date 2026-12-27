@@ -69,11 +69,18 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ matrix.branch }}
           persist-credentials: false
 
       - name: Install xtask
         uses: ./.github/actions/xtask
+
+      # The program that checks is the one of the default branch. Of the branch that is looked at, only
+      # the files are read.
+      - name: Checkout ${{ matrix.branch }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.branch }}
+          persist-credentials: false
 
       - name: Look up every advisory
         env:

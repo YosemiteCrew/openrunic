@@ -656,6 +656,17 @@ async fn nobody_learns_whether_a_patient_is_there_whom_they_have_nothing_to_do_w
     assert_eq!(answers[0].2, [denied.clone(), denied]);
 }
 
+/// Only a patient has a chart. Whatever else is not there has none that somebody could have tried to open.
+#[tokio::test]
+async fn what_is_not_there_is_not_taken_for_a_chart() {
+    let demo = Demo::new(over::<CareTeam>()).await.unwrap();
+    let clinician = demo.signed_in_as("clinician");
+    let before = demo.trail().await.unwrap().len();
+    let answer = clinician.get(&one::<CareTeam>(Uuid::now_v7())).await;
+    assert_eq!(answer.status, 404);
+    assert_eq!(actions(&trail_since(&demo, before).await), [""; 0]);
+}
+
 #[tokio::test]
 async fn a_row_in_nobodys_chart_asks_for_nobody() {
     let demo = Demo::new(over::<Document>()).await.unwrap();

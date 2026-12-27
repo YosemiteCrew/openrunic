@@ -2,7 +2,7 @@
 
 use std::{
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicU32, Ordering},
     },
     time::Duration,
@@ -84,6 +84,27 @@ async fn fail(
     failed
 }
 
+/// Holds a row once, and wants to change it in the next attempt without holding it again.
+async fn hold_once(
+    caller: &mut Caller,
+    Id(id): Id,
+    Shared(attempts): Shared<Attempts>,
+) -> Result<Json<String>, Problem> {
+    let held = Mutex::new(None);
+    let changed = caller.insist(async move |caller: &mut Caller| {
+        if attempts.made.fetch_add(1, Ordering::SeqCst) == 0 {
+            let patient = caller.hold::<Patient>(id).await?;
+            *held.lock().unwrap() = Some(patient);
+            return Err(Problem::internal("the first attempt went wrong"));
+        }
+        let patient = held.lock().unwrap().take();
+        let patient = patient.ok_or_else(|| Problem::conflict("Nobody holds it."))?;
+        let late = json!({ "givenName": "Late" });
+        Ok(caller.update(patient, &late).await?.given_name)
+    });
+    Ok(Json(changed.await?))
+}
+
 fn routes(attempts: &Arc<Attempts>) -> Vec<Route> {
     let of = |path, handler| {
         Route::unlisted(Method::POST, path, handler)
@@ -93,6 +114,7 @@ fn routes(attempts: &Arc<Attempts>) -> Vec<Route> {
     vec![
         of("/names/{id}", needs(Permission::PatientWrite, lengthen)),
         of("/failures/{id}", needs(Permission::PatientWrite, fail)),
+        of("/late/{id}", needs(Permission::PatientWrite, hold_once)),
     ]
 }
 
@@ -217,4 +239,17 @@ async fn what_does_not_get_better_is_given_up_and_leaves_nothing_behind() {
             ("Testina".to_owned(), expected.into())
         );
     }
+}
+
+/// Between two attempts somebody else can have changed the row, so nothing that was read before counts any more.
+#[tokio::test]
+async fn a_row_that_was_held_in_one_attempt_is_not_held_in_the_next() {
+    let attempts = Arc::new(Attempts::default());
+    let demo = Demo::new(routes(&attempts)).await.unwrap();
+    let patient = demo.id_of::<Patient>("mrn", "OR-100482").await.unwrap();
+    let clinician = demo.signed_in_as("clinician");
+    let answer = clinician.post(&format!("/late/{patient}"), &()).await;
+    assert_eq!(answer.status, 409, "{answer}");
+    let before = demo.trail().await.unwrap().len();
+    assert_eq!(left(&demo, patient, before).await.0, "Testina");
 }

@@ -191,6 +191,7 @@ async fn a_session_is_written_down_without_what_opens_it() {
     let clinician = demo.signed_in_as("clinician");
     let before = demo.trail().await.unwrap().len();
     let answer = begin(&clinician, "en-US", Some(patient)).await;
+    let number = answer.header("x-request-id").to_owned();
     let answer: SessionAnswer = answer.json().unwrap();
     let entries = trail_since(&demo, before).await;
     let begun = entries
@@ -201,6 +202,8 @@ async fn a_session_is_written_down_without_what_opens_it() {
         (&*begun.target_type, &*begun.outcome),
         ("RealtimeSession", "success")
     );
+    // The service keeps no number of its own, so the session is found by the request that began it.
+    assert_eq!(begun.target_id, Some(number));
     assert_eq!(
         (begun.patient_id, &begun.actor_id),
         (Some(patient), &demo.principal("clinician").subject)

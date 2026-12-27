@@ -530,11 +530,16 @@ async fn number(_: &mut Visitor, Path(number): Path<u8>) -> Result<Json<Value>, 
     told(number)
 }
 
+async fn which(caller: &mut Caller) -> Result<Json<Value>, Problem> {
+    told(caller.request_id())
+}
+
 #[tokio::test]
 async fn a_route_that_is_not_published_can_read_whatever_axum_reads() {
     let demo = Demo::new(vec![
         Route::unlisted(Method::GET, "/as-it-came", anyone(as_it_came)),
         Route::unlisted(Method::GET, "/numbers/{number}", anyone(number)),
+        Route::unlisted(Method::GET, "/which", signed_in(which)),
     ])
     .await
     .unwrap();
@@ -548,6 +553,9 @@ async fn a_route_that_is_not_published_can_read_whatever_axum_reads() {
     let length = answer.header("x-request-id").len();
     let expected = json!(["text/html", "/as-it-came", "a=1&a=2", length]);
     assert_eq!(answer.json::<Value>().unwrap(), expected);
+    let answer = demo.signed_in_as("clinician").get("/which").await;
+    let number: String = answer.json().unwrap();
+    assert_eq!(number, answer.header("x-request-id"));
 
     assert_eq!(
         demo.stranger()
@@ -610,6 +618,9 @@ fn an_address_has_what_is_asked_for_and_nothing_else() {
         "/search"
     );
     assert!(with_query("/search", &"family=Lee").is_err());
+    let sought = schemars::schema_for!(Sought);
+    let ids = sought.pointer("/properties/ids").unwrap();
+    assert_eq!(*ids, json!({ "type": ["string", "null"] }));
     let ids = Ids(vec![Uuid::nil(), Uuid::max()]);
     assert_eq!(
         ids.into_iter().collect::<Vec<_>>(),

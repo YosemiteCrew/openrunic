@@ -1,0 +1,76 @@
+# `openrunic-web-chart`
+
+The chart of a patient: who they are, what is known about them, and everything that can be written into it. How a
+page is made is in the README of `crates/app-core`, and the area to copy from is `crates/web-front-desk`.
+
+| Address                                               | Module                            |                                               |
+| ----------------------------------------------------- | --------------------------------- | --------------------------------------------- |
+| `/patients/{patient}?tab=…`                           | `chart`, and one for each section | the header, the rail and ten sections         |
+| `/patients/{patient}/allergies/new`, `/{allergy}`     | `allergies`                       | recording one, changing or ending it          |
+| `/patients/{patient}/problems/new`, `/{problem}`      | `problems`                        | the same, with the ICD-10 code list           |
+| `/patients/{patient}/medications/new`, `/{medicine}`  | `medicines`, `screening`          | the same, with the check before it            |
+| `/patients/{patient}/immunisations/new`, `/{vaccine}` | `immunisations`                   | the same, with the lot and the reason         |
+| `/patients/{patient}/vitals/new`, `/{reading}`        | `vitals`, `growth`                | what was measured at one moment, a correction |
+
+`rail` is for every page about a patient, also those of other areas: `openrunic_web_chart::rail(&visit, patient)`.
+`record` reads what the rail and the sections share, `sheet` is what the forms have in common, `codes` finds a code
+by what it means, `words` has the words for every state, and `reading` writes a value with its unit.
+
+## What somebody would otherwise undo
+
+**A list that did not come is a failure and never an empty list.** `Record` keeps the answer of the API for each of
+them, so whoever draws one has to say which of the two it is. The tab of such a list has no number, and the summary
+does not call the chart empty. When nobody can say who is looking, the chart can be read all the same, and nothing can be
+written into it.
+
+**That nobody has asked is not that there is none.** "Allergies not recorded" stands there as loudly as an allergy.
+The API has no way to record that somebody asked and there was none, so the page does not offer it.
+
+**A value without its unit says so,** and a value without limits is not called normal. What a lab has marked as
+critical is critical, whatever the limits say.
+
+**The rail has every allergy and three of the rest.** It says how many more there are. The most dangerous allergy is
+the first, and one whose severity nobody has judged comes before a moderate one, because it may be any of them.
+
+**The tab counts what its section lists.** A medicine that is on hold is on the chart. A number of the active ones
+alone would hide that there is more to see.
+
+**Nothing is written in the chart of somebody who has died,** and their age stops on that day.
+
+**Money is only asked for on behalf of somebody who may see it.** The API writes down every refusal, and one with each
+chart that is opened would hide the few that matter. What a patient owes is what was sent to them and nobody has paid,
+which is also what the portal tells them.
+
+**The check of a medicine is a question that somebody answers.** What it found and a check that could not be made both
+stand in a dialog, and "Record it all the same" sends back every sentence that was in it. If something new has come up
+by then, it is asked about again. The page afterwards says what was checked and what was not, because "nothing was
+found" is worth nothing without that. A medicine that they do not take is not checked until they begin to.
+
+**Enter looks a code up and never records.** The button that finds a code is the first of its form. What was typed is
+posted and stands in no address, because it is what a patient has.
+
+**Whatever is there already is not recorded twice.** The API has no key that would tell two posts of the same form
+apart, so each form looks at the list first: the same substance, the same code and name, the same vaccine on the same
+day, the same sign at the same moment. Something that is over may have been there before, so an entry that is not
+active is only taken for the same when it has the same state and the same days. When the list did not come nobody
+knows, and nothing is recorded.
+
+**What was typed outlives the session.** `sheet::form` is the one place where a form of a chart is drawn, and it keeps
+what was typed until whoever typed it has signed in again.
+
+**A code belongs to the name that was taken with it.** The check of a medicine goes by the code. So a name that is typed
+over that of the code list is refused until the code is looked up again or taken away.
+
+**A change is held against the row as it is at that moment.** The form carries the moment at which its row was changed
+last. When that has moved the page comes back with what is on the chart now above what was typed. What somebody leaves
+as it is, is not sent, so two people who change different fields do not undo each other's work without a word.
+
+**What is recorded can be replaced and not emptied.** The API takes nothing for "stays as it is", so an emptied field
+is a mistake that says that, and not a change that quietly does nothing.
+
+**Vital signs go out one after the other,** because the API takes one at a time. When one fails, the page comes back
+with that one and those behind it, and names what is on the chart. The limits of a field only catch a slip, such as a
+temperature in Fahrenheit or a height in metres. They say nothing about what is normal.
+
+**Children are measured lying down until they are two and standing from three on,** and either way in between. The
+growth charts have a line for each, and the difference is a whole centimetre.

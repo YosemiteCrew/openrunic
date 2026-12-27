@@ -1,0 +1,724 @@
+//! Writing orders. Nothing is recorded before somebody pends or signs, nothing is recorded twice, and nothing is
+//! ordered for anybody but the patient whose name is on the page.
+
+use openrunic_api_orders::path;
+use openrunic_app_core::testing::{self, Named, Role, Server, StandIn, Visitor};
+use openrunic_database::tables::orders::{OrderPriority, ServiceRequestStatus as Status};
+use openrunic_database::tables::registration::Patient;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::support::{Practice, button, practice, types};
+
+impl Practice {
+    /// The composer for Tess, with these favourites on the list.
+    async fn composer(&self, favourites: &[&str]) -> Visitor {
+        let mut visitor = self
+            .clinician(&format!("/orders/new?patient={}", self.tess))
+            .await;
+        for favourite in favourites {
+            visitor.press(button(favourite)).await;
+        }
+        visitor
+    }
+
+    /// What the API answers when it has so many patients and gives these few. Tess is not among them.
+    async fn others(&self, count: usize, total: u32) -> Value {
+        let clinician = self.demo.signed_in_as("clinician");
+        let path = "/bff/v0/patients?active=true&pageSize=100";
+        let mut all: Value = clinician.get(path).await.json().unwrap();
+        let few = all["data"].as_array_mut().unwrap();
+        few.retain(|patient| patient["id"] != json!(self.tess));
+        few.truncate(count);
+        all["page"]["total"] = total.into();
+        all
+    }
+}
+
+/// Finds something in the catalogue and puts it on the list.
+pub async fn add(visitor: &mut Visitor, name: &str) {
+    visitor.fill("Search the order catalogue", name);
+    visitor.press(button("Search")).await;
+    let list = visitor.find(Role::Listbox.named("Matching orders"));
+    let option = list
+        .all(Role::Option)
+        .iter()
+        .map(|option| option.name())
+        .find(|option| option.starts_with(name));
+    visitor.press(Role::Option.named(&option.unwrap())).await;
+}
+
+/// The names of what is on the list.
+fn drafted(visitor: &Visitor) -> Vec<String> {
+    let lists = visitor.all(Role::List);
+    let list = lists.iter().find(|list| list.name() == "Drafted orders");
+    let orders = list.map(|list| list.all(Role::Heading)).unwrap_or_default();
+    orders.iter().map(|order| order.text()).collect()
+}
+
+const ECG: &str = "ECG, 12-lead";
+
+/// The same buttons stand above the page and below the list, so a test takes the command, which is there once.
+const PEND: &str = "Pend the draft orders";
+const SIGN: &str = "Sign the draft orders";
+
+/// The command. The field it leads to has the same name.
+fn search_command() -> Named<'static> {
+    Role::Option.named("Search the order catalogue")
+}
+
+#[tokio::test]
+async fn nobody_is_chosen_before_somebody_does_it() {
+    let practice = practice().await;
+    let mut visitor = practice.clinician("/orders/new").await;
+    assert_eq!(visitor.tab(), "New order");
+    assert_eq!(
+        visitor.find(Role::Combobox.named("Ordering for")).chosen(),
+        "Choose a patient"
+    );
+    // Without a patient there is nothing that could be ordered.
+    visitor.finds_no(button(ECG));
+    visitor.finds_no(button("Sign orders"));
+    visitor.finds_no(Role::Complementary);
+    visitor.choose("Ordering for", "Patientsson, Tess (OR-100482)");
+    visitor.press(button("Continue")).await;
+    assert_eq!(
+        visitor.address(),
+        format!("/orders/new?patient={}", practice.tess)
+    );
+    let rail = visitor.find(Role::Complementary);
+    rail.says("Tess Patientsson");
+    rail.says("OR-100482");
+    // It is her age on the day of the practice.
+    rail.says("39 y, born 14 Mar 1987");
+    rail.says("Iron deficiency anaemia D50.9");
+    rail.says("Signing transmits immediately.");
+    visitor.sees("Nothing drafted yet");
+}
+
+#[tokio::test]
+async fn the_favourites_follow_the_problems_of_the_patient() {
+    let practice = practice().await;
+    let visitor = practice.composer(&[]).await;
+    let group = visitor.find(Role::Group.named("Favourite orders"));
+    let favourites: Vec<_> = group
+        .all(Role::Button)
+        .iter()
+        .map(|button| button.name())
+        .collect();
+    // Three of them fit what she has. The others come after those.
+    assert_eq!(
+        favourites,
+        [
+            "Basic metabolic panel",
+            "Lipid panel",
+            "Full blood count with differential",
+            ECG,
+            "HbA1c",
+            "Chest X-ray, two views",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_favourite_is_on_the_list_with_one_press_and_has_its_diagnosis() {
+    let practice = practice().await;
+    let visitor = practice.composer(&[ECG]).await;
+    assert_eq!(drafted(&visitor), ["ECG, 12-lead PRC-ECG"]);
+    visitor.sees("Cedar Clinic, in-house");
+    visitor.sees("No specimen is collected for procedure.");
+    assert_eq!(
+        visitor.find(Role::Combobox.named("Priority")).chosen(),
+        "Routine"
+    );
+    let diagnosis = visitor.find(Role::Combobox.named("Diagnosis this order justifies"));
+    assert_eq!(diagnosis.chosen(), "Essential hypertension (I10)");
+    visitor.does_not_see("Needs a diagnosis");
+    visitor.does_not_see("Nothing drafted yet");
+    // It is on the page and nowhere else.
+    assert!(practice.ordered(practice.tess, "PRC-ECG").await.is_empty());
+    visitor.find(button("Sign 1 order"));
+}
+
+#[tokio::test]
+async fn the_catalogue_is_searched_by_the_words_that_people_use() {
+    let practice = practice().await;
+    let mut visitor = practice.composer(&[]).await;
+    let found = |visitor: &Visitor| -> Vec<String> {
+        let list = visitor.find(Role::Listbox.named("Matching orders"));
+        list.all(Role::Option)
+            .iter()
+            .map(|option| option.name())
+            .collect()
+    };
+    assert_eq!(found(&visitor).len(), 16);
+    visitor.fill("Search the order catalogue", "iron");
+    visitor.press(button("Search")).await;
+    assert_eq!(
+        found(&visitor),
+        ["Ferritin LAB-FERRITIN Cedar Reference Lab Next working day On the problem list",]
+    );
+    visitor.press(Role::Option.named(&found(&visitor)[0])).await;
+    assert_eq!(drafted(&visitor), ["Ferritin LAB-FERRITIN"]);
+    // The field is empty for the next one.
+    assert_eq!(
+        visitor
+            .find(Role::Combobox.named("Search the order catalogue"))
+            .value(),
+        ""
+    );
+    visitor.fill("Search the order catalogue", "zzz");
+    // Enter in the field looks, and records nothing.
+    visitor.press_enter("Search the order catalogue").await;
+    visitor.sees(r#"Nothing in the catalogue matches "zzz". Try the test name or its short code."#);
+    assert!(found(&visitor).is_empty());
+    assert_eq!(drafted(&visitor), ["Ferritin LAB-FERRITIN"]);
+    visitor.finds_no(Role::Dialog);
+}
+
+#[tokio::test]
+async fn what_is_on_the_list_already_says_so_and_can_be_wanted_twice() {
+    let practice = practice().await;
+    let mut visitor = practice.composer(&[ECG]).await;
+    visitor.fill("Search the order catalogue", "ecg");
+    visitor.press(button("Search")).await;
+    visitor.sees("Already drafted");
+    visitor.press(button(ECG)).await;
+    assert_eq!(drafted(&visitor).len(), 2);
+    // Each of the two has a name of its own for whoever goes through the page by its parts.
+    for number in 1..=2 {
+        visitor.find(Role::Region.named(&format!("Order {number}: {ECG}")));
+    }
+    visitor.press(PEND).await;
+    visitor.sees("2 orders pended");
+    let orders = practice.ordered(practice.tess, "PRC-ECG").await;
+    assert_eq!(orders.len(), 2);
+    assert_ne!(orders[0].requisition_number, orders[1].requisition_number);
+}
+
+/// Orders that another program has recorded do not have everything that the catalogue knows.
+#[tokio::test]
+async fn an_order_without_a_specimen_and_a_destination_says_so() {
+    let practice = practice().await;
+    practice.order(json!({ "reasonCodes": ["D50.9"] })).await;
+    let mut visitor = practice.clinician("/orders?status=PENDED").await;
+    visitor.press("Sign Ferritin").await;
+    visitor.press(button("Back to building")).await;
+    let specimen = visitor.find(Role::Combobox.named("Specimen"));
+    assert_eq!(specimen.chosen(), "Not applicable");
+    visitor.press(SIGN).await;
+    visitor
+        .find(Role::Dialog.named("Sign these orders"))
+        .says("Ferritin, routine, no destination recorded");
+    visitor.press(button("Sign and transmit")).await;
+    visitor.sees("Transmitted. No destination is recorded.");
+    let orders = practice.ordered(practice.tess, "LAB-FERRITIN").await;
+    assert_eq!(orders[0].status, Status::Transmitted);
+}
+
+#[tokio::test]
+async fn urgency_specimen_and_diagnosis_are_recorded_as_they_were_chosen() {
+    let practice = practice().await;
+    let mut visitor = practice.composer(&[]).await;
+    add(&mut visitor, "Ferritin").await;
+    assert_eq!(
+        visitor.find(Role::Combobox.named("Specimen")).chosen(),
+        "Blood, serum"
+    );
+    visitor.choose("Priority", "Stat");
+    visitor.choose("Specimen", "Blood, EDTA");
+    visitor.choose("Diagnosis this order justifies", "Hypothyroidism (E03.9)");
+    // Whatever is pressed next, the choices stay.
+    visitor.press(button("Review and sign")).await;
+    let rows = visitor
+        .find(Role::Table.named("Orders drafted for Tess Patientsson"))
+        .rows();
+    assert_eq!(
+        rows[0],
+        [
+            "Ferritin",
+            "LAB-FERRITIN",
+            "Stat",
+            "Blood, EDTA",
+            "E03.9",
+            "Cedar Reference Lab"
+        ]
+    );
+    visitor.press(PEND).await;
+    let order = practice
+        .ordered(practice.tess, "LAB-FERRITIN")
+        .await
+        .remove(0);
+    assert_eq!(
+        (order.priority, order.status),
+        (OrderPriority::Stat, Status::Pended)
+    );
+    assert_eq!(order.specimen_type_code.as_deref(), Some("Blood, EDTA"));
+    assert_eq!(order.reason_codes, ["E03.9"]);
+    assert_eq!(
+        order.performing_lab_name.as_deref(),
+        Some("Cedar Reference Lab")
+    );
+}
+
+#[tokio::test]
+async fn an_order_can_be_taken_off_the_list() {
+    let practice = practice().await;
+    let mut visitor = practice.composer(&[ECG]).await;
+    add(&mut visitor, "Ferritin").await;
+    visitor.press(button("Remove ECG, 12-lead")).await;
+    assert_eq!(drafted(&visitor), ["Ferritin LAB-FERRITIN"]);
+    visitor.press(button("Remove Ferritin")).await;
+    visitor.sees("Nothing drafted yet");
+}
+
+#[tokio::test]
+async fn signing_is_asked_about_and_sends_the_orders() {
+    let practice = practice().await;
+    let mut visitor = practice.composer(&[ECG]).await;
+    add(&mut visitor, "Ferritin").await;
+    visitor.press(button("Sign 2 orders")).await;
+    let question = visitor.find(Role::Dialog.named("Sign these orders"));
+    question.says("Signing transmits 2 orders for Tess Patientsson immediately.");
+    // "2 orders" is nothing that somebody could check.
+    question.says("ECG, 12-lead, routine, to Cedar Clinic, in-house");
+    question.says("Ferritin, routine, to Cedar Reference Lab");
+    assert!(practice.ordered(practice.tess, "PRC-ECG").await.is_empty());
+    visitor.press(button("Sign and transmit")).await;
+    assert_eq!(
+        visitor.address(),
+        format!("/orders/new?patient={}", practice.tess)
+    );
+    visitor.sees("2 orders signed");
+    visitor.sees("Transmitted to Cedar Clinic, in-house and Cedar Reference Lab.");
+    visitor.sees("Nothing drafted yet");
+    let mut numbers = Vec::new();
+    for code in ["PRC-ECG", "LAB-FERRITIN"] {
+        let orders = practice.ordered(practice.tess, code).await;
+        assert_eq!((orders.len(), orders[0].status), (1, Status::Transmitted));
+        assert_eq!(orders[0].ordered_by_id, practice.adaeze);
+        numbers.extend(orders[0].requisition_number.clone());
+    }
+    assert!(
+        numbers
+            .iter()
+            .all(|number| number.starts_with("REQ-") && number.len() == 16),
+        "{numbers:?}"
+    );
+    assert_ne!(numbers[0], numbers[1]);
+}
+
+#[tokio::test]
+async fn whoever_goes_back_from_the_question_still_has_the_list() {
+    let practice = practice().await;
+    let mut visitor = practice.composer(&[ECG]).await;
+    visitor.press(button("Sign 1 order")).await;
+    visitor.press(button("Keep editing")).await;
+    visitor.finds_no(Role::Dialog);
+    visitor.find(Role::Heading.named("Review 1 order"));
+    visitor.press(button("Back to building")).await;
+    assert_eq!(drafted(&visitor), ["ECG, 12-lead PRC-ECG"]);
+    assert!(practice.ordered(practice.tess, "PRC-ECG").await.is_empty());
+}
+
+#[tokio::test]
+async fn pending_asks_nothing_because_it_can_be_taken_back() {
+    let practice = practice().await;
+    // It works from both steps, and also for an order that nobody could sign yet.
+    for (steps, name) in [(vec![], "INR"), (vec!["Review and sign"], "Ferritin")] {
+        let mut visitor = practice.composer(&[]).await;
+        add(&mut visitor, name).await;
+        for step in steps {
+            visitor.press(button(step)).await;
+        }
+        visitor.press(PEND).await;
+        visitor.sees("1 order pended");
+        visitor.sees("They stay unsigned in the visit tray until someone signs them.");
+        let code = format!("LAB-{}", name.to_uppercase());
+        let orders = practice.ordered(practice.tess, &code).await;
+        assert_eq!((orders.len(), orders[0].status), (1, Status::Pended));
+    }
+}
+
+#[tokio::test]
+async fn an_order_without_a_diagnosis_is_named_and_not_signed() {
+    let practice = practice().await;
+    let mut visitor = practice.composer(&[]).await;
+    add(&mut visitor, "INR").await;
+    visitor.sees("Needs a diagnosis");
+    visitor.press(button("Review and sign")).await;
+    let rows = visitor
+        .find(Role::Table.named("Orders drafted for Tess Patientsson"))
+        .rows();
+    assert_eq!(rows[0][4], "Needs a diagnosis");
+    // The button is never dead without a word. It says what is missing, and that is where somebody lands.
+    visitor.press(SIGN).await;
+    assert_eq!(visitor.status(), 422);
+    let missing = visitor.find(Role::Alert);
+    missing.says("Before signing");
+    missing.says("INR has no diagnosis linked.");
+    visitor.finds_no(Role::Dialog);
+    assert!(practice.ordered(practice.tess, "LAB-INR").await.is_empty());
+}
+
+/// The list with one order, as a browser sends it when somebody signs.
+fn signed(number: Uuid) -> Value {
+    json!({
+        "stage": "review", "step": "confirm",
+        "lines.0.number": number, "lines.0.code": "PRC-ECG", "lines.0.system": "http://openrunic.dev/codes",
+        "lines.0.name": ECG, "lines.0.category": "PROCEDURE", "lines.0.destination": "Cedar Clinic, in-house",
+        "lines.0.turnaround": "Same visit", "lines.0.priority": "ROUTINE", "lines.0.specimen": "",
+        "lines.0.diagnosis": "I10", "lines.0.cleared": "false",
+    })
+}
+
+#[tokio::test]
+async fn a_list_that_is_sent_twice_is_ordered_once() {
+    let practice = practice().await;
+    let there = format!("/orders/new?patient={}", practice.tess);
+    let mut visitor = practice.clinician(&there).await;
+    let form = signed(Uuid::now_v7());
+    for _ in 0..2 {
+        // Nobody has heard the answer to the first one, so it is pressed again.
+        assert_eq!(types(&mut visitor, &there, &form).await.status(), 303);
+    }
+    let orders = practice.ordered(practice.tess, "PRC-ECG").await;
+    assert_eq!((orders.len(), orders[0].status), (1, Status::Transmitted));
+}
+
+#[tokio::test]
+async fn the_same_order_twice_on_a_list_is_there_twice_however_often_the_list_is_sent() {
+    let practice = practice().await;
+    let mut visitor = practice.composer(&[ECG, ECG]).await;
+    visitor.press(SIGN).await;
+    visitor.press_twice(button("Sign and transmit")).await;
+    // Neither of the two is a reason to warn about the other.
+    visitor.sees("2 orders signed");
+    let orders = practice.ordered(practice.tess, "PRC-ECG").await;
+    assert_eq!(orders.len(), 2);
+}
+
+#[tokio::test]
+async fn nothing_is_signed_for_somebody_whose_name_did_not_come() {
+    let practice = practice().await;
+    let mut visitor = practice.composer(&[ECG]).await;
+    practice
+        .api
+        .is_silent("GET", &format!("/bff/v0/patients/{}", practice.tess));
+    visitor.press(SIGN).await;
+    assert_eq!(visitor.status(), 422);
+    visitor.finds_no(Role::Dialog);
+    visitor.sees("so nobody can see who these orders are for");
+    // Nothing was sent anywhere, so nobody has to look whether it was.
+    visitor.does_not_see("not certain");
+    let others = practice.others(2, 250).await;
+    practice.api.answers("GET", "/bff/v0/patients", &others);
+    visitor.press(button("Back to building")).await;
+    // A list without the patient would show the first one in it, and that is somebody else.
+    let ordering_for = visitor.find(Role::Combobox.named("Ordering for"));
+    assert_eq!(ordering_for.chosen(), "Name not available");
+}
+
+#[tokio::test]
+async fn an_order_that_only_got_recorded_goes_on_from_there_the_second_time() {
+    for status in ["PENDED", "SIGNED"] {
+        let practice = practice().await;
+        let there = format!("/orders/new?patient={}", practice.tess);
+        let mut visitor = practice.clinician(&there).await;
+        let number = Uuid::now_v7();
+        let requisition = format!("REQ-{}", number.simple().to_string()[20..].to_uppercase());
+        // The API went away after this much of the first attempt.
+        let first = json!({
+            "code": "PRC-ECG", "display": ECG, "status": status, "requisitionNumber": requisition,
+        });
+        let first = practice.order(first).await;
+        assert_eq!(
+            types(&mut visitor, &there, &signed(number)).await.status(),
+            303,
+            "{status}"
+        );
+        let orders = practice.ordered(practice.tess, "PRC-ECG").await;
+        assert_eq!((orders.len(), orders[0].id), (1, first));
+        assert_eq!(orders[0].status, Status::Transmitted);
+    }
+}
+
+#[tokio::test]
+async fn what_went_through_leaves_the_list_and_the_rest_stays() {
+    let practice = practice().await;
+    let pended = practice
+        .order(json!({ "code": "LAB-CREAT", "display": "Creatinine", "reasonCodes": ["I10"] }))
+        .await;
+    let there = format!("/orders/new?patient={}&order={pended}", practice.tess);
+    let mut visitor = practice.clinician(&there).await;
+    visitor.press(button("Back to building")).await;
+    visitor.press(button(ECG)).await;
+    visitor.press(button("Sign 2 orders")).await;
+    let refusal = json!({ "type": "about:blank", "title": "Unavailable", "status": 503 });
+    practice.api.says("POST", "/bff/v0/orders", 503, &refusal);
+    visitor.press(button("Sign and transmit")).await;
+    assert_eq!(visitor.status(), 422);
+    visitor.sees("Not every order went through");
+    visitor.sees("Done: Creatinine. The rest is still in the draft.");
+    let rows = visitor
+        .find(Role::Table.named("Orders drafted for Tess Patientsson"))
+        .rows();
+    assert_eq!((rows.len(), rows[0][0].as_str()), (1, ECG));
+    assert_eq!(
+        practice.ordered(practice.tess, "LAB-CREAT").await[0].status,
+        Status::Transmitted
+    );
+}
+
+#[tokio::test]
+async fn a_pended_order_is_signed_and_not_ordered_again() {
+    let practice = practice().await;
+    let pended = practice
+        .order(json!({ "reasonCodes": ["D50.9", "E03.9"], "specimenTypeCode": "Blood, serum" }))
+        .await;
+    let mut visitor = practice.clinician("/orders?status=PENDED").await;
+    visitor.press("Sign Ferritin").await;
+    visitor.find(Role::Heading.named("Review 1 order"));
+    // An order that is on the list is no reason to warn about itself.
+    visitor.does_not_see("is still open");
+    visitor.press(button("Back to building")).await;
+    visitor.choose("Priority", "Urgent");
+    visitor.press(button("Sign 1 order")).await;
+    visitor.press(button("Sign and transmit")).await;
+    assert_eq!(visitor.address(), "/orders");
+    visitor.sees("1 order signed");
+    let orders = practice.ordered(practice.tess, "LAB-FERRITIN").await;
+    assert_eq!((orders.len(), orders[0].id), (1, pended));
+    assert_eq!(
+        (orders[0].status, orders[0].priority),
+        (Status::Transmitted, OrderPriority::Urgent)
+    );
+    // The second diagnosis was chosen by somebody as well, and the page only shows the first.
+    assert_eq!(orders[0].reason_codes, ["D50.9", "E03.9"]);
+    let changed = practice
+        .api
+        .took("PATCH", &format!("/bff/v0/orders/{pended}"))
+        .json();
+    assert_eq!(changed, json!({ "priority": "URGENT" }));
+}
+
+#[tokio::test]
+async fn an_order_that_was_signed_while_somebody_changes_it_goes_out_as_it_was_signed() {
+    let practice = practice().await;
+    let diagnosed = json!({ "reasonCodes": ["D50.9"], "specimenTypeCode": "Blood, serum" });
+    let pended = practice.order(diagnosed).await;
+    let mut visitor = practice.clinician("/orders?status=PENDED").await;
+    visitor.press("Sign Ferritin").await;
+    visitor.press(button("Back to building")).await;
+    visitor.choose("Priority", "Urgent");
+    visitor.press(button("Sign 1 order")).await;
+    let colleague = practice.demo.signed_in_as("clinician");
+    let signature = path::sign_order(pended);
+    assert_eq!(colleague.post(&signature, &json!({})).await.status, 200);
+    visitor.press(button("Sign and transmit")).await;
+    let orders = practice.ordered(practice.tess, "LAB-FERRITIN").await;
+    assert_eq!((orders.len(), orders[0].id), (1, pended));
+    assert_eq!(
+        (orders[0].status, orders[0].priority),
+        (Status::Transmitted, OrderPriority::Routine)
+    );
+}
+
+#[tokio::test]
+async fn an_order_that_somebody_else_has_signed_is_not_offered_again() {
+    let practice = practice().await;
+    let signed = practice.order(json!({ "status": "SIGNED" })).await;
+    let visitor = practice
+        .clinician(&format!("/orders/new?order={signed}"))
+        .await;
+    visitor.sees("This order is not waiting for a signature");
+    visitor.sees("It is signed by now. The ledger has it.");
+    assert!(drafted(&visitor).is_empty());
+    let mut visitor = visitor;
+    visitor
+        .open(&format!("/orders/new?order={}", Uuid::now_v7()))
+        .await;
+    assert_eq!(visitor.status(), 404);
+}
+
+#[tokio::test]
+async fn another_patient_means_another_list() {
+    let practice = practice().await;
+    let quinta = practice.demo.id_of::<Patient>("mrn", "OR-101088").await;
+    let quinta = quinta.unwrap();
+    let before = practice.ordered(quinta, "PRC-ECG").await;
+    let mut visitor = practice.composer(&[ECG]).await;
+    visitor.choose("Ordering for", "Examplebury, Quinta (OR-101088)");
+    visitor.press(button("Continue")).await;
+    visitor.sees("Draft cleared");
+    visitor.sees("Orders belong to one chart, so switching patients starts a new draft.");
+    visitor.sees("Nothing drafted yet");
+    visitor.press(button(ECG)).await;
+    visitor.does_not_see("Draft cleared");
+    visitor.press(PEND).await;
+    assert!(practice.ordered(practice.tess, "PRC-ECG").await.is_empty());
+    let after = practice.ordered(quinta, "PRC-ECG").await;
+    assert_eq!(after.len(), before.len() + 1);
+}
+
+#[tokio::test]
+async fn whoever_may_not_order_is_told_before_they_write_anything() {
+    let practice = practice().await;
+    let there = format!("/orders/new?patient={}", practice.tess);
+    for role in ["front-desk", "read-only"] {
+        let mut visitor = practice.signed_in(role, &there).await;
+        assert_eq!(visitor.status(), 403, "{role}");
+        visitor.sees("new orders");
+        visitor.finds_no(button("Sign orders"));
+        // Whatever the page offers, nothing is recorded in their name.
+        for step in ["pend", "confirm"] {
+            let mut form = signed(Uuid::now_v7());
+            form["step"] = step.into();
+            let answer = types(&mut visitor, &there, &form).await;
+            assert!(
+                [403, 422].contains(&answer.status().as_u16()),
+                "{role} {step} {}",
+                answer.status()
+            );
+        }
+    }
+    assert!(practice.ordered(practice.tess, "PRC-ECG").await.is_empty());
+}
+
+#[tokio::test]
+async fn nobody_is_told_that_they_may_not_when_nobody_could_be_asked() {
+    let practice = practice().await;
+    practice.api.is_silent("GET", "/bff/v0/me");
+    let mut visitor = practice.composer(&[ECG]).await;
+    assert_eq!(drafted(&visitor).len(), 1);
+    visitor.press(button("Sign 1 order")).await;
+    visitor.press(button("Sign and transmit")).await;
+    // It cannot be recorded without a name, so it stays on the page.
+    assert_eq!(visitor.status(), 422);
+    visitor.find(Role::Heading.named("Review 1 order"));
+    assert!(practice.ordered(practice.tess, "PRC-ECG").await.is_empty());
+}
+
+#[tokio::test]
+async fn what_does_not_come_is_said_and_the_list_stays() {
+    let practice = practice().await;
+    let mut visitor = practice.composer(&[ECG]).await;
+    for (path, subject) in [
+        ("/bff/v0/problems", "the problem list"),
+        ("/bff/v0/orders", "the earlier orders"),
+        ("/bff/v0/patients", "the patient list"),
+    ] {
+        practice.api.is_silent("GET", path);
+        visitor.press(button("Search")).await;
+        visitor.sees(subject);
+        assert_eq!(drafted(&visitor), ["ECG, 12-lead PRC-ECG"]);
+    }
+    // Nobody can say whether it was ordered before, so nobody is even asked whether to sign it.
+    visitor.press(button("Sign 1 order")).await;
+    assert_eq!(visitor.status(), 422);
+    visitor.finds_no(Role::Dialog);
+    visitor.sees("so nobody can say whether the same was ordered before");
+    visitor.does_not_see("not certain");
+    assert!(practice.ordered(practice.tess, "PRC-ECG").await.is_empty());
+}
+
+#[tokio::test]
+async fn a_practice_without_patients_has_one_thing_to_do_first() {
+    let api = StandIn::start().await;
+    let nobody = json!({ "page": 1, "pageSize": 100, "total": 0, "totalPages": 0 });
+    api.answers(
+        "GET",
+        "/bff/v0/patients",
+        &json!({ "data": [], "page": nobody }),
+    );
+    let server = Server::new(testing::app(openrunic_web_encounter::pages()), &api);
+    let mut visitor = server.signed_in("clinician");
+    visitor.open("/orders/new").await;
+    visitor.sees("No patients to order for");
+    visitor.sees("Register a patient first; orders always belong to one chart.");
+    assert_eq!(
+        visitor.find("Go to patients").attribute("href"),
+        Some("/patients")
+    );
+}
+
+#[tokio::test]
+async fn a_patient_who_is_not_in_the_first_hundred_can_be_found() {
+    let practice = practice().await;
+    let few = practice.others(2, 250).await;
+    practice.api.answers("GET", "/bff/v0/patients", &few);
+    let mut visitor = practice.composer(&[ECG]).await;
+    visitor.sees("2 of 250 patients are in the list. A name or a record number finds the others.");
+    // Whoever is chosen is in the list, whether they are among the first or not.
+    assert_eq!(
+        visitor.find(Role::Combobox.named("Ordering for")).chosen(),
+        "Patientsson, Tess (OR-100482)"
+    );
+    visitor.fill("Find a patient", "Exampla");
+    visitor.press_enter("Find a patient").await;
+    let asked = practice.api.asked();
+    let last = asked
+        .iter()
+        .rfind(|asked| asked.address.starts_with("/bff/v0/patients?"))
+        .unwrap();
+    assert!(last.address.contains("q=Exampla"), "{}", last.address);
+    // It is the name of somebody, so it is not in the address of the page.
+    assert!(!visitor.address().contains("Exampla"));
+    for (found, words) in [
+        (2, "2 patients were found."),
+        (1, "1 patient was found."),
+        (0, "Nobody was found."),
+    ] {
+        let few = practice.others(found, u32::try_from(found).unwrap()).await;
+        practice.api.answers("GET", "/bff/v0/patients", &few);
+        visitor.press_enter("Find a patient").await;
+        visitor.sees(words);
+    }
+}
+
+#[tokio::test]
+async fn an_empty_list_has_nothing_to_sign() {
+    let practice = practice().await;
+    let mut visitor = practice.composer(&[]).await;
+    visitor.press(button("Sign orders")).await;
+    visitor.finds_no(Role::Dialog);
+    visitor
+        .sees("The draft is empty. Go back and add an order from the favourites or the catalogue.");
+    visitor.finds_no(Role::Table);
+    for command in [
+        "Pend the draft orders",
+        "Sign the draft orders",
+        "Review the draft orders",
+    ] {
+        visitor.press(Role::Option.named(command)).await;
+        assert_eq!(visitor.status(), 200, "{command}");
+        visitor.finds_no(Role::Dialog);
+        visitor.does_not_see("pended");
+    }
+}
+
+#[tokio::test]
+async fn everything_can_be_done_from_the_palette() {
+    let practice = practice().await;
+    let mut visitor = practice.composer(&[]).await;
+    assert_eq!(
+        visitor.find(search_command()).attribute("href"),
+        Some("#composer-search")
+    );
+    visitor
+        .press(Role::Option.named("Order ECG, 12-lead"))
+        .await;
+    assert_eq!(drafted(&visitor), ["ECG, 12-lead PRC-ECG"]);
+    visitor
+        .press(Role::Option.named("Review the draft orders"))
+        .await;
+    visitor.find(Role::Heading.named("Review 1 order"));
+    // The catalogue is not on this page, so the same command leads back to it.
+    visitor.press(search_command()).await;
+    visitor.find(Role::Combobox.named("Search the order catalogue"));
+    visitor.press(SIGN).await;
+    visitor.find(Role::Dialog.named("Sign these orders"));
+    visitor.press(button("Keep editing")).await;
+    visitor.press(PEND).await;
+    visitor.sees("1 order pended");
+}

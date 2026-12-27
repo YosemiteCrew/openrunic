@@ -1,0 +1,427 @@
+/* The chart of a patient: its sections, and the rail that stands beside every page about them. */
+
+/* The sections -------------------------------------------------------------- */
+
+.or-chart-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  border-bottom: var(--hairline) solid var(--border-hairline);
+}
+
+/* Tabs follow the top-bar rule for active navigation: terracotta ink and a
+   1.5px terracotta underline. aria-selected carries the same fact for anyone
+   the colour does not reach. */
+.or-chart-tabs__tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-h-md);
+  padding: 0 var(--space-3);
+  border: 0;
+  border-bottom: 1.5px solid transparent;
+  background: none;
+  color: var(--text-secondary);
+  font-family: var(--font-text);
+  font-size: var(--text-small);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .or-chart-tabs__tab:hover {
+    color: var(--text-ink);
+  }
+}
+
+.or-chart-tabs__tab--selected {
+  border-bottom-color: var(--action-accent);
+  color: var(--text-link);
+  font-weight: var(--wght-semibold);
+}
+
+.or-chart-tabs__tab:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.or-chart-tabs__count {
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.or-chart-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.or-chart-panel:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* The rail ------------------------------------------------------------------ */
+
+.or-rail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.or-rail__identity {
+  display: flex;
+  gap: var(--space-3);
+}
+
+.or-rail__avatar {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-inverse);
+  color: var(--text-inverse);
+  font-family: var(--font-text);
+  font-size: var(--text-small);
+  font-weight: var(--wght-semibold);
+}
+
+/* A deceased patient's block is deliberately quiet: hazelnut ink, no accent
+   anywhere, and the date of death written out in full. */
+.or-rail__identity--deceased .or-rail__avatar {
+  background: var(--hazelnut);
+}
+
+.or-rail__identity-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.or-rail__name {
+  margin: 0;
+  font-family: var(--font-text);
+  font-size: var(--text-body);
+  font-weight: var(--wght-semibold);
+  color: var(--text-ink);
+}
+
+.or-rail__meta {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.or-rail__deceased {
+  margin: var(--space-2) 0 0;
+  color: var(--text-secondary);
+}
+
+.or-rail__flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.or-rail__section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: var(--hairline) solid var(--border-hairline);
+}
+
+.or-rail__heading {
+  align-self: flex-start;
+  color: var(--text-secondary);
+  line-height: 1;
+  text-decoration: none;
+}
+
+@media (hover: hover) {
+  .or-rail__heading:hover {
+    color: var(--text-link-hover);
+  }
+}
+
+.or-rail__heading:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.or-rail__list,
+.or-rail__allergy-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.or-rail__line {
+  margin: 0;
+  color: var(--text-ink);
+}
+
+.or-rail__reaction {
+  margin: var(--space-1) 0 0;
+  color: var(--text-secondary);
+}
+
+/* "Not recorded" is a prompt, not a status: it gets the danger wash because an
+   unasked allergy question is a risk, and the words say so too. */
+.or-rail__prompt {
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--status-danger-wash);
+}
+
+.or-rail__prompt-text {
+  margin: var(--space-2) 0 0;
+  color: var(--text-ink);
+}
+
+.or-rail__link {
+  color: var(--text-link);
+}
+
+.or-rail__balance {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+}
+
+.or-rail__balance--due {
+  background: var(--status-neutral-wash);
+}
+
+.or-rail__amount {
+  font-size: var(--text-body-lg);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-ink);
+}
+
+/* What is in a section ------------------------------------------------------ */
+
+.or-chart-summary {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.or-chart-strip__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.or-chart-strip__link {
+  color: var(--text-link);
+}
+
+.or-chart-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+}
+
+@media (min-width: 1024px) {
+  .or-chart-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.or-chart-grid__column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.or-chart-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Hairlines between rows, never zebra stripes. */
+.or-chart-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding-bottom: var(--space-3);
+  border-bottom: var(--hairline) solid var(--border-hairline);
+}
+
+.or-chart-item:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.or-chart-item__title {
+  margin: 0;
+  font-family: var(--font-text);
+  font-size: var(--text-small);
+  font-weight: var(--wght-medium);
+  color: var(--text-ink);
+}
+
+.or-chart-item__meta {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.or-chart-item__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.or-chart-readings {
+  display: grid;
+  gap: var(--space-3);
+}
+
+/* A name, a direction or a finding can be long. It takes several lines, so that the rest of its row, and with it the
+   way to change it, does not end up far outside of the window. */
+.or-chart-cell__text,
+.or-chart-cell__sub {
+  display: block;
+  white-space: normal;
+}
+
+.or-chart-cell__text {
+  min-width: 11rem;
+  text-align: start;
+}
+
+.or-chart-cell__sub {
+  color: var(--text-secondary);
+}
+
+/* The button above a list that adds to it. */
+.or-chart-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-3);
+}
+
+/* Print -------------------------------------------------------------------- */
+
+/* On paper there is nothing to press. */
+@media print {
+  .or-chart-tabs,
+  .or-chart-actions {
+    display: none;
+  }
+}
+
+/* Growth ------------------------------------------------------------------- */
+
+.or-chart-vitals {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: var(--space-3);
+}
+
+.or-growth {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-4);
+}
+
+.or-growth__chart {
+  width: 100%;
+  height: auto;
+}
+
+.or-growth__grid {
+  stroke: var(--border-hairline);
+  stroke-width: 1;
+}
+
+.or-growth__line {
+  fill: none;
+  stroke: var(--text-secondary);
+  stroke-width: 1;
+}
+
+.or-growth__line--median {
+  stroke-width: 2;
+}
+
+.or-growth__own {
+  fill: none;
+  stroke: var(--action-accent);
+  stroke-width: 2;
+}
+
+.or-growth__point {
+  fill: var(--action-accent);
+  stroke: var(--surface-card);
+  stroke-width: 1.5;
+}
+
+.or-growth__mark {
+  fill: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+/* Forms -------------------------------------------------------------------- */
+
+.or-chart-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  align-items: start;
+  gap: var(--space-4);
+  margin-bottom: var(--space-4);
+}
+
+/* A name, and the button that looks it up. */
+.or-chart-lookup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.or-chart-lookup > :first-child {
+  flex: 1 1 260px;
+}
+
+/* What was found stands between the name and the rest of the form. */
+.or-chart-codes:has(#codes:not(:empty)) {
+  display: grid;
+  gap: var(--space-3);
+  margin-bottom: var(--space-5);
+}
+
+/* What is wrong stands above the form, and not on its edge. */
+.or-mistakes + .or-card:has(.or-chart-form) {
+  margin-top: var(--space-5);
+}
+
+/* What was looked for, below what was found. */
+.or-chart-list + .or-caption {
+  margin-top: var(--space-3);
+}

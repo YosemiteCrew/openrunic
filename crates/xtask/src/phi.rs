@@ -16,9 +16,8 @@
 //!   outside the ranges reserved for fiction.
 //! - A name counts when it stands next to a date of birth and nothing in it says it is invented.
 //!
-//! The first three are looked for in every file, because no file has a use for one. The others are
-//! looked for in seeds, fixtures, tests, stories and documentation. Application source is full of
-//! code systems and canonical addresses, and a contact in it is configuration and not a patient's.
+//! Every rule is for every file. A test stands beside the code it tests, in the same file as often as not,
+//! so there is no part of this repository in which nobody makes up a patient.
 
 use crate::safe_path::resolve_within;
 use crate::{Failure, repo};
@@ -36,10 +35,10 @@ const ALLOWED_DOMAINS: &[&str] = &[
     // role and exist to be written to.
     // Revisit if the project moves to another domain, or ever publishes the mailbox of a person.
     "yosemitecrew.com",
-    // What a field shows before anybody fills it in, in the stories of the Input component. It is
-    // nobody's address.
-    // Revisit when those stories use a reserved domain. Then this can go.
-    "clinic.org",
+    // What stands in front of it in the address of a repository is `git` or the name of a token. Whoever
+    // has an account there gets mail at another domain below it.
+    // Revisit when no workflow asks for a repository this way.
+    "github.com",
 ];
 
 /// Domains nobody can own, from RFC 2606 and RFC 6761. Everything under them is reserved with them.
@@ -106,25 +105,6 @@ const INVENTED: &[&str] = &[
 const BINARY: &[&str] = &[
     "png", "jpg", "jpeg", "gif", "webp", "avif", "ico", "pdf", "woff", "woff2", "ttf", "otf",
     "eot", "zip", "gz", "tgz", "mp4", "webm", "wasm",
-];
-
-/// Where invented patients live, and where the rules about contacts and names apply.
-///
-/// Source code is not here on purpose. It is full of LOINC, CPT, SNOMED and ICD-10 codes and of
-/// canonical addresses, and those rules would find nothing in it and object to a great deal.
-const FIXTURES: &str = r"(?x)
-    (?: ^ | / ) (?: seeds? | __fixtures__ | fixtures? | __tests__ | tests | __mocks__ | mocks?
-                  | __snapshots__ | test-?data | screenshots? ) /
-  | (?: (?: \.test | \.spec | \.stories | fixtures? ) \. [cm]? [jt] sx? $ )
-  | (?: \.snap $ )
-  | (?: ^ docs/ )
-  | (?: ^ [^/]+ \.md $ )
-";
-
-/// Files in which what stands behind the name of a field is the value of that field.
-const STRUCTURED: &[&str] = &[
-    "rs", "ts", "tsx", "js", "jsx", "mjs", "cjs", "json", "jsonl", "yaml", "yml", "csv", "md",
-    "snap",
 ];
 
 /// How the numbers of each card issuer start, and how long they are.
@@ -269,7 +249,6 @@ fn text(file: &Path) -> Result<Option<String>, Failure> {
 
 /// The rules, ready to be used.
 pub struct Guard {
-    fixtures: Regex,
     ssn: Regex,
     ssn_field: Regex,
     nhs: Regex,
@@ -305,7 +284,6 @@ impl Guard {
         let name = r#"(?:"(\p{L}[\p{L}'’-]{1,24})"|'(\p{L}[\p{L}'’-]{1,24})')"#;
         let day = r#"(?:"[0-9]{4}-[0-9]{2}-[0-9]{2}"|'[0-9]{4}-[0-9]{2}-[0-9]{2}')"#;
         Ok(Self {
-            fixtures: Regex::new(FIXTURES)?,
             ssn: Regex::new(r"(?-u:\b([0-9]{3}[- ][0-9]{2}[- ][0-9]{4})\b)")?,
             ssn_field: Regex::new(
                 r"(?x) (?-u: \b )
@@ -348,7 +326,7 @@ impl Guard {
 
     /// What is wrong with a file that says this, in the order of its lines.
     ///
-    /// The path is from the top of the repository. It decides which rules apply.
+    /// The path is from the top of the repository, and stands in each finding.
     pub fn scan(&self, text: &str, path: &str) -> Vec<Finding> {
         // A byte-order mark is a space to whatever reads these files, so it is one here. It is a space
         // that does not break, because it does not stand inside a number as a plain one does.
@@ -360,17 +338,13 @@ impl Guard {
             findings: Vec::new(),
         };
         self.identifiers(&mut reading);
-        if self.fixtures.is_match(path) {
-            self.contacts(&mut reading);
-            if is_one_of(path, STRUCTURED) {
-                self.people(&mut reading);
-            }
-        }
+        self.contacts(&mut reading);
+        self.people(&mut reading);
         reading.findings.sort_by_key(|finding| finding.line);
         reading.findings
     }
 
-    /// What no file has a use for, wherever it is.
+    /// The numbers that belong to one person.
     fn identifiers(&self, reading: &mut Reading) {
         for (pattern, place) in [(&self.ssn, ""), (&self.ssn_field, " in an SSN-keyed field")] {
             for found in pattern.captures_iter(reading.text) {

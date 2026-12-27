@@ -10,9 +10,7 @@ use openrunic_xtask::phi::{Finding, Guard, run};
 use openrunic_xtask::repo::root;
 use std::sync::LazyLock;
 
-/// A file in which contacts and names are looked for as well.
 const FIXTURE: &str = "crates/clinic/tests/fixtures/patients.json";
-/// A file in which only identifiers are.
 const SOURCE: &str = "crates/clinic/src/patient.rs";
 
 fn scan(text: &str, path: &str) -> Vec<Finding> {
@@ -301,7 +299,7 @@ fn an_address_counts_unless_its_domain_is_nobodys() {
             "a~@example.co.uk",
             "a~@latest.gmail.com",
             // The mailbox of somebody else at a domain that was looked at.
-            "a~@mail.clinic.org",
+            "a~@mail.github.com",
             // Every letter and digit that a domain can have.
             "a~@AZaz-09.com",
             "a~@clinic.AZ",
@@ -320,7 +318,7 @@ fn an_address_counts_unless_its_domain_is_nobodys() {
             "someone@foo.localhost",
             "someone@foo~.local",
             "someone@localhost",
-            "placeholder: 'you@clinic.org',",
+            "https://x-access-token:$TOKEN@github.com/a/b.git",
             "Write to security@yosemitecrew.com.",
             // No domain is written like this.
             "someone@clinic",
@@ -485,8 +483,6 @@ fn a_name_counts_next_to_a_date_of_birth() {
             file: FIXTURE.into(),
         }]
     );
-    // Source code has fields of these names all over it.
-    assert_eq!(scan(&patient, SOURCE), []);
 }
 
 #[test]
@@ -896,85 +892,33 @@ fn codes_and_canonical_addresses_are_left_alone() {
 }
 
 #[test]
-fn contacts_and_names_are_looked_for_where_patients_are_made_up() {
-    let contact = "phone~: '+1 212 200 0000'";
+fn every_rule_is_for_every_file() {
+    let patient = lines(&[
+        "ssn 123~-45-6789",
+        "phone~: '+1 212 200 0000'",
+        "write to a.okafor~@gmail.com",
+        "name: 'Marisol Quintero', birthDate~: '1984-03-11'",
+    ]);
     for path in [
-        "crates/database/seed/data.jsonl",
-        "crates/database/seeds/demo.sql",
+        "crates/database/seed/demo.jsonl",
+        "crates/database/migrations/1/migration.sql",
         "crates/x12/tests/fixtures/837p-single-line.edi",
         "crates/x12/tests/x12/inputs.rs",
-        "fixture/a.json",
-        "a/__fixtures__/a.json",
-        "a/__tests__/fhir.ts",
-        "a/__mocks__/a.ts",
-        "a/mock/a.ts",
-        "mocks/a.ts",
-        "a/__snapshots__/a.txt",
-        "a/testdata/a.txt",
-        "a/test-data/a.txt",
-        "a/screenshot/a.svg",
-        "a/screenshots/a.svg",
-        "src/a.test.ts",
-        "src/a.spec.jsx",
-        "src/Input.stories.tsx",
-        "src/a.test.mjs",
-        "src/a.test.cts",
-        "src/lib/fixtures.ts",
-        "src/patient-fixture.js",
-        "src/a.snap",
-        "docs/compliance.md",
-        "docs/deep/er.txt",
-        "CONTRIBUTING.md",
-    ] {
-        assert_eq!(rules(contact, path), ["real-phone"], "{path}");
-    }
-    for path in [
-        "crates/fhir/src/patient.rs",
-        "crates/api-fhir/src/search.rs",
+        // The tests of a crate are in its sources, too.
         "crates/x12/src/claim.rs",
         "crates/x12/README.md",
-        "src/docs/a.ts",
-        "src/seed.ts",
-        "src/tests.rs",
-        "src/reseed/a.ts",
-        "src/a.test.rs",
-        "src/a.snap.ts",
-        "src/contest.ts",
-        "src/a.test.tsxx",
-        "README.md.txt",
+        "docs/screenshots/schedule.svg",
+        "README.md",
+        ".env.example",
+        "LICENSE",
     ] {
-        assert_eq!(rules(contact, path), [""; 0], "{path}");
+        let found = rules(&patient, path);
+        assert_eq!(
+            found,
+            ["us-ssn", "real-phone", "real-email", "name-with-dob"],
+            "{path}"
+        );
     }
-}
-
-/// A name of a field says nothing in a file that has no fields.
-#[test]
-fn names_are_looked_for_in_files_with_fields() {
-    let patient = "name: 'Marisol Quintero', birthDate~: '1984-03-11'";
-    for (extension, count) in [
-        ("rs", 1),
-        ("ts", 1),
-        ("tsx", 1),
-        ("js", 1),
-        ("jsx", 1),
-        ("mjs", 1),
-        ("cjs", 1),
-        ("json", 1),
-        ("jsonl", 1),
-        ("yaml", 1),
-        ("yml", 1),
-        ("csv", 1),
-        ("md", 1),
-        ("MD", 1),
-        ("snap", 1),
-        ("edi", 0),
-        ("txt", 0),
-        ("sql", 0),
-    ] {
-        let path = format!("docs/patients.{extension}");
-        assert_eq!(scan(patient, &path).len(), count, "{path}");
-    }
-    assert_eq!(scan(patient, "docs/md"), []);
 }
 
 #[test]

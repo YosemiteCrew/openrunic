@@ -158,7 +158,7 @@ impl Due {
                 say!(
                     t,
                     "inbox.sla.onTime",
-                    when = format::moment_without_year(t, *at)
+                    when = format::recent_moment(t, *at, *now)
                 ),
             ),
         };

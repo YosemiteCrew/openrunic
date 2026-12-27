@@ -569,7 +569,7 @@ fn row(
     let t = visit.t;
     let now = Instant::from(visit.now);
     let words = stream.words();
-    let received = format::moment_without_year(t, *task.created_at);
+    let received = format::recent_moment(t, *task.created_at, visit.now);
     let is_mine = task.assignee_type == TaskAssigneeType::User;
     html! {
         li class="or-inbox__row" id={ "item-" (task.id) } {

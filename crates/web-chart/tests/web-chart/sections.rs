@@ -181,6 +181,8 @@ async fn a_result_never_claims_to_be_normal_when_nobody_knows_the_limits() {
     analyte(&practice, patient, blood, "Leucocytes", normal).await;
     let words = json!({ "sequence": 4, "valueText": "Negative" });
     analyte(&practice, patient, blood, "Strep A", words).await;
+    let beyond = json!({ "sequence": 5, "valueNumber": 500, "valueText": ">500", "unit": "mg/dL" });
+    analyte(&practice, patient, blood, "Glucose", beyond).await;
     let visitor = practice.clinician(&at(patient, "?tab=results")).await;
     let rows = visitor
         .find(Role::Table.named("Results, most recent first"))
@@ -209,6 +211,8 @@ async fn a_result_never_claims_to_be_normal_when_nobody_knows_the_limits() {
     // The number is known, and what it counts is not.
     assert_eq!(of("Leucocytes")[2], "5 (unit not recorded)");
     assert_eq!(of("Strep A")[2], "Negative");
+    // The machine measures no further than that. It is not the value.
+    assert_eq!(of("Glucose")[2], "500 (>500) mg/dL");
 }
 
 #[tokio::test]

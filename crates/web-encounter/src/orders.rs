@@ -384,7 +384,7 @@ fn table(visit: &Visit, orders: &Rows<OrderAnswer>, names: &Names, shown: Shown)
                 },
                 Column {
                     header: say!(t, "orders.list.column.placed"),
-                    cell: &|order| html! { (format::moment_without_year(t, *order.requested_at)) },
+                    cell: &|order| html! { (format::recent_moment(t, *order.requested_at, visit.now)) },
                     ..Column::default()
                 },
                 Column {

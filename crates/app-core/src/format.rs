@@ -49,18 +49,24 @@ pub fn moment(t: Language, at: impl Into<Option<Timestamp>>) -> String {
     format!("{}, {}", t.short_date(at.date()), t.time(at.time()))
 }
 
-/// "12 Aug, 09:20", or that it is not recorded, for lists of what happened in the last weeks. The time is the one of
-/// [`moment`].
-pub fn moment_without_year(t: Language, at: impl Into<Option<Timestamp>>) -> String {
+/// "12 Aug", for lists of what is mostly from the last weeks, and "12 Aug 2025" when that was not this year: nobody may
+/// take what is a year old for something of this summer.
+pub fn recent_date(t: Language, date: Day, now: Timestamp) -> String {
+    if date.year() == Offset::UTC.to_datetime(now).year() {
+        t.short_date_without_year(*date)
+    } else {
+        t.short_date(*date)
+    }
+}
+
+/// "12 Aug, 09:20", with the year as in [`recent_date`], or that it is not recorded. The time is the one of [`moment`].
+pub fn recent_moment(t: Language, at: impl Into<Option<Timestamp>>, now: Timestamp) -> String {
     let Some(at) = at.into() else {
         return absent(t);
     };
     let at = Offset::UTC.to_datetime(at);
-    format!(
-        "{}, {}",
-        t.short_date_without_year(at.date()),
-        t.time(at.time())
-    )
+    let date = recent_date(t, Day::from(at.date()), now);
+    format!("{date}, {}", t.time(at.time()))
 }
 
 /// How old somebody is, in the unit in which people at a practice say it: "35 y", "7 mo" below two years, "12 d"
@@ -273,6 +279,7 @@ impl ToHtml for Money<'_> {
 /// let glucose = Reading {
 ///     label: "Glucose",
 ///     value: Some(7.9),
+///     text: None,
 ///     unit: "mmol/L",
 ///     low: Some(3.9),
 ///     high: Some(7.8),
@@ -285,8 +292,10 @@ impl ToHtml for Money<'_> {
 pub struct Reading<'a> {
     /// What was measured.
     pub label: &'a str,
-    /// The value. `None` when nobody measured it.
+    /// The value. `None` when nobody measured it, or when it is no number.
     pub value: Option<f64>,
+    /// What was written for it, in words or as a code: "Positive", or ">500" beside the number 500.
+    pub text: Option<&'a str>,
     /// Its unit.
     pub unit: &'a str,
     /// Where normal begins.
@@ -340,13 +349,21 @@ impl Reading<'_> {
         }
     }
 
-    /// The value without its unit: "7.9", or that it is not recorded.
+    /// The value without its unit: "7.9", or that it is not recorded. A text beside a number stays, "500 (>500)",
+    /// because the two are not the same.
     ///
     /// It has a point in every language, as long as the words around it are English.
     #[must_use]
     pub fn value(&self, t: Language) -> String {
-        self.measured()
-            .map_or_else(|| absent(t), |value| value.to_string())
+        match (self.measured(), self.text) {
+            (None, None) => absent(t),
+            (None, Some(text)) => text.to_owned(),
+            // "7.90" says the same as 7.9.
+            (Some(number), Some(text)) if text.trim().parse() != Ok(number) => {
+                format!("{number} ({text})")
+            }
+            (Some(number), _) => number.to_string(),
+        }
     }
 
     /// The word for whether it is normal: "Above range".
@@ -364,22 +381,14 @@ impl Reading<'_> {
     /// All of it in one sentence, for a screen reader: "7.9 mmol/L, above range".
     #[must_use]
     pub fn sentence(&self, t: Language) -> String {
-        let (value, unit) = (self.value(t), self.unit);
+        // A ratio, such as an INR, has no unit.
+        let value = format!("{} {}", self.value(t), self.unit);
+        let value = value.trim_end();
         match self.range() {
-            Range::In => say!(t, "clinical.vital.reading.in", value = value, unit = unit),
-            Range::Above => say!(
-                t,
-                "clinical.vital.reading.above",
-                value = value,
-                unit = unit
-            ),
-            Range::Below => say!(
-                t,
-                "clinical.vital.reading.below",
-                value = value,
-                unit = unit
-            ),
-            Range::Unknown => say!(t, "clinical.vital.reading.none", value = value, unit = unit),
+            Range::In => say!(t, "clinical.vital.reading.in", value = value),
+            Range::Above => say!(t, "clinical.vital.reading.above", value = value),
+            Range::Below => say!(t, "clinical.vital.reading.below", value = value),
+            Range::Unknown => say!(t, "clinical.vital.reading.none", value = value),
             Range::Absent => say!(t, "clinical.vital.absent", label = self.label),
         }
     }

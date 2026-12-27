@@ -8,7 +8,7 @@ use openrunic_database::tables::clinical::ObservationStatus;
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::support::{Practice, at, practice};
+use crate::support::{Practice, at, practice, with};
 
 const WEIGHT: &str = "29463-7";
 
@@ -65,6 +65,33 @@ async fn a_value_never_stands_without_its_unit_or_without_its_day() {
         .unwrap();
     assert!(before_the_table.contains("137"), "{panel}");
     assert!(!before_the_table.contains("625"), "{panel}");
+}
+
+#[tokio::test]
+async fn an_answer_is_a_word_unless_something_was_measured() {
+    let practice = practice().await;
+    let patient = practice.newcomer(json!({})).await;
+    for (day, different) in [
+        ("01", json!({ "valueNumber": null, "valueBoolean": true })),
+        ("02", json!({ "valueNumber": null, "valueBoolean": false })),
+        ("03", json!({ "valueBoolean": true })),
+        (
+            "04",
+            json!({ "valueNumber": null, "valueText": "Refused", "valueBoolean": false }),
+        ),
+    ] {
+        let at = json!({ "unit": null, "effectiveAt": format!("2026-08-{day}T09:00:00.000Z") });
+        practice
+            .reading(patient, WEIGHT, 62.5, with(different, at))
+            .await;
+    }
+    let visitor = practice.clinician(&at(patient, "?tab=vitals")).await;
+    let rows = rows(&visitor);
+    let said: Vec<_> = rows
+        .iter()
+        .map(|row| row.rsplit(" | ").next().unwrap())
+        .collect();
+    assert_eq!(said, ["Refused", "62.5 (unit not recorded)", "No", "Yes"]);
 }
 
 #[tokio::test]

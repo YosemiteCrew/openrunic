@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::support::{
     PATIENT, about, clinic, id, item, lists, page, patient, problem, queries, report, rows,
-    stand_in, there_are, waiting,
+    stand_in, there_are, waiting, with,
 };
 
 const QUEUE: &str = "Results to review";
@@ -56,7 +56,7 @@ async fn what_is_furthest_from_normal_comes_first_and_says_why() {
          Reported 11 Aug, 15:40, Cedar Reference Lab In range Sign Basic metabolic panel",
         "Fixtureby, Demonstra OR-100608 Chest X-ray, two views Impression: clear lung fields with no focal \
          consolidation. Heart size is within normal limits for age. No pleural effusion. \
-         Reported 7 Aug, 09:30, Birchwood Imaging In range Sign Chest X-ray, two views",
+         Reported 7 Aug, 09:30, Birchwood Imaging Sign Chest X-ray, two views",
     ];
     assert_eq!(rows(&visitor, QUEUE), expected);
     visitor.sees("5 results");
@@ -144,7 +144,15 @@ async fn an_empty_queue_says_so_and_offers_nothing_to_sign() {
     waiting(&api, &[]);
     visitor.open("/results").await;
 
-    visitor.sees("All results reviewed");
+    // Nobody has to make a task when a report comes. So this queue does not know that there is nothing to do.
+    visitor.sees("Nobody has asked you to look at a result");
+    visitor.sees("One that nobody was asked about waits under Everyone.");
+    visitor.does_not_see("All results reviewed");
+    let everyone = visitor.find(Role::Link.named("Show the results of everyone"));
+    assert_eq!(
+        everyone.attribute("href"),
+        Some("/results?assignment=everyone")
+    );
     let inbox = visitor.find(Role::Link.named("Go to the inbox"));
     assert_eq!(inbox.attribute("href"), Some("/inbox"));
     visitor.sees("0 waiting");
@@ -154,10 +162,28 @@ async fn an_empty_queue_says_so_and_offers_nothing_to_sign() {
     // Reports are never asked for without naming them. Without a name the answer is everybody's.
     assert!(queries(&api, RESULTS).is_empty());
 
-    for ask in ["sign", "note", "batch"] {
+    for ask in ["sign", "note", "batch", "seen"] {
         visitor.open(&format!("/results?ask={ask}")).await;
         visitor.finds_no(Role::Dialog);
     }
+
+    visitor.open("/results?assignment=everyone").await;
+    visitor.sees("All results reviewed");
+    visitor.finds_no("Show the results of everyone");
+    visitor.find(Role::Link.named("Go to the inbox"));
+}
+
+/// The one of a colleague who is away, or one that came without a task, is in no queue of anybody's own.
+#[tokio::test]
+async fn ones_own_queue_says_where_the_results_are_that_nobody_was_asked_about() {
+    let clinic = clinic().await;
+    let mut visitor = clinic.doctor("/results").await;
+    let said = "A result that nobody was asked to look at is only under Everyone.";
+    visitor.sees(said);
+    visitor.open("/results?assignment=team").await;
+    visitor.sees(said);
+    visitor.open("/results?assignment=everyone").await;
+    visitor.does_not_see(said);
 }
 
 #[tokio::test]
@@ -186,7 +212,7 @@ async fn whoever_does_not_work_here_has_an_empty_queue_and_not_everybodys() {
         &json!({ "roles": ["clinician"], "permissions": [], "userId": null }),
     );
     visitor.open("/results").await;
-    visitor.sees("All results reviewed");
+    visitor.sees("Nobody has asked you to look at a result");
     assert!(queries(&api, TASKS).is_empty());
     assert!(queries(&api, RESULTS).is_empty());
 
@@ -194,7 +220,7 @@ async fn whoever_does_not_work_here_has_an_empty_queue_and_not_everybodys() {
     api.is_silent("GET", ME);
     visitor.open("/results").await;
     visitor.sees("No connection to the server");
-    visitor.does_not_see("All results reviewed");
+    visitor.does_not_see("Nobody has asked you");
     assert!(queries(&api, TASKS).is_empty());
 }
 
@@ -411,12 +437,17 @@ async fn a_report_without_values_says_what_it_reads_as() {
         report(
             10,
             "Chest X-ray",
-            json!({ "narrative": "No acute process.", "category": "IMAGING" }),
+            json!({ "narrative": "No acute process.", "category": "IMAGING", "analyteCount": 0 }),
         ),
         report(
             11,
             "Fax of a letter",
-            json!({ "performingLabName": null, "category": "REFERRAL" }),
+            json!({ "performingLabName": null, "category": "REFERRAL", "analyteCount": 0 }),
+        ),
+        report(
+            12,
+            "CT of the head",
+            json!({ "abnormalFlag": "CRITICAL", "narrative": "Bleeding.", "analyteCount": 0 }),
         ),
     ];
     waiting(&api, &reports);
@@ -424,18 +455,54 @@ async fn a_report_without_values_says_what_it_reads_as() {
 
     let listed = rows(&visitor, QUEUE);
     assert!(
-        listed[0].contains("Chest X-ray No acute process."),
+        listed[1].contains("Chest X-ray No acute process."),
         "{listed:?}"
     );
     assert!(
-        listed[1].contains("Fax of a letter Report attached"),
+        listed[2].contains("Fax of a letter Report attached"),
         "{listed:?}"
     );
     assert!(
-        listed[1].contains("Reported 12 Aug, 09:40, Not recorded"),
+        listed[2].contains("Reported 12 Aug, 09:40, Not recorded"),
         "{listed:?}"
     );
     visitor.finds_no(Role::Table);
+
+    // Nothing in a text is in range or out of it. Only somebody who has read it knows what it says, so nobody signs it
+    // together with others. What the laboratory has flagged is said all the same.
+    visitor.does_not_see("In range");
+    assert!(
+        listed[0].ends_with("Critical value Sign CT of the head"),
+        "{listed:?}"
+    );
+    assert!(visitor.find("No in-range results to batch").is_disabled());
+}
+
+/// A device that measures no further than 8 says ">8.0". The number alone would be a value that nobody has.
+#[tokio::test]
+async fn what_stands_beside_a_number_is_in_the_row_as_well() {
+    let (api, mut visitor) = stand_in().await;
+    let worst = |value: Value| {
+        let clotting =
+            json!({ "display": "INR", "referenceHigh": 1.2, "abnormalFlag": "CRITICAL" });
+        json!({ "abnormalFlag": "CRITICAL", "mostAbnormal": with(clotting, value) })
+    };
+    let beyond = worst(json!({ "valueNumber": 8, "valueText": ">8.0" }));
+    let below = worst(json!({ "valueText": "<0.01", "unit": "mIU/L" }));
+    waiting(
+        &api,
+        &[
+            report(10, "Coagulation", beyond),
+            report(11, "Thyroid", below),
+        ],
+    );
+    visitor.open("/results").await;
+    let listed = rows(&visitor, QUEUE);
+    assert!(
+        listed[0].contains("Coagulation INR 8 (>8.0), above range"),
+        "{listed:?}"
+    );
+    assert!(listed[1].contains("Thyroid INR <0.01 mIU/L"), "{listed:?}");
 }
 
 #[tokio::test]

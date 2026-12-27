@@ -436,7 +436,7 @@ pub(crate) async fn section(visit: &Visit, filters: &Filters) -> Answer<Html> {
     };
     let label = say!(t, "reports.visits.filterLabel");
     let list = visit.part(say!(t, "reports.visitsSubject"), report, |report| {
-        draw(t, &report)
+        draw(visit, &report)
     })?;
     Ok(html! {
         section class="or-report" aria-labelledby="visits-report" {
@@ -464,7 +464,8 @@ fn too_long(t: Language) -> String {
     )
 }
 
-fn draw(t: Language, report: &Report) -> Html {
+fn draw(visit: &Visit, report: &Report) -> Html {
+    let t = visit.t;
     if report.days.are_too_many() {
         return nothing(t, say!(t, "reports.visits.tooLong.title"), &too_long(t));
     }
@@ -476,7 +477,7 @@ fn draw(t: Language, report: &Report) -> Html {
         return nothing(t, title, message);
     }
     html! {
-        (table(t, report))
+        (table(visit, report))
         @let total = report.visits.len();
         @if total > SHOWN {
             p class="or-caption" {
@@ -527,7 +528,8 @@ fn time(at: Instant) -> Time {
     Offset::UTC.to_datetime(*at).time()
 }
 
-fn table(t: Language, report: &Report) -> Html {
+fn table(visit: &Visit, report: &Report) -> Html {
+    let (t, now) = (visit.t, visit.now);
     let two = |first: &str, second: &str| {
         html! {
             span class="or-cell-stack" {
@@ -544,7 +546,7 @@ fn table(t: Language, report: &Report) -> Html {
             header: say!(t, "reports.visits.column.date"),
             cell: &|visit: &AppointmentAnswer| {
                 two(
-                    &t.short_date_without_year(*visit.start.day()),
+                    &format::recent_date(t, visit.start.day(), now),
                     &t.time(time(visit.start)),
                 )
             },

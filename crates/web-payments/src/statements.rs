@@ -7,7 +7,7 @@ use std::num::NonZeroUsize;
 
 use maud::{Html, html};
 use openrunic_api_payments::worklist::{AgeingBucket, NextAction, WorklistEntry};
-use openrunic_app_core::format::Money;
+use openrunic_app_core::format::{self, Money};
 use openrunic_app_core::{
     Answer, Asked, Change, Command, Form, Mistakes, Page, PostForm, Reply, Visit, address, field,
 };
@@ -459,7 +459,7 @@ pub(crate) async fn page(visit: &Visit, balances: &Balances, mistakes: &Mistakes
                         (field!(form.page).hidden())
                         (field!(form.q).hidden())
                         (ticks(balances.chosen.iter().filter(|tick| !list.has(tick))))
-                        (table(t, balances, &form, &list))
+                        (table(visit, balances, &form, &list))
                     })
                 })
                 (pages(t, balances, &list))
@@ -660,7 +660,8 @@ fn nothing(t: Language, balances: &Balances) -> Html {
     }
 }
 
-fn table(t: Language, balances: &Balances, form: &Form<'_, Balances>, list: &List) -> Html {
+fn table(visit: &Visit, balances: &Balances, form: &Form<'_, Balances>, list: &List) -> Html {
+    let t = visit.t;
     let people = &list.people;
     let chosen = field!(form.chosen);
     html! {
@@ -703,7 +704,7 @@ fn table(t: Language, balances: &Balances, form: &Form<'_, Balances>, list: &Lis
                 },
                 Column {
                     header: say!(t, "billing.statements.column.lastPayment"),
-                    cell: &|entry| last_payment(t, entry),
+                    cell: &|entry| last_payment(visit, entry),
                     ..Column::default()
                 },
                 Column {
@@ -725,11 +726,12 @@ fn table(t: Language, balances: &Balances, form: &Form<'_, Balances>, list: &Lis
     }
 }
 
-fn last_payment(t: Language, entry: &WorklistEntry) -> Html {
+fn last_payment(visit: &Visit, entry: &WorklistEntry) -> Html {
+    let t = visit.t;
     html! {
         @if let Some((at, cents)) = entry.last_payment_at.zip(entry.last_payment_cents) {
             span class="or-claim-age" {
-                span { (t.short_date_without_year(*at.day())) }
+                span { (format::recent_date(t, at.day(), visit.now)) }
                 " "
                 span class="or-mono or-caption" { (Money::new(t, cents, &entry.currency).text()) }
             }

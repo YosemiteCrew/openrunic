@@ -10,7 +10,8 @@ use openrunic_app_core::testing::{self, Role, Server, StandIn, Visitor};
 use openrunic_database::Filter;
 use openrunic_database::tables::Table;
 use openrunic_database::tables::inbox::Task;
-use openrunic_database::tables::orders::DiagnosticReport;
+use openrunic_database::tables::orders::{DiagnosticReport, ResultObservation};
+use serde::Serialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -61,6 +62,20 @@ impl Clinic {
         rows.remove(0)
     }
 
+    /// One more report like this one: a row of its own with this name, a value in it, and a task that asks for it.
+    pub async fn one_like(&self, report: &DiagnosticReport, display: &str) -> DiagnosticReport {
+        let task: Task = self.one("subjectId", &report.id.to_string()).await;
+        let values = Filter::default().is("diagnosticReportId", report.id);
+        let values: Vec<ResultObservation> = self.demo.rows(&values).await.unwrap();
+        let fresh = copy(report, json!({ "display": display }));
+        let fresh: DiagnosticReport = self.demo.insert(&fresh).await.unwrap();
+        let value = copy(&values[0], json!({ "diagnosticReportId": fresh.id }));
+        let _: ResultObservation = self.demo.insert(&value).await.unwrap();
+        let task = copy(&task, json!({ "subjectId": fresh.id }));
+        let _: Task = self.demo.insert(&task).await.unwrap();
+        fresh
+    }
+
     /// The report with this identifier, as it stands now.
     pub async fn report_now(&self, id: Uuid) -> DiagnosticReport {
         self.now(id).await
@@ -74,6 +89,12 @@ impl Clinic {
     async fn now<T: Table>(&self, id: Uuid) -> T {
         self.one("id", &id.to_string()).await
     }
+}
+
+/// A row like this one, with an identifier of its own and everything in `different`.
+fn copy(row: &impl Serialize, different: Value) -> Value {
+    let copy = json!({ "id": Uuid::now_v7() });
+    with(with(serde_json::to_value(row).unwrap(), copy), different)
 }
 
 /// Whoever is signed in where the API says only what a test has told it.
@@ -120,7 +141,7 @@ pub fn page(rows: &[Value], total: usize) -> Value {
     json!({ "data": rows, "page": page })
 }
 
-/// Tells the API that somebody is asked to look at each of these reports. None of them has values.
+/// Tells the API that somebody is asked to look at each of these reports.
 pub fn waiting(api: &StandIn, reports: &[Value]) {
     let tasks: Vec<Value> = (1000..)
         .zip(reports)
@@ -130,13 +151,17 @@ pub fn waiting(api: &StandIn, reports: &[Value]) {
     there_are(api, reports);
 }
 
-/// Tells the API which reports there are.
+/// Tells the API which reports there are, each with as many values as it says.
 pub fn there_are(api: &StandIn, reports: &[Value]) {
     lists(api, RESULTS, reports);
     for report in reports {
         let id: Uuid = report["id"].as_str().unwrap().parse().unwrap();
         api.answers("GET", &result(id), report);
-        lists(api, &analytes(id), &[]);
+        let count = report["analyteCount"].as_u64().unwrap();
+        let values: Vec<Value> = (0..count.into())
+            .map(|number| analyte(2000 + number, report, json!({})))
+            .collect();
+        lists(api, &analytes(id), &values);
     }
 }
 
@@ -164,7 +189,8 @@ pub fn item(number: u128, kind: &str, different: Value) -> Value {
     with(task, different)
 }
 
-/// A report that is in range and that nobody has signed, with everything in `different` in place of what it would have.
+/// A report with one value that is in range and that nobody has signed, with everything in `different` in place of what it
+/// would have.
 pub fn report(number: u128, panel: &str, different: Value) -> Value {
     let report = json!({
         "id": id(number),
@@ -178,7 +204,7 @@ pub fn report(number: u128, panel: &str, different: Value) -> Value {
         "abnormalFlag": "NORMAL",
         "effectiveAt": "2026-08-12T07:05:00.000Z",
         "issuedAt": "2026-08-12T09:40:00.000Z",
-        "analyteCount": 0,
+        "analyteCount": 1,
         "createdAt": "2026-08-12T09:40:00.000Z",
         "updatedAt": "2026-08-12T09:40:00.000Z",
     });

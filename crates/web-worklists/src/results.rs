@@ -1,6 +1,10 @@
 //! The results: what waits to be looked at, the report that is open, and signing one or several off.
 
+use std::collections::BTreeMap;
+
 use maud::{Html, html};
+use openrunic_api_inbox::path::complete_task;
+use openrunic_api_inbox::tasks::{Completion, TaskAnswer};
 use openrunic_api_orders::path;
 use openrunic_api_orders::results::{ReportAnswer, Review, Seen};
 use openrunic_app_core::{
@@ -16,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::people::Patients;
-use crate::queue::{self, Queue, is_for_a_batch};
+use crate::queue::{self, Queue, is_for_a_batch, report_of};
 use crate::reading::{self, Reading};
 
 /// The address of the results.
@@ -24,6 +28,9 @@ pub(crate) const RESULTS: &str = "/results";
 
 /// The id of the form that signs something off, and the beginning of the ids in it.
 const SIGNATURE: &str = "signature";
+
+/// The id of the form that says that a report was looked at again.
+const SEEN: &str = "looked-at";
 
 /// The id of the form that says whose results are shown.
 const WHOSE: &str = "whose";
@@ -54,6 +61,8 @@ pub(crate) enum Ask {
     Note,
     /// Whether everything that is in range is to be signed.
     Batch,
+    /// Nothing: the open report is signed, and whoever was asked to look at it has done so.
+    Seen,
 }
 
 /// What the address says.
@@ -69,6 +78,19 @@ pub(crate) struct Shown {
 impl Shown {
     pub(crate) fn address(self) -> String {
         address(RESULTS, &self)
+    }
+
+    /// The queue of the whole practice.
+    pub(crate) fn of_everyone() -> Self {
+        Self {
+            assignment: Assignment::Everyone,
+            ..Self::default()
+        }
+    }
+
+    /// Whether it is the queue of the whole practice. The others hold only what a task asks somebody to look at.
+    pub(crate) fn is_of_everyone(self) -> bool {
+        self.assignment == Assignment::Everyone
     }
 
     /// The same queue with this report beside it.
@@ -100,7 +122,9 @@ impl Shown {
 pub(crate) struct Signature {
     /// The reports of a batch, as they stood in the question.
     reports: Vec<Uuid>,
-    /// When the open report was changed last, as far as whoever signs has seen it.
+    /// When each of them was changed last, as far as whoever signs has seen it.
+    states: Vec<Instant>,
+    /// The same of the open report.
     seen: Option<Instant>,
     /// What there is to say about it.
     note: String,
@@ -113,6 +137,7 @@ pub(crate) async fn show(visit: Visit, Asked(shown): Asked<Shown>) -> Answer {
 pub(crate) async fn sign(Asked(shown): Asked<Shown>, change: Change<Signature>) -> Answer<Reply> {
     match (shown.ask, shown.report) {
         (Some(Ask::Batch), _) => sign_batch(shown, &change).await,
+        (Some(Ask::Seen), Some(report)) => end_tasks(shown, report, change).await,
         (_, Some(report)) => sign_one(shown, report, change).await,
         (_, None) => {
             let subject = say!(change.t, "results.list.subject");
@@ -169,6 +194,54 @@ async fn sign_one(shown: Shown, id: Uuid, change: Change<Signature>) -> Answer<R
             _ => again(shown, &change, &mistakes).await,
         },
     }
+}
+
+/// Ends the tasks that ask whoever is signed in to look at a report that is signed already, such as one that the
+/// laboratory has corrected since. A signature would end them, and there is only one.
+async fn end_tasks(shown: Shown, id: Uuid, change: Change<Signature>) -> Answer<Reply> {
+    let t = change.t;
+    let report: ReportAnswer = match change.get(&path::result(id)).await {
+        Ok(report) => report,
+        Err(failure) => return again(shown, &change, &failure.into()).await,
+    };
+    if report.reviewed_at.is_none() {
+        return Err(Failure::new(FailureKind::Refused).about(say!(t, "results.list.subject")));
+    }
+    if change.values.seen != Some(report.updated_at) {
+        return has_changed(shown, change, &report).await;
+    }
+    let tasks = queue::tasks(&change, shown.assignment).await?;
+    let done = Completion {
+        outcome: Some(say!(Language::En, "results.seen.outcome").to_owned()),
+    };
+    for task in tasks.iter().filter(|task| report_of(task) == Some(id)) {
+        let step = complete_task(task.id);
+        if let Err(mistakes) = change.post::<TaskAnswer>(&step, &done).await {
+            return again(shown, &change, &mistakes).await;
+        }
+    }
+    let message = Message::done(say!(t, "inbox.stream.done.tasks"), report.display);
+    change.done(shown.closed().address(), message)
+}
+
+/// The button that ends the tasks about a report that is signed already.
+pub(crate) fn look_done(t: Language, report: &ReportAnswer, shown: Shown) -> Html {
+    let seen = Signature {
+        seen: Some(report.updated_at),
+        ..Signature::default()
+    };
+    let form = Form::new(&seen).named(SEEN);
+    let button = html! {
+        (field!(form.seen).hidden())
+        (Button {
+            label: say!(t, "inbox.stream.action.tasks"),
+            variant: ButtonVariant::Secondary,
+            icon: Some(Icon::Check),
+            ..Button::default()
+        })
+    };
+    let address = shown.asking(report.id, Ask::Seen).address();
+    html! { (PostForm::new(t, &form, &address, button)) }
 }
 
 /// Where the signature under a report is sent. The API refuses it when the report is not any more what was read here.
@@ -252,15 +325,18 @@ async fn again(shown: Shown, change: &Change<Signature>, mistakes: &Mistakes) ->
     change.again(mistakes, page(change, shown, Some(&form)).await?)
 }
 
-/// Signs what was in the question and is still in range, each report by itself. One that is refused does not keep the
+/// Signs what was in the question and is still the same, each report by itself. One that is refused does not keep the
 /// others back, and is counted.
 async fn sign_batch(shown: Shown, change: &Change<Signature>) -> Answer<Reply> {
     let t = change.t;
     let asked = &change.values.reports;
+    let seen: BTreeMap<_, _> = asked.iter().zip(&change.values.states).collect();
+    let is_the_same = |report: &ReportAnswer| seen.get(&report.id) == Some(&&report.updated_at);
     // Those that do not come are counted below with those that are refused.
-    let reports = queue::reports(change, asked).await.unwrap_or_default();
+    let mut reports = queue::reports(change, asked).await.unwrap_or_default();
+    reports.retain(|report| is_for_a_batch(report) && is_the_same(report));
     let mut signed = 0;
-    for report in reports.iter().filter(|report| is_for_a_batch(report)) {
+    for report in &reports {
         let step = signature_under(report);
         let answer = change.post::<ReportAnswer>(&step, &Review::default()).await;
         signed += u64::from(answer.is_ok());
@@ -307,7 +383,7 @@ async fn page(visit: &Visit, shown: Shown, sent: Option<&Form<'_, Signature>>) -
     let subject = say!(t, "results.list.subject");
     let (queue, list) = match queue {
         Ok(queue) => {
-            let list = queue::draw(t, &queue, &patients, shown.closed(), open);
+            let list = queue::draw(visit, &queue, &patients, shown.closed(), open);
             (Some(queue), list)
         }
         Err(failure) => {
@@ -317,7 +393,9 @@ async fn page(visit: &Visit, shown: Shown, sent: Option<&Form<'_, Signature>>) -
     };
     let (reading, pane) = match reading {
         Some(Ok(reading)) => {
-            let pane = reading::draw(visit, &reading, &patients, shown.closed());
+            let asks_for = |queue: &Queue| queue.asks_for(reading.report.id);
+            let is_asked_for = queue.as_ref().is_some_and(asks_for);
+            let pane = reading::draw(visit, &reading, &patients, shown.closed(), is_asked_for);
             (Some(reading), pane)
         }
         Some(Err(failure)) => {
@@ -330,6 +408,7 @@ async fn page(visit: &Visit, shown: Shown, sent: Option<&Form<'_, Signature>>) -
     let batch: Vec<&ReportAnswer> = queue.iter().flat_map(Queue::batch).collect();
     let fresh = Signature {
         reports: batch.iter().map(|report| report.id).collect(),
+        states: batch.iter().map(|report| report.updated_at).collect(),
         seen: reading.as_ref().map(|reading| reading.report.updated_at),
         note: String::new(),
     };
@@ -343,6 +422,8 @@ async fn page(visit: &Visit, shown: Shown, sent: Option<&Form<'_, Signature>>) -
         {
             question(t, shown, form, ask, reading.as_ref(), &patients)
         }
+        // Nothing was asked here, so why it was refused stands on the page itself.
+        Some(Ask::Seen) => sent.map_or_else(Html::default, |form| form.summary(t)),
         _ => Html::default(),
     };
 
@@ -362,7 +443,7 @@ async fn page(visit: &Visit, shown: Shown, sent: Option<&Form<'_, Signature>>) -
         actions: queue
             .as_ref()
             .map(|_| batch_button(t, shown, batch.len() as u64)),
-        rail: queue.as_ref().map(|queue| rail(t, queue)),
+        rail: queue.as_ref().map(|queue| rail(t, shown, queue)),
         commands: Some(commands(t, shown, can_be_signed, !batch.is_empty())),
         ..Page::new(say!(t, "results.list.title"), body)
     })
@@ -418,7 +499,7 @@ fn batch_button(t: Language, shown: Shown, count: u64) -> Html {
     }
 }
 
-fn rail(t: Language, queue: &Queue) -> Html {
+fn rail(t: Language, shown: Shown, queue: &Queue) -> Html {
     let waiting = t.number(queue.waiting);
     html! {
         (Card {
@@ -426,6 +507,9 @@ fn rail(t: Language, queue: &Queue) -> Html {
             title: &say!(t, "results.queue.waiting", count = waiting),
             tone: CardTone::Cream,
             body: html! {
+                @if !shown.is_of_everyone() {
+                    p class="or-small" { strong { (say!(t, "results.queue.unasked")) } }
+                }
                 p class="or-small" { (say!(t, "results.queue.note")) }
                 p class="or-small or-muted" { (say!(t, "results.queue.release")) }
             },
@@ -546,7 +630,7 @@ fn batch_question(
         "results.bulk.confirmOther",
         count
     );
-    let reports = field!(form.reports);
+    let (reports, states) = (field!(form.reports), field!(form.states));
     let body = html! {
         (form.summary(t))
         ul class="or-plainlist or-small" {
@@ -560,7 +644,10 @@ fn batch_question(
                 }
             }
         }
-        @for report in batch { input type="hidden" name=(reports.name) value=(report.id); }
+        @for report in batch {
+            input type="hidden" name=(reports.name) value=(report.id);
+            input type="hidden" name=(states.name) value=(report.updated_at);
+        }
     };
     let dialog = html! {
         (Modal {

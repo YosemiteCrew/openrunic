@@ -229,6 +229,21 @@ async fn a_value_that_is_not_final_says_so() {
     assert_eq!(said, states.map(|(_, words)| words));
 }
 
+/// "8" and ">8.0" are not the same, and somebody chooses the next dose by it.
+#[tokio::test]
+async fn a_value_beyond_what_can_be_measured_says_so() {
+    let (api, mut visitor) = stand_in().await;
+    let report = panel(1);
+    let beyond = json!({ "valueNumber": 8, "valueText": ">8.0" });
+    waits_with(&api, &report, &[analyte(11, &report, beyond)]);
+    visitor.open("/results").await;
+    let row = &cells(&visitor)[0];
+    assert_eq!(
+        row[1..4],
+        ["8 (>8.0) mmol/L", "3.5 to 5.1 mmol/L", "Above range"]
+    );
+}
+
 #[tokio::test]
 async fn an_earlier_value_in_another_unit_says_which() {
     let (api, mut visitor) = stand_in().await;
@@ -239,14 +254,18 @@ async fn an_earlier_value_in_another_unit_says_which() {
         earlier(json!({ "valueNumber": 4.05 }), "2026-07-01T09:00:00.000Z"),
         earlier(json!({ "valueNumber": 16.4, "unit": "mg/dL" }), "2026-06-01T09:00:00.000Z"),
         earlier(json!({ "valueText": "haemolysed" }), "2026-05-01T09:00:00.000Z"),
-        earlier(json!({}), "2026-04-01T09:00:00.000Z"),
+        earlier(json!({ "valueNumber": 8, "valueText": ">8.0" }), "2026-04-02T09:00:00.000Z"),
+        // One from three years ago is not one of this summer.
+        earlier(json!({ "valueNumber": 3.9 }), "2023-08-12T09:00:00.000Z"),
+        earlier(json!({}), "2022-04-01T09:00:00.000Z"),
     ] });
     waits_with(&api, &report, &[analyte(11, &report, previous)]);
     visitor.open("/results").await;
 
     assert_eq!(
         cells(&visitor)[0][4],
-        "4.05 on 1 Jul, 16.4 mg/dL on 1 Jun, haemolysed on 1 May, Not recorded on 1 Apr"
+        "4.05 on 1 Jul, 16.4 mg/dL on 1 Jun, haemolysed on 1 May, 8 (>8.0) on 2 Apr, 3.9 on 12 Aug 2023, \
+         Not recorded on 1 Apr 2022"
     );
 }
 
@@ -356,17 +375,18 @@ async fn a_signed_report_names_who_has_signed_it_and_not_who_asked_for_it() {
     visitor.sees("Signed 12 Aug, 10:05 by somebody whose name cannot be shown");
 }
 
-/// The name stands under values that its owner has never seen then, and nobody is asked to look at them again.
+/// The name stands under something that its owner has never seen then, and nobody is asked to look at it again. That is
+/// so for a correction, and for the rest of a report that was signed when it was preliminary.
 #[tokio::test]
-async fn a_report_that_was_corrected_after_the_signature_says_when() {
+async fn a_report_that_has_changed_after_the_signature_says_when() {
     let (api, mut visitor) = stand_in().await;
     for (status, changed, is_said) in [
         ("CORRECTED", "2026-08-12T10:06:00.000Z", true),
         ("AMENDED", "2026-08-12T10:06:00.000Z", true),
         // The signature is a change as well, and its time comes from another clock.
         ("CORRECTED", "2026-08-12T10:05:59.000Z", false),
-        // Whatever else has changed since, the values have not.
-        ("FINAL", "2026-08-12T10:06:00.000Z", false),
+        ("FINAL", "2026-08-12T10:06:00.000Z", true),
+        ("FINAL", "2026-08-12T10:05:59.000Z", false),
     ] {
         let signed = json!({
             "status": status, "updatedAt": changed,

@@ -16,8 +16,8 @@ use openrunic_ui::{
 use uuid::Uuid;
 
 use crate::people::{self, Patients};
-use crate::queue::{badges, flag_badge, signed_badge, status_badge, was_corrected, was_taken_back};
-use crate::results::{Ask, Shown};
+use crate::queue::{badges, flag_badge, signed_badge, status_badge, was_taken_back};
+use crate::results::{self, Ask, Shown};
 
 /// Where a next order is written. It belongs to another area.
 const NEW_ORDER: &str = "/orders/new";
@@ -68,19 +68,25 @@ impl Reading {
         self.analytes.is_some() && self.unshown() == 0
     }
 
-    /// When it was corrected, if that is after somebody had signed it. Then the name stands under something that its
-    /// owner has not seen.
+    /// When it was changed last, if that is after somebody had signed it. Then the name stands under something that its
+    /// owner has not seen: a correction, or the rest of a report that was preliminary.
     ///
     /// A signature is the last change as well, and its time comes from another clock. So it has to be a minute later.
     fn changed_since(&self) -> Option<Instant> {
         let report = &self.report;
         let later = report.updated_at.duration_since(*report.reviewed_at?);
-        (was_corrected(report.status) && later.as_mins() > 0).then_some(report.updated_at)
+        (later.as_mins() > 0).then_some(report.updated_at)
     }
 }
 
-/// The report beside the queue.
-pub(crate) fn draw(visit: &Visit, reading: &Reading, patients: &Patients, shown: Shown) -> Html {
+/// The report beside the queue. `is_asked_for` says whether a task asks whoever is signed in to look at it.
+pub(crate) fn draw(
+    visit: &Visit,
+    reading: &Reading,
+    patients: &Patients,
+    shown: Shown,
+    is_asked_for: bool,
+) -> Html {
     let t = visit.t;
     let report = &reading.report;
     html! {
@@ -95,7 +101,7 @@ pub(crate) fn draw(visit: &Visit, reading: &Reading, patients: &Patients, shown:
                 @if let Some(narrative) = &report.narrative {
                     p class="or-body or-reading__narrative" { (narrative) }
                 }
-                (values(t, reading, shown))
+                (values(visit, reading, shown))
             },
             footer: Some(html! {
                 div class="or-cluster" {
@@ -105,7 +111,7 @@ pub(crate) fn draw(visit: &Visit, reading: &Reading, patients: &Patients, shown:
                             (say!(
                                 t,
                                 "results.reading.signedAtBy",
-                                at = format::moment_without_year(t, *at),
+                                at = format::recent_moment(t, *at, visit.now),
                                 clinician = reading.signed_by,
                             ))
                         }
@@ -114,10 +120,12 @@ pub(crate) fn draw(visit: &Visit, reading: &Reading, patients: &Patients, shown:
                                 (say!(
                                     t,
                                     "results.reading.lastChanged",
-                                    at = format::moment_without_year(t, *at),
+                                    at = format::recent_moment(t, *at, visit.now),
                                 ))
                             }
                         }
+                        // Nobody signs it a second time. Whoever was asked to look at it again says here that they did.
+                        @if is_asked_for { (results::look_done(t, report, shown)) }
                     } @else {
                         (steps(t, reading, shown))
                     }
@@ -134,7 +142,7 @@ fn head(visit: &Visit, reading: &Reading, patients: &Patients) -> Html {
     let report = &reading.report;
     let performer = report.performing_lab_name.as_deref();
     let performer = performer.unwrap_or(say!(t, "results.notRecorded"));
-    let reported = format::moment_without_year(t, *report.issued_at);
+    let reported = format::recent_moment(t, *report.issued_at, visit.now);
     html! {
         div class="or-reading__head" {
             p class="or-body" {
@@ -159,7 +167,7 @@ fn head(visit: &Visit, reading: &Reading, patients: &Patients) -> Html {
                             (say!(
                                 t,
                                 "results.reading.collected",
-                                collected = format::moment_without_year(t, *at),
+                                collected = format::recent_moment(t, *at, visit.now),
                                 reported = reported,
                                 performer = performer,
                             ))
@@ -188,7 +196,8 @@ fn head(visit: &Visit, reading: &Reading, patients: &Patients) -> Html {
 }
 
 /// The table of what was measured, or that it did not come, or that not all of it did.
-fn values(t: Language, reading: &Reading, shown: Shown) -> Html {
+fn values(visit: &Visit, reading: &Reading, shown: Shown) -> Html {
+    let t = visit.t;
     let Some(analytes) = &reading.analytes else {
         return html! {
             div class="or-cluster" {
@@ -242,7 +251,7 @@ fn values(t: Language, reading: &Reading, shown: Shown) -> Html {
                     },
                     Column {
                         header: say!(t, "results.reading.column.previous"),
-                        cell: &|row| html! { (row.previous(t)) },
+                        cell: &|row| html! { (row.previous(visit)) },
                         ..Column::default()
                     },
                 ],
@@ -272,25 +281,31 @@ pub(crate) fn written(unit: Option<&str>) -> String {
 /// A value as it stands in the table.
 struct Row<'a> {
     analyte: &'a AnalyteAnswer,
-    /// The value in words or as a code, when there is no number: a culture, a presence.
-    words: Option<&'a String>,
+    /// The value in words or as a code: a culture, a presence, or ">500" beside the number.
+    text: Option<&'a str>,
     unit: String,
 }
 
 impl<'a> Row<'a> {
     fn of(analyte: &'a AnalyteAnswer) -> Self {
-        let words = analyte.value_text.as_ref().or(analyte.value_code.as_ref());
+        let text = analyte.value_text.as_deref();
         Self {
             analyte,
-            words: words.filter(|_| analyte.value_number.is_none()),
+            text: text.or(analyte.value_code.as_deref()),
             unit: written(analyte.unit.as_deref()),
         }
+    }
+
+    /// Whether there are only words, which nothing can be compared with.
+    fn is_in_words(&self) -> bool {
+        self.analyte.value_number.is_none() && self.text.is_some()
     }
 
     fn measured(&self) -> Measured<'_> {
         Measured {
             label: &self.analyte.display,
             value: self.analyte.value_number,
+            text: self.text,
             unit: &self.unit,
             low: self.analyte.reference_low,
             high: self.analyte.reference_high,
@@ -300,17 +315,15 @@ impl<'a> Row<'a> {
     /// The value with its unit. Without one it is no reading, and where there is no value the unit says nothing.
     fn value(&self, t: Language) -> String {
         let value = self.measured().value(t);
-        match (self.analyte.value_number, self.words) {
-            (None, None) => value,
-            (_, words) => format!("{} {}", words.unwrap_or(&value), self.unit)
-                .trim()
-                .to_owned(),
+        if self.analyte.value_number.is_none() && self.text.is_none() {
+            return value;
         }
+        format!("{value} {}", self.unit).trim().to_owned()
     }
 
     /// What is normal: the limits, or what the laboratory says in words.
     fn normal(&self, t: Language) -> String {
-        let limits = self.words.is_none().then(|| self.measured().normal(t));
+        let limits = (!self.is_in_words()).then(|| self.measured().normal(t));
         let said = || self.analyte.reference_range_text.clone();
         let nobody_knows = || say!(t, "results.reading.noRange").to_owned();
         limits.flatten().or_else(said).unwrap_or_else(nobody_knows)
@@ -344,7 +357,7 @@ impl<'a> Row<'a> {
     /// Where the value is, and what the laboratory says about it when that is more than the limits tell.
     fn distance(&self, t: Language) -> Html {
         let flag = self.analyte.abnormal_flag;
-        if self.words.is_some() {
+        if self.is_in_words() {
             return flag_badge(t, flag);
         }
         let measured = self.measured();
@@ -373,29 +386,31 @@ impl<'a> Row<'a> {
     }
 
     /// What it was before, the newest first.
-    fn previous(&self, t: Language) -> String {
+    fn previous(&self, visit: &Visit) -> String {
         let before = self.analyte.previous.iter();
-        let before: Vec<String> = before.map(|value| self.before(t, value)).collect();
+        let before: Vec<String> = before.map(|value| self.before(visit, value)).collect();
         if before.is_empty() {
-            say!(t, "results.reading.noPrior").to_owned()
+            say!(visit.t, "results.reading.noPrior").to_owned()
         } else {
             before.join(", ")
         }
     }
 
-    fn before(&self, t: Language, earlier: &EarlierValue) -> String {
-        let words = earlier.value_text.as_ref().or(earlier.value_code.as_ref());
-        let value = match (earlier.value_number, words) {
-            (Some(number), _) => number.to_string(),
-            (None, Some(words)) => words.clone(),
-            (None, None) => say!(t, "common.notRecorded").to_owned(),
+    fn before(&self, visit: &Visit, earlier: &EarlierValue) -> String {
+        let t = visit.t;
+        let text = earlier.value_text.as_deref();
+        let value = Measured {
+            value: earlier.value_number,
+            text: text.or(earlier.value_code.as_deref()),
+            ..Measured::default()
         };
+        let value = value.value(t);
         // Beside a value of today in another unit a bare number is a mistake that nobody notices.
         let unit = earlier.unit.as_ref();
         let unit = unit.filter(|_| earlier.unit != self.analyte.unit);
         let unit = written(unit.map(String::as_str));
         let value = format!("{value} {unit}").trim().to_owned();
-        let at = t.short_date_without_year(*earlier.effective_at.day());
+        let at = format::recent_date(t, earlier.effective_at.day(), visit.now);
         say!(t, "results.reading.prior", value = value, at = at)
     }
 }

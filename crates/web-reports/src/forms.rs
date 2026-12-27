@@ -370,7 +370,7 @@ pub(crate) fn page(
             return nothing_yet(t, may_write);
         };
         html! {
-            (bar(t, &library.forms, open, shown, may_write))
+            (bar(visit, &library.forms, open, shown, may_write))
             @if may_write {
                 (notice(t, open))
             } @else {
@@ -487,12 +487,13 @@ pub(crate) fn show_button(label: &str) -> Html {
 
 /// Which form is open, which version of it, and what there is to know about that.
 fn bar(
-    t: Language,
+    visit: &Visit,
     forms: &[DefinitionAnswer],
     open: &Open,
     shown: &Shown,
     may_write: bool,
 ) -> Html {
+    let t = visit.t;
     let version = &open.version;
     let here = Shown {
         // Here it is always said, or the list would have nothing chosen.
@@ -543,7 +544,7 @@ fn bar(
                     );
                     " " (Tag { label: &responses, ..Tag::default() })
                 }
-                @let when = format::moment_without_year(t, *version.updated_at);
+                @let when = format::recent_moment(t, *version.updated_at, visit.now);
                 " " (Tag { label: &say!(t, "admin.forms.updated", when = when), ..Tag::default() })
             }
             @if may_write {

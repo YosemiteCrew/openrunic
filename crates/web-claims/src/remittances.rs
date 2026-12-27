@@ -355,7 +355,7 @@ async fn page(visit: &Visit, sent: &Posting, mistakes: &Mistakes) -> Answer {
     if let Ok(desk) = &desk {
         frame.commands = Some(commands(t, sent, desk.next()));
         frame.actions = desk.open.as_ref().and_then(|open| steps(t, sent, open));
-        frame.rail = (!desk.list.is_empty()).then(|| list(t, sent, desk));
+        frame.rail = (!desk.list.is_empty()).then(|| list(visit, sent, desk));
     }
     let subject = say!(t, "billing.remittance.subject");
     frame.body = visit.part(subject, desk, |desk| match &desk.open {
@@ -508,7 +508,8 @@ fn commands(t: Language, sent: &Posting, next: Option<Uuid>) -> Html {
 }
 
 /// The remittances that came, beside the one that is open.
-fn list(t: Language, sent: &Posting, desk: &Desk) -> Html {
+fn list(visit: &Visit, sent: &Posting, desk: &Desk) -> Html {
+    let t = visit.t;
     let open = desk.open.as_ref().map(|open| open.remittance.id);
     html! {
         (Card {
@@ -530,7 +531,7 @@ fn list(t: Language, sent: &Posting, desk: &Desk) -> Html {
                                         (dollars(t, one.total_paid_cents).text())
                                     }
                                     span class="or-caption" {
-                                        (t.short_date_without_year(*one.received_at.day()))
+                                        (format::recent_date(t, one.received_at.day(), visit.now))
                                     }
                                 }
                                 (state(t, one))

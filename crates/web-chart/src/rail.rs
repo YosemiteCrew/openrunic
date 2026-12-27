@@ -71,7 +71,7 @@ pub(crate) fn beside(visit: &Visit, record: &Record) -> Html {
             Ok(known) => medicine_list(t, known),
             Err(failure) => missing(t, failure, say!(t, "chart.subject.medications")),
         }))
-        (documentation(t, record).map_or_else(Html::default, |body| {
+        (documentation(visit, record).map_or_else(Html::default, |body| {
             section(Tab::Visits, say!(t, "chart.section.documentation"), body)
         }))
         (section(Tab::Visits, say!(t, "chart.section.appointments"), appointments(visit, record)))
@@ -246,10 +246,11 @@ fn medicine_list(t: Language, known: &[MedicationStatementAnswer]) -> Html {
 }
 
 /// The notes that wait for a signature, or nothing when none does.
-fn documentation(t: Language, record: &Record) -> Option<Html> {
+fn documentation(visit: &Visit, record: &Record) -> Option<Html> {
+    let t = visit.t;
     let unsigned: Vec<_> = visits::unsigned(record.visits.as_ref().ok()?).collect();
     let newest = unsigned.first()?;
-    let day = t.short_date_without_year(*newest.created_at.day());
+    let day = format::recent_date(t, newest.created_at.day(), visit.now);
     Some(html! {
         p class="or-small or-rail__line" {
             (counted!(

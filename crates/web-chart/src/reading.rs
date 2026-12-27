@@ -68,23 +68,20 @@ impl Measured<'_> {
         Reading {
             label: self.label,
             value: self.number,
+            text: self.text,
             unit: self.unit.as_deref().unwrap_or_default(),
             low: self.low,
             high: self.high,
         }
     }
 
-    /// The value without its unit. A text beside a number stays, because "500" and ">500" are not the same.
+    /// The value without its unit.
     pub fn value(&self, t: Language) -> String {
-        let number = self.number.filter(|number| number.is_finite());
-        match (number, self.text) {
-            (None, Some(text)) => text.to_owned(),
-            (Some(number), Some(text)) if text != number.to_string() => {
-                format!("{number} ({text})")
-            }
-            (None, None) if self.answer == Some(true) => say!(t, "chart.reading.yes").to_owned(),
-            (None, None) if self.answer == Some(false) => say!(t, "chart.reading.no").to_owned(),
-            _ => self.reading().value(t),
+        let is_said = self.number.is_some_and(f64::is_finite) || self.text.is_some();
+        match self.answer.filter(|_| !is_said) {
+            Some(true) => say!(t, "chart.reading.yes").to_owned(),
+            Some(false) => say!(t, "chart.reading.no").to_owned(),
+            None => self.reading().value(t),
         }
     }
 

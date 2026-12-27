@@ -314,7 +314,7 @@ fn table(visit: &Visit, shown: &Shown, staff: &Staff) -> Html {
                     cell: &|user| html! {
                         span class="or-small" {
                             @match user.last_login_at {
-                                Some(at) => (format::moment_without_year(t, *at)),
+                                Some(at) => (format::recent_moment(t, *at, visit.now)),
                                 None => (say!(t, "admin.users.neverActive")),
                             }
                         }

@@ -341,7 +341,7 @@ fn table(visit: &Visit, found: &Rows<PatientAnswer>, caption: &str) -> Html {
                 },
                 Column {
                     header: say!(t, "patients.table.status"),
-                    cell: &|patient| status(t, patient),
+                    cell: &|patient| status(visit, patient),
                     ..Column::default()
                 },
                 Column {
@@ -380,10 +380,11 @@ fn table(visit: &Visit, found: &Rows<PatientAnswer>, caption: &str) -> Html {
 }
 
 /// The one thing about a record that somebody at the desk has to know first.
-fn status(t: Language, patient: &PatientAnswer) -> Html {
+fn status(visit: &Visit, patient: &PatientAnswer) -> Html {
+    let t = visit.t;
     let died = patient
         .deceased_at
-        .map(|at| t.short_date_without_year(*at.day()));
+        .map(|at| format::recent_date(t, at.day(), visit.now));
     let (tone, label) = match (died, patient.sensitivity_class) {
         (Some(date), _) => (
             BadgeTone::Neutral,

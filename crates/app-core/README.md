@@ -66,6 +66,8 @@ page in another area, and nothing else about it. How the app gets one more area 
 - **`visit.now` is the time,** and nothing else is. Times are written in UTC, and today is
   `Instant::from(visit.now).day()`. `openrunic_app_core::format` writes dates, ages, amounts and
   readings.
+- **A date in a list has its year when that is not this one:** `format::recent_date` and `format::recent_moment`. "12 Aug"
+  about a value from last year reads as one of this summer.
 - **Ask for everything first and draw then.** A table that is half drawn cannot wait for an answer. The compiler says so
   as "the trait `Handler` is not implemented".
 - **The tab of a chart names the patient:** set `tab`. The heading of a page about something else says

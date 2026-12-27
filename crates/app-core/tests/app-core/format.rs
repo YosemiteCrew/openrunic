@@ -2,8 +2,8 @@
 
 use jiff::Timestamp;
 use openrunic_app_core::format::{
-    BelowZero, Money, Range, Reading, age, csv, date, elapsed, moment, moment_without_year, mrn,
-    unit, with_credential,
+    BelowZero, Money, Range, Reading, age, csv, date, elapsed, moment, mrn, recent_date,
+    recent_moment, unit, with_credential,
 };
 use openrunic_i18n::Language::{En, Es};
 use openrunic_schema::Day;
@@ -48,8 +48,12 @@ fn a_date_cannot_be_read_as_another_one() {
         (En, "12 Aug, 21:05", moment(En, None)),
         (Es, "12 ago, 21:05", moment(Es, None)),
     ] {
-        assert_eq!(moment_without_year(t, at("2026-08-12T21:05:59Z")), written);
-        assert_eq!(moment_without_year(t, None), none);
+        let this_year = at("2026-12-31T23:59:59Z");
+        assert_eq!(
+            recent_moment(t, at("2026-08-12T21:05:59Z"), this_year),
+            written
+        );
+        assert_eq!(recent_moment(t, None, this_year), none);
     }
     for (month, name) in (1..).zip("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(' ')) {
         let first = day(&format!("2026-{month:02}-01"));
@@ -57,6 +61,73 @@ fn a_date_cannot_be_read_as_another_one() {
     }
     // The last minute of a day belongs to that day.
     assert_eq!(moment(En, at("2025-12-31T23:59:59Z")), "31 Dec 2025, 23:59");
+}
+
+/// What is a year old must not look like something of this summer.
+#[test]
+fn a_date_in_a_list_has_its_year_when_that_is_not_this_one() {
+    for (moment, now, date, written) in [
+        (
+            "2026-01-01T00:00:00Z",
+            "2026-12-31T23:59:59Z",
+            "1 Jan",
+            "1 Jan, 00:00",
+        ),
+        (
+            "2025-08-12T21:05:59Z",
+            "2026-08-12T21:05:59Z",
+            "12 Aug 2025",
+            "12 Aug 2025, 21:05",
+        ),
+        (
+            "2026-12-31T23:59:59Z",
+            "2027-01-01T00:00:00Z",
+            "31 Dec 2026",
+            "31 Dec 2026, 23:59",
+        ),
+        // When something is due can be next year.
+        (
+            "2027-01-02T08:00:00Z",
+            "2026-12-31T23:59:59Z",
+            "2 Jan 2027",
+            "2 Jan 2027, 08:00",
+        ),
+    ] {
+        let (now, day) = (at(now), day(&moment[..10]));
+        assert_eq!(recent_date(En, day, now), date);
+        assert_eq!(recent_moment(En, at(moment), now), written);
+    }
+}
+
+#[test]
+fn a_text_beside_a_number_stays_because_the_two_are_not_the_same() {
+    for (value, text, written) in [
+        (Some(500.0), Some(">500"), "500 (>500)"),
+        (Some(8.0), Some(" 8.00 "), "8"),
+        (Some(7.9), None, "7.9"),
+        (None, Some("Positive"), "Positive"),
+        // A machine that could not measure.
+        (Some(f64::NAN), Some("Clotted"), "Clotted"),
+        (None, None, "Not recorded"),
+    ] {
+        let reading = Reading {
+            label: "Glucose",
+            value,
+            text,
+            unit: "mg/dL",
+            ..Reading::default()
+        };
+        assert_eq!(reading.value(En), written);
+    }
+    // A ratio has no unit.
+    let ratio = Reading {
+        label: "INR",
+        value: Some(8.0),
+        text: Some(">8.0"),
+        high: Some(1.2),
+        ..Reading::default()
+    };
+    assert_eq!(ratio.sentence(En), "8 (>8.0), above range");
 }
 
 #[test]
@@ -150,6 +221,7 @@ fn a_reading_says_in_words_where_it_stands() {
     let reading = |value, low, high| Reading {
         label: "Glucose",
         value: Some(value),
+        text: None,
         unit: "mmol/L",
         low,
         high,

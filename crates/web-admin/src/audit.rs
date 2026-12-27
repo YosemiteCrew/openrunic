@@ -268,7 +268,7 @@ pub(crate) async fn page(visit: &Visit, shown: &Shown, beside: Beside<'_>) -> An
         .zip(beside.event)
         .map(|(trail, event)| event::drawer(t, shown, event, &trail.people));
     let subject = say!(t, "admin.audit.subject");
-    let draw = |trail: Trail| list(t, shown, &trail);
+    let draw = |trail: Trail| list(visit, shown, &trail);
     let list = match beside.typed {
         Some(form) => form.part(visit, subject, trail, draw)?,
         None => visit.part(subject, trail, draw)?,
@@ -614,7 +614,8 @@ fn purposes(t: Language, shown: &Shown) -> Vec<(String, String)> {
     with_chosen(purposes.collect(), shown.purpose.as_ref())
 }
 
-fn list(t: Language, shown: &Shown, trail: &Trail) -> Html {
+fn list(visit: &Visit, shown: &Shown, trail: &Trail) -> Html {
+    let t = visit.t;
     if trail.events.page.total == 0 {
         return html! {
             (EmptyState {
@@ -633,12 +634,13 @@ fn list(t: Language, shown: &Shown, trail: &Trail) -> Html {
         };
     }
     html! {
-        (table(t, shown, trail))
+        (table(visit, shown, trail))
         (pages(t, shown, &trail.events))
     }
 }
 
-fn table(t: Language, shown: &Shown, trail: &Trail) -> Html {
+fn table(visit: &Visit, shown: &Shown, trail: &Trail) -> Html {
+    let t = visit.t;
     let people = &trail.people;
     html! {
         (Table {
@@ -651,7 +653,7 @@ fn table(t: Language, shown: &Shown, trail: &Trail) -> Html {
                     header: say!(t, "admin.audit.column.when"),
                     cell: &|event| html! {
                         span class="or-cell-stack" {
-                            span class="or-small" { (format::moment_without_year(t, *event.occurred_at)) }
+                            span class="or-small" { (format::recent_moment(t, *event.occurred_at, visit.now)) }
                             span class="or-caption or-mono" { "#" (event.seq) }
                         }
                     },

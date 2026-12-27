@@ -532,7 +532,7 @@ async fn page(visit: &Visit, form: &Form<'_, Tender>, desk: Answer<Desk>, dialog
     let recent = visit.part(
         say!(t, "billing.payments.recentSubject"),
         recent,
-        |recent| receipts(t, &recent, &people, form.values),
+        |recent| receipts(visit, &recent, &people, form.values),
     )?;
     let body = html! {
         @if is_ready {
@@ -884,7 +884,8 @@ fn receipt_of(payment: &PaymentAnswer, account: Option<Uuid>) -> String {
     address(PAYMENTS, &shown)
 }
 
-fn receipt_line(t: Language, payment: &PaymentAnswer, people: &People) -> Html {
+fn receipt_line(visit: &Visit, payment: &PaymentAnswer, people: &People) -> Html {
+    let t = visit.t;
     html! {
         span class="or-era-list__payer" {
             (people.listing(t, payment.patient_id.unwrap_or_default()))
@@ -895,7 +896,7 @@ fn receipt_line(t: Language, payment: &PaymentAnswer, people: &People) -> Html {
         span class="or-era-list__meta" {
             (amount(t, payment))
             " "
-            span class="or-caption" { (t.short_date_without_year(*payment.received_at.day())) }
+            span class="or-caption" { (format::recent_date(t, payment.received_at.day(), visit.now)) }
         }
         " "
         @if is_undone(payment) {
@@ -914,7 +915,8 @@ fn receipt_line(t: Language, payment: &PaymentAnswer, people: &People) -> Html {
     }
 }
 
-fn receipts(t: Language, recent: &[PaymentAnswer], people: &People, tender: &Tender) -> Html {
+fn receipts(visit: &Visit, recent: &[PaymentAnswer], people: &People, tender: &Tender) -> Html {
+    let t = visit.t;
     let list = html! {
         @if recent.is_empty() {
             (EmptyState {
@@ -930,11 +932,11 @@ fn receipts(t: Language, recent: &[PaymentAnswer], people: &People, tender: &Ten
                         // Once something is typed, the way to a receipt takes it along.
                         @if tender.has_something() {
                             button class="or-era-list__button" type="submit" form=(FORM) name="receipt" value=(payment.id) {
-                                (receipt_line(t, payment, people))
+                                (receipt_line(visit, payment, people))
                             }
                         } @else {
                             a class="or-era-list__button" href=(receipt_of(payment, chosen(tender))) {
-                                (receipt_line(t, payment, people))
+                                (receipt_line(visit, payment, people))
                             }
                         }
                     }

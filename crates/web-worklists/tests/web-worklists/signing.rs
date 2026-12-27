@@ -1,6 +1,7 @@
 //! Signing off: one report, one with a note, several at once, and every way in which nothing is signed.
 
 use jiff::SignedDuration;
+use openrunic_api_inbox::path::complete_task;
 use openrunic_api_orders::path::{RESULTS, result, review_result};
 use openrunic_app_core::testing::{Role, Visitor};
 use openrunic_database::Filter;
@@ -72,7 +73,7 @@ async fn every_question_can_be_left_without_signing_anything() {
         ("Sign", "Sign this result"),
         ("Sign with note", "Sign with a note"),
         ("Sign Lipid panel", "Sign this result"),
-        ("Sign 2 in-range results", "Sign every in-range result"),
+        ("Sign 1 in-range result", "Sign every in-range result"),
     ] {
         for way in ["Cancel", "Close"] {
             visitor.press(button).await;
@@ -434,6 +435,8 @@ async fn a_signature_that_nobody_was_asked_for_signs_nothing() {
 #[tokio::test]
 async fn several_are_signed_together_and_never_one_that_is_out_of_range() {
     let clinic = clinic().await;
+    let basic = clinic.report("Basic metabolic panel").await;
+    clinic.one_like(&basic, "Renal panel").await;
     let mut visitor = clinic.doctor("/results").await;
     visitor.press("Sign 2 in-range results").await;
 
@@ -447,7 +450,7 @@ async fn several_are_signed_together_and_never_one_that_is_out_of_range() {
         .collect();
     let expected = [
         "Mockford, Sampleton Basic metabolic panel",
-        "Fixtureby, Demonstra Chest X-ray, two views",
+        "Mockford, Sampleton Renal panel",
     ];
     assert_eq!(panels, expected);
     visitor.press("Sign 2 results").await;
@@ -455,7 +458,7 @@ async fn several_are_signed_together_and_never_one_that_is_out_of_range() {
     let said = visitor.find(Role::Status);
     said.says("2 in-range results signed");
     said.says("Critical and out-of-range results stay in the queue for a person to read.");
-    assert_eq!(rows(&visitor, "Results to review").len(), 3);
+    assert_eq!(rows(&visitor, "Results to review").len(), 4);
     assert!(visitor.find("No in-range results to batch").is_disabled());
     visitor.finds_no(Role::Option.named("Sign every in-range result"));
     for (panel, is_signed) in [
@@ -463,37 +466,52 @@ async fn several_are_signed_together_and_never_one_that_is_out_of_range() {
         ("Full blood count with differential", false),
         ("Lipid panel", false),
         ("Basic metabolic panel", true),
-        ("Chest X-ray, two views", true),
+        ("Renal panel", true),
+        // It has no values. What it says has to be read.
+        ("Chest X-ray, two views", false),
     ] {
         assert_eq!(waits(&visitor, panel), !is_signed, "{panel}");
     }
 }
 
 #[tokio::test]
-async fn a_batch_signs_only_what_is_still_in_range_and_says_how_much_was_not() {
+async fn a_batch_signs_only_what_is_as_it_was_in_the_question_and_says_how_much_was_not() {
     let clinic = clinic().await;
     let basic = clinic.report("Basic metabolic panel").await;
-    let film = clinic.report("Chest X-ray, two views").await;
+    let renal = clinic.one_like(&basic, "Renal panel").await;
+    let liver = clinic.one_like(&basic, "Liver panel").await;
     let critical = clinic.report("Comprehensive metabolic panel").await;
     let mut visitor = clinic.doctor("/results?ask=batch").await;
-    // The laboratory calls about one of them while the question is open.
+    // The laboratory calls about one of them while the question is open, and writes something under another. That one is
+    // still in range, but nobody has read what stands there now.
     let somebody = clinic.demo.signed_in_as("clinician");
-    let answer = somebody
-        .patch(&result(basic.id), &json!({ "abnormalFlag": "CRITICAL" }))
-        .await;
-    assert_eq!(answer.status, 200, "{}", answer.text());
-    visitor.press("Sign 2 results").await;
+    for (report, change) in [
+        (basic.id, json!({ "abnormalFlag": "CRITICAL" })),
+        (
+            renal.id,
+            json!({ "narrative": "Another tube was measured." }),
+        ),
+    ] {
+        let answer = somebody.patch(&result(report), &change).await;
+        assert_eq!(answer.status, 200, "{}", answer.text());
+    }
+    visitor.press("Sign 3 results").await;
 
     let said = visitor.find(Role::Alert);
     said.says("1 in-range result signed");
     said.says(
-        "1 result was not confirmed as signed. The queue has been read again to show where it stands.",
+        "2 results were not confirmed as signed. The queue has been read again to show where they stand.",
     );
-    assert!(clinic.report_now(film.id).await.reviewed_at.is_some());
-    assert!(clinic.report_now(basic.id).await.reviewed_at.is_none());
+    assert!(clinic.report_now(liver.id).await.reviewed_at.is_some());
+    for unsigned in [basic.id, renal.id] {
+        assert!(clinic.report_now(unsigned).await.reviewed_at.is_none());
+    }
 
     // And whoever writes a critical one into the form does not get it signed either.
-    let fields = [("reports", critical.id.to_string())];
+    let fields = [
+        ("reports", critical.id.to_string()),
+        ("states", critical.updated_at.to_string()),
+    ];
     assert_eq!(
         made_up(&mut visitor, "/results?ask=batch", &fields).await,
         303
@@ -526,4 +544,85 @@ async fn a_batch_of_which_nothing_arrives_says_so() {
     assert_eq!(signed.json(), json!({}));
     let seen = "?unchangedSince=2026-08-12T09%3A40%3A00.000Z";
     assert!(signed.address.ends_with(seen), "{}", signed.address);
+}
+
+/// The laboratory corrects a report that is signed, and somebody is asked to look at it again. Nobody can sign it a second
+/// time, so the item would wait for ever.
+#[tokio::test]
+async fn whoever_was_asked_to_look_again_at_a_signed_report_can_say_that_they_did() {
+    let clinic = clinic().await;
+    let panel = clinic.report("Lipid panel").await;
+    let task: Task = clinic.one("subjectId", &panel.id.to_string()).await;
+    let other = clinic.report("Comprehensive metabolic panel").await;
+    let other: Task = clinic.one("subjectId", &other.id.to_string()).await;
+    let address = format!("/results?report={}", panel.id);
+    let mut visitor = clinic.doctor(&address).await;
+    // As long as nobody has signed it, a signature ends the item.
+    visitor.finds_no("Mark done");
+    let fields = [("seen", panel.updated_at.to_string())];
+    let seen = format!("{address}&ask=seen");
+    assert_eq!(made_up(&mut visitor, &seen, &fields).await, 400);
+    assert_eq!(clinic.task_now(task.id).await.status, TaskStatus::Open);
+
+    // A colleague signs it. Then it is corrected, and the item comes again.
+    let colleague = clinic.demo.signed_in_as("clinician");
+    let signed = colleague.post(&review_result(panel.id), &json!({})).await;
+    assert_eq!(signed.status, 200, "{}", signed.text());
+    let again = json!({
+        "type": "RESULT", "title": "Lipid panel corrected", "assigneeType": "USER",
+        "assigneeUserId": task.assignee_user_id, "patientId": panel.patient_id,
+        "subjectType": "DiagnosticReport", "subjectId": panel.id, "priority": "NORMAL",
+    });
+    let again: Task = clinic.demo.insert(&again).await.unwrap();
+    visitor.open(&address).await;
+    visitor.sees("Signed ");
+    let correction = json!({ "status": "CORRECTED", "narrative": "The unit was wrong." });
+    let corrected = colleague.patch(&result(panel.id), &correction).await;
+    assert_eq!(corrected.status, 200, "{}", corrected.text());
+
+    // They have not read the correction yet. They see it now.
+    visitor.press("Mark done").await;
+    visitor.sees("Lipid panel has changed");
+    visitor.sees("The unit was wrong.");
+    assert_eq!(clinic.task_now(again.id).await.status, TaskStatus::Open);
+    visitor.press("Mark done").await;
+    let said = visitor.find(Role::Status);
+    said.says("Task closed");
+    said.says("Lipid panel");
+    let ended = clinic.task_now(again.id).await;
+    assert_eq!(ended.status, TaskStatus::Done);
+    assert_eq!(
+        ended.outcome.as_deref(),
+        Some("Looked at again after it was signed")
+    );
+    // Nobody has looked at any other.
+    assert_eq!(clinic.task_now(other.id).await.status, TaskStatus::Open);
+    // The signature is still the one of the colleague, and nothing asks for the report any more.
+    assert!(clinic.report_now(panel.id).await.reviewed_at.is_some());
+    visitor
+        .open(&format!("/results?assignment=everyone&report={}", panel.id))
+        .await;
+    visitor.finds_no("Mark done");
+}
+
+#[tokio::test]
+async fn an_item_about_a_signed_report_that_cannot_be_ended_says_why() {
+    let (api, mut visitor) = stand_in().await;
+    let signed = json!({ "reviewedAt": "2026-08-12T10:05:00.000Z", "reviewedById": MYSELF });
+    waiting(&api, &[report(10, "Lipid panel", signed)]);
+    visitor.open("/results").await;
+    let refusal = problem(409, "Conflict", "That task is already done.");
+    api.says("POST", &complete_task(id(1000)), 409, &refusal);
+    visitor.press("Mark done").await;
+    visitor.find(Role::Alert).says("That task is already done.");
+    // The report is gone in the meantime.
+    api.says(
+        "GET",
+        &result(id(10)),
+        404,
+        &problem(404, "Not found", "No such report."),
+    );
+    visitor.press("Mark done").await;
+    visitor.does_not_see("Task closed");
+    assert_eq!(api.took("POST", &complete_task(id(1000))).method, "POST");
 }

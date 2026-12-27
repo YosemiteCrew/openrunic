@@ -40,6 +40,8 @@ pub(crate) struct Queue {
     total: u64,
     /// How many tasks ask for a report that did not come.
     missing: u64,
+    /// The reports that a task asks whoever is signed in to look at.
+    asked: BTreeSet<Uuid>,
 }
 
 impl Queue {
@@ -70,7 +72,13 @@ impl Queue {
             waiting: waiting as u64,
             total,
             missing: 0,
+            asked: BTreeSet::new(),
         }
+    }
+
+    /// Whether a task asks whoever is signed in to look at this report.
+    pub(crate) fn asks_for(&self, report: Uuid) -> bool {
+        self.asked.contains(&report)
     }
 
     /// Those that can be signed together, without opening each one.
@@ -98,11 +106,17 @@ pub(crate) fn flag(report: &ReportAnswer) -> AbnormalFlag {
 
 /// Whether a report can be signed together with others. Whatever is out of its range is read one at a time. So is what
 /// is not final, because nobody is asked for a second signature when the rest of it comes, and a report with a gap: what
-/// could not be measured is not in range.
+/// could not be measured is not in range. A report that is only a text has no range at all, and nobody knows what it
+/// says before they have read it.
 pub(crate) fn is_for_a_batch(report: &ReportAnswer) -> bool {
     let is_final = report.status == Status::Final || was_corrected(report.status);
     let is_complete = is_final && report.unsettled_count == 0;
-    report.reviewed_at.is_none() && is_complete && flag(report) == AbnormalFlag::Normal
+    report.reviewed_at.is_none() && is_complete && is_in_range(report)
+}
+
+/// Whether there are values in a report, and none of them is out of its range.
+fn is_in_range(report: &ReportAnswer) -> bool {
+    report.analyte_count > 0 && flag(report) == AbnormalFlag::Normal
 }
 
 /// Whether the laboratory has changed a report that was final.
@@ -124,15 +138,16 @@ pub(crate) fn report_of(task: &TaskAnswer) -> Option<Uuid> {
     task.subject_id.filter(|_| is_about_a_report)
 }
 
-/// Asks the API for the queue.
-pub(crate) async fn read(visit: &Visit, assignment: Assignment) -> Answer<Queue> {
+/// The open tasks that ask whoever is signed in, or a team of theirs, to look at a report. The queue of everyone is not
+/// made of tasks.
+pub(crate) async fn tasks(visit: &Visit, assignment: Assignment) -> Answer<Vec<TaskAnswer>> {
     let assignee = match assignment {
         Assignment::Mine => TaskAssigneeType::User,
         Assignment::Team => TaskAssigneeType::Team,
-        Assignment::Everyone => return of_everyone(visit).await,
+        Assignment::Everyone => return Ok(Vec::new()),
     };
     let Some(me) = people::me(visit).await? else {
-        return Ok(Queue::of(Vec::new()));
+        return Ok(Vec::new());
     };
     let asked = TaskQuery {
         kind: Some(TaskType::Result),
@@ -142,15 +157,24 @@ pub(crate) async fn read(visit: &Visit, assignment: Assignment) -> Answer<Queue>
         ..TaskQuery::default()
     };
     // All of them. The API does not know which of these reports is critical, so a page of tasks could end before it.
-    let tasks: Vec<TaskAnswer> = visit.all(TASKS, &asked).await?;
+    visit.all(TASKS, &asked).await
+}
+
+/// Asks the API for the queue.
+pub(crate) async fn read(visit: &Visit, assignment: Assignment) -> Answer<Queue> {
+    if assignment == Assignment::Everyone {
+        return of_everyone(visit).await;
+    }
+    let tasks = tasks(visit, assignment).await?;
     let asked: BTreeSet<Uuid> = tasks.iter().filter_map(report_of).collect();
-    let asked: Vec<Uuid> = asked.into_iter().collect();
-    let reports = reports(visit, &asked).await?;
+    let ids: Vec<Uuid> = asked.iter().copied().collect();
+    let reports = reports(visit, &ids).await?;
     let came: BTreeSet<Uuid> = reports.iter().map(|report| report.id).collect();
     let is_missing =
         |task: &&TaskAnswer| report_of(task).is_none_or(|report| !came.contains(&report));
     Ok(Queue {
         missing: tasks.iter().filter(is_missing).count() as u64,
+        asked,
         ..Queue::of(reports)
     })
 }
@@ -255,10 +279,12 @@ pub(crate) fn status_badge(t: Language, status: Status) -> Html {
 }
 
 /// How far from normal a report is, and what has to be known about it when it is not simply final. One that was taken
-/// back is not far from anything.
+/// back is not far from anything, and one without a flag and without values is not known to be near.
 pub(crate) fn badges(t: Language, report: &ReportAnswer) -> Html {
+    let flag = flag(report);
+    let is_known = flag != AbnormalFlag::Normal || is_in_range(report);
     html! {
-        @if !was_taken_back(report.status) { (flag_badge(t, flag(report))) " " }
+        @if is_known && !was_taken_back(report.status) { (flag_badge(t, flag)) " " }
         (status_badge(t, report.status)) " "
     }
 }
@@ -272,15 +298,16 @@ pub(crate) fn signed_badge(t: Language) -> Html {
 
 /// The list with what is on it, and with what is not. `open` is the report beside it.
 pub(crate) fn draw(
-    t: Language,
+    visit: &Visit,
     queue: &Queue,
     patients: &Patients,
     shown: Shown,
     open: Option<Uuid>,
 ) -> Html {
+    let t = visit.t;
     let is_all_there_is = queue.missing == 0;
     if queue.rows.is_empty() && is_all_there_is {
-        return nothing(t);
+        return nothing(t, shown);
     }
     let count = queue.rows.len() as u64;
     html! {
@@ -293,7 +320,7 @@ pub(crate) fn draw(
                 @if !queue.rows.is_empty() {
                     ul class="or-results__list" aria-label=(say!(t, "results.queue.title")) data-arrows {
                         @for report in &queue.rows {
-                            (row(t, report, patients, shown, open == Some(report.id)))
+                            (row(visit, report, patients, shown, open == Some(report.id)))
                         }
                     }
                 }
@@ -329,15 +356,42 @@ pub(crate) fn draw(
     }
 }
 
-fn nothing(t: Language) -> Html {
+/// What an empty queue says. Only the one of everyone knows that nothing waits at all: a report comes into the others when
+/// a task asks for it, and nobody has to make one.
+fn nothing(t: Language, shown: Shown) -> Html {
+    let is_of_everyone = shown.is_of_everyone();
+    let (title, message) = if is_of_everyone {
+        (
+            say!(t, "results.list.empty.title"),
+            say!(t, "results.list.empty.message"),
+        )
+    } else {
+        (
+            say!(t, "results.list.unasked.title"),
+            say!(t, "results.list.unasked.message"),
+        )
+    };
     html! {
         (EmptyState {
-            title: say!(t, "results.list.empty.title"),
-            message: say!(t, "results.list.empty.message"),
+            title,
+            message,
             icon: Some(Icon::FlaskConical),
             action: Some(html! {
+                @if !is_of_everyone {
+                    (Button {
+                        label: say!(t, "results.list.unasked.action"),
+                        press: Press::Open(&Shown::of_everyone().address()),
+                        ..Button::default()
+                    })
+                    " "
+                }
                 (Button {
                     label: say!(t, "results.list.empty.action"),
+                    variant: if is_of_everyone {
+                        ButtonVariant::default()
+                    } else {
+                        ButtonVariant::Secondary
+                    },
                     icon: Some(Icon::Inbox),
                     press: Press::Open(INBOX),
                     ..Button::default()
@@ -348,18 +402,19 @@ fn nothing(t: Language) -> Html {
 }
 
 fn row(
-    t: Language,
+    visit: &Visit,
     report: &ReportAnswer,
     patients: &Patients,
     shown: Shown,
     is_open: bool,
 ) -> Html {
+    let t = visit.t;
     let patient = patients.find(report.patient_id);
     let performer = report.performing_lab_name.as_deref();
     let reported = say!(
         t,
         "results.row.reported",
-        at = format::moment_without_year(t, *report.issued_at),
+        at = format::recent_moment(t, *report.issued_at, visit.now),
         performer = performer.unwrap_or(say!(t, "results.notRecorded"))
     );
     html! {
@@ -409,17 +464,20 @@ fn row(
 fn headline(t: Language, report: &ReportAnswer) -> String {
     if let Some(worst) = &report.most_abnormal {
         let unit = written(worst.unit.as_deref());
-        let words = worst.value_text.as_ref().or(worst.value_code.as_ref());
-        let reading = match (worst.value_number, words) {
-            (None, Some(words)) => words.clone(),
-            _ => Reading {
-                label: &worst.display,
-                value: worst.value_number,
-                unit: &unit,
-                low: worst.reference_low,
-                high: worst.reference_high,
-            }
-            .sentence(t),
+        let text = worst.value_text.as_deref();
+        let reading = Reading {
+            label: &worst.display,
+            value: worst.value_number,
+            text: text.or(worst.value_code.as_deref()),
+            unit: &unit,
+            low: worst.reference_low,
+            high: worst.reference_high,
+        };
+        // Words are not above or below anything.
+        let reading = if reading.value.is_none() && reading.text.is_some() {
+            format!("{} {unit}", reading.value(t)).trim().to_owned()
+        } else {
+            reading.sentence(t)
         };
         return say!(
             t,

@@ -32,18 +32,31 @@ sign in and does not work here has an empty queue.
 normal as far as the API knows. Its worst value counts as well, and what is out of range is not among those that
 are signed together.
 
+**What is only a text is read before it is signed.** A letter or the report of an X-ray has no values, so nothing in
+it is in range or out of it, and only somebody who has read it knows what it says. It is never among those that are
+signed together.
+
 **What is not final says so, and is signed by itself.** A report that is preliminary, partial, cancelled or entered
 in error has that word in its row and above its values, and a value has its own. One that was cancelled or entered in
 error is neither in range nor out of it. None of them is among those that are signed together, and neither is a final
 report with a gap in it, such as a value that could not be measured because the tube had clotted.
 
-**A signature stays when the report is corrected later.** The API leaves it and asks nobody to look again. Beside who
-signed stands when the report was changed last, so that whoever opens it sees that the signature is the older one.
+**A signature stays when the report changes later.** The API leaves it and asks nobody to look again. Beside who
+signed stands when the report was changed last, so that whoever opens it sees that the signature is the older one. That
+is so for a correction and for the rest of a report that was signed when it was preliminary. When a task asks somebody
+to look again, "Mark done" beside the signature ends it, because nobody can sign a second time.
+
+**An empty queue does not say that everything was looked at.** "Mine" and "Team" hold what a task asks for, and nobody
+has to make a task when a result comes. So they say where the others are, and only "Everyone" says that all results
+are reviewed.
+
+**A text beside a number stays.** A device that measures no further than 8 says ">8.0", and 8 alone would be a value that
+nobody has. It is so in the queue, in the values and in those from before.
 
 **Nobody signs what they could not read.** Without all of the values on the page there is nothing to press. The
 question carries when the report was changed last, and when it has changed since, nothing is signed. Signing
-several reads each of them again and leaves out what is not in range any more. The signature carries that moment too,
-as `unchangedSince`, because a report can change between the last look at it and the signature.
+several reads each of them again and leaves out what has changed since the question, also when it is still in range. The
+signature carries that moment too, as `unchangedSince`, because a report can change between the last look at it and the signature.
 
 **A note goes below what the laboratory wrote.** The API keeps a note where the report has its text, and in its
 place. The page sends both, with "Note for the record:" between them, so that nobody takes the note for the words of

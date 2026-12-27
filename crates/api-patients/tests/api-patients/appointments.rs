@@ -609,15 +609,25 @@ async fn a_change_leaves_an_appointment_that_makes_sense() {
     assert_eq!(demo.rows::<Appointment>(&this).await.unwrap(), [row]);
     // Two that do not go together are refused before anybody looks for the appointment.
     let nowhere = path::appointment(Uuid::now_v7());
-    let wrong = json!({ "start": later(60), "end": later(30) });
-    assert_eq!(clinician.patch(&nowhere, &wrong).await.status, 422);
+    for end in [30, 60] {
+        let wrong = json!({ "start": later(60), "end": later(end) });
+        assert_eq!(clinician.patch(&nowhere, &wrong).await.status, 422, "{end}");
+    }
 
-    let longer = AppointmentChange {
-        end: Some(later(45)),
-        ..AppointmentChange::default()
-    };
-    let longer: AppointmentAnswer = clinician.patch(&path, &longer).await.json().unwrap();
-    assert_eq!((longer.start, longer.end), (start, later(45)));
+    // Both are moved, or one of them, and the other stays where it is.
+    for (start, end, expected) in [
+        (None, Some(later(45)), (start, later(45))),
+        (Some(later(15)), None, (later(15), later(45))),
+        (Some(later(60)), Some(later(90)), (later(60), later(90))),
+    ] {
+        let moved = AppointmentChange {
+            start,
+            end,
+            ..AppointmentChange::default()
+        };
+        let moved: AppointmentAnswer = clinician.patch(&path, &moved).await.json().unwrap();
+        assert_eq!((moved.start, moved.end), expected);
+    }
     let cancelled = AppointmentChange {
         status: Some(S::Cancelled),
         cancel_reason: Some("Has a cold".to_owned()),

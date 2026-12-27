@@ -1,0 +1,203 @@
+/* The assistant of the patient portal. It is a section of the page like every other one: no panel, no bubbles, and nothing
+   that floats. The lower edge of a phone belongs to the navigation. */
+
+/* An answer grows above the field. A browser that keeps in its place what somebody is looking at would keep the field
+   there, and on a phone the answer would arrive out of sight. */
+:root:has(.portal-assistant) {
+  overflow-anchor: none;
+}
+
+.portal-assistant {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.portal-assistant__service {
+  margin: 0;
+  font-size: var(--text-small);
+  color: var(--text-secondary);
+}
+
+.portal-assistant__reach > summary {
+  cursor: pointer;
+  font-size: var(--text-small);
+  color: var(--text-secondary);
+  padding-block: var(--space-2);
+}
+
+.portal-assistant__reach > ul {
+  padding-top: var(--space-2);
+  font-size: var(--text-small);
+  color: var(--text-ink);
+}
+
+.portal-assistant__intro {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+/* The conversation ------------------------------------------------------------ */
+
+.portal-assistant__turns {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-5);
+}
+
+/* A screen reader would say that there is a list with nothing in it. */
+.portal-assistant__turns:empty {
+  display: none;
+}
+
+.portal-assistant__turn {
+  display: grid;
+  gap: var(--space-3);
+  padding-bottom: var(--space-5);
+  border-bottom: var(--hairline) solid var(--border-hairline);
+}
+
+.portal-assistant__turn:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+/* Somebody asks about their own health. Weight sets the question apart, and no colour does. */
+.portal-assistant__question {
+  margin: 0;
+  font-weight: var(--wght-semibold);
+  color: var(--text-heading);
+}
+
+.portal-assistant__steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--text-small);
+  color: var(--text-secondary);
+}
+
+.portal-assistant__step {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.portal-assistant__step-icon {
+  flex: none;
+}
+
+/* It marks what may be read aloud, and must not change how the paragraphs stand. */
+.portal-assistant__turn [data-answer] {
+  display: contents;
+}
+
+.portal-assistant__answer,
+.portal-assistant__withheld {
+  margin: 0;
+  color: var(--text-ink);
+}
+
+.portal-assistant__sources {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.portal-assistant__sources-head {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.portal-assistant__source-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
+  font-size: var(--text-small);
+}
+
+.portal-assistant__source {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.portal-assistant__source-note {
+  color: var(--text-secondary);
+}
+
+/* The way to a person looks the same whatever has happened. One that changed would tell somebody how worried to be. */
+.portal-assistant__care-team {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  background: var(--surface-data);
+  border: var(--hairline) solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  padding: var(--space-4);
+}
+
+.portal-assistant__care-team-icon {
+  flex: none;
+  color: var(--text-ink);
+}
+
+.portal-assistant__care-team-text {
+  margin: 0;
+  color: var(--text-ink);
+}
+
+/* The voice and the microphone ------------------------------------------------ */
+
+/* The line separates the switch from the conversation: it is a setting for the answers and not another one. */
+.portal-assistant__readback {
+  display: grid;
+  gap: var(--space-2);
+  padding-top: var(--space-4);
+  border-top: var(--hairline) solid var(--border-hairline);
+}
+
+.portal-assistant__compose {
+  padding-top: var(--space-2);
+}
+
+.portal-assistant__dictation {
+  display: grid;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+}
+
+/* In some languages the sentence is longer than a phone is wide beside the button, and takes the next line. */
+.portal-assistant__readback-live,
+.portal-assistant__dictation-live {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.portal-assistant__readback-note,
+.portal-assistant__readback-status,
+.portal-assistant__dictation-note,
+.portal-assistant__dictation-status {
+  margin: 0;
+  font-size: var(--text-small);
+  color: var(--text-secondary);
+}
+
+/* It is there before it says anything, so that a screen reader hears it when it does, and takes no room until then. */
+.portal-assistant__readback-status:empty,
+.portal-assistant__dictation-status:empty {
+  display: none;
+}
+
+/* What somebody says, while they say it. It is not in the field yet, and they are checking it. */
+.portal-assistant__dictation-heard {
+  margin: 0;
+  font-size: var(--text-small);
+  font-style: italic;
+  color: var(--text-ink);
+}

@@ -55,7 +55,8 @@ crates/assistant-panel
                       The conversation with an assistant, the same in both apps (Rust)
 crates/web            The staff app: every screen and the public pages in one server (Rust)
 crates/web-*          The screens themselves, a crate for each area (Rust)
-crates/portal-record  What patients read about themselves, and the forms they fill in (Rust)
+crates/portal         The patient portal: the frame of its pages, appointments, messages and bills (Rust)
+crates/portal-*       Its bigger areas, a crate for each: the record with the forms, and the assistant (Rust)
 crates/client         The program in the browser, compiled to WebAssembly. Its README has every attribute a
                       page can ask it with; there is no script to write (Rust)
 crates/client-files   Builds it and gives the servers its two files; its tests drive a real browser (Rust)

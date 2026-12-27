@@ -118,6 +118,10 @@ crates/api                The API program: every route, the partners and the set
 crates/{ui,i18n}          The design system and the texts of both apps (Rust)
 crates/client             The program in the browser, compiled to WebAssembly (Rust)
 crates/client-files       Builds it for the servers, and tests it in a real browser (Rust)
+crates/app-core           What the pages of both apps share, and how to write one (Rust)
+crates/assistant-panel    The conversation with an assistant, the same in both apps (Rust)
+crates/{web,web-*}        The staff app, and its screens in a crate for each area (Rust)
+crates/{portal,portal-*}  The patient portal, and its bigger areas in a crate each (Rust)
 crates/browser-tests      The tests that use the apps and the gallery as a person does (Rust)
 
 docs/                     ADRs, the capability map, self-hosting, and the gate documentation

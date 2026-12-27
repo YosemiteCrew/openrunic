@@ -61,6 +61,8 @@ openrunic-growth = { path = "crates/growth" }
 openrunic-hl7v2 = { path = "crates/hl7v2" }
 openrunic-i18n = { path = "crates/i18n" }
 openrunic-inventory = { path = "crates/inventory" }
+openrunic-portal-assistant = { path = "crates/portal-assistant" }
+openrunic-portal-record = { path = "crates/portal-record" }
 openrunic-quality = { path = "crates/quality" }
 openrunic-schema = { path = "crates/schema" }
 openrunic-terminology = { path = "crates/terminology" }

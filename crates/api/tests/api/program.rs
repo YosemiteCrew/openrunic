@@ -460,7 +460,8 @@ async fn a_container_can_ask_whether_it_is_well() {
 
     let mute = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let port = mute.local_addr().unwrap().port();
-    let hangs_up = thread::spawn(move || drop(mute.accept()));
+    // It listens to the question and says goodbye.
+    let hangs_up = thread::spawn(move || _ = mute.accept().unwrap().0.read(&mut [0; 512]).unwrap());
     assert_eq!(is_well(port).0, Some(1));
     hangs_up.join().unwrap();
 }

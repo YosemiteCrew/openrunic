@@ -83,7 +83,6 @@ impl Practice {
         let person = Person {
             subject: somebody.subject,
             display_name: somebody.name.unwrap_or_default(),
-            roles: somebody.roles,
         };
         let cookies = self.app.cookies(person, &format!("token-of-{role}"));
         self.is_shown_on(page, cookies)
@@ -106,7 +105,6 @@ pub fn portal(runtime: &Runtime, api: &str) -> Result<(String, Vec<(String, Stri
     let patient = Person {
         subject: "patient-of-the-drill".to_owned(),
         display_name: "Testina Patientsson".to_owned(),
-        roles: vec!["patient-portal".to_owned()],
     };
     Ok((address, app.cookies(patient, PATIENT_TOKEN)))
 }

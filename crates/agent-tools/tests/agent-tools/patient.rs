@@ -145,6 +145,13 @@ async fn what_is_not_so_is_neither_shown_nor_counted() {
         let in_state = |state: &str| with(row.clone(), json!({ field: state }));
         let of = |states: &str| -> Vec<_> { states.split_whitespace().map(in_state).collect() };
         let (so, not_so) = (of(so), of(not_so));
+        // Each by itself, because one that is left out for another would not be noticed in a number.
+        let known = so.iter().map(|row| (row, 1));
+        for (row, count) in known.chain(not_so.iter().map(|row| (row, 0))) {
+            let api = api([(path, page([row.clone()]))]);
+            let shown = run(&tool, patient(), &api, sent.clone()).await.unwrap();
+            assert_eq!(shown["rows"].as_array().unwrap().len(), count, "{row}");
+        }
         let all = [so.clone(), not_so.clone()].concat();
         let api = api([(path, page(all))]);
         let shown = run(&tool, patient(), &api, sent.clone()).await.unwrap();

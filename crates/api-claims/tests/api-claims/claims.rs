@@ -1,0 +1,749 @@
+//! Asking a payer for the money, and what became of it.
+
+use openrunic_api_claims::{
+    claims::{ClaimAnswer, ClaimHistoryAnswer, ClaimLineAnswer, ClaimTotals},
+    path,
+};
+use openrunic_api_core::{Actor, Page, Principal};
+use openrunic_database::tables::financial::{Claim, ClaimFrequency, ClaimLine, ClaimStatus};
+use openrunic_schema::Instant;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::support::{Office, changes_only, just, listed, refused, says, told, with, wrong};
+
+/// Everything there is to say about a claim that can also be said later.
+fn everything(office: &Office) -> Value {
+    json!({
+        "coverageId": office.coverage,
+        "payerId": office.other_payer,
+        "frequency": "REPLACEMENT",
+        "diagnosisCodes": ["J06.9", "R05"],
+        "controlNumbers": { "ST": "0001" },
+        "snapshot": { "built": true, "segments": [1, 2] },
+    })
+}
+
+/// The lines of a claim as they are answered.
+async fn lines_of(office: &Office, claim: Uuid) -> Page<ClaimLineAnswer> {
+    told(&office.biller().get(&path::claim_lines(claim)).await, 200)
+}
+
+/// The history of a claim as it is answered.
+async fn history_of(office: &Office, claim: &Claim) -> Page<ClaimHistoryAnswer> {
+    told(
+        &office.biller().get(&path::claim_history(claim.id)).await,
+        200,
+    )
+}
+
+#[tokio::test]
+async fn a_claim_is_a_draft_that_asks_for_what_its_lines_add_up_to() {
+    let office = Office::open().await;
+    let answer = office
+        .biller()
+        .post(path::CLAIMS, &office.new_claim())
+        .await;
+    let recorded: ClaimAnswer = told(&answer, 201);
+    assert_eq!(answer.header("location"), path::claim(recorded.id));
+    let expected = ClaimAnswer {
+        id: recorded.id,
+        patient_id: office.patient,
+        encounter_id: office.visit,
+        coverage_id: office.coverage,
+        payer_id: office.payer,
+        status: ClaimStatus::Draft,
+        frequency: ClaimFrequency::Original,
+        diagnosis_codes: vec!["J06.9".to_owned()],
+        totals: ClaimTotals {
+            charged_cents: 15_700,
+            paid_cents: 0,
+            adjusted_cents: 0,
+            patient_responsibility_cents: 0,
+        },
+        secondary_of_id: None,
+        prior_claim_id: None,
+        control_numbers: Some(serde_json::Map::new()),
+        snapshot: Some(serde_json::Map::new()),
+        status_reason: None,
+        status_since: recorded.created_at,
+        service_date: Some("2026-08-01".parse().unwrap()),
+        submitted_at: None,
+        acknowledged_at: None,
+        adjudicated_at: None,
+        created_at: recorded.created_at,
+        updated_at: recorded.updated_at,
+    };
+    assert_eq!(recorded, expected);
+    let read = office.biller().get(&path::claim(recorded.id)).await;
+    assert_eq!(told::<ClaimAnswer>(&read, 200), recorded);
+
+    let lines = lines_of(&office, recorded.id).await;
+    assert_eq!((lines.page.page, lines.page.page_size), (1, 50));
+    assert_eq!((lines.page.total, lines.page.total_pages), (2, 1));
+    let [first, second] = &lines.data[..] else {
+        panic!("{lines:?}")
+    };
+    let expected = ClaimLineAnswer {
+        id: first.id,
+        claim_id: recorded.id,
+        charge_item_id: office.charge,
+        sequence: 1,
+        code: "DEMO-VISIT-3".to_owned(),
+        code_system: "http://www.ama-assn.org/go/cpt".to_owned(),
+        modifiers: Vec::new(),
+        units: 1.0,
+        charged_cents: 12_500,
+        allowed_cents: None,
+        paid_cents: 0,
+        adjusted_cents: 0,
+        diagnosis_pointers: Vec::new(),
+        service_date_from: "2026-08-01".parse().unwrap(),
+        service_date_to: None,
+        status_reason: None,
+        created_at: first.created_at,
+        updated_at: first.updated_at,
+    };
+    assert_eq!(first, &expected);
+    assert_eq!((second.sequence, second.charged_cents), (2, 3_200));
+}
+
+#[tokio::test]
+async fn everything_that_is_said_about_a_claim_is_kept() {
+    let office = Office::open().await;
+    let biller = office.biller();
+    let prior = office.claim_in(ClaimStatus::Denied).await.id;
+    let new = json!({
+        "status": "SCRUBBED",
+        "totalChargedCents": 9_000,
+        "secondaryOfId": prior,
+        "priorClaimId": prior,
+    });
+    let line = json!({
+        "chargeItemId": office.charge,
+        "sequence": 7,
+        "code": "DEMO-VISIT-4",
+        "codeSystem": "http://example.invalid/fs/demo-procedures",
+        "modifiers": ["25", "59"],
+        "units": 1.5,
+        "chargedCents": 10_000,
+        "allowedCents": 8_000,
+        "paidCents": 6_000,
+        "adjustedCents": -2_000,
+        "diagnosisPointers": [2, 1],
+        "serviceDateFrom": "2026-08-01",
+        "serviceDateTo": "2026-08-03",
+        "statusReason": "Paid as agreed.",
+    });
+    let new = with(with(office.new_claim(), everything(&office)), new);
+    let answer = biller
+        .post(path::CLAIMS, &with(new, json!({ "lines": [line] })))
+        .await;
+    let recorded: ClaimAnswer = told(&answer, 201);
+    says(&answer, 201, &everything(&office));
+    // What was said about the total counts, and not what the lines add up to.
+    let totals = json!({
+        "chargedCents": 9_000, "paidCents": 0, "adjustedCents": 0, "patientResponsibilityCents": 0,
+    });
+    let rest = json!({
+        "status": "SCRUBBED", "totals": totals, "secondaryOfId": prior, "priorClaimId": prior,
+    });
+    says(&answer, 201, &rest);
+    let lines = biller.get(&path::claim_lines(recorded.id)).await;
+    let page: Value = told(&lines, 200);
+    for (name, value) in line.as_object().unwrap() {
+        assert_eq!(&page["data"][0][name], value, "{name} in {lines}");
+    }
+
+    let money = json!({
+        "totalChargedCents": 16_000,
+        "totalPaidCents": 1_000,
+        "totalAdjustedCents": -500,
+        "patientResponsibilityCents": 250,
+        "statusReason": "Rebuilt after a coding correction.",
+    });
+    let claim = office.claim_in(ClaimStatus::Draft).await;
+    let change = with(everything(&office), money);
+    let answer = biller.patch(&path::claim(claim.id), &change).await;
+    says(&answer, 200, &everything(&office));
+    let totals = json!({
+        "chargedCents": 16_000,
+        "paidCents": 1_000,
+        "adjustedCents": -500,
+        "patientResponsibilityCents": 250,
+    });
+    let reason = "Rebuilt after a coding correction.";
+    says(
+        &answer,
+        200,
+        &json!({ "totals": totals, "statusReason": reason, "status": "DRAFT" }),
+    );
+}
+
+#[tokio::test]
+async fn a_claim_can_ask_for_nothing() {
+    let office = Office::open().await;
+    let nothing = with(office.new_claim(), json!({ "totalChargedCents": 0 }));
+    let answer = office.biller().post(path::CLAIMS, &nothing).await;
+    assert_eq!(told::<ClaimAnswer>(&answer, 201).totals.charged_cents, 0);
+}
+
+#[tokio::test]
+async fn a_claim_stays_as_it_is_where_a_change_says_nothing() {
+    let office = Office::open().await;
+    let claim = path::claim(office.claim_in(ClaimStatus::Denied).await.id);
+    changes_only(
+        &office.biller(),
+        &claim,
+        json!({ "statusReason": "Timely filing" }),
+    )
+    .await;
+    changes_only(
+        &office.biller(),
+        &claim,
+        json!({ "payerId": office.other_payer }),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn whose_claim_it_is_and_how_far_it_is_are_no_part_of_a_change() {
+    let office = Office::open().await;
+    let claim = office.claim_in(ClaimStatus::Draft).await;
+    for change in [
+        json!({ "status": "PAID" }),
+        json!({ "patientId": office.patient }),
+        json!({ "encounterId": office.visit }),
+    ] {
+        let answer = office.biller().patch(&path::claim(claim.id), &change).await;
+        let [issue] = &wrong(&answer)[..] else {
+            panic!("{answer}")
+        };
+        assert!(issue.contains("Unrecognized key"), "{issue}");
+    }
+    assert_eq!(office.row::<Claim>(claim.id).await, claim);
+}
+
+#[tokio::test]
+async fn a_claim_that_contradicts_itself_is_not_recorded() {
+    let office = Office::open().await;
+    let biller = office.biller();
+    let refusals = async |fields: Value| {
+        wrong(
+            &biller
+                .post(path::CLAIMS, &with(office.new_claim(), fields))
+                .await,
+        )
+    };
+    let twice = json!({ "lines": [office.new_line(1, 100), office.new_line(1, 200)] });
+    assert_eq!(
+        refusals(twice).await,
+        ["lines: claim line sequences must be unique"]
+    );
+    assert_eq!(
+        refusals(json!({ "frequency": "REPLACEMENT" })).await,
+        ["priorClaimId: a replacement claim must name the claim it replaces"]
+    );
+    let line = with(
+        office.new_line(1, 100),
+        json!({ "diagnosisPointers": [1, 2] }),
+    );
+    assert_eq!(
+        refusals(json!({ "lines": [line.clone()] })).await,
+        ["lines: a diagnosis pointer references a diagnosis the claim does not carry"]
+    );
+    let both = json!({ "lines": [line], "diagnosisCodes": ["J06.9", "R05"] });
+    assert_eq!(
+        biller
+            .post(path::CLAIMS, &with(office.new_claim(), both))
+            .await
+            .status,
+        201
+    );
+}
+
+#[tokio::test]
+async fn a_claim_has_as_many_lines_and_diagnoses_as_its_form_has_room_for() {
+    let office = Office::open().await;
+    let biller = office.biller();
+    let recorded = async |lines: i32, diagnoses: usize| {
+        let lines: Vec<_> = (1..=lines)
+            .map(|place| office.new_line(place, 100))
+            .collect();
+        let fields = json!({ "lines": lines, "diagnosisCodes": vec!["J06.9"; diagnoses] });
+        biller
+            .post(path::CLAIMS, &with(office.new_claim(), fields))
+            .await
+    };
+    let full: ClaimAnswer = told(&recorded(50, 12).await, 201);
+    assert_eq!(full.totals.charged_cents, 5_000);
+    assert_eq!(lines_of(&office, full.id).await.data.len(), 50);
+    for (lines, diagnoses, field) in [
+        (0, 1, "lines"),
+        (51, 1, "lines"),
+        (1, 0, "diagnosisCodes"),
+        (1, 13, "diagnosisCodes"),
+    ] {
+        let answer = recorded(lines, diagnoses).await;
+        let issues = wrong(&answer);
+        assert!(
+            issues.iter().all(|issue| issue.starts_with(field)),
+            "{issues:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_claim_asks_for_no_more_than_the_database_can_hold() {
+    let office = Office::open().await;
+    let biller = office.biller();
+    let lines = json!([office.new_line(1, i32::MAX), office.new_line(2, 1)]);
+    let too_much = with(office.new_claim(), json!({ "lines": lines }));
+    let answer = biller.post(path::CLAIMS, &too_much).await;
+    assert_eq!(
+        wrong(&answer),
+        ["lines: the lines ask for more than one claim can"]
+    );
+
+    // Whoever says what the total is does not need the sum.
+    let said = with(too_much, json!({ "totalChargedCents": i32::MAX }));
+    let answer = biller.post(path::CLAIMS, &said).await;
+    assert_eq!(
+        told::<ClaimAnswer>(&answer, 201).totals.charged_cents,
+        i32::MAX
+    );
+
+    let units = with(office.new_line(1, 100), json!({ "units": 1_000_000 }));
+    let claim = with(office.new_claim(), json!({ "lines": [units] }));
+    let answer = biller.post(path::CLAIMS, &claim).await;
+    assert_eq!(
+        wrong(&answer),
+        ["lines.0.units: expected a number from 0.001 to 999999.999"]
+    );
+}
+
+#[tokio::test]
+async fn the_claim_that_has_waited_longest_comes_first() {
+    let office = Office::open().await;
+    let biller = office.biller();
+    let another = async |fields: Value| {
+        let claim = json!({
+            "patientId": office.patient,
+            "encounterId": office.visit,
+            "coverageId": office.coverage,
+            "payerId": office.other_payer,
+            "diagnosisCodes": ["J06.9"],
+        });
+        office
+            .demo
+            .insert::<Claim>(&with(claim, fields))
+            .await
+            .unwrap()
+            .id
+    };
+    let denied = another(json!({
+        "status": "DENIED",
+        "totalChargedCents": 300,
+        "createdAt": "2025-03-01T08:00:00.000Z",
+        "submittedAt": "2025-03-05T08:00:00.000Z",
+    }))
+    .await;
+    let draft = another(json!({
+        "status": "DRAFT",
+        "totalChargedCents": 100,
+        "createdAt": "2025-03-02T08:00:00.000Z",
+    }))
+    .await;
+    let paid = another(json!({
+        "status": "PAID",
+        "totalChargedCents": 200,
+        "createdAt": "2025-03-03T08:00:00.000Z",
+        "submittedAt": "2025-03-04T08:00:00.000Z",
+    }))
+    .await;
+    let found =
+        async |query: String| listed(&biller.get(&format!("{}?{query}", path::CLAIMS)).await);
+    let theirs = async |more: &str| found(format!("payerId={}{more}", office.other_payer)).await;
+    assert_eq!(theirs("").await, [denied, draft, paid]);
+    assert_eq!(theirs("&order=desc").await, [paid, draft, denied]);
+    assert_eq!(
+        theirs("&sort=totalChargedCents").await,
+        [draft, paid, denied]
+    );
+    // The one that was never submitted comes last.
+    assert_eq!(theirs("&sort=submittedAt").await, [paid, denied, draft]);
+    assert_eq!(theirs("&status=DENIED").await, [denied]);
+    let visit = found(format!("encounterId={}&status=DRAFT", office.visit)).await;
+    assert_eq!(visit, [draft]);
+    let patient = found(format!("patientId={}&status=DENIED", office.patient)).await;
+    assert_eq!(patient, [denied]);
+
+    // A period begins with its first moment and ends before its last.
+    let period = "&from=2025-03-02T08:00:00.000Z&to=2025-03-03T08:00:00.000Z";
+    assert_eq!(theirs(period).await, [draft]);
+    let submitted = "&window=submittedAt&from=2025-03-04T08:00:00Z&to=2025-03-05T08:00:00Z";
+    assert_eq!(theirs(submitted).await, [paid]);
+}
+
+#[tokio::test]
+async fn a_list_says_when_the_service_was_and_since_when_a_claim_is_where_it_is() {
+    let office = Office::open().await;
+    let biller = office.biller();
+    let new = async |days: [&str; 2]| {
+        let line = |sequence: i32, day: &str| {
+            with(
+                office.new_line(sequence, 100),
+                json!({ "serviceDateFrom": day }),
+            )
+        };
+        let lines = json!({ "lines": [line(1, days[0]), line(2, days[1])] });
+        let answer = biller
+            .post(path::CLAIMS, &with(office.new_claim(), lines))
+            .await;
+        told::<ClaimAnswer>(&answer, 201)
+    };
+    let (moved, waiting) = (
+        new(["2026-08-05", "2026-08-03"]).await,
+        new(["2026-08-07", "2026-08-07"]).await,
+    );
+    let day = |day: &str| Some(day.parse().unwrap());
+    assert_eq!(moved.service_date, day("2026-08-03"));
+
+    just(&biller, &path::scrub_claim(moved.id)).await;
+    let answer = just(&biller, &path::submit_claim(moved.id)).await;
+    let submitted: ClaimAnswer = told(&answer, 200);
+    assert_eq!(Some(submitted.status_since), submitted.submitted_at);
+    // A payer says when it decided, and that can be before anything the practice wrote down.
+    let denied = json!({
+        "status": "DENIED", "source": "835", "occurredAt": "2025-01-02T08:00:00.000Z",
+    });
+    let answer = biller.post(&path::claim_status(moved.id), &denied).await;
+    let denied: ClaimAnswer = told(&answer, 200);
+    assert_eq!(
+        denied.status_since,
+        "2025-01-02T08:00:00Z".parse::<Instant>().unwrap()
+    );
+
+    let address = format!("{}?encounterId={}&pageSize=100", path::CLAIMS, office.visit);
+    let page: Page<ClaimAnswer> = told(&biller.get(&address).await, 200);
+    let listed = |id| page.iter().find(|claim| claim.id == id).unwrap();
+    assert_eq!(listed(moved.id), &denied);
+    assert_eq!(listed(waiting.id), &waiting);
+    assert_eq!(waiting.status_since, waiting.created_at);
+    assert_eq!(waiting.service_date, day("2026-08-07"));
+}
+
+#[tokio::test]
+async fn a_claim_that_is_refused_once_more_waits_since_the_second_time() {
+    let office = Office::open().await;
+    let claim = office.claim_in(ClaimStatus::Submitted).await.id;
+    // The first letter says a day that is later than the one of the second.
+    for (status, at) in [
+        ("DENIED", "2026-08-20T10:00:00.000Z"),
+        ("REBILLED", "2026-08-21T10:00:00.000Z"),
+        ("SCRUBBED", "2026-08-21T11:00:00.000Z"),
+        ("SUBMITTED", "2026-08-21T12:00:00.000Z"),
+        ("DENIED", "2026-08-18T10:00:00.000Z"),
+    ] {
+        let outcome = json!({ "status": status, "source": "user", "occurredAt": at });
+        let answer = office
+            .biller()
+            .post(&path::claim_status(claim), &outcome)
+            .await;
+        says(
+            &answer,
+            200,
+            &json!({ "status": status, "statusSince": at }),
+        );
+    }
+}
+
+const EVERY_STATE: [ClaimStatus; 10] = [
+    ClaimStatus::Draft,
+    ClaimStatus::Scrubbed,
+    ClaimStatus::Submitted,
+    ClaimStatus::Acknowledged,
+    ClaimStatus::Rejected,
+    ClaimStatus::Paid,
+    ClaimStatus::Partial,
+    ClaimStatus::Denied,
+    ClaimStatus::Rebilled,
+    ClaimStatus::Void,
+];
+
+/// The states a claim can get to from each one.
+fn from(status: ClaimStatus) -> Vec<ClaimStatus> {
+    match status {
+        ClaimStatus::Draft => vec![ClaimStatus::Scrubbed, ClaimStatus::Void],
+        ClaimStatus::Scrubbed => vec![ClaimStatus::Draft, ClaimStatus::Submitted],
+        ClaimStatus::Submitted => {
+            vec![
+                ClaimStatus::Acknowledged,
+                ClaimStatus::Rejected,
+                ClaimStatus::Denied,
+            ]
+        }
+        ClaimStatus::Acknowledged => {
+            vec![ClaimStatus::Paid, ClaimStatus::Partial, ClaimStatus::Denied]
+        }
+        ClaimStatus::Rejected | ClaimStatus::Denied => {
+            vec![ClaimStatus::Rebilled, ClaimStatus::Void]
+        }
+        ClaimStatus::Partial => vec![ClaimStatus::Paid, ClaimStatus::Denied],
+        ClaimStatus::Paid => vec![ClaimStatus::Void],
+        ClaimStatus::Rebilled => vec![ClaimStatus::Scrubbed],
+        ClaimStatus::Void => Vec::new(),
+    }
+}
+
+#[tokio::test]
+async fn a_claim_goes_only_where_one_can_go_from_its_state() {
+    let office = Office::open().await;
+    let biller = office.biller();
+    for before in EVERY_STATE {
+        for after in EVERY_STATE {
+            let claim = office.claim_in(before).await;
+            let outcome = json!({ "status": after, "source": "user" });
+            let answer = biller.post(&path::claim_status(claim.id), &outcome).await;
+            let row: Claim = office.row(claim.id).await;
+            if from(before).contains(&after) {
+                assert_eq!(answer.status, 200, "{before:?} to {after:?}: {answer}");
+                assert_eq!(row.status, after);
+                assert_eq!(history_of(&office, &claim).await.data.len(), 1);
+            } else {
+                assert_eq!(answer.status, 409, "{before:?} to {after:?}: {answer}");
+                assert_eq!(row, claim);
+                assert_eq!(history_of(&office, &claim).await.data, []);
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn whoever_wants_too_much_is_told_what_is_possible() {
+    let office = Office::open().await;
+    let claim = office.claim_in(ClaimStatus::Submitted).await;
+    let paid = json!({ "status": "PAID", "source": "835" });
+    let answer = office
+        .biller()
+        .post(&path::claim_status(claim.id), &paid)
+        .await;
+    let problem = refused(&answer, 409);
+    assert!(
+        answer
+            .text()
+            .contains("https://openrunic.org/problems/invalid-transition")
+    );
+    assert_eq!(
+        problem.detail,
+        "A claim in SUBMITTED cannot move to PAID. It can move to: ACKNOWLEDGED, DENIED, REJECTED."
+    );
+}
+
+#[tokio::test]
+async fn a_claim_is_checked_and_then_submitted() {
+    let office = Office::open().await;
+    let biller = office.biller();
+    let claim = office.claim_in(ClaimStatus::Draft).await;
+    // Nobody can submit what nobody has checked.
+    let early = just(&biller, &path::submit_claim(claim.id)).await;
+    assert_eq!(
+        refused(&early, 409).detail,
+        "A claim in DRAFT cannot move to SUBMITTED. It can move to: SCRUBBED, VOID."
+    );
+
+    let checked = just(&biller, &path::scrub_claim(claim.id)).await;
+    says(
+        &checked,
+        200,
+        &json!({ "status": "SCRUBBED", "submittedAt": null, "statusReason": null }),
+    );
+    let before = Instant::now();
+    let step = json!({ "statusReason": "Batch 7", "detail": { "batch": 7 } });
+    let answer = biller.post(&path::submit_claim(claim.id), &step).await;
+    let submitted: ClaimAnswer = told(&answer, 200);
+    assert_eq!(submitted.status, ClaimStatus::Submitted);
+    assert_eq!(submitted.status_reason.as_deref(), Some("Batch 7"));
+    let at = submitted.submitted_at.unwrap();
+    assert!((before..=Instant::now()).contains(&at), "{answer}");
+    assert_eq!(
+        (submitted.acknowledged_at, submitted.adjudicated_at),
+        (None, None)
+    );
+
+    let history = history_of(&office, &claim).await;
+    assert_eq!((history.page.page_size, history.page.total), (200, 2));
+    let [first, second] = &history.data[..] else {
+        panic!("{history:?}")
+    };
+    assert_eq!(
+        (first.status, first.source.as_str()),
+        (ClaimStatus::Scrubbed, "system")
+    );
+    assert_eq!(first.detail, None);
+    let expected = ClaimHistoryAnswer {
+        id: second.id,
+        claim_id: claim.id,
+        status: ClaimStatus::Submitted,
+        occurred_at: at,
+        source: "system".to_owned(),
+        detail: json!({ "batch": 7 }).as_object().cloned(),
+        by_user_id: Some(biller.user),
+        created_at: second.created_at,
+        updated_at: second.updated_at,
+    };
+    assert_eq!(second, &expected);
+}
+
+#[tokio::test]
+async fn each_state_that_has_a_moment_keeps_it() {
+    let office = Office::open().await;
+    let biller = office.biller();
+    let at = "2026-08-10T07:30:00.000Z";
+    let decided = |status: &str| (status == "decided").then_some(at);
+    for (before, after, moment) in [
+        (ClaimStatus::Scrubbed, ClaimStatus::Submitted, "submittedAt"),
+        (
+            ClaimStatus::Submitted,
+            ClaimStatus::Acknowledged,
+            "acknowledgedAt",
+        ),
+        (ClaimStatus::Submitted, ClaimStatus::Denied, "adjudicatedAt"),
+        (
+            ClaimStatus::Acknowledged,
+            ClaimStatus::Paid,
+            "adjudicatedAt",
+        ),
+        (
+            ClaimStatus::Acknowledged,
+            ClaimStatus::Partial,
+            "adjudicatedAt",
+        ),
+        // Nobody has decided on a claim that could not even be read.
+        (ClaimStatus::Submitted, ClaimStatus::Rejected, "none"),
+        (ClaimStatus::Denied, ClaimStatus::Rebilled, "none"),
+    ] {
+        let claim = office.claim_in(before).await;
+        let outcome = json!({ "status": after, "occurredAt": at, "source": "277" });
+        let answer = biller.post(&path::claim_status(claim.id), &outcome).await;
+        for name in ["submittedAt", "acknowledgedAt", "adjudicatedAt"] {
+            let expected = decided(if name == moment { "decided" } else { "" });
+            says(&answer, 200, &json!({ name: expected }));
+        }
+        let history = history_of(&office, &claim).await;
+        assert_eq!(history.data[0].occurred_at.to_string(), at);
+        assert_eq!(history.data[0].source, "277");
+    }
+}
+
+#[tokio::test]
+async fn what_is_known_of_a_claim_stays_when_it_moves() {
+    let office = Office::open().await;
+    let claim = office.claim_in(ClaimStatus::Submitted).await;
+    let reason = json!({ "statusReason": "Sent by post" });
+    says(
+        &office.biller().patch(&path::claim(claim.id), &reason).await,
+        200,
+        &reason,
+    );
+    let address = path::claim_status(claim.id);
+    let denied = json!({ "status": "DENIED", "source": "835" });
+    says(&office.biller().post(&address, &denied).await, 200, &reason);
+    let rebilled = json!({ "status": "REBILLED", "source": "user", "statusReason": "New codes" });
+    let answer = office.biller().post(&address, &rebilled).await;
+    let answer: ClaimAnswer = told(&answer, 200);
+    assert_eq!(answer.status_reason.as_deref(), Some("New codes"));
+    // Rebilling does not undo that the payer has decided once.
+    assert!(answer.adjudicated_at.is_some());
+}
+
+#[tokio::test]
+async fn the_history_of_a_claim_begins_with_what_happened_first() {
+    let office = Office::open().await;
+    let biller = office.biller();
+    let claim = office.claim_in(ClaimStatus::Submitted).await;
+    let address = path::claim_status(claim.id);
+    // What the payer sent arrives in the wrong order.
+    let read =
+        json!({ "status": "ACKNOWLEDGED", "occurredAt": "2026-08-12T00:00:00Z", "source": "999" });
+    says(
+        &biller.post(&address, &read).await,
+        200,
+        &json!({ "status": "ACKNOWLEDGED" }),
+    );
+    let paid = json!({ "status": "PAID", "occurredAt": "2026-08-11T00:00:00Z", "source": "835" });
+    says(
+        &biller.post(&address, &paid).await,
+        200,
+        &json!({ "status": "PAID" }),
+    );
+    let history = history_of(&office, &claim).await;
+    let states: Vec<_> = history.data.iter().map(|entry| entry.status).collect();
+    assert_eq!(states, [ClaimStatus::Paid, ClaimStatus::Acknowledged]);
+}
+
+#[tokio::test]
+async fn a_program_can_say_what_a_payer_answered_and_is_not_taken_for_a_person() {
+    let office = Office::open().await;
+    let program = office.demo.signed_in(Principal {
+        actor: Actor::Service,
+        ..office.demo.principal("biller")
+    });
+    let claim = office.claim_in(ClaimStatus::Submitted).await;
+    let read = json!({ "status": "ACKNOWLEDGED", "source": "999" });
+    let answer = program.post(&path::claim_status(claim.id), &read).await;
+    says(&answer, 200, &json!({ "status": "ACKNOWLEDGED" }));
+    assert_eq!(history_of(&office, &claim).await.data[0].by_user_id, None);
+}
+
+#[tokio::test]
+async fn a_claim_is_submitted_once() {
+    let office = Office::open().await;
+    let claim = office.claim_in(ClaimStatus::Scrubbed).await;
+    let address = path::submit_claim(claim.id);
+    let (biller, admin) = (office.biller(), office.demo.signed_in_as("admin"));
+    let (one, other) = tokio::join!(just(&biller, &address), just(&admin, &address));
+    let mut both = [one.status, other.status];
+    both.sort_unstable();
+    assert_eq!(both, [200, 409], "{one}\n{other}");
+    assert_eq!(history_of(&office, &claim).await.data.len(), 1);
+}
+
+#[tokio::test]
+async fn an_outcome_says_what_happened_and_who_says_so() {
+    let office = Office::open().await;
+    let claim = office.claim_in(ClaimStatus::Submitted).await;
+    let address = path::claim_status(claim.id);
+    let nothing = wrong(&just(&office.biller(), &address).await);
+    let [status, source] = &nothing[..] else {
+        panic!("{nothing:?}")
+    };
+    assert!(status.starts_with("status: "), "{status}");
+    assert!(source.starts_with("source: "), "{source}");
+    for outcome in [
+        json!({ "status": "DENIED", "source": "fax" }),
+        json!({ "status": "LOST", "source": "user" }),
+        json!({ "status": "DENIED", "source": "user", "occurredAt": "yesterday" }),
+        json!({ "status": "DENIED", "source": "user", "detail": "no object" }),
+    ] {
+        let answer = office.biller().post(&address, &outcome).await;
+        assert_eq!(wrong(&answer).len(), 1, "{answer}");
+    }
+    assert_eq!(office.row::<Claim>(claim.id).await, claim);
+}
+
+#[tokio::test]
+async fn the_lines_of_a_claim_come_in_their_order() {
+    let office = Office::open().await;
+    let claim = office.claim_in(ClaimStatus::Draft).await;
+    for sequence in [3, 1, 2] {
+        let line = with(
+            office.new_line(sequence, 100),
+            json!({ "claimId": claim.id }),
+        );
+        office.demo.insert::<ClaimLine>(&line).await.unwrap();
+    }
+    let lines = lines_of(&office, claim.id).await;
+    let places: Vec<_> = lines.data.iter().map(|line| line.sequence).collect();
+    assert_eq!(places, [1, 2, 3]);
+}

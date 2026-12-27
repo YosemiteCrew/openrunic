@@ -1,0 +1,16 @@
+//! What payments, statements and the worklist promise to whoever uses them.
+
+#[cfg(test)]
+mod doors;
+#[cfg(test)]
+mod lines;
+#[cfg(test)]
+mod payments;
+#[cfg(test)]
+mod published;
+#[cfg(test)]
+mod statements;
+#[cfg(test)]
+mod support;
+#[cfg(test)]
+mod worklist;

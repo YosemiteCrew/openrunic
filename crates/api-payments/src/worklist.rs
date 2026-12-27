@@ -1,0 +1,211 @@
+//! The worklist of unpaid balances: what is owed, for how long, and what to do about it today.
+
+use std::{cmp::Reverse, collections::BTreeMap};
+
+use openrunic_api_core::{About, Caller, Json, Method, Permission, Problem, Query, Route, needs};
+use openrunic_collections::{Action, AgingBucket, DunningPolicy, age_balance};
+use openrunic_database::{
+    Filter, Order,
+    tables::financial::{Payment, PaymentSource, PaymentStatus, Statement, StatementStatus},
+};
+use openrunic_schema::Instant;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::{
+    path,
+    statements::{SCHEDULED, balance, policy},
+};
+
+/// Which balances to list. There are no pages: whoever works through the list wants all of it, and
+/// one that is sorted anew whenever a balance changes would lose rows between two pages.
+#[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorklistQuery {
+    /// Only those for which this is to be done.
+    pub action: Option<NextAction>,
+}
+
+/// What to do next about a balance.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NextAction {
+    /// Nothing yet, because the next notice is not due.
+    Wait,
+    /// Send the next notice.
+    Notice,
+    /// Give it up. It is so little that asking for it costs more.
+    WriteOff,
+    /// Decide what happens. Every notice has gone out.
+    Escalate,
+    /// Nothing, because the practice has agreed not to chase it for now.
+    Held,
+    /// Nothing, because nothing is owed.
+    Settled,
+}
+
+/// How long a balance has been owed, in the columns that every report about it has.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+pub enum AgeingBucket {
+    /// Not overdue.
+    #[serde(rename = "current")]
+    Current,
+    /// One to thirty days.
+    #[serde(rename = "1-30")]
+    To30,
+    /// Thirty-one to sixty days.
+    #[serde(rename = "31-60")]
+    To60,
+    /// Sixty-one to ninety days.
+    #[serde(rename = "61-90")]
+    To90,
+    /// More than ninety days.
+    #[serde(rename = "90+")]
+    Over90,
+}
+
+/// The worklist, with the oldest debt first.
+#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
+pub struct Worklist {
+    /// The balances on it.
+    pub items: Vec<WorklistEntry>,
+    /// How many there are.
+    pub total: usize,
+}
+
+/// A balance on the worklist.
+#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorklistEntry {
+    /// The statement that says it.
+    pub statement_id: Uuid,
+    /// Who owes it.
+    pub patient_id: Uuid,
+    /// What state the statement is in: generated, or sent.
+    pub status: StatementStatus,
+    /// How much is owed, as the statement says.
+    pub balance_cents: i32,
+    /// In which currency, in three letters.
+    pub currency: String,
+    /// For how many days the patient has had the bill.
+    pub days_overdue: i64,
+    /// The same as a column of a report.
+    pub bucket: AgeingBucket,
+    /// How many notices have gone out.
+    pub notices_sent: i32,
+    /// When the last of them went out.
+    pub last_notice_at: Option<Instant>,
+    /// What to do next.
+    pub action: NextAction,
+    /// When there will be something to do, while there is nothing yet: when the next notice is due, or
+    /// when the hold ends.
+    pub actionable_at: Option<Instant>,
+    /// When the patient has paid something for the last time, for whichever visit.
+    pub last_payment_at: Option<Instant>,
+    /// How much that was.
+    pub last_payment_cents: Option<i32>,
+}
+
+impl WorklistEntry {
+    fn new(
+        statement: &Statement,
+        paid: Option<&Payment>,
+        policy: &DunningPolicy,
+        now: Instant,
+    ) -> Self {
+        let aged = age_balance(&balance(statement), policy, *now);
+        let (action, actionable_at) = match aged.action {
+            Action::Wait(day) => (NextAction::Wait, Some(day.into())),
+            Action::Held(day) => (NextAction::Held, Some(day.into())),
+            Action::Notice(_) => (NextAction::Notice, None),
+            Action::WriteOff => (NextAction::WriteOff, None),
+            Action::Escalate => (NextAction::Escalate, None),
+            Action::Settled => (NextAction::Settled, None),
+        };
+        Self {
+            statement_id: statement.id,
+            patient_id: statement.patient_id,
+            status: statement.status,
+            balance_cents: statement.balance_cents,
+            currency: statement.currency.clone(),
+            days_overdue: aged.days_overdue,
+            bucket: match aged.bucket {
+                AgingBucket::Current => AgeingBucket::Current,
+                AgingBucket::To30 => AgeingBucket::To30,
+                AgingBucket::To60 => AgeingBucket::To60,
+                AgingBucket::To90 => AgeingBucket::To90,
+                AgingBucket::Over90 => AgeingBucket::Over90,
+            },
+            notices_sent: statement.dunning_cycle,
+            last_notice_at: statement.last_notice_at,
+            action,
+            actionable_at,
+            last_payment_at: paid.map(|payment| payment.received_at),
+            last_payment_cents: paid.map(|payment| payment.amount_cents),
+        }
+    }
+}
+
+pub(crate) fn route() -> Route {
+    Route::new(
+        Method::GET,
+        path::WORKLIST,
+        needs(Permission::PaymentRead, worklist),
+        About {
+            operation: "listCollectionsWorklist",
+            tag: "statements",
+            summary: "What needs chasing today.",
+            description: "Outstanding balances with their ageing bucket and what the practice policy \
+                says to do with each, oldest debt first. The action is computed on read, so it is \
+                never stale against a payment that has landed.",
+            answers: &[(200, "The worklist.")],
+        },
+    )
+}
+
+/// Paid, voided and written off are outcomes and no work. A list that kept them would only ever grow,
+/// and nobody would look at it any more.
+async fn worklist(
+    caller: &mut Caller,
+    Query(query): Query<WorklistQuery>,
+) -> Result<Json<Worklist>, Problem> {
+    let filter = Filter::default().is_one_of("status", SCHEDULED);
+    let order = [Order::Rising("status"), Order::Rising("generatedAt")];
+    let statements: Vec<Statement> = caller.all(&filter, &order).await?;
+    let paid = last_payments(caller, &statements).await?;
+    let (policy, now) = (policy(), caller.now());
+    let entries = statements.iter().map(|statement| {
+        let paid = paid.get(&statement.patient_id);
+        WorklistEntry::new(statement, paid, &policy, now)
+    });
+    let wanted = |entry: &WorklistEntry| query.action.is_none_or(|action| entry.action == action);
+    let mut items: Vec<_> = entries.filter(wanted).collect();
+    // Whoever works down the list gets to what is hardest to collect before what has only just come due.
+    items.sort_by_key(|entry| Reverse(entry.days_overdue));
+    let total = items.len();
+    Ok(Json(Worklist { items, total }))
+}
+
+/// The last payment of everybody who owes something.
+///
+/// A filter cannot ask for the last one of each, so all of theirs are read. That is little as long as
+/// there are thousands of them. For a practice where there are millions, this would be a question for
+/// the database.
+async fn last_payments(
+    caller: &mut Caller,
+    statements: &[Statement],
+) -> Result<BTreeMap<Uuid, Payment>, Problem> {
+    let filter = Filter::default()
+        .is_one_of("patientId", statements.iter().map(|one| one.patient_id))
+        .is("status", PaymentStatus::Posted)
+        .is_one_of("source", [PaymentSource::Patient, PaymentSource::Adapter])
+        // One of less than nothing went the other way.
+        .after("amountCents", 0);
+    let payments: Vec<Payment> = caller.all(&filter, &[Order::Rising("receivedAt")]).await?;
+    let by_patient = payments.into_iter().filter_map(|payment| {
+        // Of two with the same key the later one stays.
+        Some((payment.patient_id?, payment))
+    });
+    Ok(by_patient.collect())
+}

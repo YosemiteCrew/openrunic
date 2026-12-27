@@ -603,8 +603,12 @@ pub fn show(visit: &Visit, arrived: &Arrived) {
         _ => arrived.status < 400,
     };
     let change = Change {
-        // After a change that was accepted the same form may be there for the next record.
-        form: visit.form.as_ref().filter(|_| !is_kept || !is_awaited),
+        // When a change was accepted, the server leads to another page, and the same form may be there
+        // for the next record. Whatever else comes back is about the one that was sent.
+        form: visit
+            .form
+            .as_ref()
+            .filter(|_| !arrived.is_redirected || !is_kept || !is_awaited),
         sent: &visit.sent,
         is_kept,
         is_awaited,
@@ -653,7 +657,7 @@ pub fn show(visit: &Visit, arrived: &Arrived) {
     } else if arrival.takes_focus {
         let place = Address::read(there).and_then(|address| address.place);
         if let Some(place) = place.and_then(|place| named(&document(), place)) {
-            dialogs::go_to(&place);
+            super::lead(|| dialogs::go_to(&place));
         }
     }
     if is_awaited && is_new_title {

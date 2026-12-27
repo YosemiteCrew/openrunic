@@ -65,6 +65,8 @@ const ALONE: &str = "[data-alone]";
 thread_local! {
     /// Whether the page on the screen is half of one and half of another at this moment.
     static IS_CHANGING: Cell<bool> = const { Cell::new(false) };
+    /// Whether the page that has come leads somebody to another place on it at this moment.
+    static IS_LEADING: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Runs once, when the browser has loaded the program.
@@ -206,7 +208,14 @@ pub fn settle(arrival: &Arrival, place: Place) {
     voice::settle();
     presence::settle();
     time::settle();
-    dialogs::settle(arrival, place);
+    lead(|| dialogs::settle(arrival, place));
+}
+
+/// Moves the focus for a page that has come.
+fn lead(there: impl FnOnce()) {
+    IS_LEADING.set(true);
+    there();
+    IS_LEADING.set(false);
 }
 
 /// Something happened.
@@ -229,8 +238,9 @@ fn hear(event: Event) {
         ("focusout", Some(field)) => {
             small::look_at_tooltips();
             let field: &Field = field.unchecked_ref();
-            // Nobody has left a field that goes away with its page.
-            let is_left = fields::is_field(field) && !IS_CHANGING.get();
+            // Nobody has left a field that goes away with its page, or from which the page leads away.
+            let is_ours = IS_CHANGING.get() || IS_LEADING.get();
+            let is_left = fields::is_field(field) && !is_ours;
             let form = live::form_of(field).filter(|_| is_left);
             if let Some(form) = form.filter(live::is_looked_over) {
                 live::leave_field(&form, field);

@@ -94,7 +94,8 @@ stays while its address changes.
 it is the same form: the same `action` and the same hidden fields. Everywhere else the server's value counts. So
 name the record in one of the two, and what was written about one patient never appears under another. A hidden
 field that changes while the page stands makes another form of it. Only the answer to a form is known by its `id`
-and its `action` alone, whatever it carries by then. A field in no form keeps its text only on the same page.
+and its `action` alone, whatever it carries by then. A redirect is no answer to it, but the way to the next page. A
+field in no form keeps its text only on the same page.
 
 The answer to a form carries what was sent, as it does for a browser alone. A file and a password are never sent
 back, so those stay in a form the server has refused.

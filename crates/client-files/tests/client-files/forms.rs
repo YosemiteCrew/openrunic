@@ -786,3 +786,67 @@ fn a_link_is_followed_although_a_form_is_on_its_way_to_the_same_address() {
         Ok(())
     });
 }
+
+/// The page after it is called the same, so nothing else is said in the place of the words.
+#[test]
+fn nobody_finds_words_about_waiting_when_the_answer_is_there() {
+    let gate = Gate::default();
+    let answer = {
+        let gate = gate.clone();
+        move |request: &Request| match request.path() {
+            "/book" => {
+                let refused = booking("", "<p>There is no room.</p>").with_status(422);
+                refused.held_back(&gate)
+            }
+            _ => booking("", ""),
+        }
+    };
+    on(answer, |page, _| {
+        page.tolerates("422")?;
+        page.press(&button("Book"))?;
+        is_said(page, "Loading.")?;
+        gate.open();
+        page.sees(&text("There is no room."))?;
+        is_said(page, "")
+    });
+}
+
+/// A search whose words stand in no address, and which carries how often it was asked.
+fn finder(request: &Request) -> Answer {
+    let times = request.value("times").len() + 1;
+    Answer::page(
+        "Find",
+        &format!(
+            r#"<h1>Find</h1><form id="finder" method="post" action="/">
+               <input type="hidden" name="times" value="{}"><label for="name">Name</label>
+               <input id="name" name="name" value="{}"><button>Find</button></form><p>Asked {times}</p>"#,
+            "x".repeat(times),
+            request.value("name"),
+        ),
+    )
+}
+
+/// The server did not lead anywhere, so its answer is about this form and not about the next record.
+#[test]
+fn a_form_that_comes_back_with_its_answer_is_the_same_one_whatever_it_carries_by_then() {
+    let gate = Gate::default();
+    let answer = {
+        let gate = gate.clone();
+        move |request: &Request| match request.method.as_str() {
+            "POST" => finder(request).held_back(&gate),
+            _ => finder(request),
+        }
+    };
+    on(answer, |page, server| {
+        type_into(page, "Name", "An")?;
+        page.press_key("Enter")?;
+        page.wait_until("it is asked", |_| Ok(server.asked("/").len() == 2))?;
+        page.type_text("a")?;
+        gate.open();
+        page.sees(&text("Asked 2"))?;
+        has_focus(page, "name")?;
+        // The next letter goes on where the last one stopped.
+        page.type_text("b")?;
+        holds(page, "document.getElementById('name').value === 'Anab'")
+    });
+}

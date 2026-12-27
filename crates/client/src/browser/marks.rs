@@ -4,7 +4,7 @@ use std::cell::RefCell;
 
 use web_sys::{HtmlElement, HtmlFormElement};
 
-use super::page::{Label, Timer, announce, document, remove, says, set};
+use super::page::{Label, Timer, announce, document, remove, says, set, unsay};
 
 /// After how long something that is on its way is shown to be, and after how long it is said, in
 /// milliseconds.
@@ -111,6 +111,9 @@ impl Drop for Slow {
     fn drop(&mut self) {
         if let Some(root) = document().document_element() {
             remove(&root, "data-loading");
+        }
+        if let Some(body) = document().body() {
+            unsay(&says(&body, "data-wait"));
         }
     }
 }

@@ -237,6 +237,33 @@ fn sending_a_form_ends_the_question_about_it() {
     });
 }
 
+/// The page leads whoever sent it to what is wrong. They have not left the field, so nothing takes the place of
+/// what they are to read.
+#[test]
+fn what_was_refused_is_not_looked_over_again_because_the_page_moves_the_focus() {
+    let answer = |request: &Request| match request.path() {
+        "/patients/check" => register(request, "Looked over"),
+        "/patients" => {
+            let refused = r##"<a id="refused" href="#born" autofocus>Say when they were born</a>"##;
+            register(request, refused).with_status(422)
+        }
+        _ => register(request, ""),
+    };
+    on_with(LONG_PAUSE, answer, |page, server| {
+        page.tolerates("422")?;
+        type_into(page, "Name", "Ana")?;
+        page.press_key("Enter")?;
+        has_focus(page, "refused")?;
+        wait(300);
+        assert_eq!(server.asked("/patients/check").len(), 0);
+        page.sees(&link("Say when they were born"))?;
+        // Whoever goes on themselves leaves a field, as always.
+        type_into(page, "Born", "1991")?;
+        page.press(&field("Name"))?;
+        page.sees(&text("Looked over"))
+    });
+}
+
 /// What a page says when the server is there and cannot work.
 const BANNER: &str = r#"<div id="connection" role="alert" data-connection="/health">
     <template data-state="degraded"><p>The server cannot work.</p></template>

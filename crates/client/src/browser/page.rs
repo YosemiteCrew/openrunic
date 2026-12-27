@@ -232,6 +232,13 @@ fn voice() -> Option<HtmlElement> {
     })
 }
 
+/// Takes back what was said when it is not true any more. Whoever reads the page through would still find it.
+pub fn unsay(words: &str) {
+    if let Some(voice) = voice().filter(|voice| voice.text_content().as_deref() == Some(words)) {
+        write(&voice, "");
+    }
+}
+
 /// Has a screen reader say something. The place has to be on the page before its words are, so
 /// [`super::start`] calls this with nothing to say.
 pub fn announce(words: &str) {

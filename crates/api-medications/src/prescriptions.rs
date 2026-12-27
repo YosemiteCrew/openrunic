@@ -684,19 +684,16 @@ async fn cancel(
     can_become(&prescription, to)?;
     let change = json!({ "status": to });
     if let Some(reference) = prescription.erx_ref.clone() {
-        match network.after(caller, NO_NETWORK).await {
-            // There is nobody to tell any more, and the decision has to be recorded all the same.
-            Err(none) if none.kind == Kind::NotImplemented => {}
-            network => {
-                network?.recall(&reference).await?;
-                // Where the network could take it back, the pharmacy does not hand it out any more, and the
-                // chart has to say so too.
-                let cancelled = caller.insist(async move |caller: &mut Caller| {
-                    let prescription = caller.hold::<MedicationRequest>(id).await?;
-                    caller.update(prescription, &change).await
-                });
-                return Ok(Json(cancelled.await?.into()));
-            }
+        // Where there is nobody to tell any more, the decision has to be recorded all the same.
+        if let Some(network) = network.if_any_after(caller).await? {
+            network.recall(&reference).await?;
+            // Where the network could take it back, the pharmacy does not hand it out any more, and the
+            // chart has to say so too.
+            let cancelled = caller.insist(async move |caller: &mut Caller| {
+                let prescription = caller.hold::<MedicationRequest>(id).await?;
+                caller.update(prescription, &change).await
+            });
+            return Ok(Json(cancelled.await?.into()));
         }
     } else {
         is_settled(caller)?;

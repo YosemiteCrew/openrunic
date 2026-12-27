@@ -410,8 +410,9 @@ impl<T: ?Sized + Send + Sync + 'static, S: Send + Sync> FromRequestParts<S> for 
 
 /// A service outside the practice, such as a pharmacy network, if this installation has one.
 ///
-/// It is handed out only by [`after`](Self::after), because nothing in the database may wait for
-/// somebody else. Whoever starts the server puts it there with [`Server::with`](crate::Server::with).
+/// It is handed out only by [`after`](Self::after) and [`if_any_after`](Self::if_any_after), because
+/// nothing in the database may wait for somebody else. Whoever starts the server puts it there with
+/// [`Server::with`](crate::Server::with).
 #[derive(Debug)]
 pub struct Outside<T: ?Sized>(Option<Arc<T>>);
 
@@ -425,9 +426,20 @@ impl<T: ?Sized> Outside<T> {
     ///
     /// 501 with this sentence when there is no such service, and 500 when what was done cannot be kept.
     pub async fn after(self, caller: &mut Caller, none: &str) -> Result<Arc<T>, Problem> {
-        let service = self.0.ok_or_else(|| Problem::not_implemented(none))?;
-        caller.keep().await?;
-        Ok(service)
+        let service = self.if_any_after(caller).await?;
+        service.ok_or_else(|| Problem::not_implemented(none))
+    }
+
+    /// The same for a route that goes on without the service when there is none.
+    ///
+    /// # Errors
+    ///
+    /// 500 when what was done cannot be kept.
+    pub async fn if_any_after(self, caller: &mut Caller) -> Result<Option<Arc<T>>, Problem> {
+        if self.0.is_some() {
+            caller.keep().await?;
+        }
+        Ok(self.0)
     }
 }
 

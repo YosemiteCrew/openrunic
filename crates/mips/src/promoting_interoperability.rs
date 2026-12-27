@@ -40,33 +40,33 @@ pub struct PiMeasure {
     pub required: bool,
 }
 
-const fn rate(id: &'static str, title: &'static str, points: u8) -> PiMeasure {
-    PiMeasure {
-        id,
-        title,
-        points,
-        kind: PiMeasureKind::Rate,
-        required: false,
-    }
-}
-
 /// The measures this build knows about.
 ///
 /// Not the full published set. Each one here is one this EMR can actually answer from what it stores
 /// or from an attestation it can record, and a measure it cannot answer is absent rather than present
 /// and permanently zero.
 pub const PI_MEASURES: &[PiMeasure] = &[
-    rate("PI_EP_1", "e-Prescribing", 10),
-    rate(
-        "PI_HIE_1",
-        "Support Electronic Referral Loops by Sending Health Information",
-        15,
-    ),
-    rate(
-        "PI_PEA_1",
-        "Provide Patients Electronic Access to Their Health Information",
-        25,
-    ),
+    PiMeasure {
+        id: "PI_EP_1",
+        title: "e-Prescribing",
+        points: 10,
+        kind: PiMeasureKind::Rate,
+        required: false,
+    },
+    PiMeasure {
+        id: "PI_HIE_1",
+        title: "Support Electronic Referral Loops by Sending Health Information",
+        points: 15,
+        kind: PiMeasureKind::Rate,
+        required: false,
+    },
+    PiMeasure {
+        id: "PI_PEA_1",
+        title: "Provide Patients Electronic Access to Their Health Information",
+        points: 25,
+        kind: PiMeasureKind::Rate,
+        required: false,
+    },
     // A practice that is still being connected to a registry has nothing to count and may say yes.
     PiMeasure {
         id: "PI_PHCDRR_1",

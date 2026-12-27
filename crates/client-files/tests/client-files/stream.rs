@@ -75,6 +75,36 @@ fn an_answer_is_shown_while_it_is_written() {
     });
 }
 
+/// What the page has to say before anybody has asked goes away with the first question, and the page is shorter then.
+#[test]
+fn a_question_is_in_the_window_also_when_it_was_asked_from_the_end_of_the_page() {
+    let answer = |request: &Request| match request.path() {
+        "/ask" => Answer::in_pieces(&[(
+            0,
+            r##"<template data-into="#intro" data-how="replace"></template><template data-into="#turns"
+                data-how="append"><li id="q1">When is it?</li></template><template data-into="#q1"
+                data-how="append"><p>On Monday.</p></template>"##,
+        )]),
+        _ => Answer::page(
+            "Assistant",
+            r##"<h1>Assistant</h1><div id="intro"><p class="tall">What can I ask?</p></div><ol id="turns"></ol>
+                <form method="post" action="/ask#turns" data-stream><label for="question">Question</label>
+                <textarea id="question" name="question"></textarea><p class="tall">What this can do</p>
+                <button>Ask</button></form>"##,
+        ),
+    };
+    on(answer, |page, _| {
+        page.fill(&selector("#question"), "When is it?")?;
+        page.evaluate("scrollTo(0, document.body.scrollHeight)")?;
+        page.press(&button("Ask"))?;
+        page.sees(&text("On Monday."))?;
+        holds(
+            page,
+            "Math.round(document.getElementById('q1').getBoundingClientRect().top) === 0",
+        )
+    });
+}
+
 /// What is said when an answer ends before it is complete.
 const IF_IT_ENDS: &str = r##"<template data-into="#a1" data-how="append" data-when="stopped"><p>Stopped.</p></template>
     <template data-into="#a1" data-how="append" data-when="lost"><p>Broken off.</p></template>"##;

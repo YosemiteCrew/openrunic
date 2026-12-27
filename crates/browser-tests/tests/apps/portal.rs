@@ -363,6 +363,9 @@ fn an_answer_arrives_where_somebody_sees_it(
     with_assistant(api, capabilities(), Answer::BreaksOff);
     open_assistant(page)?;
     page.fill(&field("Your question"), "When is my next appointment?")?;
+    // Whoever has read what stands below the field asks from the end of the page, which gets shorter with the first
+    // question.
+    page.evaluate("scrollTo(0, document.documentElement.scrollHeight)")?;
     page.press(&button("Ask"))?;
     // The sources come after it, and then it moves no more.
     page.sees(&text("Next appointment"))?;

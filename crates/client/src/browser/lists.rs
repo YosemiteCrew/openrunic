@@ -5,15 +5,13 @@ use std::cell::RefCell;
 
 use js_sys::Reflect;
 use wasm_bindgen::prelude::*;
-use web_sys::{
-    Document, Element, HtmlDialogElement, HtmlElement, KeyboardEvent, Node, ScrollIntoViewOptions,
-    ScrollLogicalPosition,
-};
+use web_sys::{Document, Element, HtmlDialogElement, HtmlElement, KeyboardEvent, Node};
 
 use super::fields::Field;
 use super::live;
 use super::page::{
-    all, around, attempt, document, first, is, mark, named, remove, says, set, write,
+    all, around, attempt, bring_into_view, document, first, is, mark, named, remove, says, set,
+    write,
 };
 use crate::options::{Move, answering};
 use crate::slash;
@@ -217,9 +215,7 @@ fn activate(field: &Element, list: &HtmlElement, option: Option<&HtmlElement>, i
     set(field, "aria-activedescendant", &option.id());
     if is_moving {
         // The browser keeps the focus in view, and this is not where the focus is.
-        let nearest = ScrollIntoViewOptions::new();
-        nearest.set_block(ScrollLogicalPosition::Nearest);
-        option.scroll_into_view_with_scroll_into_view_options(&nearest);
+        bring_into_view(option);
     }
 }
 

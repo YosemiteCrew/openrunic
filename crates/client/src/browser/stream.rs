@@ -13,7 +13,9 @@ use super::asking::{IN_PIECES, ask, parse};
 use super::dialogs::Place;
 use super::fields::{Change, Field, empty, sent};
 use super::marks::{Busy, Slow};
-use super::page::{all, around, attempt, begin, document, first, focused, is, mark, named, says};
+use super::page::{
+    all, around, attempt, begin, bring_into_view, document, first, focused, is, mark, named, says,
+};
 use super::visit::{self, Visit};
 use super::{Arrival, as_a_whole, change, connection, presence, settle};
 use crate::navigation::Reason;
@@ -162,8 +164,9 @@ fn apply(template: &HtmlTemplateElement) {
     };
     let place = Place::note();
     let content = template.content();
+    let is_added = says(template, "data-how") != "replace";
     as_a_whole(|| {
-        if says(template, "data-how") != "replace" {
+        if is_added {
             attempt(target.append_child(&content));
         } else if let Some(new) = attempt(target.clone_node()) {
             attempt(new.append_child(&content));
@@ -175,6 +178,16 @@ fn apply(template: &HtmlTemplateElement) {
         ..Arrival::default()
     };
     settle(&arrival, place);
+    // Without the program the browser begins the next page there. What went away for the first question may have
+    // been longer than what has come, and whoever asked from the end of the page would find themselves below it.
+    let begins_here =
+        |form: &HtmlFormElement| says(form, "action").ends_with(&format!("#{}", target.id()));
+    if is_added
+        && is_arriving(begins_here)
+        && let Some(new) = target.last_element_child()
+    {
+        bring_into_view(&new);
+    }
 }
 
 /// The answer is over. `early` says why, if it is not complete.

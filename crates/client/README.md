@@ -526,6 +526,10 @@ with `X-Openrunic-Stream: 1` and sends templates one after the other; any other 
 other. `data-into` says which element a piece belongs to and `data-how` whether to `append` it or to `replace`
 what is there.
 
+What is added to the place that the address of the form names (`action="/assistant#conversation"`) is brought into the
+window if it is not there, so that somebody who asks from the end of a long page has the answer in front of them.
+Without the program the next page begins at that place.
+
 A piece with `data-when="stopped"` or `data-when="lost"` is kept, and only used if somebody presses the button with
 `data-stop` or the connection breaks. The fields that were sent are emptied when the answer begins. From then on a
 new question ends the answer before it.
@@ -536,7 +540,7 @@ goes on beside the next page, and ends with the first one that does not have the
 
 ```html
 <div id="conversation" data-keep role="log"></div>
-<form method="post" action="/assistant" data-stream>
+<form method="post" action="/assistant#conversation" data-stream>
   <textarea id="question" name="question" data-enter></textarea>
   <button>Ask</button>
   <button type="button" data-stop hidden>Stop</button>

@@ -3,7 +3,10 @@
 use std::future::Future;
 
 use wasm_bindgen::prelude::*;
-use web_sys::{Document, Element, Event, HtmlElement, Node, NodeList, Window};
+use web_sys::{
+    Document, Element, Event, HtmlElement, Node, NodeList, ScrollIntoViewOptions,
+    ScrollLogicalPosition, Window,
+};
 
 /// What this program puts into the page itself. The server knows nothing about it, so a new page
 /// must not take it away.
@@ -152,6 +155,13 @@ impl Drop for Label {
             self.button.replace_children_with_node(&before);
         }
     }
+}
+
+/// Scrolls as far as it takes to have an element in the window, and not at all if it is there.
+pub fn bring_into_view(element: &Element) {
+    let nearest = ScrollIntoViewOptions::new();
+    nearest.set_block(ScrollLogicalPosition::Nearest);
+    element.scroll_into_view_with_scroll_into_view_options(&nearest);
 }
 
 /// Has the browser load the page again. Its own way of doing that would send a form a second time if

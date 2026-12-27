@@ -7,6 +7,7 @@ mod allergies;
 mod chart;
 mod codes;
 mod documents;
+mod entry;
 mod growth;
 mod immunisations;
 mod medicines;
@@ -24,6 +25,11 @@ mod words;
 
 use axum::Router;
 use axum::routing::get;
+use openrunic_api_clinical::allergies::AllergyAnswer;
+use openrunic_api_clinical::immunisations::ImmunisationAnswer;
+use openrunic_api_clinical::observations::ObservationAnswer;
+use openrunic_api_clinical::problems::ProblemAnswer;
+use openrunic_api_medications::statements::MedicationStatementAnswer;
 
 pub use rail::rail;
 
@@ -40,7 +46,7 @@ pub fn pages() -> Router {
         )
         .route(
             "/patients/{patient}/allergies/{allergy}",
-            get(allergies::show).post(allergies::save),
+            get(entry::show::<AllergyAnswer>).post(entry::save::<AllergyAnswer>),
         )
         .route(
             "/patients/{patient}/problems/new",
@@ -48,7 +54,7 @@ pub fn pages() -> Router {
         )
         .route(
             "/patients/{patient}/problems/{problem}",
-            get(problems::show).post(problems::save),
+            get(entry::show::<ProblemAnswer>).post(entry::save::<ProblemAnswer>),
         )
         .route(
             "/patients/{patient}/medications/new",
@@ -56,7 +62,7 @@ pub fn pages() -> Router {
         )
         .route(
             "/patients/{patient}/medications/{medicine}",
-            get(medicines::show).post(medicines::save),
+            get(entry::show::<MedicationStatementAnswer>).post(medicines::save),
         )
         .route(
             "/patients/{patient}/immunisations/new",
@@ -64,7 +70,7 @@ pub fn pages() -> Router {
         )
         .route(
             "/patients/{patient}/immunisations/{immunisation}",
-            get(immunisations::show).post(immunisations::save),
+            get(entry::show::<ImmunisationAnswer>).post(entry::save::<ImmunisationAnswer>),
         )
         .route(
             "/patients/{patient}/vitals/new",
@@ -72,6 +78,6 @@ pub fn pages() -> Router {
         )
         .route(
             "/patients/{patient}/vitals/{reading}",
-            get(vitals::show).post(vitals::save),
+            get(entry::show::<ObservationAnswer>).post(entry::save::<ObservationAnswer>),
         )
 }

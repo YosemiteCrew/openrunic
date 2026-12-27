@@ -2,7 +2,7 @@
 
 use openrunic_app_core::testing::{Role, Visitor};
 
-use crate::support::{account, levels, names, practice};
+use crate::support::{levels, names, page_of, practice};
 
 #[tokio::test]
 async fn every_part_of_the_administration_is_a_link_with_one_sentence() {
@@ -108,7 +108,7 @@ async fn the_pages_are_there_in_spanish() {
 #[tokio::test]
 async fn the_outline_of_every_page_goes_down_one_level_at_a_time() {
     let practice = practice().await;
-    let adaeze = account(practice.user("Okafor").await.id);
+    let adaeze = page_of(practice.user("Okafor").await.id);
     let cedar = practice.facility("Cedar Clinic").await.id;
     let trail = practice.demo.trail().await.unwrap();
     let newest = trail.last().unwrap().id;

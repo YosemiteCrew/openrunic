@@ -6,11 +6,12 @@ use axum::routing::get;
 use maud::{Html, html};
 use openrunic_api_core::{DEMO_STAFF, DemoPerson};
 use openrunic_app_core::{
-    Answer, Asked, Entry, FailureKind, Form, Guest, IDLE, Mistakes, Page, Person, PostForm, Reason,
-    Reply, SIGN_IN, Settings, field, is_same_token, name, sign_in_server_address,
+    Answer, Asked, Coming, Entry, FailureKind, Form, Guest, IDLE, Mistakes, Page, Person, PostForm,
+    Reason, Reply, SIGN_IN, Settings, TokenForm, WithToken, field, is_same_token, name,
+    sign_in_server_address,
 };
 use openrunic_i18n::say;
-use openrunic_ui::{Alert, AlertTone, Button, ButtonVariant, Input, InputKind, Press, Size};
+use openrunic_ui::{Alert, AlertTone, Button, ButtonVariant, Press, Size};
 use serde::Deserialize;
 
 use crate::frame::MAIN;
@@ -30,22 +31,6 @@ struct Me {
     roles: Vec<String>,
 }
 
-/// What the address says: where somebody wanted to go, and why they are here.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Coming {
-    next: Option<String>,
-    reason: Option<Reason>,
-}
-
-/// What somebody signs in with. The people of the demo practice are buttons that send their token.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Draft {
-    token: String,
-    next: Option<String>,
-}
-
 pub(crate) fn pages() -> Router {
     Router::new().route(SIGN_IN, get(show).post(enter))
 }
@@ -61,16 +46,16 @@ fn people(settings: &Settings) -> &'static [DemoPerson] {
 }
 
 async fn show(guest: Guest, Asked(coming): Asked<Coming>) -> Answer {
-    let draft = Draft {
+    let draft = WithToken {
         next: coming.next,
-        ..Draft::default()
+        ..WithToken::default()
     };
     let form = Form::new(&draft).named(FORM);
     Ok(page(&guest, &form, notice(&guest, coming.reason)))
 }
 
-async fn enter(entry: Entry<Draft>) -> Answer<Reply> {
-    let Draft { token, next } = &entry.values;
+async fn enter(entry: Entry<WithToken>) -> Answer<Reply> {
+    let WithToken { token, next } = &entry.values;
     // It looks at all of them and not only up to the right one, so the time it takes says nothing.
     let person = people(entry.settings()).iter().fold(None, |found, person| {
         let is_it = is_same_token(token, person.token);
@@ -132,7 +117,7 @@ fn notice(guest: &Guest, reason: Option<Reason>) -> Html {
     }
 }
 
-fn page(guest: &Guest, form: &Form<Draft>, notice: Html) -> Page {
+fn page(guest: &Guest, form: &Form<WithToken>, notice: Html) -> Page {
     let t = guest.t;
     let settings = guest.settings();
     let next = form.values.next.as_deref();
@@ -161,31 +146,16 @@ fn page(guest: &Guest, form: &Form<Draft>, notice: Html) -> Page {
     Page::new(say!(t, "auth.page.title"), body)
 }
 
-fn with_a_token(guest: &Guest, form: &Form<Draft>) -> Html {
+fn with_a_token(guest: &Guest, form: &Form<'_, WithToken>) -> Html {
     let t = guest.t;
-    let (token, next) = (field!(form.token), field!(form.next));
-    html! {
-        (PostForm {
-            plain: true,
-            class: "or-auth__form",
-            ..PostForm::new(t, form, SIGN_IN, html! {
-                (Input {
-                    kind: InputKind::Password,
-                    hint: say!(t, "auth.signIn.tokenHint"),
-                    autocomplete: "off",
-                    ..token.input(say!(t, "auth.signIn.tokenLabel"))
-                })
-                (next.hidden())
-                (Button {
-                    label: say!(t, "auth.signIn.submit"),
-                    busy: say!(t, "auth.signIn.submitting"),
-                    needs: &token.id,
-                    full_width: true,
-                    ..Button::default()
-                })
-            })
-        })
-    }
+    let words = TokenForm {
+        class: "or-auth__form",
+        label: say!(t, "auth.signIn.tokenLabel"),
+        hint: say!(t, "auth.signIn.tokenHint"),
+        submit: say!(t, "auth.signIn.submit"),
+        busy: say!(t, "auth.signIn.submitting"),
+    };
+    words.draw(t, form)
 }
 
 fn as_one_of_the_people(guest: &Guest, next: Option<&str>) -> Html {
@@ -202,9 +172,9 @@ fn as_one_of_the_people(guest: &Guest, next: Option<&str>) -> Html {
             say!(t, "auth.signIn.developmentLede"),
         )
     };
-    let draft = Draft {
+    let draft = WithToken {
         next: next.map(str::to_owned),
-        ..Draft::default()
+        ..WithToken::default()
     };
     let form = Form::new(&draft).named("demo");
     html! {

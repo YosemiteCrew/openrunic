@@ -8,7 +8,9 @@ use axum::http::header::ACCEPT_LANGUAGE;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use maud::{Html, html};
 use openrunic_i18n::{LANGUAGE_COOKIE, Language};
+use openrunic_ui::{Button, Input, InputKind};
 use serde::{Deserialize, Serialize};
 
 use crate::address::{Reason, SIGN_IN, safe, sign_in};
@@ -17,6 +19,7 @@ use crate::oidc::{Flow, SignInServer};
 use crate::origin;
 use crate::page::{Answer, Drawn, Reply};
 use crate::visit::{Asked, Entry, Guest};
+use crate::{Form, PostForm, field};
 
 /// Where a form is sent that ends the session. A link does not: a page elsewhere could otherwise sign people out by
 /// showing a picture with this address.
@@ -93,6 +96,71 @@ pub(crate) async fn health(guest: Guest) -> Reply {
         ),
     };
     Reply::raw(status, "application/json", said)
+}
+
+/// What the address of the page for signing in says: where somebody wanted to go, and why they are here.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct Coming {
+    /// An address of this app. It is looked at when somebody has signed in, not before.
+    pub next: Option<String>,
+    /// Why they have to sign in again.
+    pub reason: Option<Reason>,
+}
+
+/// What somebody signs in with who has a token.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct WithToken {
+    /// The token, as it was typed.
+    pub token: String,
+    /// Where they wanted to go.
+    pub next: Option<String>,
+}
+
+/// The form for it. Only its words and its looks belong to an app.
+pub struct TokenForm<'a> {
+    /// The class of the form.
+    pub class: &'a str,
+    /// What the field is called.
+    pub label: &'a str,
+    /// Where somebody gets a token.
+    pub hint: &'a str,
+    /// The button.
+    pub submit: &'a str,
+    /// The button while the answer is on its way.
+    pub busy: &'a str,
+}
+
+impl TokenForm<'_> {
+    /// The form with what was typed into it and what is wrong with that.
+    #[must_use]
+    pub fn draw(&self, t: Language, form: &Form<'_, WithToken>) -> Html {
+        let (token, next) = (field!(form.token), field!(form.next));
+        html! {
+            (PostForm {
+                // This page has no app around it and the next one has, so the browser itself has to go there.
+                plain: true,
+                class: self.class,
+                ..PostForm::new(t, form, SIGN_IN, html! {
+                    (Input {
+                        kind: InputKind::Password,
+                        hint: self.hint,
+                        autocomplete: "off",
+                        ..token.input(self.label)
+                    })
+                    (next.hidden())
+                    (Button {
+                        label: self.submit,
+                        busy: self.busy,
+                        needs: &token.id,
+                        full_width: true,
+                        ..Button::default()
+                    })
+                })
+            })
+        }
+    }
 }
 
 /// The addresses for signing in with the sign-in server of the practice.

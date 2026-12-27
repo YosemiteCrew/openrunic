@@ -3,7 +3,7 @@
 use jiff::Timestamp;
 use maud::{Html, html};
 use openrunic_api_patients::path;
-use openrunic_api_patients::patients::{NewPatient, PatientAnswer, PatientDetails};
+use openrunic_api_patients::patients::{AddressDetails, NewPatient, PatientAnswer, PatientDetails};
 use openrunic_app_core::{
     Answer, Change, Command, Form, Link, Message, Mistakes, Page, PostForm, Reply, Visit, field,
     format, name,
@@ -167,10 +167,13 @@ impl Draft {
                     pronouns: given(&self.pronouns),
                     phone_mobile: given(&self.phone_mobile),
                     email: given(&self.email),
-                    address_line1: given(&self.address_line1),
-                    city: given(&self.city),
-                    state: given(&self.state),
-                    postal_code: given(&self.postal_code),
+                    address: AddressDetails {
+                        address_line1: given(&self.address_line1),
+                        city: given(&self.city),
+                        state: given(&self.state),
+                        postal_code: given(&self.postal_code),
+                        ..AddressDetails::default()
+                    },
                     language_code: Some(self.language_code.clone()),
                     sensitivity_class: Some(self.sensitivity_class),
                     portal_enabled: Some(self.portal_enabled),

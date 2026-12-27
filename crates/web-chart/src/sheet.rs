@@ -3,15 +3,12 @@
 
 use maud::{Html, html};
 use openrunic_app_core::{
-    Answer, Change, Failure, FailureKind, Form, Link, Message, Mistakes, Page, PostForm, Reply,
-    Visit,
+    Answer, Change, Form, Link, Message, Mistakes, Page, PostForm, Reply, Visit,
 };
 use openrunic_i18n::{self as i18n, Language, say};
 use openrunic_schema::{Day, Instant};
 use openrunic_ui::{Button, ButtonVariant, Press};
 use serde::Serialize;
-use serde::de::DeserializeOwned;
-use uuid::Uuid;
 
 use crate::chart::tab_name;
 use crate::rail;
@@ -73,22 +70,6 @@ pub(crate) fn choices<T: Copy>(
         .into_iter()
         .map(move |one| (Some(one), t.text(words(one))));
     nothing.map(|words| (None, words)).into_iter().chain(all)
-}
-
-/// A row of this chart. One of another patient is not found here, whatever the address says.
-pub(crate) async fn row<T: DeserializeOwned>(
-    visit: &Visit,
-    path: &str,
-    record: &Record,
-    patient: fn(&T) -> Uuid,
-) -> Answer<T> {
-    let subject = say!(visit.t, "chart.subject.entry");
-    let row = visit.get::<T>(path).await;
-    let row = row.map_err(|failure| failure.about(subject))?;
-    match patient(&row) == record.patient.id {
-        true => Ok(row),
-        false => Err(Failure::new(FailureKind::NotFound).about(subject)),
-    }
 }
 
 /// The chart again with the words that it is done, or the form again with everything that was typed and what is wrong

@@ -2,24 +2,22 @@
 
 use maud::{Html, html};
 use openrunic_api_clinical::path;
-use openrunic_api_clinical::problems::{NewProblem, ProblemAnswer, ProblemChange};
+use openrunic_api_clinical::problems::{NewProblem, ProblemAnswer, ProblemChange, ProblemDetails};
 use openrunic_app_core::{
-    Answer, Change, Form, Id, Message, Mistakes, Page, Reply, Visit, field, format, name,
+    Answer, Change, Form, Id, Message, Mistakes, Reply, Visit, field, format, name,
 };
 use openrunic_database::tables::clinical::{
     ConditionCategory, ConditionClinicalStatus, ConditionVerificationStatus,
 };
-use openrunic_i18n::{Language, say};
+use openrunic_i18n::{Language, message, say};
 use openrunic_schema::Instant;
-use openrunic_ui::{
-    Badge, BadgeTone, Button, ButtonVariant, Card, Column, EmptyState, Icon, Input, InputKind,
-    Press, Table,
-};
+use openrunic_ui::{Badge, BadgeTone, Card, Column, Icon, Input, InputKind, Press, Table};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::chart::{Tab, add, at, change as link_to, changeable, of};
+use crate::chart::{Lists, Tab, add, at, change as link_to, changeable, nothing_yet, of};
 use crate::codes::{self, Lookup, Step};
+use crate::entry::{Changing, Entry, SavedAtOnce};
 use crate::record::Record;
 use crate::sheet::{self, Reader, buttons, choices, ended, typed};
 use crate::words;
@@ -95,47 +93,28 @@ fn system(system: &str) -> &str {
     }
 }
 
+const LISTS: Lists = Lists {
+    title: message!("chart.summary.activeProblems"),
+    nothing: message!("chart.summary.noActiveProblems"),
+    now: ("problems", message!("chart.problems.caption")),
+    others_title: message!("chart.problems.others.title"),
+    others: ("problems-others", message!("chart.problems.others.caption")),
+};
+
 pub(crate) fn panel(t: Language, record: &Record, known: &[ProblemAnswer]) -> Html {
     let patient = record.patient.id;
     if known.is_empty() {
-        return html! {
-            (EmptyState {
-                icon: Some(Icon::ClipboardList),
-                title: say!(t, "chart.rail.problems.none"),
-                message: say!(t, "chart.empty.problems.message"),
-                action: record.is_open().then(|| html! {
-                    (Button {
-                        label: say!(t, "chart.problems.add"),
-                        icon: Some(Icon::Plus),
-                        variant: ButtonVariant::Secondary,
-                        press: Press::Open(&new(patient)),
-                        ..Button::default()
-                    })
-                }),
-            })
-        };
+        let words = [
+            say!(t, "chart.rail.problems.none"),
+            say!(t, "chart.empty.problems.message"),
+            say!(t, "chart.problems.add"),
+        ];
+        return nothing_yet(record, Icon::ClipboardList, words, &new(patient));
     }
     let (active, others): (Vec<_>, Vec<_>) = known.iter().partition(|problem| is_active(problem));
     html! {
         (add(record, say!(t, "chart.problems.add"), &new(patient)))
-        (Card {
-            title: say!(t, "chart.summary.activeProblems"),
-            body: html! {
-                @if active.is_empty() {
-                    p class="or-body" { (say!(t, "chart.summary.noActiveProblems")) }
-                } @else {
-                    (table(t, "problems", say!(t, "chart.problems.caption"), &active, record.is_open()))
-                }
-            },
-            ..Card::default()
-        })
-        @if !others.is_empty() {
-            (Card {
-                title: say!(t, "chart.problems.others.title"),
-                body: table(t, "problems-others", say!(t, "chart.problems.others.caption"), &others, record.is_open()),
-                ..Card::default()
-            })
-        }
+        (LISTS.draw(t, &active, &others, |id, caption, rows| table(t, id, caption, rows, record.is_open())))
     }
 }
 
@@ -298,10 +277,11 @@ impl Draft {
             clinical_status: self.clinical_status,
             verification_status: self.verification_status,
             onset_date: onset,
-            abatement_date: abatement,
-            severity_code: None,
-            body_site_code: None,
-            note: typed(&self.note),
+            details: ProblemDetails {
+                abatement_date: abatement,
+                note: typed(&self.note),
+                ..ProblemDetails::default()
+            },
         };
         read.read(new)
     }
@@ -324,14 +304,15 @@ impl Draft {
                 .clinical_status
                 .filter(|new| *new != known.clinical_status),
             verification_status: certainty.filter(|new| *new != known.verification_status),
-            abatement_date: read.new_value(
-                name!(self.abatement_date),
-                abatement,
-                known.abatement_date,
-            ),
-            severity_code: None,
-            body_site_code: None,
-            note: read.new_text(name!(self.note), &self.note, known.note.as_deref()),
+            details: ProblemDetails {
+                abatement_date: read.new_value(
+                    name!(self.abatement_date),
+                    abatement,
+                    known.abatement_date,
+                ),
+                note: read.new_text(name!(self.note), &self.note, known.note.as_deref()),
+                ..ProblemDetails::default()
+            },
         };
         read.change(change)
     }
@@ -390,65 +371,6 @@ pub(crate) async fn record(Id(patient): Id, change: Change<Draft>) -> Answer<Rep
     )
 }
 
-pub(crate) async fn show(visit: Visit, Id((patient, id)): Id<(Uuid, Uuid)>) -> Answer {
-    let record = Record::read(&visit, patient).await?.writable(visit.t)?;
-    let known = known(&visit, &record, id).await?;
-    let draft = Draft::of(&known);
-    Ok(page(
-        &visit,
-        &record,
-        &Form::new(&draft).named(FORM),
-        &known,
-    ))
-}
-
-pub(crate) async fn save(
-    Id((patient, id)): Id<(Uuid, Uuid)>,
-    change: Change<Draft>,
-) -> Answer<Reply> {
-    let t = change.t;
-    let record = Record::read(&change, patient).await?.writable(t)?;
-    let known = known(&change, &record, id).await?;
-    let answer = match change.values.to_change(&change, &record, &known) {
-        Ok(new) => {
-            change
-                .patch::<ProblemAnswer>(&path::problem(id), &new)
-                .await
-        }
-        Err(mistakes) => Err(mistakes),
-    };
-    let said = |saved: ProblemAnswer| {
-        let status = t.text(words::problem_status(saved.clinical_status));
-        Message::done(
-            say!(t, "chart.form.changed"),
-            say!(
-                t,
-                "chart.form.changedTo",
-                name = saved.display,
-                status = status
-            ),
-        )
-    };
-    ended(
-        &change,
-        FORM,
-        answer,
-        &at(patient, Tab::Problems),
-        said,
-        |form| Ok(page(&change, &record, form, &known)),
-    )
-}
-
-async fn known(visit: &Visit, record: &Record, id: Uuid) -> Answer<ProblemAnswer> {
-    sheet::row(
-        visit,
-        &path::problem(id),
-        record,
-        |known: &ProblemAnswer| known.patient_id,
-    )
-    .await
-}
-
 fn new_page(visit: &Visit, record: &Record, form: &Form<'_, Draft>, lookup: Lookup) -> Answer {
     let t = visit.t;
     let patient = record.patient.id;
@@ -488,45 +410,70 @@ fn new_page(visit: &Visit, record: &Record, form: &Form<'_, Draft>, lookup: Look
     ))
 }
 
-fn page(visit: &Visit, record: &Record, form: &Form<'_, Draft>, known: &ProblemAnswer) -> Page {
-    let t = visit.t;
-    let patient = record.patient.id;
-    let back = at(patient, Tab::Problems);
-    let now = say!(t, "chart.form.now");
-    let code = say!(
-        t,
-        "chart.problems.field.nameHint",
-        code = known.code.as_str()
-    );
-    let body = html! {
-        (Card {
-            body: html! {
-                (sheet::seen(known.updated_at))
-                div class="or-chart-form" {
-                    (Input {
-                        required: true,
-                        hint: &code,
-                        ..field!(form.display).input(say!(t, "chart.problems.column.problem"))
-                    })
-                    (states(t, form, true))
-                    (ending(t, form))
-                }
-                (buttons(t, &back, say!(t, "chart.form.save"), Press::Submit))
+impl Entry for ProblemAnswer {
+    type Draft = Draft;
+    const FORM: &str = FORM;
+    const TAB: Tab = Tab::Problems;
+
+    fn path(id: Uuid) -> String {
+        path::problem(id)
+    }
+
+    fn patient(&self) -> Uuid {
+        self.patient_id
+    }
+
+    fn draft(&self) -> Draft {
+        Draft::of(self)
+    }
+
+    fn page(&self, visit: &Visit, record: &Record, form: &Form<'_, Draft>) -> Answer {
+        let t = visit.t;
+        let code = self.code.as_str();
+        let code = say!(t, "chart.problems.field.nameHint", code = code);
+        let page = Changing {
+            form,
+            action: one(record.patient.id, self.id),
+            name: &self.display,
+            updated_at: self.updated_at,
+            now: table(t, "now", say!(t, "chart.form.now"), &[self], false),
+            fields: html! {
+                (Input {
+                    required: true,
+                    hint: &code,
+                    ..field!(form.display).input(say!(t, "chart.problems.column.problem"))
+                })
+                (states(t, form, true))
+                (ending(t, form))
             },
-            ..Card::default()
-        })
-    };
-    let title = say!(t, "chart.action.changeOf", name = known.display.as_str());
-    sheet::page(
-        visit,
-        record,
-        &back,
-        &title,
-        html! {
-            (Card { body: table(t, "now", now, &[known], false), ..Card::default() })
-            (sheet::form(t, form, &one(patient, known.id), body))
-        },
-    )
+            press: Press::Submit,
+            question: Html::default(),
+        };
+        Ok(page.page(visit, record, Self::TAB))
+    }
+}
+
+impl SavedAtOnce for ProblemAnswer {
+    type Change = ProblemChange;
+
+    fn change(
+        &self,
+        draft: &Draft,
+        visit: &Visit,
+        record: &Record,
+    ) -> Result<ProblemChange, Mistakes> {
+        draft.to_change(visit, record, self)
+    }
+
+    fn said(self, t: Language) -> String {
+        let status = t.text(words::problem_status(self.clinical_status));
+        say!(
+            t,
+            "chart.form.changedTo",
+            name = self.display,
+            status = status
+        )
+    }
 }
 
 /// Of what kind it is, how it is going, and how sure they are. What was written down by mistake is on the chart already.

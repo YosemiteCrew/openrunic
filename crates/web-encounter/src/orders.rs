@@ -17,14 +17,15 @@ use openrunic_app_core::{
 use openrunic_database::tables::orders::{OrderPriority, ServiceRequestStatus as Status};
 use openrunic_i18n::{Language, Message as Words, counted, message, say};
 use openrunic_ui::{
-    Badge, BadgeTone, Button, ButtonVariant, Card, CardTone, Column, Control, EmptyState, Icon,
-    Modal, ModalWidth, Press, Select, Size, Table, Tag,
+    Badge, BadgeTone, Button, ButtonVariant, Card, CardTone, Column, EmptyState, Icon, Press,
+    Select, Size, Table, Tag,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::around::name_of;
 use crate::composer::{self, NEW};
+use crate::question::Question;
 
 /// The address of the list.
 pub(crate) const ORDERS: &str = "/orders";
@@ -211,28 +212,19 @@ async fn question(
         ),
     };
     let back = address(ORDERS, &shown);
-    let dialog = html! {
-        (Modal {
-            alert: true,
-            width: ModalWidth::Decision,
-            title,
-            description: &description,
-            body: Some(form.summary(t)),
-            close: Some(Control { label: say!(t, "common.close"), press: Press::Open(&back) }),
-            footer: Some(html! {
-                (Button {
-                    label: say!(t, "orders.list.keep"),
-                    variant: ButtonVariant::Ghost,
-                    press: Press::Open(&back),
-                    closes: true,
-                    ..Button::default()
-                })
-                (Button { label, ..Button::default() })
-            }),
-            ..Modal::default()
-        })
+    let question = Question {
+        title,
+        description: &description,
+        body: form.summary(t),
+        back: (say!(t, "orders.list.keep"), Press::Open(&back)),
+        button: Button {
+            label,
+            ..Button::default()
+        },
+        alert: true,
     };
-    html! { (PostForm::new(t, form, &act.address(order.id, shown), dialog)) }
+    let question = question.draw(t);
+    html! { (PostForm::new(t, form, &act.address(order.id, shown), question)) }
 }
 
 async fn page(visit: &Visit, shown: Shown, question: Html) -> Answer {

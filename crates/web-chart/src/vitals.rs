@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use jiff::SignedDuration;
 use maud::{Html, html};
 use openrunic_api_clinical::observations::{
-    NewObservation, ObservationAnswer, ObservationChange, ObservationQuery,
+    NewObservation, ObservationAnswer, ObservationChange, ObservationQuery, Outcome,
 };
 use openrunic_api_clinical::path;
 use openrunic_app_core::{
@@ -17,17 +17,17 @@ use openrunic_database::tables::clinical::{ObservationCategory, ObservationStatu
 use openrunic_i18n::{self as i18n, Language, message, say};
 use openrunic_schema::Instant;
 use openrunic_ui::{
-    Alert, AlertTone, Badge, BadgeTone, Button, ButtonVariant, Card, Column, EmptyState, Icon,
-    Input, InputKind, Press, Table,
+    Alert, AlertTone, Badge, BadgeTone, Card, Column, Icon, Input, InputKind, Press, Table,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::chart::{Tab, add, at, change as link_to, changeable, of};
+use crate::chart::{Tab, add, at, change as link_to, changeable, nothing_yet, of};
+use crate::entry::{Changing, Entry, SavedAtOnce};
 use crate::growth;
 use crate::reading::Measured;
 use crate::record::{Record, or_missing, time, today};
-use crate::sheet::{self, Reader, buttons, ended};
+use crate::sheet::{self, Reader, buttons};
 use crate::words;
 
 /// The code list that the names of the signs come from.
@@ -80,22 +80,13 @@ pub(crate) async fn panel(visit: &Visit, record: &Record) -> Answer<Html> {
 }
 
 fn none(t: Language, record: &Record) -> Html {
-    html! {
-        (EmptyState {
-            icon: Some(Icon::HeartPulse),
-            title: say!(t, "chart.empty.vitals.title"),
-            message: say!(t, "chart.empty.vitals.message"),
-            action: record.is_open().then(|| html! {
-                (Button {
-                    label: say!(t, "chart.vitals.add"),
-                    icon: Some(Icon::Plus),
-                    variant: ButtonVariant::Secondary,
-                    press: Press::Open(&new(record.patient.id)),
-                    ..Button::default()
-                })
-            }),
-        })
-    }
+    let words = [
+        say!(t, "chart.empty.vitals.title"),
+        say!(t, "chart.empty.vitals.message"),
+        say!(t, "chart.vitals.add"),
+    ];
+    let form = new(record.patient.id);
+    nothing_yet(record, Icon::HeartPulse, words, &form)
 }
 
 /// The last value of each thing that was measured, with its day: a weight of two years ago is not the weight.
@@ -204,98 +195,35 @@ struct Sign {
 /// How many months somebody is old at most.
 const ALWAYS: i32 = i32::MAX;
 
-const SIGNS: [Sign; 10] = [
-    Sign {
-        id: "systolic",
-        label: message!("chart.vitals.systolic"),
-        code: "8480-6",
-        display: "Systolic blood pressure",
-        unit: "mm[Hg]",
-        limits: (30.0, 350.0),
-        ages: (0, ALWAYS),
-    },
-    Sign {
-        id: "diastolic",
-        label: message!("chart.vitals.diastolic"),
-        code: "8462-4",
-        display: "Diastolic blood pressure",
-        unit: "mm[Hg]",
-        limits: (10.0, 250.0),
-        ages: (0, ALWAYS),
-    },
-    Sign {
-        id: "pulse",
-        label: message!("chart.vitals.pulse"),
-        code: "8867-4",
-        display: "Heart rate",
-        unit: "/min",
-        limits: (10.0, 400.0),
-        ages: (0, ALWAYS),
-    },
-    Sign {
-        id: "temperature",
-        label: message!("chart.vitals.temperature"),
-        code: "8310-5",
-        display: "Body temperature",
-        unit: "Cel",
-        limits: (20.0, 46.0),
-        ages: (0, ALWAYS),
-    },
-    Sign {
-        id: "breathing",
-        label: message!("chart.vitals.breathing"),
-        code: "9279-1",
-        display: "Respiratory rate",
-        unit: "/min",
-        limits: (2.0, 200.0),
-        ages: (0, ALWAYS),
-    },
-    Sign {
-        id: "oxygen",
-        label: message!("chart.vitals.oxygen"),
-        code: "59408-5",
-        display: "Oxygen saturation by pulse oximetry",
-        unit: "%",
-        limits: (20.0, 100.0),
-        ages: (0, ALWAYS),
-    },
-    Sign {
-        id: "weight",
-        label: message!("chart.vitals.weight"),
-        code: "29463-7",
-        display: "Body weight",
-        unit: "kg",
-        limits: (0.2, 700.0),
-        ages: (0, ALWAYS),
-    },
-    Sign {
-        id: "length",
-        label: message!("chart.vitals.length"),
-        code: "8306-3",
-        display: "Body length, lying down",
-        unit: "cm",
-        limits: (20.0, 130.0),
-        ages: (0, 36),
-    },
-    Sign {
-        id: "height",
-        label: message!("chart.vitals.height"),
-        code: "8302-2",
-        display: "Body height",
-        unit: "cm",
-        limits: (40.0, 260.0),
-        ages: (24, ALWAYS),
-    },
-    Sign {
-        id: "head",
-        label: message!("chart.vitals.head"),
-        code: "9843-4",
-        display: "Head circumference",
-        unit: "cm",
-        limits: (15.0, 80.0),
-        ages: (0, 36),
-    },
-];
+/// The measurements from their lines: the id, the text and the code, what the code is called, the unit, the limits, and the
+/// ages.
+macro_rules! signs {
+    ($($id:literal $label:tt $code:literal $display:literal $unit:literal
+        ($low:literal to $high:literal) ($from:tt to $until:tt))*) => {
+        [$(Sign {
+            id: $id,
+            label: message!($label),
+            code: $code,
+            display: $display,
+            unit: $unit,
+            limits: ($low, $high),
+            ages: ($from, $until),
+        }),*]
+    };
+}
+
+const SIGNS: [Sign; 10] = signs! {
+    "systolic" "chart.vitals.systolic" "8480-6" "Systolic blood pressure" "mm[Hg]" (30.0 to 350.0) (0 to ALWAYS)
+    "diastolic" "chart.vitals.diastolic" "8462-4" "Diastolic blood pressure" "mm[Hg]" (10.0 to 250.0) (0 to ALWAYS)
+    "pulse" "chart.vitals.pulse" "8867-4" "Heart rate" "/min" (10.0 to 400.0) (0 to ALWAYS)
+    "temperature" "chart.vitals.temperature" "8310-5" "Body temperature" "Cel" (20.0 to 46.0) (0 to ALWAYS)
+    "breathing" "chart.vitals.breathing" "9279-1" "Respiratory rate" "/min" (2.0 to 200.0) (0 to ALWAYS)
+    "oxygen" "chart.vitals.oxygen" "59408-5" "Oxygen saturation by pulse oximetry" "%" (20.0 to 100.0) (0 to ALWAYS)
+    "weight" "chart.vitals.weight" "29463-7" "Body weight" "kg" (0.2 to 700.0) (0 to ALWAYS)
+    "length" "chart.vitals.length" "8306-3" "Body length, lying down" "cm" (20.0 to 130.0) (0 to 36)
+    "height" "chart.vitals.height" "8302-2" "Body height" "cm" (40.0 to 260.0) (24 to ALWAYS)
+    "head" "chart.vitals.head" "9843-4" "Head circumference" "cm" (15.0 to 80.0) (0 to 36)
+};
 
 impl Sign {
     /// What its field is sent as, for a mistake in it.
@@ -506,17 +434,13 @@ fn reading(patient: Uuid, sign: &Sign, value: f64, at: Instant) -> NewObservatio
         code: sign.code.to_owned(),
         code_system: Some(LOINC.to_owned()),
         display: sign.display.to_owned(),
-        value_number: Some(value),
-        value_text: None,
-        value_code: None,
-        value_boolean: None,
-        unit: Some(sign.unit.to_owned()),
-        reference_low: None,
-        reference_high: None,
-        interpretation_code: None,
+        outcome: Outcome {
+            value_number: Some(value),
+            unit: Some(sign.unit.to_owned()),
+            ..Outcome::default()
+        },
         body_site_code: None,
         effective_at: at,
-        issued_at: None,
         performer_id: None,
         form_submission_id: None,
     }
@@ -641,107 +565,82 @@ impl Correction {
         let status = (value.is_some() || is_back).then_some(ObservationStatus::Corrected);
         read.change(ObservationChange {
             status,
-            value_number: value,
-            unit: value.and(known.unit.clone()),
-            ..ObservationChange::default()
+            outcome: Outcome {
+                value_number: value,
+                unit: value.and(known.unit.clone()),
+                ..Outcome::default()
+            },
         })
     }
 }
 
-pub(crate) async fn show(visit: Visit, Id((patient, id)): Id<(Uuid, Uuid)>) -> Answer {
-    let record = Record::read(&visit, patient).await?.writable(visit.t)?;
-    let known = row(&visit, &record, id).await?;
-    let draft = Correction::of(&known);
-    Ok(page(
-        &visit,
-        &record,
-        &Form::new(&draft).named(CORRECTION),
-        &known,
-    ))
-}
+impl Entry for ObservationAnswer {
+    type Draft = Correction;
+    const FORM: &str = CORRECTION;
+    const TAB: Tab = Tab::Vitals;
 
-pub(crate) async fn save(
-    Id((patient, id)): Id<(Uuid, Uuid)>,
-    change: Change<Correction>,
-) -> Answer<Reply> {
-    let t = change.t;
-    let record = Record::read(&change, patient).await?.writable(t)?;
-    let known = row(&change, &record, id).await?;
-    let answer = match change.values.to_change(&change, &record, &known) {
-        Ok(new) => {
-            change
-                .patch::<ObservationAnswer>(&path::observation(id), &new)
-                .await
+    fn path(id: Uuid) -> String {
+        path::observation(id)
+    }
+
+    /// The values of the laboratory are of the same kind, and nobody corrects those here: they are on nobody's chart.
+    fn patient(&self) -> Uuid {
+        match self.category {
+            ObservationCategory::VitalSigns => self.patient_id,
+            _ => Uuid::nil(),
         }
-        Err(mistakes) => Err(mistakes),
-    };
-    let said = |saved: ObservationAnswer| {
-        let status = words::observation(saved.status).map(|status| t.text(status));
-        let name = format!("{} {}", saved.display, Measured::from(&saved).text(t));
-        let text = match status {
-            Some(status) => say!(t, "chart.form.changedTo", name = name, status = status),
-            None => name,
-        };
-        Message::done(say!(t, "chart.form.changed"), text)
-    };
-    ended(
-        &change,
-        CORRECTION,
-        answer,
-        &at(patient, Tab::Vitals),
-        said,
-        |form| Ok(page(&change, &record, form, &known)),
-    )
-}
+    }
 
-/// A reading of this patient. The lab has its own for its values, and nobody corrects those here.
-async fn row(visit: &Visit, record: &Record, id: Uuid) -> Answer<ObservationAnswer> {
-    let patient = |known: &ObservationAnswer| match known.category {
-        ObservationCategory::VitalSigns => known.patient_id,
-        _ => Uuid::nil(),
-    };
-    sheet::row(visit, &path::observation(id), record, patient).await
-}
+    fn draft(&self) -> Correction {
+        Correction::of(self)
+    }
 
-fn page(
-    visit: &Visit,
-    record: &Record,
-    form: &Form<'_, Correction>,
-    known: &ObservationAnswer,
-) -> Page {
-    let t = visit.t;
-    let patient = record.patient.id;
-    let back = at(patient, Tab::Vitals);
-    let now = say!(t, "chart.form.now");
-    let unit = known.unit.as_deref().map(format::unit).unwrap_or_default();
-    let body = html! {
-        (Card {
-            body: html! {
-                (sheet::seen(known.updated_at))
-                div class="or-chart-form" {
-                    @if known.value_number.is_some() {
-                        (Input {
-                            mono: true,
-                            suffix: &unit,
-                            ..field!(form.value_number).input(say!(t, "chart.vitals.column.value"))
-                        })
-                    }
-                    (field!(form.is_wrong).checkbox(say!(t, "chart.vitals.field.isWrong")))
+    fn page(&self, visit: &Visit, record: &Record, form: &Form<'_, Correction>) -> Answer {
+        let t = visit.t;
+        let unit = self.unit.as_deref().map(format::unit).unwrap_or_default();
+        let page = Changing {
+            form,
+            action: one(record.patient.id, self.id),
+            name: &self.display,
+            updated_at: self.updated_at,
+            now: table(t, "now", say!(t, "chart.form.now"), &[self], false),
+            fields: html! {
+                @if self.value_number.is_some() {
+                    (Input {
+                        mono: true,
+                        suffix: &unit,
+                        ..field!(form.value_number).input(say!(t, "chart.vitals.column.value"))
+                    })
                 }
-                (buttons(t, &back, say!(t, "chart.form.save"), Press::Submit))
+                (field!(form.is_wrong).checkbox(say!(t, "chart.vitals.field.isWrong")))
             },
-            ..Card::default()
-        })
-    };
-    let title = say!(t, "chart.action.changeOf", name = known.display.as_str());
-    sheet::page(
-        visit,
-        record,
-        &back,
-        &title,
-        html! {
-            (Card { body: table(t, "now", now, &[known], false), ..Card::default() })
-            (sheet::form(t, form, &one(patient, known.id), body))
-        },
-    )
+            press: Press::Submit,
+            question: Html::default(),
+        };
+        Ok(page.page(visit, record, Self::TAB))
+    }
+}
+
+impl SavedAtOnce for ObservationAnswer {
+    type Change = ObservationChange;
+
+    fn change(
+        &self,
+        draft: &Correction,
+        visit: &Visit,
+        record: &Record,
+    ) -> Result<ObservationChange, Mistakes> {
+        draft.to_change(visit, record, self)
+    }
+
+    fn said(self, t: Language) -> String {
+        let name = format!("{} {}", self.display, Measured::from(&self).text(t));
+        match words::observation(self.status) {
+            Some(status) => {
+                let status = t.text(status);
+                say!(t, "chart.form.changedTo", name = name, status = status)
+            }
+            None => name,
+        }
+    }
 }

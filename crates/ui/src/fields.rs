@@ -191,6 +191,8 @@ pub struct Textarea<'a> {
     pub rows: u32,
     /// How many characters fit in, counted as browsers do: most of them as one, an emoji as two or more.
     pub max_length: Option<usize>,
+    /// Whether nothing is counted below it, for a `max_length` that hardly anybody comes near.
+    pub uncounted: bool,
     /// Whether it grows with what is typed instead of scrolling. Browsers that cannot do that by
     /// themselves need the browser program for it.
     pub grows: bool,
@@ -221,6 +223,7 @@ impl Default for Textarea<'_> {
             error: "",
             rows: 3,
             max_length: None,
+            uncounted: false,
             grows: false,
             mono: false,
             enter_sends: false,
@@ -236,7 +239,8 @@ impl ToHtml for Textarea<'_> {
     fn append_html_to(&self, output: &mut Output) {
         let id = &*id_of(self.id, self.name, "", self.label);
         let message = Message::new("or-textarea__message", id, self.hint, self.error);
-        let counter = self.max_length.map(|_| format!("{id}-counter"));
+        let counted = self.max_length.filter(|_| !self.uncounted);
+        let counter = counted.map(|_| format!("{id}-counter"));
         let described_by = match (message.id(), &counter) {
             (Some(message), Some(counter)) => Some(format!("{message} {counter}")),
             (message, counter) => message.or_else(|| counter.clone()),
@@ -267,7 +271,7 @@ impl ToHtml for Textarea<'_> {
                 @if described_by.is_some() {
                     div class="or-textarea__footer" {
                         (message)
-                        @if let Some(most) = self.max_length {
+                        @if let Some(most) = counted {
                             // A line break is one character, whichever two it was stored as.
                             @let used = self.value.replace("\r\n", "\n").encode_utf16().count();
                             p class="or-textarea__counter" id=[&counter] data-counter={ "#" (id) }

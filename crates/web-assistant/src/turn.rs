@@ -9,7 +9,7 @@ use openrunic_api_assistant::turns::Source;
 use openrunic_assistant_panel::{
     Conversation, Deferral, Draft, Outcome, Reader, Step, Trouble, Turn, UNREACHED, Withheld,
 };
-use openrunic_i18n::{Language, counted, say};
+use openrunic_i18n::{Language, Message, counted, message, say};
 use openrunic_ui::{Alert, AlertTone, Icon, Symbol, Tag};
 use uuid::Uuid;
 
@@ -137,41 +137,55 @@ fn draft(t: Language, draft: &Draft) -> Html {
     }
 }
 
+/// The codes we have words for: which one, what went wrong, and what still works.
+const KNOWN: [(&str, Message, Message); 6] = [
+    (
+        UNREACHED,
+        message!("assistant.failure.transport.title"),
+        message!("assistant.failure.transport.message"),
+    ),
+    (
+        "AGENT_UPSTREAM_UNREACHABLE",
+        message!("assistant.failure.upstream.title"),
+        message!("assistant.failure.upstream.message"),
+    ),
+    (
+        "AGENT_QUOTA_EXCEEDED",
+        message!("assistant.failure.quota.title"),
+        message!("assistant.failure.quota.message"),
+    ),
+    (
+        "AGENT_SCOPE_DENIED",
+        message!("assistant.failure.scope.title"),
+        message!("assistant.failure.scope.message"),
+    ),
+    (
+        "AGENT_COMPARTMENT_VIOLATION",
+        message!("assistant.failure.compartment.title"),
+        message!("assistant.failure.compartment.message"),
+    ),
+    (
+        "AGENT_RESPONSE_INVALID",
+        message!("assistant.failure.invalid.title"),
+        message!("assistant.failure.invalid.message"),
+    ),
+];
+
 /// What went wrong, and what still works.
 ///
 /// A code that is not known here comes with a sentence of the API. So does `AGENT_TURN_LIMIT`, which stands for half a
 /// dozen limits: no words of ours would be true for every one of them, and the API says which one it was and what helps.
 fn failure(t: Language, trouble: &Trouble) -> Html {
-    let (title, message) = match trouble.code.as_str() {
-        UNREACHED => (
-            say!(t, "assistant.failure.transport.title"),
-            say!(t, "assistant.failure.transport.message"),
-        ),
-        "AGENT_UPSTREAM_UNREACHABLE" => (
-            say!(t, "assistant.failure.upstream.title"),
-            say!(t, "assistant.failure.upstream.message"),
-        ),
-        "AGENT_QUOTA_EXCEEDED" => (
-            say!(t, "assistant.failure.quota.title"),
-            say!(t, "assistant.failure.quota.message"),
-        ),
-        "AGENT_SCOPE_DENIED" => (
-            say!(t, "assistant.failure.scope.title"),
-            say!(t, "assistant.failure.scope.message"),
-        ),
-        "AGENT_COMPARTMENT_VIOLATION" => (
-            say!(t, "assistant.failure.compartment.title"),
-            say!(t, "assistant.failure.compartment.message"),
-        ),
-        "AGENT_RESPONSE_INVALID" => (
-            say!(t, "assistant.failure.invalid.title"),
-            say!(t, "assistant.failure.invalid.message"),
-        ),
-        _ => (
-            say!(t, "assistant.failure.unknown.title"),
-            trouble.detail.as_str(),
-        ),
-    };
+    let known = KNOWN.iter().find(|(code, ..)| *code == trouble.code);
+    let (title, message) = known.map_or_else(
+        || {
+            (
+                say!(t, "assistant.failure.unknown.title"),
+                trouble.detail.as_str(),
+            )
+        },
+        |(_, title, message)| (t.text(*title), t.text(*message)),
+    );
     html! {
         (Alert {
             title,

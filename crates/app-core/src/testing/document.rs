@@ -909,121 +909,17 @@ impl Document {
     /// What is wrong with the page whatever it is about. Every one of these leaves somebody without something, and
     /// most of them do not show when one looks at it.
     pub fn problems(&self) -> Vec<String> {
-        let mut problems: Vec<_> = self
-            .html
-            .errors
-            .iter()
-            .map(|error| format!("a browser has to repair it: {error}"))
-            .collect();
+        let repaired = self.html.errors.iter();
+        let repaired = repaired.map(|error| format!("a browser has to repair it: {error}"));
+        let mut problems: Vec<_> = repaired.collect();
         let mut ids = HashSet::new();
         let mut with_cursor = HashSet::new();
         for node in self.elements() {
-            let what = || {
-                let id = attribute(node, "id")
-                    .map(|id| format!("#{id}"))
-                    .unwrap_or_default();
-                format!("<{}{id}>", tag(node))
-            };
-            if let Some(id) = attribute(node, "id") {
-                if id.is_empty() || id.contains(char::is_whitespace) {
-                    problems.push(format!("{} has an id that nothing can refer to", what()));
-                }
-                if !ids.insert(id) {
-                    problems.push(format!("the id {id} is there twice"));
-                }
-            }
-            // A dialog has a cursor of its own, for when it opens.
-            let is_apart = |around: &Node| tag(*around) == "dialog" || has(*around, "popover");
-            let mut is_taken = |place| match attribute(node, "role") {
-                // What is wrong with a form stands before its fields, so it gets the cursor from the one that has it
-                // otherwise.
-                Some("alert") => with_cursor.contains(&place),
-                _ => !with_cursor.insert(place),
-            };
-            let place = || upwards(node).find(is_apart).map(|around| around.id());
-            if has(node, "autofocus") && is_taken(place()) {
-                problems.push(format!(
-                    "{} wants the cursor, and something before it has it",
-                    what()
-                ));
-            }
-            let references = [
-                "aria-activedescendant",
-                "aria-controls",
-                "aria-describedby",
-                "aria-labelledby",
-                "commandfor",
-                "for",
-                "form",
-                "popovertarget",
-            ];
-            for name in references {
-                let ids = attribute(node, name)
-                    .unwrap_or_default()
-                    .split_ascii_whitespace();
-                for id in ids.filter(|id| !self.ids.contains_key(*id)) {
-                    problems.push(format!(
-                        "{} refers to {id} in {name}, which is not there",
-                        what()
-                    ));
-                }
-            }
-            for address in ["href", "action", "formaction"] {
-                let place = attribute(node, address).and_then(|address| address.strip_prefix('#'));
-                if let Some(place) =
-                    place.filter(|place| !place.is_empty() && !self.ids.contains_key(*place))
-                {
-                    problems.push(format!("{} leads to #{place}, which is not there", what()));
-                }
-            }
-            let written = element(node).into_iter().flat_map(Element::attrs);
-            for (name, _) in written.filter(|(name, _)| *name == "style" || name.starts_with("on"))
-            {
-                problems.push(format!(
-                    "{} has the attribute {name}, which the browser ignores here",
-                    what()
-                ));
-            }
-            if matches!(tag(node), "script" | "style") && !has(node, "src") {
-                problems.push(format!(
-                    "{} has its content in the page, which the browser ignores here",
-                    what()
-                ));
-            }
-            let needs_name = self.is_control(node)
-                || matches!(
-                    self.role(node),
-                    Some(Role::AlertDialog | Role::Dialog | Role::Image)
-                );
-            if needs_name && self.closed_by(node).is_none() && self.name(node).is_empty() {
-                problems.push(format!(
-                    "{} has no name, so a screen reader can only say what it is",
-                    what()
-                ));
-            }
-            if self.is_pressable(node) && node.ancestors().any(|around| self.is_pressable(around)) {
-                problems.push(format!(
-                    "{} stands in something else that can be pressed",
-                    what()
-                ));
-            }
-            // Dictating, printing and the like need the program, which shows their buttons when it is there.
-            let does_something = self.sends(node)
-                || has(node, "popovertarget")
-                || has(node, "commandfor")
-                || has(node, "data-part")
-                || attribute(node, "type") == Some("reset");
-            if tag(node) == "button" && !does_something && self.closed_by(node).is_none() {
-                problems.push(format!(
-                    "nothing happens at {} without the program in the browser",
-                    what()
-                ));
-            }
-            if attribute(node, "role").is_some_and(|role| {
-                Role::said(role).is_none() && !matches!(role, "none" | "presentation")
-            }) {
-                problems.push(format!("{} has a role that is none", what()));
-            }
+            problems.extend(wrong_id(node, &mut ids));
+            problems.extend(second_cursor(node, &mut with_cursor));
+            problems.extend(self.lost(node));
+            problems.extend(ignored(node));
+            problems.extend(self.useless(node));
         }
         for (name, role) in [("<h1>", None), ("main", Some(Role::Main))] {
             let count = self.elements().filter(|node| match role {
@@ -1039,6 +935,145 @@ impl Document {
         }
         problems
     }
+
+    /// What it refers to or leads to that is not on the page.
+    fn lost(&self, node: Node) -> Vec<String> {
+        let mut problems = Vec::new();
+        let references = [
+            "aria-activedescendant",
+            "aria-controls",
+            "aria-describedby",
+            "aria-labelledby",
+            "commandfor",
+            "for",
+            "form",
+            "popovertarget",
+        ];
+        for name in references {
+            let ids = attribute(node, name).unwrap_or_default();
+            let ids = ids.split_ascii_whitespace();
+            for id in ids.filter(|id| !self.ids.contains_key(*id)) {
+                problems.push(format!(
+                    "{} refers to {id} in {name}, which is not there",
+                    called(node)
+                ));
+            }
+        }
+        for address in ["href", "action", "formaction"] {
+            let place = attribute(node, address).and_then(|address| address.strip_prefix('#'));
+            let place = place.filter(|place| !place.is_empty() && !self.ids.contains_key(*place));
+            if let Some(place) = place {
+                problems.push(format!(
+                    "{} leads to #{place}, which is not there",
+                    called(node)
+                ));
+            }
+        }
+        problems
+    }
+
+    /// Why somebody cannot use it, or not know what it is.
+    fn useless(&self, node: Node) -> Vec<String> {
+        let mut problems = Vec::new();
+        let role = self.role(node);
+        let needs_name = self.is_control(node)
+            || matches!(role, Some(Role::AlertDialog | Role::Dialog | Role::Image));
+        if needs_name && self.closed_by(node).is_none() && self.name(node).is_empty() {
+            problems.push(format!(
+                "{} has no name, so a screen reader can only say what it is",
+                called(node)
+            ));
+        }
+        if self.is_pressable(node) && node.ancestors().any(|around| self.is_pressable(around)) {
+            problems.push(format!(
+                "{} stands in something else that can be pressed",
+                called(node)
+            ));
+        }
+        // Dictating, printing and the like need the program, which shows their buttons when it is there.
+        let does_something = self.sends(node)
+            || ["popovertarget", "commandfor", "data-part"]
+                .iter()
+                .any(|name| has(node, name))
+            || attribute(node, "type") == Some("reset");
+        if tag(node) == "button" && !does_something && self.closed_by(node).is_none() {
+            problems.push(format!(
+                "nothing happens at {} without the program in the browser",
+                called(node)
+            ));
+        }
+        let is_none = |role| Role::said(role).is_none() && !matches!(role, "none" | "presentation");
+        if attribute(node, "role").is_some_and(is_none) {
+            problems.push(format!("{} has a role that is none", called(node)));
+        }
+        problems
+    }
+}
+
+/// How an element is called in what is said about it.
+fn called(node: Node) -> String {
+    let id = attribute(node, "id").map(|id| format!("#{id}"));
+    format!("<{}{}>", tag(node), id.unwrap_or_default())
+}
+
+/// What is wrong with its id, when those that stand before it are `known`.
+fn wrong_id<'a>(node: Node<'a>, known: &mut HashSet<&'a str>) -> Vec<String> {
+    let mut problems = Vec::new();
+    let Some(id) = attribute(node, "id") else {
+        return problems;
+    };
+    if id.is_empty() || id.contains(char::is_whitespace) {
+        problems.push(format!(
+            "{} has an id that nothing can refer to",
+            called(node)
+        ));
+    }
+    if !known.insert(id) {
+        problems.push(format!("the id {id} is there twice"));
+    }
+    problems
+}
+
+/// Whether it wants a cursor that something before it has. `taken` holds the places whose cursor is given away.
+fn second_cursor(node: Node, taken: &mut HashSet<Option<NodeId>>) -> Option<String> {
+    if !has(node, "autofocus") {
+        return None;
+    }
+    // A dialog has a cursor of its own, for when it opens.
+    let is_apart = |around: &Node| tag(*around) == "dialog" || has(*around, "popover");
+    let place = upwards(node).find(is_apart).map(|around| around.id());
+    let is_taken = match attribute(node, "role") {
+        // What is wrong with a form stands before its fields, so it gets the cursor from the one that has it otherwise.
+        Some("alert") => taken.contains(&place),
+        _ => !taken.insert(place),
+    };
+    is_taken.then(|| {
+        format!(
+            "{} wants the cursor, and something before it has it",
+            called(node)
+        )
+    })
+}
+
+/// What is written in the page and has no effect, because our pages allow no script and no style in them.
+fn ignored(node: Node) -> Vec<String> {
+    let written = element(node).into_iter().flat_map(Element::attrs);
+    let ignored = written.filter(|(name, _)| *name == "style" || name.starts_with("on"));
+    let mut problems: Vec<_> = ignored
+        .map(|(name, _)| {
+            format!(
+                "{} has the attribute {name}, which the browser ignores here",
+                called(node)
+            )
+        })
+        .collect();
+    if matches!(tag(node), "script" | "style") && !has(node, "src") {
+        problems.push(format!(
+            "{} has its content in the page, which the browser ignores here",
+            called(node)
+        ));
+    }
+    problems
 }
 
 /// What is sent for an option: its value, or else its text.

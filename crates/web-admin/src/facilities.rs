@@ -3,7 +3,8 @@
 use maud::{Html, html};
 use openrunic_api_core::{Flag, Permission};
 use openrunic_api_platform::facilities::{
-    FacilityAnswer, FacilityChange, FacilityDetails, FacilityQuery, FacilitySort, NewFacility, Seen,
+    AddressDetails, FacilityAnswer, FacilityChange, FacilityDetails, FacilityQuery, FacilitySort,
+    NewFacility, Seen,
 };
 use openrunic_api_platform::path;
 use openrunic_api_platform::session::MeAnswer;
@@ -92,11 +93,14 @@ impl Draft {
             npi: typed(&self.npi),
             pos_code: typed(&self.pos_code),
             timezone: typed(&self.timezone),
-            address_line1: typed(&self.address_line1),
-            address_line2: typed(&self.address_line2),
-            city: typed(&self.city),
-            state: typed(&self.state),
-            postal_code: typed(&self.postal_code),
+            address: AddressDetails {
+                address_line1: typed(&self.address_line1),
+                address_line2: typed(&self.address_line2),
+                city: typed(&self.city),
+                state: typed(&self.state),
+                postal_code: typed(&self.postal_code),
+                country: None,
+            },
             phone: typed(&self.phone),
             ..FacilityDetails::default()
         }
@@ -327,7 +331,7 @@ impl Places {
     }
 
     fn main(&self) -> Option<&FacilityAnswer> {
-        directory::main(&self.me, &self.all)
+        directory::main_place(&self.me, &self.all)
     }
 
     /// Every time zone that is in use, once.

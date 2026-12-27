@@ -4,24 +4,22 @@ use std::cmp::Reverse;
 
 use maud::{Html, html};
 use openrunic_api_clinical::immunisations::{
-    ImmunisationAnswer, ImmunisationChange, NewImmunisation,
+    ImmunisationAnswer, ImmunisationChange, ImmunisationDetails, NewImmunisation,
 };
 use openrunic_api_clinical::path;
 use openrunic_app_core::{
-    Answer, Change, Form, Id, Message, Mistakes, Page, Reply, Visit, field, format, name,
+    Answer, Change, Form, Id, Message, Mistakes, Reply, Visit, field, format, name,
 };
 use openrunic_database::tables::clinical::ImmunizationStatus;
 use openrunic_i18n::{self as i18n, Language, message, say};
 use openrunic_schema::Instant;
-use openrunic_ui::{
-    Badge, BadgeTone, Button, ButtonVariant, Card, Column, EmptyState, Icon, Input, InputKind,
-    Press, Table,
-};
+use openrunic_ui::{Badge, BadgeTone, Card, Column, Icon, Input, InputKind, Press, Table};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::chart::{Tab, add, at, change as link_to, changeable, of};
+use crate::chart::{Tab, add, at, change as link_to, changeable, nothing_yet, of};
 use crate::codes::{self, Lookup, Step};
+use crate::entry::{Changing, Entry, SavedAtOnce};
 use crate::record::{Record, or_missing, rows, today};
 use crate::sheet::{self, Reader, buttons, choices, ended, typed};
 use crate::words;
@@ -103,22 +101,12 @@ fn dose(t: Language, given: &ImmunisationAnswer) -> String {
 pub(crate) fn panel(t: Language, record: &Record, given: &[ImmunisationAnswer]) -> Html {
     let patient = record.patient.id;
     if given.is_empty() {
-        return html! {
-            (EmptyState {
-                icon: Some(Icon::ShieldCheck),
-                title: say!(t, "chart.empty.immunisations.title"),
-                message: say!(t, "chart.empty.immunisations.message"),
-                action: record.is_open().then(|| html! {
-                    (Button {
-                        label: say!(t, "chart.immunisations.add"),
-                        icon: Some(Icon::Plus),
-                        variant: ButtonVariant::Secondary,
-                        press: Press::Open(&new(patient)),
-                        ..Button::default()
-                    })
-                }),
-            })
-        };
+        let words = [
+            say!(t, "chart.empty.immunisations.title"),
+            say!(t, "chart.empty.immunisations.message"),
+            say!(t, "chart.immunisations.add"),
+        ];
+        return nothing_yet(record, Icon::ShieldCheck, words, &new(patient));
     }
     let mut newest_first: Vec<&ImmunisationAnswer> = given.iter().collect();
     newest_first.sort_by_key(|one| Reverse(one.administered_at));
@@ -333,16 +321,18 @@ impl Draft {
             mvx_code: None,
             ndc_code: None,
             display,
-            lot_number: typed(&self.lot_number),
-            expiration_date: read.any_day(name!(self.expiration_date), &self.expiration_date),
-            site_code: typed(&self.site_code),
-            route_code: typed(&self.route_code),
+            details: ImmunisationDetails {
+                lot_number: typed(&self.lot_number),
+                expiration_date: read.any_day(name!(self.expiration_date), &self.expiration_date),
+                site_code: typed(&self.site_code),
+                route_code: typed(&self.route_code),
+                refusal_reason_code: typed(&self.refusal_reason_code),
+            },
             dose_quantity: quantity,
             dose_unit: unit,
             administered_at: at,
             administered_by_id: None,
             vis_date: None,
-            refusal_reason_code: typed(&self.refusal_reason_code),
         };
         read.read(new)
     }
@@ -370,12 +360,14 @@ impl Draft {
         );
         let change = ImmunisationChange {
             status: self.status.filter(|new| *new != known.status),
-            lot_number: read.new_text(name!(self.lot_number), &self.lot_number, lot),
-            expiration_date: expires,
-            site_code,
-            route_code,
-            refusal_reason_code: reason,
-            ..ImmunisationChange::default()
+            details: ImmunisationDetails {
+                lot_number: read.new_text(name!(self.lot_number), &self.lot_number, lot),
+                expiration_date: expires,
+                site_code,
+                route_code,
+                refusal_reason_code: reason,
+            },
+            reported_to_registry_at: None,
         };
         read.change(change)
     }
@@ -436,46 +428,6 @@ pub(crate) async fn record(Id(patient): Id, change: Change<Draft>) -> Answer<Rep
     )
 }
 
-pub(crate) async fn show(visit: Visit, Id((patient, id)): Id<(Uuid, Uuid)>) -> Answer {
-    let record = Record::read(&visit, patient).await?.writable(visit.t)?;
-    let known = known(&visit, &record, id).await?;
-    let draft = Draft::of(&known);
-    Ok(page(
-        &visit,
-        &record,
-        &Form::new(&draft).named(FORM),
-        &known,
-    ))
-}
-
-pub(crate) async fn save(
-    Id((patient, id)): Id<(Uuid, Uuid)>,
-    change: Change<Draft>,
-) -> Answer<Reply> {
-    let t = change.t;
-    let record = Record::read(&change, patient).await?.writable(t)?;
-    let known = known(&change, &record, id).await?;
-    let answer = match change.values.to_change(&change, &record, &known) {
-        Ok(new) => {
-            change
-                .patch::<ImmunisationAnswer>(&path::immunisation(id), &new)
-                .await
-        }
-        Err(mistakes) => Err(mistakes),
-    };
-    let said = |saved: ImmunisationAnswer| {
-        Message::done(say!(t, "chart.form.changed"), changed_to(t, &saved))
-    };
-    ended(
-        &change,
-        FORM,
-        answer,
-        &at(patient, Tab::Immunisations),
-        said,
-        |form| Ok(page(&change, &record, form, &known)),
-    )
-}
-
 fn changed_to(t: Language, saved: &ImmunisationAnswer) -> String {
     let status = t.text(words::immunisation_status(saved.status));
     say!(
@@ -484,11 +436,6 @@ fn changed_to(t: Language, saved: &ImmunisationAnswer) -> String {
         name = saved.display.as_str(),
         status = status
     )
-}
-
-async fn known(visit: &Visit, record: &Record, id: Uuid) -> Answer<ImmunisationAnswer> {
-    let patient = |known: &ImmunisationAnswer| known.patient_id;
-    sheet::row(visit, &path::immunisation(id), record, patient).await
 }
 
 fn new_page(visit: &Visit, record: &Record, form: &Form<'_, Draft>, lookup: Lookup) -> Answer {
@@ -535,37 +482,56 @@ fn new_page(visit: &Visit, record: &Record, form: &Form<'_, Draft>, lookup: Look
     ))
 }
 
-fn page(
-    visit: &Visit,
-    record: &Record,
-    form: &Form<'_, Draft>,
-    known: &ImmunisationAnswer,
-) -> Page {
-    let t = visit.t;
-    let patient = record.patient.id;
-    let back = at(patient, Tab::Immunisations);
-    let now = say!(t, "chart.form.now");
-    let body = html! {
-        (Card {
-            body: html! {
-                (sheet::seen(known.updated_at))
-                div class="or-chart-form" { (details(t, form, Some(known))) }
-                (buttons(t, &back, say!(t, "chart.form.save"), Press::Submit))
+impl Entry for ImmunisationAnswer {
+    type Draft = Draft;
+    const FORM: &str = FORM;
+    const TAB: Tab = Tab::Immunisations;
+
+    fn path(id: Uuid) -> String {
+        path::immunisation(id)
+    }
+
+    fn patient(&self) -> Uuid {
+        self.patient_id
+    }
+
+    fn draft(&self) -> Draft {
+        Draft::of(self)
+    }
+
+    fn page(&self, visit: &Visit, record: &Record, form: &Form<'_, Draft>) -> Answer {
+        let t = visit.t;
+        let page = Changing {
+            form,
+            action: one(record.patient.id, self.id),
+            name: &self.display,
+            updated_at: self.updated_at,
+            now: table(t, "now", say!(t, "chart.form.now"), &[self], false),
+            fields: html! {
+                (details(t, form, Some(self)))
             },
-            ..Card::default()
-        })
-    };
-    let title = say!(t, "chart.action.changeOf", name = known.display.as_str());
-    sheet::page(
-        visit,
-        record,
-        &back,
-        &title,
-        html! {
-            (Card { body: table(t, "now", now, &[known], false), ..Card::default() })
-            (sheet::form(t, form, &one(patient, known.id), body))
-        },
-    )
+            press: Press::Submit,
+            question: Html::default(),
+        };
+        Ok(page.page(visit, record, Self::TAB))
+    }
+}
+
+impl SavedAtOnce for ImmunisationAnswer {
+    type Change = ImmunisationChange;
+
+    fn change(
+        &self,
+        draft: &Draft,
+        visit: &Visit,
+        record: &Record,
+    ) -> Result<ImmunisationChange, Mistakes> {
+        draft.to_change(visit, record, self)
+    }
+
+    fn said(self, t: Language) -> String {
+        changed_to(t, &self)
+    }
 }
 
 /// Whether they got it, where, and from which lot. What was written down by mistake is on the chart already.

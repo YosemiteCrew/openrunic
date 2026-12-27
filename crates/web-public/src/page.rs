@@ -7,6 +7,66 @@ use openrunic_ui::{Button, ButtonVariant, Press, Size};
 
 use crate::{audience, frame};
 
+/// A page from the names of its texts. Whoever compiles it is told when there is no such text.
+macro_rules! public_page {
+    (
+        $path:literal,
+        tab $tab:tt,
+        description $description:tt,
+        overline $overline:tt,
+        title $title:tt,
+        lead $lead:tt,
+        actions [$first:tt => $to_first:expr, $second:tt => $to_second:expr $(,)?],
+        status $status:tt => $explained:tt,
+        bands $bands:expr $(,)?
+    ) => {
+        PublicPage {
+            path: $path,
+            tab: message!($tab),
+            description: message!($description),
+            opening: Opening {
+                overline: message!($overline),
+                title: message!($title),
+                lead: message!($lead),
+                actions: [leads!($first => $to_first), leads!($second => $to_second)],
+                status: Point { title: message!($status), text: message!($explained) },
+            },
+            bands: $bands,
+        }
+    };
+}
+
+/// A band from its id, its heading and what stands below that.
+macro_rules! band {
+    ($id:literal, $title:tt, $lead:tt, $content:expr $(,)?) => {
+        Band {
+            id: $id,
+            title: message!($title),
+            lead: message!($lead),
+            content: $content,
+        }
+    };
+}
+
+/// Paragraphs, each with its heading first.
+macro_rules! texts {
+    ($($title:tt => $text:tt),* $(,)?) => {
+        &[$(Point { title: message!($title), text: message!($text) }),*]
+    };
+}
+
+/// A label and where it leads.
+macro_rules! leads {
+    ($label:tt => $address:expr) => {
+        Link {
+            label: message!($label),
+            address: $address,
+        }
+    };
+}
+
+pub(crate) use {band, leads, public_page, texts};
+
 /// A public page. Its words are the only thing that changes with the language.
 pub(crate) struct PublicPage {
     /// Where it is, behind the language. Empty for the first page.

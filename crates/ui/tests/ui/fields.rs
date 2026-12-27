@@ -332,6 +332,26 @@ fn a_counter_counts_like_the_browser_that_refuses_the_next_letter() {
 }
 
 #[test]
+fn a_text_can_have_an_end_that_is_not_counted() {
+    let textarea = |hint| {
+        shown(Textarea {
+            label: "Your question",
+            hint,
+            max_length: Some(8000),
+            uncounted: true,
+            ..Textarea::default()
+        })
+    };
+    let without = textarea("");
+    assert_eq!(without.attribute("textarea", "maxlength"), Some("8000"));
+    assert_eq!(without.attribute("textarea", "aria-describedby"), None);
+    assert!(!without.has(".or-textarea__footer, .or-textarea__counter"));
+    let with_a_hint = textarea("One at a time.");
+    assert_eq!(with_a_hint.description("textarea"), "One at a time.");
+    assert!(!with_a_hint.has(".or-textarea__counter"));
+}
+
+#[test]
 fn the_hint_is_said_before_the_count() {
     let textarea = |hint, error| {
         shown(Textarea {

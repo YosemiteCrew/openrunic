@@ -49,6 +49,8 @@ pub use run::run;
 pub use serve::{App, Frame};
 pub use session::{IDLE, LONGEST, Person};
 pub use settings::{Settings, SettingsError, Voice};
-pub use signing::{SIGN_OUT, is_same_token, sign_in_server, sign_in_server_address};
+pub use signing::{
+    Coming, SIGN_OUT, TokenForm, WithToken, is_same_token, sign_in_server, sign_in_server_address,
+};
 pub use stream::{Events, Pieces};
 pub use visit::{Asked, Change, Entry, Guest, Id, Visit};

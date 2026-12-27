@@ -16,14 +16,15 @@ use openrunic_app_core::{
 use openrunic_database::tables::clinical::NoteState;
 use openrunic_i18n::{Language, say};
 use openrunic_ui::{
-    Alert, AlertTone, Badge, BadgeTone, Button, ButtonVariant, Card, Control, EmptyState, Icon,
-    IconButton, IconButtonVariant, Modal, ModalWidth, Press, Size, Symbol,
+    Alert, AlertTone, Badge, BadgeTone, Button, ButtonVariant, Card, EmptyState, Icon, IconButton,
+    IconButtonVariant, Press, Size, Symbol,
 };
 use uuid::Uuid;
 
 use crate::around::Around;
 use crate::commands::COMMANDS;
 use crate::draft::{Draft, Kept, SECTIONS, Section, Step, is_closed, keep, more_in, text_of};
+use crate::question::{Question, step};
 use crate::signed::{self, Open};
 
 /// The address of a note. The number in it is that of the note, although the address has the name of the visit.
@@ -333,13 +334,6 @@ pub(crate) fn framed(t: Language, note: Option<&NoteAnswer>, around: &Around, bo
     }
 }
 
-const fn step(value: &'static str) -> Press<'static> {
-    Press::SubmitAs {
-        name: "step",
-        value,
-    }
-}
-
 /// In which state the note is, which decides whether it is a part of the record and whether anybody can write in it.
 /// `sign` is the button that ends that, where there is one.
 fn state(t: Language, note: Option<&NoteAnswer>, sign: Option<Html>) -> Html {
@@ -517,16 +511,16 @@ fn dictation(t: Language, section: &Section, field: &str) -> Html {
     );
     html! {
         div class="or-note-dictation" data-dictate={ "#" (field) } hidden
-            data-hint=(say!(t, "encounter.dictation.hint"))
             data-starting=(say!(t, "assistant.dictation.starting"))
+            data-no-language=(say!(t, "assistant.dictation.noLanguage"))
+            data-not-installed=(say!(t, "assistant.dictation.notInstalled"))
+            data-hint=(say!(t, "encounter.dictation.hint"))
             data-listening=(say!(t, "encounter.dictation.listening"))
             data-denied=(say!(t, "encounter.dictation.denied"))
             data-no-speech=(say!(t, "encounter.dictation.noSpeech"))
             data-no-audio=(say!(t, "encounter.dictation.noAudio"))
             data-off-device=(say!(t, "encounter.dictation.offDevice"))
-            data-failed=(say!(t, "encounter.dictation.failed"))
-            data-no-language=(say!(t, "assistant.dictation.noLanguage"))
-            data-not-installed=(say!(t, "assistant.dictation.notInstalled")) {
+            data-failed=(say!(t, "encounter.dictation.failed")) {
             (part(&speak, Icon::Mic, "start"))
             (part(say!(t, "assistant.dictation.stop"), Icon::Square, "stop"))
             output class="or-caption or-note-dictation__status" data-part="status" {}
@@ -648,40 +642,28 @@ fn footnote(t: Language, note: &NoteAnswer, around: &Around) -> Html {
 
 /// The question before the note is signed, with the sentence that somebody puts their name to.
 fn question(t: Language, form: &Form<'_, Draft>, around: &Around) -> Html {
-    html! {
-        (Modal {
-            alert: true,
-            width: ModalWidth::Decision,
-            title: say!(t, "encounter.confirm.sign.title"),
-            description: say!(t, "encounter.confirm.sign.description"),
-            body: Some(html! {
-                p class="or-body" { (ATTESTATION) }
-                // When nobody could be asked who is there, no name stands here that may not be theirs.
-                @if let Some(here) = around.here() {
-                    p class="or-caption" {
-                        (say!(t, "encounter.confirm.sign.signingAs", signer = around.person(t, here)))
-                    }
-                    input type="hidden" name="signer" value=(here);
+    let question = Question {
+        title: say!(t, "encounter.confirm.sign.title"),
+        description: say!(t, "encounter.confirm.sign.description"),
+        body: html! {
+            p class="or-body" { (ATTESTATION) }
+            // When nobody could be asked who is there, no name stands here that may not be theirs.
+            @if let Some(here) = around.here() {
+                p class="or-caption" {
+                    (say!(t, "encounter.confirm.sign.signingAs", signer = around.person(t, here)))
                 }
-                (form.summary(t))
-            }),
-            close: Some(Control { label: say!(t, "common.close"), press: step("back") }),
-            footer: Some(html! {
-                (Button {
-                    label: say!(t, "encounter.action.cancel"),
-                    variant: ButtonVariant::Ghost,
-                    press: step("back"),
-                    closes: true,
-                    ..Button::default()
-                })
-                (Button {
-                    label: say!(t, "encounter.action.signNote"),
-                    busy: say!(t, "encounter.action.signing"),
-                    press: step("confirm"),
-                    ..Button::default()
-                })
-            }),
-            ..Modal::default()
-        })
-    }
+                input type="hidden" name="signer" value=(here);
+            }
+            (form.summary(t))
+        },
+        back: (say!(t, "encounter.action.cancel"), step("back")),
+        button: Button {
+            label: say!(t, "encounter.action.signNote"),
+            busy: say!(t, "encounter.action.signing"),
+            press: step("confirm"),
+            ..Button::default()
+        },
+        alert: true,
+    };
+    question.draw(t)
 }

@@ -7,7 +7,7 @@ use openrunic_database::tables::practice::{User, UserStatus};
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::support::{account, practice, row, sends};
+use crate::support::{page_of, practice, row, sends};
 
 /// Presses the button that asks whether this account is to be deactivated.
 async fn asks(visitor: &mut Visitor) {
@@ -55,14 +55,14 @@ async fn an_account_opens_over_the_list_and_closes_again() {
 async fn what_an_account_does_not_say_is_not_left_blank() {
     let practice = practice().await;
     let junie = practice.user("Oyelowo").await;
-    let visitor = practice.admin(&account(junie.id)).await;
+    let visitor = practice.admin(&page_of(junie.id)).await;
     let dialog = visitor.find(Role::Dialog.named("Junie Oyelowo"));
     dialog.says("NPI Not recorded");
     dialog.says("Taxonomy Not recorded");
     dialog.says("Last active Never");
 
     let stocka = practice.user("Shelfward").await;
-    let visitor = practice.admin(&account(stocka.id)).await;
+    let visitor = practice.admin(&page_of(stocka.id)).await;
     let dialog = visitor.find(Role::Dialog.named("Stocka Shelfward"));
     dialog.says("No role yet");
     dialog.says("Nothing is on record that this person may do.");
@@ -74,7 +74,7 @@ async fn what_an_account_does_not_say_is_not_left_blank() {
 async fn a_deactivated_account_is_marked_and_the_page_says_what_that_does_not_do() {
     let practice = practice().await;
     let rosa = practice.user("Mbeki").await;
-    let mut visitor = practice.admin(&account(rosa.id)).await;
+    let mut visitor = practice.admin(&page_of(rosa.id)).await;
     asks(&mut visitor).await;
     let question = visitor.find(Role::AlertDialog.named("Deactivate Rosa Mbeki"));
     question.says("That does not stop them signing in");
@@ -98,12 +98,12 @@ async fn a_deactivated_account_is_marked_and_the_page_says_what_that_does_not_do
     assert_eq!(practice.user("Mbeki").await.status, UserStatus::Active);
     // Nobody is asked to close an account that is closed.
     let wren = practice.user("Castellanos").await;
-    visitor.open(&account(wren.id)).await;
+    visitor.open(&page_of(wren.id)).await;
     visitor
         .find(Role::Dialog.named("Wren Castellanos"))
         .says("Deactivated");
     visitor.finds_no("Deactivate account");
-    let question = format!("{}?deactivate=true", account(wren.id));
+    let question = format!("{}?deactivate=true", page_of(wren.id));
     visitor.open(&question).await;
     visitor.finds_no(Role::AlertDialog);
     visitor.find(Role::Dialog.named("Wren Castellanos"));
@@ -115,7 +115,7 @@ async fn a_deactivated_account_is_marked_and_the_page_says_what_that_does_not_do
 async fn a_lost_answer_is_said_in_the_question_with_what_was_typed() {
     let practice = practice().await;
     let rosa = practice.user("Mbeki").await;
-    let mut visitor = practice.admin(&account(rosa.id)).await;
+    let mut visitor = practice.admin(&page_of(rosa.id)).await;
     asks(&mut visitor).await;
     visitor.fill("Type Rosa Mbeki to confirm", "Rosa Mbeki");
     practice.api.is_silent("PATCH", &path::user(rosa.id));
@@ -134,7 +134,7 @@ async fn a_lost_answer_is_said_in_the_question_with_what_was_typed() {
 async fn undoing_that_did_not_work_is_said_and_offered_again() {
     let practice = practice().await;
     let rosa = practice.user("Mbeki").await;
-    let mut visitor = practice.admin(&account(rosa.id)).await;
+    let mut visitor = practice.admin(&page_of(rosa.id)).await;
     asks(&mut visitor).await;
     visitor.fill("Type Rosa Mbeki to confirm", "Rosa Mbeki");
     visitor
@@ -156,7 +156,7 @@ async fn undoing_that_did_not_work_is_said_and_offered_again() {
 async fn nobody_is_deactivated_before_the_whole_name_is_typed() {
     let practice = practice().await;
     let rosa = practice.user("Mbeki").await;
-    let mut visitor = practice.admin(&account(rosa.id)).await;
+    let mut visitor = practice.admin(&page_of(rosa.id)).await;
     asks(&mut visitor).await;
     for typed in ["", "Rosa", "rosa mbeki", "Priya Ramanathan"] {
         visitor.fill("Type Rosa Mbeki to confirm", typed);
@@ -173,7 +173,7 @@ async fn nobody_is_deactivated_before_the_whole_name_is_typed() {
         assert_eq!(practice.user("Mbeki").await.status, UserStatus::Active);
     }
     visitor.press("Cancel").await;
-    assert_eq!(visitor.address(), account(rosa.id));
+    assert_eq!(visitor.address(), page_of(rosa.id));
     visitor.finds_no(Role::AlertDialog);
 }
 
@@ -182,7 +182,7 @@ async fn nobody_is_deactivated_before_the_whole_name_is_typed() {
 async fn undoing_does_not_take_back_what_somebody_else_did_since() {
     let practice = practice().await;
     let rosa = practice.user("Mbeki").await;
-    let mut visitor = practice.admin(&account(rosa.id)).await;
+    let mut visitor = practice.admin(&page_of(rosa.id)).await;
     asks(&mut visitor).await;
     visitor.fill("Type Rosa Mbeki to confirm", "Rosa Mbeki");
     visitor
@@ -202,16 +202,16 @@ async fn undoing_does_not_take_back_what_somebody_else_did_since() {
 async fn whoever_may_not_change_accounts_is_not_offered_it() {
     let practice = practice().await;
     let rosa = practice.user("Mbeki").await;
-    let mut visitor = practice.at("read-only", &account(rosa.id)).await;
+    let mut visitor = practice.at("read-only", &page_of(rosa.id)).await;
     let dialog = visitor.find(Role::Dialog.named("Rosa Mbeki"));
     dialog.says("Front desk");
     visitor.finds_no("Deactivate account");
-    let question = format!("{}?deactivate=true", account(rosa.id));
+    let question = format!("{}?deactivate=true", page_of(rosa.id));
     visitor.open(&question).await;
     visitor.finds_no(Role::AlertDialog);
     // Whoever sends the answer all the same gets no further than the API.
     for form in ["typed=Rosa+Mbeki", "was=SUSPENDED"] {
-        let (status, _) = sends(&mut visitor, &account(rosa.id), form).await;
+        let (status, _) = sends(&mut visitor, &page_of(rosa.id), form).await;
         assert!([303, 422].contains(&status), "{form}: {status}");
     }
     assert_eq!(practice.user("Mbeki").await.status, UserStatus::Active);
@@ -221,7 +221,7 @@ async fn whoever_may_not_change_accounts_is_not_offered_it() {
 async fn whoever_may_not_see_roles_reads_nothing_about_them() {
     let practice = practice().await;
     let rosa = practice.user("Mbeki").await;
-    let visitor = practice.at("front-desk", &account(rosa.id)).await;
+    let visitor = practice.at("front-desk", &page_of(rosa.id)).await;
     let dialog = visitor.find(Role::Dialog.named("Rosa Mbeki"));
     dialog.says("Roles Not available to you");
     visitor.does_not_see("What this person can do");
@@ -231,11 +231,11 @@ async fn whoever_may_not_see_roles_reads_nothing_about_them() {
 async fn an_account_that_is_not_there_is_not_found() {
     let practice = practice().await;
     let mut visitor = practice.server.signed_in("admin");
-    for address in [account(Uuid::nil()), "/admin/users/nobody".to_owned()] {
+    for address in [page_of(Uuid::nil()), "/admin/users/nobody".to_owned()] {
         visitor.open(&address).await;
         assert_eq!(visitor.status(), 404);
     }
-    visitor.open(&account(Uuid::nil())).await;
+    visitor.open(&page_of(Uuid::nil())).await;
     visitor
         .find(Role::Alert)
         .says("could not find this account");

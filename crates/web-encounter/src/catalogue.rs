@@ -34,184 +34,61 @@ pub(crate) const SPECIMENS: [&str; 5] = [
     "Swab",
 ];
 
-pub(crate) const CATALOGUE: [Entry; 16] = [
-    Entry {
-        code: "LAB-HBA1C",
-        name: "HbA1c",
-        category: Lab,
-        specimen: "Blood, EDTA",
-        destination: "Cedar Reference Lab",
-        turnaround: "Next working day",
-        is_favourite: true,
-        problems: &["E11.9", "E11.22"],
-        words: "a1c, glycated haemoglobin, diabetes",
-    },
-    Entry {
-        code: "LAB-BMP",
-        name: "Basic metabolic panel",
-        category: Lab,
-        specimen: "Blood, serum",
-        destination: "Cedar Reference Lab",
-        turnaround: "Same day",
-        is_favourite: true,
-        problems: &["I10", "N18.30"],
-        words: "bmp, electrolytes, sodium, potassium",
-    },
-    Entry {
-        code: "LAB-CMP",
-        name: "Comprehensive metabolic panel",
-        category: Lab,
-        specimen: "Blood, serum",
-        destination: "Cedar Reference Lab",
-        turnaround: "Same day",
-        is_favourite: false,
-        problems: &["N18.30", "E11.22"],
-        words: "cmp, liver, electrolytes",
-    },
-    Entry {
-        code: "LAB-LIPID",
-        name: "Lipid panel",
-        category: Lab,
-        specimen: "Blood, serum",
-        destination: "Cedar Reference Lab",
-        turnaround: "Next working day",
-        is_favourite: true,
-        problems: &["E78.5", "I10"],
-        words: "cholesterol, ldl, hdl, triglycerides",
-    },
-    Entry {
-        code: "LAB-CBC",
-        name: "Full blood count with differential",
-        category: Lab,
-        specimen: "Blood, EDTA",
-        destination: "Cedar Reference Lab",
-        turnaround: "Same day",
-        is_favourite: true,
-        problems: &["D50.9"],
-        words: "cbc, fbc, haemoglobin, white cells",
-    },
-    Entry {
-        code: "LAB-TSH",
-        name: "Thyroid panel",
-        category: Lab,
-        specimen: "Blood, serum",
-        destination: "Cedar Reference Lab",
-        turnaround: "Next working day",
-        is_favourite: false,
-        problems: &["E03.9"],
-        words: "tsh, thyroid, free t4",
-    },
-    Entry {
-        code: "LAB-CREAT",
-        name: "Creatinine",
-        category: Lab,
-        specimen: "Blood, serum",
-        destination: "Cedar Reference Lab",
-        turnaround: "Same day",
-        is_favourite: false,
-        problems: &["N18.30", "E11.22"],
-        words: "kidney, renal, egfr",
-    },
-    Entry {
-        code: "LAB-FERRITIN",
-        name: "Ferritin",
-        category: Lab,
-        specimen: "Blood, serum",
-        destination: "Cedar Reference Lab",
-        turnaround: "Next working day",
-        is_favourite: false,
-        problems: &["D50.9"],
-        words: "iron, anaemia",
-    },
-    Entry {
-        code: "LAB-URINE",
-        name: "Urinalysis",
-        category: Lab,
-        specimen: "Urine, random",
-        destination: "Cedar Clinic, in-house",
-        turnaround: "Same visit",
-        is_favourite: false,
-        problems: &["E11.9", "N18.30"],
-        words: "urine, dipstick, protein",
-    },
-    Entry {
-        code: "LAB-INR",
-        name: "INR",
-        category: Lab,
-        specimen: "Blood, citrate",
-        destination: "Cedar Clinic, in-house",
-        turnaround: "Same visit",
-        is_favourite: false,
-        problems: &[],
-        words: "clotting, warfarin, prothrombin",
-    },
-    Entry {
-        code: "IMG-CXR",
-        name: "Chest X-ray, two views",
-        category: Imaging,
-        specimen: "",
-        destination: "Birchwood Imaging",
-        turnaround: "Same day",
-        is_favourite: true,
-        problems: &["J45.20", "J20.9"],
-        words: "cxr, chest, radiograph",
-    },
-    Entry {
-        code: "IMG-ANKLE",
-        name: "Ankle X-ray, three views",
-        category: Imaging,
-        specimen: "",
-        destination: "Birchwood Imaging",
-        turnaround: "Same day",
-        is_favourite: false,
-        problems: &[],
-        words: "ankle, fracture, radiograph",
-    },
-    Entry {
-        code: "IMG-CT-ABDO",
-        name: "CT abdomen with contrast",
-        category: Imaging,
-        specimen: "",
-        destination: "Birchwood Imaging",
-        turnaround: "Two working days",
-        is_favourite: false,
-        problems: &[],
-        words: "ct, abdomen, contrast",
-    },
-    Entry {
-        code: "IMG-THYROID-US",
-        name: "Thyroid ultrasound",
-        category: Imaging,
-        specimen: "",
-        destination: "Birchwood Imaging",
-        turnaround: "Three working days",
-        is_favourite: false,
-        problems: &["E03.9"],
-        words: "ultrasound, thyroid, neck",
-    },
-    Entry {
-        code: "PRC-ECG",
-        name: "ECG, 12-lead",
-        category: Procedure,
-        specimen: "",
-        destination: "Cedar Clinic, in-house",
-        turnaround: "Same visit",
-        is_favourite: true,
-        problems: &["I10"],
-        words: "ecg, ekg, heart tracing",
-    },
-    Entry {
-        code: "PRC-SPIRO",
-        name: "Spirometry",
-        category: Procedure,
-        specimen: "",
-        destination: "Cedar Clinic, in-house",
-        turnaround: "Same visit",
-        is_favourite: false,
-        problems: &["J45.20"],
-        words: "lung function, asthma, peak flow",
-    },
-];
+/// The list from its lines: of what kind it is, its code and name, what is taken for it, who does it and how soon, whether
+/// it has a button, the diagnoses, and what else people call it.
+macro_rules! catalogue {
+    ($(
+        $category:ident $code:literal $name:literal $specimen:literal $destination:literal $turnaround:literal
+        $is_favourite:literal [$($problem:literal)*] $words:literal
+    )*) => {
+        [$(Entry {
+            code: $code,
+            name: $name,
+            category: $category,
+            specimen: $specimen,
+            destination: $destination,
+            turnaround: $turnaround,
+            is_favourite: $is_favourite,
+            problems: &[$($problem),*],
+            words: $words,
+        }),*]
+    };
+}
+
+pub(crate) const CATALOGUE: [Entry; 16] = catalogue! {
+    Lab "LAB-HBA1C" "HbA1c" "Blood, EDTA" "Cedar Reference Lab" "Next working day" true
+        ["E11.9" "E11.22"] "a1c, glycated haemoglobin, diabetes"
+    Lab "LAB-BMP" "Basic metabolic panel" "Blood, serum" "Cedar Reference Lab" "Same day" true
+        ["I10" "N18.30"] "bmp, electrolytes, sodium, potassium"
+    Lab "LAB-CMP" "Comprehensive metabolic panel" "Blood, serum" "Cedar Reference Lab" "Same day" false
+        ["N18.30" "E11.22"] "cmp, liver, electrolytes"
+    Lab "LAB-LIPID" "Lipid panel" "Blood, serum" "Cedar Reference Lab" "Next working day" true
+        ["E78.5" "I10"] "cholesterol, ldl, hdl, triglycerides"
+    Lab "LAB-CBC" "Full blood count with differential" "Blood, EDTA" "Cedar Reference Lab" "Same day" true
+        ["D50.9"] "cbc, fbc, haemoglobin, white cells"
+    Lab "LAB-TSH" "Thyroid panel" "Blood, serum" "Cedar Reference Lab" "Next working day" false
+        ["E03.9"] "tsh, thyroid, free t4"
+    Lab "LAB-CREAT" "Creatinine" "Blood, serum" "Cedar Reference Lab" "Same day" false
+        ["N18.30" "E11.22"] "kidney, renal, egfr"
+    Lab "LAB-FERRITIN" "Ferritin" "Blood, serum" "Cedar Reference Lab" "Next working day" false
+        ["D50.9"] "iron, anaemia"
+    Lab "LAB-URINE" "Urinalysis" "Urine, random" "Cedar Clinic, in-house" "Same visit" false
+        ["E11.9" "N18.30"] "urine, dipstick, protein"
+    Lab "LAB-INR" "INR" "Blood, citrate" "Cedar Clinic, in-house" "Same visit" false
+        [] "clotting, warfarin, prothrombin"
+    Imaging "IMG-CXR" "Chest X-ray, two views" "" "Birchwood Imaging" "Same day" true
+        ["J45.20" "J20.9"] "cxr, chest, radiograph"
+    Imaging "IMG-ANKLE" "Ankle X-ray, three views" "" "Birchwood Imaging" "Same day" false
+        [] "ankle, fracture, radiograph"
+    Imaging "IMG-CT-ABDO" "CT abdomen with contrast" "" "Birchwood Imaging" "Two working days" false
+        [] "ct, abdomen, contrast"
+    Imaging "IMG-THYROID-US" "Thyroid ultrasound" "" "Birchwood Imaging" "Three working days" false
+        ["E03.9"] "ultrasound, thyroid, neck"
+    Procedure "PRC-ECG" "ECG, 12-lead" "" "Cedar Clinic, in-house" "Same visit" true
+        ["I10"] "ecg, ekg, heart tracing"
+    Procedure "PRC-SPIRO" "Spirometry" "" "Cedar Clinic, in-house" "Same visit" false
+        ["J45.20"] "lung function, asthma, peak flow"
+};
 
 impl Entry {
     /// Whether what somebody has typed stands anywhere in its name, its code or the other words for it.

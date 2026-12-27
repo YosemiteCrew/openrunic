@@ -171,9 +171,9 @@ async fn a_payment_is_taken_back_once() {
     let payment = office.receipt("RCP-70399").await;
     assert_eq!(payment.status, PaymentStatus::Voided);
     // Asked about it once more, there is no question any more.
-    let account = payment.patient_id.unwrap();
+    let payer = payment.patient_id.unwrap();
     let address = format!(
-        "{PAYMENTS}?account={account}&receipt={}&ask=refund",
+        "{PAYMENTS}?account={payer}&receipt={}&ask=refund",
         payment.id
     );
     second.open(&address).await;

@@ -61,7 +61,7 @@ impl Directory {
 
     /// Where somebody new works most likely.
     pub(crate) fn main(&self) -> Option<&FacilityAnswer> {
-        main(&self.me, &self.facilities)
+        main_place(&self.me, &self.facilities)
     }
 
     /// Whether whoever looks may do this.
@@ -128,7 +128,10 @@ impl Directory {
 }
 
 /// The facility where whoever looks works, or else the first one that is open.
-pub(crate) fn main<'a>(me: &MeAnswer, all: &'a [FacilityAnswer]) -> Option<&'a FacilityAnswer> {
+pub(crate) fn main_place<'a>(
+    me: &MeAnswer,
+    all: &'a [FacilityAnswer],
+) -> Option<&'a FacilityAnswer> {
     let mut open = all.iter().filter(|facility| facility.active);
     let theirs = open
         .clone()

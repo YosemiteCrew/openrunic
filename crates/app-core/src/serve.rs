@@ -330,7 +330,7 @@ impl Asking {
             token: session.token.clone(),
             takes_pieces: headers.contains_key(STREAM),
             sent_again: SentAgain::default(),
-            server: Arc::clone(&server),
+            server: State(Arc::clone(&server)),
         });
         Self {
             t,
@@ -395,7 +395,7 @@ impl Asking {
             path: self.path.clone(),
             person: self.visit.as_ref().map(|visit| visit.person.clone()),
             way: self.way,
-            server: Arc::clone(&self.server),
+            server: State(Arc::clone(&self.server)),
         });
         if let Some(visit) = &self.visit {
             known.insert(visit.clone());

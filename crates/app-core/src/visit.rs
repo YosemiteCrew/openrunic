@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Bytes;
-use axum::extract::{FromRequest, FromRequestParts, Path, RawPathParams, Request};
+use axum::extract::{FromRequest, FromRequestParts, Path, RawPathParams, Request, State};
 use axum::http::StatusCode;
 use axum::http::request::Parts;
 use jiff::Timestamp;
@@ -69,7 +69,9 @@ pub struct Visit {
     pub(crate) takes_pieces: bool,
     /// Whether the form that they have sent comes from the page that had kept it.
     pub(crate) sent_again: SentAgain,
-    pub(crate) server: Arc<Server>,
+    /// In `State`, because it is the program's own and nothing that came with the request. That is also how the tools
+    /// that follow what a visitor sends can tell the two apart.
+    pub(crate) server: State<Arc<Server>>,
 }
 
 /// What is read of one page of a list, whatever is in it.
@@ -423,7 +425,8 @@ pub struct Guest {
     pub person: Option<Person>,
     /// How the browser reaches this server.
     pub(crate) way: Way,
-    pub(crate) server: Arc<Server>,
+    /// In `State` for the reason that [`Visit`] has.
+    pub(crate) server: State<Arc<Server>>,
 }
 
 impl Guest {

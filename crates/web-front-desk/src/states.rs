@@ -21,38 +21,65 @@ pub(crate) fn word(status: AppointmentStatus) -> String {
 
 /// The word on a badge or above a column.
 pub(crate) fn label(status: AppointmentStatus) -> Message {
-    match status {
-        AppointmentStatus::Proposed => message!("schedule.status.proposed"),
-        AppointmentStatus::Pending => message!("schedule.status.pending"),
-        AppointmentStatus::Booked => message!("schedule.status.booked"),
-        AppointmentStatus::Arrived => message!("schedule.status.arrived"),
-        AppointmentStatus::CheckedIn => message!("schedule.status.checkedIn"),
-        AppointmentStatus::Roomed => message!("schedule.status.roomed"),
-        AppointmentStatus::InProgress => message!("schedule.status.inProgress"),
-        AppointmentStatus::CheckedOut => message!("schedule.status.checkedOut"),
-        AppointmentStatus::Fulfilled => message!("schedule.status.fulfilled"),
-        AppointmentStatus::Cancelled => message!("schedule.status.cancelled"),
-        AppointmentStatus::Noshow => message!("schedule.status.noShow"),
-        AppointmentStatus::EnteredInError => message!("schedule.status.enteredInError"),
-    }
+    words(status).0
 }
 
 /// The same in the middle of a sentence: "moved from arrived to checked in". It is a text of its own, because how a
 /// word is written there is for each language to say.
 pub(crate) fn inline(status: AppointmentStatus) -> Message {
+    words(status).1
+}
+
+fn words(status: AppointmentStatus) -> (Message, Message) {
     match status {
-        AppointmentStatus::Proposed => message!("schedule.status.inline.proposed"),
-        AppointmentStatus::Pending => message!("schedule.status.inline.pending"),
-        AppointmentStatus::Booked => message!("schedule.status.inline.booked"),
-        AppointmentStatus::Arrived => message!("schedule.status.inline.arrived"),
-        AppointmentStatus::CheckedIn => message!("schedule.status.inline.checkedIn"),
-        AppointmentStatus::Roomed => message!("schedule.status.inline.roomed"),
-        AppointmentStatus::InProgress => message!("schedule.status.inline.inProgress"),
-        AppointmentStatus::CheckedOut => message!("schedule.status.inline.checkedOut"),
-        AppointmentStatus::Fulfilled => message!("schedule.status.inline.fulfilled"),
-        AppointmentStatus::Cancelled => message!("schedule.status.inline.cancelled"),
-        AppointmentStatus::Noshow => message!("schedule.status.inline.noShow"),
-        AppointmentStatus::EnteredInError => message!("schedule.status.inline.enteredInError"),
+        AppointmentStatus::Proposed => (
+            message!("schedule.status.proposed"),
+            message!("schedule.status.inline.proposed"),
+        ),
+        AppointmentStatus::Pending => (
+            message!("schedule.status.pending"),
+            message!("schedule.status.inline.pending"),
+        ),
+        AppointmentStatus::Booked => (
+            message!("schedule.status.booked"),
+            message!("schedule.status.inline.booked"),
+        ),
+        AppointmentStatus::Arrived => (
+            message!("schedule.status.arrived"),
+            message!("schedule.status.inline.arrived"),
+        ),
+        AppointmentStatus::CheckedIn => (
+            message!("schedule.status.checkedIn"),
+            message!("schedule.status.inline.checkedIn"),
+        ),
+        AppointmentStatus::Roomed => (
+            message!("schedule.status.roomed"),
+            message!("schedule.status.inline.roomed"),
+        ),
+        AppointmentStatus::InProgress => (
+            message!("schedule.status.inProgress"),
+            message!("schedule.status.inline.inProgress"),
+        ),
+        AppointmentStatus::CheckedOut => (
+            message!("schedule.status.checkedOut"),
+            message!("schedule.status.inline.checkedOut"),
+        ),
+        AppointmentStatus::Fulfilled => (
+            message!("schedule.status.fulfilled"),
+            message!("schedule.status.inline.fulfilled"),
+        ),
+        AppointmentStatus::Cancelled => (
+            message!("schedule.status.cancelled"),
+            message!("schedule.status.inline.cancelled"),
+        ),
+        AppointmentStatus::Noshow => (
+            message!("schedule.status.noShow"),
+            message!("schedule.status.inline.noShow"),
+        ),
+        AppointmentStatus::EnteredInError => (
+            message!("schedule.status.enteredInError"),
+            message!("schedule.status.inline.enteredInError"),
+        ),
     }
 }
 

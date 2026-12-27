@@ -18,8 +18,8 @@ const FIRST: &str = "Amount allocated to the visit on 14 Apr 2026";
 const SECOND: &str = "Amount allocated to the visit on 28 Apr 2026";
 
 /// Chooses who is paying, and waits for their visits.
-async fn choose(visitor: &mut Visitor, account: &str) {
-    visitor.choose("Patient", account);
+async fn choose(visitor: &mut Visitor, payer: &str) {
+    visitor.choose("Patient", payer);
     visitor.leave("Patient").await;
 }
 

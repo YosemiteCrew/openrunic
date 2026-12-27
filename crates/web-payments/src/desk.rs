@@ -3,7 +3,7 @@
 use maud::{Html, html};
 use openrunic_api_core::{Direction, Page as Rows, Paging, PaymentAnswer};
 use openrunic_api_payments::path;
-use openrunic_api_payments::payments::{NewPayment, PaymentQuery, PaymentSort};
+use openrunic_api_payments::payments::{NewPayment, PaymentDetails, PaymentQuery, PaymentSort};
 use openrunic_app_core::format::{self, Money};
 use openrunic_app_core::{
     Answer, Asked, Change, Command, Form, Message, Mistakes, Page, PostForm, Reply, Visit, address,
@@ -287,11 +287,11 @@ impl Tender {
             status: Some(PaymentStatus::Posted),
             amount_cents: paid,
             currency: Some(account.currency().to_owned()),
-            reference: (method == PaymentMethod::Check && !reference.is_empty())
-                .then(|| reference.to_owned()),
-            adapter_ref: None,
-            received_at: None,
-            note: None,
+            details: PaymentDetails {
+                reference: (method == PaymentMethod::Check && !reference.is_empty())
+                    .then(|| reference.to_owned()),
+                ..PaymentDetails::default()
+            },
             allocations: Some(allocations),
             settles: Some(true),
         })

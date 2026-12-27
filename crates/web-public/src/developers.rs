@@ -2,108 +2,67 @@
 
 use openrunic_i18n::message;
 
-use crate::page::{Band, Content, Link, Opening, Point, PublicPage};
+use crate::page::{
+    Band, Content, Link, Opening, Point, PublicPage, band, leads, public_page, texts,
+};
 use crate::{audience, links};
 
-pub(crate) const PAGE: PublicPage = PublicPage {
-    path: "/for/developers",
-    tab: message!("marketing.developers.metaTitle"),
-    description: message!("marketing.developers.metaDescription"),
-    opening: Opening {
-        overline: message!("marketing.developers.eyebrow"),
-        title: message!("marketing.developers.title"),
-        lead: message!("marketing.developers.lead"),
-        actions: [
-            Link {
-                label: message!("marketing.cta.readTheSource"),
-                address: links::REPOSITORY,
-            },
-            Link {
-                label: message!("marketing.developers.apiDesign"),
-                address: links::API_DESIGN,
-            },
-        ],
-        status: Point {
-            title: message!("marketing.developers.statusLabel"),
-            text: message!("marketing.developers.statusBody"),
-        },
-    },
-    bands: &[
-        Band {
-            id: "boundary",
-            title: message!("marketing.developers.boundary.title"),
-            lead: message!("marketing.developers.boundary.lead"),
-            content: Content::Points(
-                &[
-                    Point {
-                        title: message!("marketing.developers.boundary.conformance.title"),
-                        text: message!("marketing.developers.boundary.conformance.body"),
-                    },
-                    Point {
-                        title: message!("marketing.developers.boundary.relational.title"),
-                        text: message!("marketing.developers.boundary.relational.body"),
-                    },
-                    Point {
-                        title: message!("marketing.developers.boundary.middleware.title"),
-                        text: message!("marketing.developers.boundary.middleware.body"),
-                    },
-                    Point {
-                        title: message!("marketing.developers.boundary.workspaces.title"),
-                        text: message!("marketing.developers.boundary.workspaces.body"),
-                    },
+pub(crate) const PAGE: PublicPage = public_page! {
+    "/for/developers",
+    tab "marketing.developers.metaTitle",
+    description "marketing.developers.metaDescription",
+    overline "marketing.developers.eyebrow",
+    title "marketing.developers.title",
+    lead "marketing.developers.lead",
+    actions [
+        "marketing.cta.readTheSource" => links::REPOSITORY,
+        "marketing.developers.apiDesign" => links::API_DESIGN,
+    ],
+    status "marketing.developers.statusLabel" => "marketing.developers.statusBody",
+    bands &[
+        band!(
+            "boundary",
+            "marketing.developers.boundary.title",
+            "marketing.developers.boundary.lead",
+            Content::Points(
+                texts![
+                    "marketing.developers.boundary.conformance.title" =>
+                        "marketing.developers.boundary.conformance.body",
+                    "marketing.developers.boundary.relational.title" =>
+                        "marketing.developers.boundary.relational.body",
+                    "marketing.developers.boundary.middleware.title" =>
+                        "marketing.developers.boundary.middleware.body",
+                    "marketing.developers.boundary.workspaces.title" =>
+                        "marketing.developers.boundary.workspaces.body",
                 ],
-                Some(Link {
-                    label: message!("marketing.cta.architecture"),
-                    address: links::ARCHITECTURE,
-                }),
+                Some(leads!("marketing.cta.architecture" => links::ARCHITECTURE)),
             ),
-        },
+        ),
         // The assistant is on this page and not on the first one, because it is off until somebody turns it on. A first
         // page that began with it would describe openrunic the wrong way round.
-        Band {
-            id: "agent",
-            title: message!("marketing.developers.agent.title"),
-            lead: message!("marketing.developers.agent.lead"),
-            content: Content::Points(
-                &[
-                    Point {
-                        title: message!("marketing.developers.agent.separable.title"),
-                        text: message!("marketing.developers.agent.separable.body"),
-                    },
-                    Point {
-                        title: message!("marketing.developers.agent.tools.title"),
-                        text: message!("marketing.developers.agent.tools.body"),
-                    },
-                    Point {
-                        title: message!("marketing.developers.agent.outbound.title"),
-                        text: message!("marketing.developers.agent.outbound.body"),
-                    },
-                    Point {
-                        title: message!("marketing.developers.agent.retrieval.title"),
-                        text: message!("marketing.developers.agent.retrieval.body"),
-                    },
+        band!(
+            "agent",
+            "marketing.developers.agent.title",
+            "marketing.developers.agent.lead",
+            Content::Points(
+                texts![
+                    "marketing.developers.agent.separable.title" => "marketing.developers.agent.separable.body",
+                    "marketing.developers.agent.tools.title" => "marketing.developers.agent.tools.body",
+                    "marketing.developers.agent.outbound.title" => "marketing.developers.agent.outbound.body",
+                    "marketing.developers.agent.retrieval.title" => "marketing.developers.agent.retrieval.body",
                 ],
-                Some(Link {
-                    label: message!("marketing.developers.agent.adrLink"),
-                    address: links::DECISIONS,
-                }),
+                Some(leads!("marketing.developers.agent.adrLink" => links::DECISIONS)),
             ),
-        },
-        Band {
-            id: "bar",
-            title: message!("marketing.developers.bar.title"),
-            lead: message!("marketing.developers.bar.lead"),
-            content: Content::Actions([
-                Link {
-                    label: message!("marketing.cta.contributing"),
-                    address: links::CONTRIBUTING,
-                },
-                Link {
-                    label: message!("marketing.cta.goodFirstIssues"),
-                    address: links::GOOD_FIRST_ISSUES,
-                },
+        ),
+        band!(
+            "bar",
+            "marketing.developers.bar.title",
+            "marketing.developers.bar.lead",
+            Content::Actions([
+                leads!("marketing.cta.contributing" => links::CONTRIBUTING),
+                leads!("marketing.cta.goodFirstIssues" => links::GOOD_FIRST_ISSUES),
             ]),
-        },
+        ),
         audience::OTHERS,
     ],
 };

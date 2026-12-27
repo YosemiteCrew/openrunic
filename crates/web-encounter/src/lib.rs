@@ -10,6 +10,7 @@ mod composer;
 mod draft;
 mod note;
 mod orders;
+mod question;
 mod signed;
 
 use axum::Router;

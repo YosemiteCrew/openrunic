@@ -21,8 +21,9 @@ use openrunic_ui::{Badge, BadgeTone, ButtonVariant, Card, Column, Icon, Input, I
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::chart::{Nothing, Tab, add, at, change as link_to, changeable, nothing, of};
+use crate::chart::{Lists, Nothing, Tab, add, at, change as link_to, changeable, nothing, of};
 use crate::codes::{self, Lookup, Step};
+use crate::entry::{Changing, Entry, known};
 use crate::record::{Record, Staff, missing, or_missing, rows};
 use crate::screening::{Check, is_taken};
 use crate::sheet::{self, Reader, buttons, choices, ended, typed};
@@ -65,6 +66,17 @@ const NO_MEDICINES: Nothing = Nothing {
     variant: ButtonVariant::Secondary,
 };
 
+const LISTS: Lists = Lists {
+    title: message!("chart.medications.title"),
+    nothing: message!("chart.summary.noMedications"),
+    now: ("medications", message!("chart.medications.caption")),
+    others_title: message!("chart.medications.notActive.title"),
+    others: (
+        "medications-not-active",
+        message!("chart.medications.notActive.caption"),
+    ),
+};
+
 pub(crate) async fn panel(visit: &Visit, record: &Record, staff: &Staff) -> Answer<Html> {
     let t = visit.t;
     let patient = record.patient.id;
@@ -80,33 +92,11 @@ pub(crate) async fn panel(visit: &Visit, record: &Record, staff: &Staff) -> Answ
     let taken = visit.part(say!(t, "chart.subject.medications"), taken, |taken| {
         // The second list is everything that is not on the first, whatever its state. A medicine that is on hold is on
         // the chart, and one that is on neither list would look as if nobody had ever given it.
-        let (active, others): (Vec<_>, Vec<_>) = taken.iter().partition(|medicine| is_active(medicine));
-        html! {
-            (Card {
-                title: say!(t, "chart.medications.title"),
-                body: html! {
-                    @if active.is_empty() {
-                        p class="or-body" { (say!(t, "chart.summary.noMedications")) }
-                    } @else {
-                        (table(t, "medications", say!(t, "chart.medications.caption"), &active, record.is_open()))
-                    }
-                },
-                ..Card::default()
-            })
-            @if !others.is_empty() {
-                (Card {
-                    title: say!(t, "chart.medications.notActive.title"),
-                    body: table(
-                        t,
-                        "medications-not-active",
-                        say!(t, "chart.medications.notActive.caption"),
-                        &others,
-                        record.is_open(),
-                    ),
-                    ..Card::default()
-                })
-            }
-        }
+        let (active, others): (Vec<_>, Vec<_>) =
+            taken.iter().partition(|medicine| is_active(medicine));
+        LISTS.draw(t, &active, &others, |id, caption, rows| {
+            table(t, id, caption, rows, record.is_open())
+        })
     })?;
     Ok(html! {
         (add)
@@ -467,26 +457,13 @@ pub(crate) async fn record(Id(patient): Id, change: Change<Draft>) -> Answer<Rep
     )
 }
 
-pub(crate) async fn show(visit: Visit, Id((patient, id)): Id<(Uuid, Uuid)>) -> Answer {
-    let record = Record::read(&visit, patient).await?.writable(visit.t)?;
-    let known = known(&visit, &record, id).await?;
-    let draft = Draft::of(&known);
-    Ok(page(
-        &visit,
-        &record,
-        &Form::new(&draft).named(FORM),
-        &known,
-        &Check::None,
-    ))
-}
-
 pub(crate) async fn save(
     Id((patient, id)): Id<(Uuid, Uuid)>,
     change: Change<Draft>,
 ) -> Answer<Reply> {
     let t = change.t;
     let record = Record::read(&change, patient).await?.writable(t)?;
-    let known = known(&change, &record, id).await?;
+    let known: MedicationStatementAnswer = known(&change, &record, id).await?;
     let draft = &change.values;
     let none = Mistakes::default();
     if draft.step == Step::Change {
@@ -538,11 +515,6 @@ fn said(t: Language, title: &str, saved: &MedicationStatementAnswer, check: &Che
     Message::done(title, text.trim())
 }
 
-async fn known(visit: &Visit, record: &Record, id: Uuid) -> Answer<MedicationStatementAnswer> {
-    let patient = |known: &MedicationStatementAnswer| known.patient_id;
-    sheet::row(visit, &path::statement(id), record, patient).await
-}
-
 fn new_page(
     visit: &Visit,
     record: &Record,
@@ -591,6 +563,28 @@ fn new_page(
     ))
 }
 
+impl Entry for MedicationStatementAnswer {
+    type Draft = Draft;
+    const FORM: &str = FORM;
+    const TAB: Tab = Tab::Medications;
+
+    fn path(id: Uuid) -> String {
+        path::statement(id)
+    }
+
+    fn patient(&self) -> Uuid {
+        self.patient_id
+    }
+
+    fn draft(&self) -> Draft {
+        Draft::of(self)
+    }
+
+    fn page(&self, visit: &Visit, record: &Record, form: &Form<'_, Draft>) -> Answer {
+        Ok(page(visit, record, form, self, &Check::None))
+    }
+}
+
 fn page(
     visit: &Visit,
     record: &Record,
@@ -599,38 +593,24 @@ fn page(
     check: &Check,
 ) -> Page {
     let t = visit.t;
-    let patient = record.patient.id;
-    let back = at(patient, Tab::Medications);
-    let now = say!(t, "chart.form.now");
-    let body = html! {
-        (Card {
-            body: html! {
-                (sheet::seen(known.updated_at))
-                div class="or-chart-form" {
-                    @if known.rxnorm_code.is_none() {
-                        (Input { required: true, ..field!(form.display).input(say!(t, "chart.medications.column.drug")) })
-                    }
-                    (Input { ..field!(form.sig_text).input(say!(t, "chart.medications.column.sig")) })
-                    (states(t, form, true))
-                    (ending(t, form))
-                }
-                (buttons(t, &back, say!(t, "chart.form.save"), codes::RECORD))
-            },
-            ..Card::default()
-        })
-        (check.question(t, form))
-    };
-    let title = say!(t, "chart.action.changeOf", name = known.display.as_str());
-    sheet::page(
-        visit,
-        record,
-        &back,
-        &title,
-        html! {
-            (Card { body: table(t, "now", now, &[known], false), ..Card::default() })
-            (sheet::form(t, form, &one(patient, known.id), body))
+    let page = Changing {
+        form,
+        action: one(record.patient.id, known.id),
+        name: &known.display,
+        updated_at: known.updated_at,
+        now: table(t, "now", say!(t, "chart.form.now"), &[known], false),
+        fields: html! {
+            @if known.rxnorm_code.is_none() {
+                (Input { required: true, ..field!(form.display).input(say!(t, "chart.medications.column.drug")) })
+            }
+            (Input { ..field!(form.sig_text).input(say!(t, "chart.medications.column.sig")) })
+            (states(t, form, true))
+            (ending(t, form))
         },
-    )
+        press: codes::RECORD,
+        question: check.question(t, form),
+    };
+    page.page(visit, record, Tab::Medications)
 }
 
 /// Whether they take it, and who says so. What was written down by mistake is on the chart already.

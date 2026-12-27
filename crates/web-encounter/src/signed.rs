@@ -13,10 +13,7 @@ use openrunic_app_core::{
 };
 use openrunic_i18n::{Language, say};
 use openrunic_schema::Instant;
-use openrunic_ui::{
-    Alert, AlertTone, Badge, BadgeTone, Button, ButtonVariant, Card, Control, Icon, Modal,
-    ModalWidth, Press,
-};
+use openrunic_ui::{Alert, AlertTone, Badge, BadgeTone, Button, ButtonVariant, Card, Icon, Press};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
@@ -24,6 +21,7 @@ use uuid::Uuid;
 use crate::around::Around;
 use crate::draft::{Draft, SECTIONS, text_of};
 use crate::note::{ATTESTATION, address_of, blocks, framed, open};
+use crate::question::{Question, step};
 
 /// Where something is added to a note.
 pub(crate) const ADDENDA: &str = "/encounters/{id}/addenda";
@@ -496,13 +494,6 @@ fn fingerprint(blocks: &[Block]) -> String {
     format!("{:04x}-{:04x}-{length:04x}", sum >> 16, sum & 0xffff)
 }
 
-const fn step(value: &'static str) -> Press<'static> {
-    Press::SubmitAs {
-        name: "step",
-        value,
-    }
-}
-
 /// The form for something that has to be added.
 fn addendum(t: Language, note: Uuid, form: &Form<'_, Addition>, begins: bool, asks: bool) -> Html {
     let label = say!(t, "encounter.addendum.label");
@@ -557,70 +548,45 @@ fn addendum(t: Language, note: Uuid, form: &Form<'_, Addition>, begins: bool, as
 
 /// The question before an addendum is signed. It repeats the text, because nobody can change it afterwards.
 fn question(t: Language, form: &Form<'_, Addition>) -> Html {
-    html! {
-        (Modal {
-            alert: true,
-            width: ModalWidth::Decision,
-            title: say!(t, "encounter.confirm.addendum.title"),
-            description: say!(t, "encounter.confirm.addendum.description"),
-            body: Some(html! {
-                p class="or-body or-note-block__text" { (form.values.text.trim()) }
-                (form.summary(t))
-            }),
-            close: Some(Control { label: say!(t, "common.close"), press: step("back") }),
-            footer: Some(html! {
-                (Button {
-                    label: say!(t, "encounter.action.cancel"),
-                    variant: ButtonVariant::Ghost,
-                    press: step("back"),
-                    closes: true,
-                    ..Button::default()
-                })
-                (Button {
-                    label: say!(t, "encounter.action.signAddendum"),
-                    busy: say!(t, "encounter.action.signing"),
-                    press: step("confirm"),
-                    ..Button::default()
-                })
-            }),
-            ..Modal::default()
-        })
-    }
+    let question = Question {
+        title: say!(t, "encounter.confirm.addendum.title"),
+        description: say!(t, "encounter.confirm.addendum.description"),
+        body: html! {
+            p class="or-body or-note-block__text" { (form.values.text.trim()) }
+            (form.summary(t))
+        },
+        back: (say!(t, "encounter.action.cancel"), step("back")),
+        button: Button {
+            label: say!(t, "encounter.action.signAddendum"),
+            busy: say!(t, "encounter.action.signing"),
+            press: step("confirm"),
+            ..Button::default()
+        },
+        alert: true,
+    };
+    question.draw(t)
 }
 
 /// The question before somebody puts the second signature under a note.
 fn cosignature(t: Language, note: Uuid, form: &Form<'_, Cosignature>, around: &Around) -> Html {
     let here = around.here().map(|here| around.person(t, here));
     let back = address_of(note);
-    let dialog = html! {
-        (Modal {
-            alert: true,
-            width: ModalWidth::Decision,
-            title: say!(t, "encounter.confirm.cosign.title"),
-            description: say!(t, "encounter.confirm.cosign.description"),
-            body: Some(html! {
-                @if let Some(here) = here {
-                    p class="or-caption" { (say!(t, "encounter.confirm.cosign.signingAs", signer = here)) }
-                }
-                (form.summary(t))
-            }),
-            close: Some(Control { label: say!(t, "common.close"), press: Press::Open(&back) }),
-            footer: Some(html! {
-                (Button {
-                    label: say!(t, "encounter.action.cancel"),
-                    variant: ButtonVariant::Ghost,
-                    press: Press::Open(&back),
-                    closes: true,
-                    ..Button::default()
-                })
-                (Button {
-                    label: say!(t, "encounter.action.cosignNote"),
-                    busy: say!(t, "encounter.action.signing"),
-                    ..Button::default()
-                })
-            }),
-            ..Modal::default()
-        })
+    let question = Question {
+        title: say!(t, "encounter.confirm.cosign.title"),
+        description: say!(t, "encounter.confirm.cosign.description"),
+        body: html! {
+            @if let Some(here) = here {
+                p class="or-caption" { (say!(t, "encounter.confirm.cosign.signingAs", signer = here)) }
+            }
+            (form.summary(t))
+        },
+        back: (say!(t, "encounter.action.cancel"), Press::Open(&back)),
+        button: Button {
+            label: say!(t, "encounter.action.cosignNote"),
+            busy: say!(t, "encounter.action.signing"),
+            ..Button::default()
+        },
+        alert: true,
     };
-    html! { (PostForm::new(t, form, &cosign_of(note), dialog)) }
+    html! { (PostForm::new(t, form, &cosign_of(note), question.draw(t))) }
 }

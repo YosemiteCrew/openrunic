@@ -402,6 +402,15 @@ fn status(t: Language, patient: &PatientAnswer) -> Html {
     html! { (Badge { label: &label, tone, ..Badge::default() }) }
 }
 
+/// What a level of confidentiality is called.
+pub(crate) fn sensitivity(class: SensitivityClass) -> Message {
+    match class {
+        SensitivityClass::Normal => message!("patients.sensitivity.normal"),
+        SensitivityClass::Restricted => message!("patients.sensitivity.restricted"),
+        SensitivityClass::VeryRestricted => message!("patients.sensitivity.veryRestricted"),
+    }
+}
+
 /// What the sex at birth is called.
 pub(crate) fn sex(sex: AdministrativeGender) -> Message {
     match sex {
@@ -409,14 +418,5 @@ pub(crate) fn sex(sex: AdministrativeGender) -> Message {
         AdministrativeGender::Male => message!("patients.sexAtBirth.male"),
         AdministrativeGender::Other => message!("patients.sexAtBirth.other"),
         AdministrativeGender::Unknown => message!("patients.sexAtBirth.unknown"),
-    }
-}
-
-/// What a level of confidentiality is called.
-pub(crate) fn sensitivity(class: SensitivityClass) -> Message {
-    match class {
-        SensitivityClass::Normal => message!("patients.sensitivity.normal"),
-        SensitivityClass::Restricted => message!("patients.sensitivity.restricted"),
-        SensitivityClass::VeryRestricted => message!("patients.sensitivity.veryRestricted"),
     }
 }

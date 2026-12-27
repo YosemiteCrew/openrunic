@@ -7,7 +7,7 @@ use openrunic_database::tables::records::AuditEvent;
 use openrunic_database::tables::registration::Patient;
 use serde_json::json;
 
-use crate::support::{account, names, practice, row, sends};
+use crate::support::{names, page_of, practice, row, sends};
 
 const USERS: &str = "/admin/users";
 
@@ -233,7 +233,7 @@ async fn nothing_of_another_practice_is_behind_an_address() {
     let patient = elsewhere.every::<Patient>().await[0].id;
     let event = elsewhere.every::<AuditEvent>().await[0].id;
     let role = elsewhere.every::<Bundle>().await[0].id;
-    let person = account(theirs);
+    let person = page_of(theirs);
     let facility = format!("/admin/facilities/{place}");
     let mut visitor = practice.admin(USERS).await;
     for address in [&person, &facility, &format!("/admin/audit/{event}")] {

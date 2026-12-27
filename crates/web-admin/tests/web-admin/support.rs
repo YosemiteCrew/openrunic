@@ -91,8 +91,8 @@ impl Practice {
     }
 }
 
-/// The address of an account.
-pub fn account(user: Uuid) -> String {
+/// The address of the page about somebody who works here.
+pub fn page_of(user: Uuid) -> String {
     format!("/admin/users/{user}")
 }
 

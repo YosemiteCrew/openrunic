@@ -29,14 +29,15 @@ use openrunic_database::tables::orders::{
 use openrunic_i18n::{Language, Message as Words, counted, message, say};
 use openrunic_schema::Instant;
 use openrunic_ui::{
-    Alert, AlertTone, Badge, BadgeTone, Button, ButtonVariant, Card, CardTone, Column, Control,
-    EmptyState, Icon, Input, InputKind, Modal, ModalWidth, Press, Select, Size, Table, Tag,
+    Alert, AlertTone, Badge, BadgeTone, Button, ButtonVariant, Card, CardTone, Column, EmptyState,
+    Icon, Input, InputKind, Press, Select, Size, Table, Tag,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::catalogue::{self, CODES, Entry, SPECIMENS};
 use crate::orders::{ORDERS, priority, state};
+use crate::question::{Question, step};
 
 /// The address of the composer.
 pub(crate) const NEW: &str = "/orders/new";
@@ -960,13 +961,6 @@ fn ordering_for(
     }
 }
 
-const fn step(value: &'static str) -> Press<'static> {
-    Press::SubmitAs {
-        name: "step",
-        value,
-    }
-}
-
 /// What the button says that signs the list.
 fn sign_label(t: Language, count: usize) -> String {
     match count {
@@ -1589,50 +1583,39 @@ fn question(t: Language, form: &Form<'_, Draft>, patient: &str) -> Html {
         lines.len() as u64,
         patient = patient,
     );
-    html! {
-        (Modal {
-            title: say!(t, "orders.new.confirm.title"),
-            description: &description,
-            width: ModalWidth::Decision,
-            body: Some(html! {
-                ul class="or-plainlist or-small" {
-                    @for line in lines {
-                        @let (order, there) = (line.name.as_str(), line.destination.as_str());
-                        @let priority = t.text(priority(line.priority)).to_lowercase();
-                        li {
-                            @if there.is_empty() {
-                                (say!(t, "orders.new.confirm.nowhere", order = order, priority = priority))
-                            } @else {
-                                (say!(
-                                    t,
-                                    "orders.new.confirm.line",
-                                    order = order,
-                                    priority = priority,
-                                    destination = there,
-                                ))
-                            }
+    let question = Question {
+        title: say!(t, "orders.new.confirm.title"),
+        description: &description,
+        body: html! {
+            ul class="or-plainlist or-small" {
+                @for line in lines {
+                    @let (order, there) = (line.name.as_str(), line.destination.as_str());
+                    @let priority = t.text(priority(line.priority)).to_lowercase();
+                    li {
+                        @if there.is_empty() {
+                            (say!(t, "orders.new.confirm.nowhere", order = order, priority = priority))
+                        } @else {
+                            (say!(
+                                t,
+                                "orders.new.confirm.line",
+                                order = order,
+                                priority = priority,
+                                destination = there,
+                            ))
                         }
                     }
                 }
-                (form.summary(t))
-            }),
-            close: Some(Control { label: say!(t, "common.close"), press: step("review") }),
-            footer: Some(html! {
-                (Button {
-                    label: say!(t, "orders.new.confirm.keepEditing"),
-                    variant: ButtonVariant::Ghost,
-                    press: step("review"),
-                    closes: true,
-                    ..Button::default()
-                })
-                (Button {
-                    label: say!(t, "orders.new.confirm.sign"),
-                    icon: Some(Icon::PenLine),
-                    press: step("confirm"),
-                    ..Button::default()
-                })
-            }),
-            ..Modal::default()
-        })
-    }
+            }
+            (form.summary(t))
+        },
+        back: (say!(t, "orders.new.confirm.keepEditing"), step("review")),
+        button: Button {
+            label: say!(t, "orders.new.confirm.sign"),
+            icon: Some(Icon::PenLine),
+            press: step("confirm"),
+            ..Button::default()
+        },
+        alert: false,
+    };
+    question.draw(t)
 }

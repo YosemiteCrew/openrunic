@@ -9,16 +9,14 @@ use openrunic_app_core::{
 use openrunic_database::tables::clinical::{
     AllergyCategory, AllergyClinicalStatus, AllergyCriticality, AllergyType, ReactionSeverity,
 };
-use openrunic_i18n::{Language, say};
+use openrunic_i18n::{Language, message, say};
 use openrunic_schema::Instant;
-use openrunic_ui::{
-    Badge, BadgeTone, Button, ButtonVariant, Card, Column, EmptyState, Icon, Input, InputKind,
-    Press, Select, Table,
-};
+use openrunic_ui::{Badge, BadgeTone, Card, Column, Icon, Input, InputKind, Press, Select, Table};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::chart::{Tab, add, at, change as link_to, changeable, of};
+use crate::chart::{Lists, Tab, add, at, change as link_to, changeable, nothing_yet, of};
+use crate::entry::{Entry, SavedAtOnce};
 use crate::record::Record;
 use crate::sheet::{self, Reader, buttons, choices, ended, typed};
 use crate::words;
@@ -92,25 +90,23 @@ pub(crate) fn reaction(t: Language, allergy: &AllergyAnswer) -> String {
     }
 }
 
+const LISTS: Lists = Lists {
+    title: message!("chart.allergies.title"),
+    nothing: message!("chart.rail.allergies.noneActive"),
+    now: ("allergies", message!("chart.allergies.caption")),
+    others_title: message!("chart.allergies.over.title"),
+    others: ("allergies-over", message!("chart.allergies.over.caption")),
+};
+
 pub(crate) fn panel(t: Language, record: &Record, known: &[AllergyAnswer]) -> Html {
     let patient = record.patient.id;
     if known.is_empty() {
-        return html! {
-            (EmptyState {
-                icon: Some(Icon::ShieldAlert),
-                title: say!(t, "chart.rail.allergies.notRecorded"),
-                message: say!(t, "chart.rail.allergies.prompt"),
-                action: record.is_open().then(|| html! {
-                    (Button {
-                        label: say!(t, "chart.allergies.add"),
-                        icon: Some(Icon::Plus),
-                        variant: ButtonVariant::Secondary,
-                        press: Press::Open(&new(patient)),
-                        ..Button::default()
-                    })
-                }),
-            })
-        };
+        let words = [
+            say!(t, "chart.rail.allergies.notRecorded"),
+            say!(t, "chart.rail.allergies.prompt"),
+            say!(t, "chart.allergies.add"),
+        ];
+        return nothing_yet(record, Icon::ShieldAlert, words, &new(patient));
     }
     let active = active(known);
     let over = known
@@ -119,24 +115,7 @@ pub(crate) fn panel(t: Language, record: &Record, known: &[AllergyAnswer]) -> Ht
     let over: Vec<_> = over.collect();
     html! {
         (add(record, say!(t, "chart.allergies.add"), &new(patient)))
-        (Card {
-            title: say!(t, "chart.allergies.title"),
-            body: html! {
-                @if active.is_empty() {
-                    p class="or-body" { (say!(t, "chart.rail.allergies.noneActive")) }
-                } @else {
-                    (table(t, "allergies", say!(t, "chart.allergies.caption"), &active, record.is_open()))
-                }
-            },
-            ..Card::default()
-        })
-        @if !over.is_empty() {
-            (Card {
-                title: say!(t, "chart.allergies.over.title"),
-                body: table(t, "allergies-over", say!(t, "chart.allergies.over.caption"), &over, record.is_open()),
-                ..Card::default()
-            })
-        }
+        (LISTS.draw(t, &active, &over, |id, caption, rows| table(t, id, caption, rows, record.is_open())))
     }
 }
 
@@ -367,63 +346,45 @@ pub(crate) async fn record(Id(patient): Id, change: Change<Draft>) -> Answer<Rep
     )
 }
 
-pub(crate) async fn show(visit: Visit, Id((patient, id)): Id<(Uuid, Uuid)>) -> Answer {
-    let record = Record::read(&visit, patient).await?.writable(visit.t)?;
-    let known = known(&visit, &record, id).await?;
-    let draft = Draft::of(&known);
-    page(
-        &visit,
-        &record,
-        &Form::new(&draft).named(FORM),
-        Some(&known),
-    )
+impl Entry for AllergyAnswer {
+    type Draft = Draft;
+    const FORM: &str = FORM;
+    const TAB: Tab = Tab::Allergies;
+
+    fn path(id: Uuid) -> String {
+        path::allergy(id)
+    }
+
+    fn patient(&self) -> Uuid {
+        self.patient_id
+    }
+
+    fn draft(&self) -> Draft {
+        Draft::of(self)
+    }
+
+    fn page(&self, visit: &Visit, record: &Record, form: &Form<'_, Draft>) -> Answer {
+        page(visit, record, form, Some(self))
+    }
 }
 
-pub(crate) async fn save(
-    Id((patient, id)): Id<(Uuid, Uuid)>,
-    change: Change<Draft>,
-) -> Answer<Reply> {
-    let t = change.t;
-    let record = Record::read(&change, patient).await?.writable(t)?;
-    let known = known(&change, &record, id).await?;
-    let answer = match change.values.to_change(&change, &record, &known) {
-        Ok(new) => {
-            change
-                .patch::<AllergyAnswer>(&path::allergy(id), &new)
-                .await
-        }
-        Err(mistakes) => Err(mistakes),
-    };
-    let said = |saved: AllergyAnswer| {
-        let status = t.text(words::allergy_status(saved.clinical_status));
-        Message::done(
-            say!(t, "chart.form.changed"),
-            say!(
-                t,
-                "chart.form.changedTo",
-                name = saved.substance_display.as_str(),
-                status = status
-            ),
-        )
-    };
-    ended(
-        &change,
-        FORM,
-        answer,
-        &at(patient, Tab::Allergies),
-        said,
-        |form| page(&change, &record, form, Some(&known)),
-    )
-}
+impl SavedAtOnce for AllergyAnswer {
+    type Change = AllergyChange;
 
-async fn known(visit: &Visit, record: &Record, id: Uuid) -> Answer<AllergyAnswer> {
-    sheet::row(
-        visit,
-        &path::allergy(id),
-        record,
-        |known: &AllergyAnswer| known.patient_id,
-    )
-    .await
+    fn change(
+        &self,
+        draft: &Draft,
+        visit: &Visit,
+        record: &Record,
+    ) -> Result<AllergyChange, Mistakes> {
+        draft.to_change(visit, record, self)
+    }
+
+    fn said(self, t: Language) -> String {
+        let status = t.text(words::allergy_status(self.clinical_status));
+        let name = self.substance_display;
+        say!(t, "chart.form.changedTo", name = name, status = status)
+    }
 }
 
 fn page(

@@ -9,7 +9,7 @@ use openrunic_api_orders::path as orders;
 use openrunic_api_orders::results::ReportAnswer;
 use openrunic_app_core::{Answer, Asked, Command, Id, Page, Visit, address};
 use openrunic_i18n::{Language, Message, message, say};
-use openrunic_ui::{Button, ButtonVariant, Column, EmptyState, Icon, Press, Size};
+use openrunic_ui::{Button, ButtonVariant, Card, Column, EmptyState, Icon, Press, Size};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -452,18 +452,76 @@ fn commands(t: Language, record: &Record, note: Option<&str>) -> Html {
     }
 }
 
-/// The button above a list that adds to it, where somebody may.
+/// The way to a form that records something, for as long as something may be recorded.
 pub(crate) fn add(record: &Record, label: &str, address: &str) -> Html {
     html! {
         @if record.is_open() {
-            div class="or-chart-actions" {
-                (Button {
-                    label,
-                    icon: Some(Icon::Plus),
-                    variant: ButtonVariant::Secondary,
-                    press: Press::Open(address),
-                    ..Button::default()
-                })
+            div class="or-chart-actions" { (adds(label, address)) }
+        }
+    }
+}
+
+fn adds(label: &str, address: &str) -> Html {
+    html! {
+        (Button {
+            label,
+            icon: Some(Icon::Plus),
+            variant: ButtonVariant::Secondary,
+            press: Press::Open(address),
+            ..Button::default()
+        })
+    }
+}
+
+/// A section in which nothing is recorded yet: its title, what that means, and the way to the form for the first one.
+pub(crate) fn nothing_yet(
+    record: &Record,
+    icon: Icon,
+    [title, message, add]: [&str; 3],
+    address: &str,
+) -> Html {
+    html! {
+        (EmptyState {
+            icon: Some(icon),
+            title,
+            message,
+            action: record.is_open().then(|| adds(add, address)),
+        })
+    }
+}
+
+/// The texts of a section with two lists: what counts now, and everything else.
+pub(crate) struct Lists {
+    pub title: Message,
+    /// What stands there while nothing counts.
+    pub nothing: Message,
+    /// The id of the list and its caption.
+    pub now: (&'static str, Message),
+    pub others_title: Message,
+    pub others: (&'static str, Message),
+}
+
+impl Lists {
+    /// Both of them as `table` draws one from its id, its caption and its rows. The second one is there when it has any.
+    pub fn draw<T>(
+        &self,
+        t: Language,
+        now: &[&T],
+        others: &[&T],
+        table: impl Fn(&str, &str, &[&T]) -> Html,
+    ) -> Html {
+        let list = |(id, caption): (&str, Message), rows| table(id, t.text(caption), rows);
+        html! {
+            (Card {
+                title: t.text(self.title),
+                body: match now {
+                    [] => html! { p class="or-body" { (t.text(self.nothing)) } },
+                    now => list(self.now, now),
+                },
+                ..Card::default()
+            })
+            @if !others.is_empty() {
+                (Card { title: t.text(self.others_title), body: list(self.others, others), ..Card::default() })
             }
         }
     }

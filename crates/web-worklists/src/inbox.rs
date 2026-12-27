@@ -6,7 +6,9 @@ use openrunic_api_clinical::path::cosign_note;
 use openrunic_api_core::Flag;
 use openrunic_api_inbox::messages::{MessageAnswer, NewMessage};
 use openrunic_api_inbox::path;
-use openrunic_api_inbox::tasks::{Completion, Seen, TaskAnswer, TaskChange, TaskQuery, TaskSort};
+use openrunic_api_inbox::tasks::{
+    Completion, Seen, TaskAnswer, TaskChange, TaskDetails, TaskQuery, TaskSort,
+};
 use openrunic_app_core::{
     Answer, Asked, Change, Command, Failure, FailureKind, Form, Message, Mistakes, Page, PostForm,
     Reply, Tone, Visit, address, field, format, name,
@@ -275,7 +277,10 @@ async fn take(change: &Change<Act>, shown: &Shown, id: Uuid) -> Result<Done, Mis
     let (me, task) = waiting(change, id).await?;
     let mine = TaskChange {
         assignee_type: Some(TaskAssigneeType::User),
-        assignee_user_id: Some(me),
+        details: TaskDetails {
+            assignee_user_id: Some(me),
+            ..TaskDetails::default()
+        },
         ..TaskChange::default()
     };
     let taken = hand_over(change, &task, &mine).await?;
@@ -294,7 +299,10 @@ async fn release(change: &Change<Act>, shown: &Shown, id: Uuid) -> Result<Done, 
     let (_, task) = waiting(change, id).await?;
     let team = TaskChange {
         assignee_type: Some(TaskAssigneeType::Team),
-        assignee_team_key: shown.team.clone(),
+        details: TaskDetails {
+            assignee_team_key: shown.team.clone(),
+            ..TaskDetails::default()
+        },
         ..TaskChange::default()
     };
     let task = hand_over(change, &task, &team).await?;

@@ -545,7 +545,6 @@ impl Kept for StockItem {
 impl Kept for StockLot {
     const LIMITS: Limits<Self> = Limits {
         site: Site::At("facilityId"),
-        taken: Some("Lot {lotNumber} of that item already exists at that facility."),
         noted: |row, _| json!({ "lotNumber": row.lot_number, "status": row.status }),
         ..Limits::for_staff("stock lot", "stock.lot")
     };
@@ -666,7 +665,6 @@ impl Kept for RoleAssignment {
 impl Kept for UserFacility {
     const LIMITS: Limits<Self> = Limits {
         site: Site::At("facilityId"),
-        taken: Some("That member of staff is already attached to that facility."),
         noted: |row, _| json!({ "facilityId": row.facility_id, "isPrimary": row.is_primary }),
         ..Limits::for_staff("facility of that user", "user.facility")
     };

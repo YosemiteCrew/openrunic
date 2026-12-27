@@ -27,10 +27,9 @@ pub enum FormBinding {
 /// A versioned form. Publishing freezes the row: a change is a new version, so
 /// an in-flight submission always keeps the definition it was authored against.
 ///
-/// `definition` is the authored document. `compiled` holds the publish-time
-/// artefacts (validator descriptor, UI render tree, print layout, FHIR
-/// Questionnaire mapping). `promotionManifest` is the list of fields to
-/// materialize; see FormPromotedValue for the promotion rule.
+/// `definition` is the authored document. `compiled` is what whoever published
+/// it made of it, kept and given back as it came. `promotionManifest` is the
+/// list of fields to materialize; see FormPromotedValue for the promotion rule.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FormDefinition {
@@ -98,7 +97,8 @@ pub struct FormSubmission {
 
 /// Promoted values: the indexed, queryable projection of selected form fields.
 ///
-/// The promotion rule:
+/// Completing a form does not write these rows yet: only the demo practice has
+/// some. This is the rule for whoever writes them:
 ///
 ///   1. A field is promoted if and only if the published definition's
 ///      promotion manifest lists it. Authors opt in per field by marking it

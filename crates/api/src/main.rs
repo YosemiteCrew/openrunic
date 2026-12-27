@@ -4,11 +4,12 @@
 use std::{env, error::Error, io, process::ExitCode};
 
 use openrunic_api::{health, run};
-use tokio::signal;
+use tokio::{runtime::Runtime, signal};
 
-#[tokio::main]
-async fn main() -> ExitCode {
-    match begin().await {
+fn main() -> ExitCode {
+    // A computer without room for one more program says so here, and not in a panic.
+    let runtime = Runtime::new().map_err(Box::from);
+    match runtime.and_then(|runtime| runtime.block_on(begin())) {
         Ok(()) => ExitCode::SUCCESS,
         Err(why) => {
             eprintln!("openrunic-api: {why}");

@@ -38,7 +38,7 @@ impl Practice {
             Some((*value).to_owned())
         };
         let api = runtime.block_on(async {
-            let api = start_on(CLINIC_DAY.parse()?, given).await?.quietly();
+            let api = start_on(CLINIC_DAY.parse()?, &given).await?.quietly();
             let address = api.serve().await?;
             Ok((api, address))
         });

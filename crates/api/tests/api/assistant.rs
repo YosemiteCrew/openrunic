@@ -46,7 +46,7 @@ async fn it_looks_up_what_it_is_asked_in_the_api_that_it_is_a_part_of() {
         "OPENRUNIC_AGENT_BASE_URL" => Some(model.clone()),
         _ => with_an_assistant(name),
     };
-    let api = testing::start_with(settings).await.unwrap();
+    let api = testing::start_with(&settings).await.unwrap();
     let doctor = api.signed_in_as("clinician");
     let question = json!({
         "message": "Who are our patients?", "turnIndex": 0, "mode": "read", "disclosureShown": true,

@@ -5,7 +5,7 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream},
     process::{Child, Command, Stdio},
-    thread::sleep,
+    thread::{self, sleep},
     time::{Duration, Instant},
 };
 
@@ -65,14 +65,13 @@ impl Running {
 
     /// Stops it as a container is stopped.
     fn stop(&self) {
+        self.hears("-TERM");
+    }
+
+    fn hears(&self, signal: &str) {
         let process = self.0.id().to_string();
-        assert!(
-            Command::new("kill")
-                .args(["-TERM", &process])
-                .status()
-                .unwrap()
-                .success()
-        );
+        let told = Command::new("kill").args([signal, &process]).status();
+        assert!(told.unwrap().success());
     }
 
     /// Waits for the end. Then it says how it ended, and what there was on its two outputs.
@@ -205,8 +204,14 @@ async fn it_says_at_the_start_where_it_listens_and_who_can_sign_in() {
     assert_eq!(with_a_provider.ended().2, named);
 
     let (somebody_works_on_it, _) = server(&[database, ("OPENRUNIC_ENV", "development")]);
-    somebody_works_on_it.stop();
-    assert_eq!(somebody_works_on_it.ended().2, "");
+    // Ctrl and C.
+    somebody_works_on_it.hears("-INT");
+    let (code, said, warned) = somebody_works_on_it.ended();
+    assert_eq!((code, warned.as_str()), (Some(0), ""));
+    assert!(
+        said.contains("openrunic-api received SIGINT, shutting down\n"),
+        "{said}"
+    );
 }
 
 #[tokio::test]
@@ -452,6 +457,12 @@ async fn a_container_can_ask_whether_it_is_well() {
     assert_eq!(is_well(port), (Some(1), complaint));
 
     assert_eq!(is_well(free_port()).0, Some(1));
+
+    let mute = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = mute.local_addr().unwrap().port();
+    let hangs_up = thread::spawn(move || drop(mute.accept()));
+    assert_eq!(is_well(port).0, Some(1));
+    hangs_up.join().unwrap();
 }
 
 #[tokio::test]
@@ -464,6 +475,13 @@ async fn it_does_not_start_when_something_is_wrong() {
         assert!(said.contains(name), "{said}");
     }
     assert!(!said.contains(&unspoken));
+
+    let insecure = [
+        ("DATABASE_URL", "postgres://db/openrunic?sslmode=perhaps"),
+        ("OPENRUNIC_ENV", "development"),
+    ];
+    let said = refused(&insecure, &[]);
+    assert!(said.contains("sslmode"), "{said}");
 
     let said = refused(&[], &["start"]);
     assert_eq!(
@@ -490,4 +508,38 @@ async fn it_does_not_start_when_something_is_wrong() {
         ("PORT", &port),
     ];
     assert!(refused(&settings, &[]).starts_with("openrunic-api: "));
+}
+
+/// A computer lets a program have only so many files and connections at a time.
+#[test]
+fn it_says_why_it_does_not_start_when_the_computer_has_no_room_for_it() {
+    let port = free_port().to_string();
+    let settings = [
+        ("DATABASE_URL", "postgres://nobody@127.0.0.1:1/openrunic"),
+        ("OPENRUNIC_ENV", "development"),
+        ("PORT", &port),
+    ];
+    for files in 4.. {
+        let program = program(&settings);
+        let mut limited = Command::new("sh");
+        limited.args(["-c", "ulimit -n $0 && exec \"$@\"", &files.to_string()]);
+        limited.arg(program.get_program());
+        for (name, value) in program.get_envs() {
+            match value {
+                Some(value) => limited.env(name, value),
+                None => limited.env_remove(name),
+            };
+        }
+        let mut running = Running::start(&mut limited);
+        let mut first = String::new();
+        let said = running.0.stdout.as_mut().unwrap();
+        BufReader::new(said).read_line(&mut first).unwrap();
+        if !first.is_empty() {
+            assert!(files > 4, "{first}");
+            return;
+        }
+        let (code, _, complained) = running.ended();
+        assert_eq!(code, Some(1), "{complained}");
+        assert!(complained.starts_with("openrunic-api: "), "{complained}");
+    }
 }

@@ -14,6 +14,9 @@ use crate::Api;
 /// What went wrong with a test before it could test anything.
 type Failed = Box<dyn Error + Send + Sync>;
 
+/// Finds a setting by its name.
+type Source<'a> = &'a dyn Fn(&str) -> Option<String>;
+
 /// The API as somebody has it who works on the software: every route, with the demo vendors for
 /// prescriptions and video, and without an assistant.
 ///
@@ -35,7 +38,7 @@ type Failed = Box<dyn Error + Send + Sync>;
 ///
 /// When there is no Postgres for tests.
 pub async fn start() -> Result<Demo, Failed> {
-    start_with(|_| None).await
+    start_with(&|_| None).await
 }
 
 /// The same with some settings, such as those of an assistant.
@@ -43,11 +46,8 @@ pub async fn start() -> Result<Demo, Failed> {
 /// # Errors
 ///
 /// Like [`start`], and when something is wrong with the settings.
-pub async fn start_with(source: impl Fn(&str) -> Option<String>) -> Result<Demo, Failed> {
-    let mut api = api(source).await?;
-    let demo = Demo::new(std::mem::take(&mut api.routes)).await?;
-    api.open(demo.router());
-    Ok(demo)
+pub async fn start_with(source: Source<'_>) -> Result<Demo, Failed> {
+    begin(source, None).await
 }
 
 /// The same in the middle of the clinic day that is given: some wait, some sit in a room, and the inbox is
@@ -56,9 +56,17 @@ pub async fn start_with(source: impl Fn(&str) -> Option<String>) -> Result<Demo,
 /// # Errors
 ///
 /// Like [`start_with`].
-pub async fn start_on(today: Day, source: impl Fn(&str) -> Option<String>) -> Result<Demo, Failed> {
+pub async fn start_on(today: Day, source: Source<'_>) -> Result<Demo, Failed> {
+    begin(source, Some(today)).await
+}
+
+async fn begin(source: Source<'_>, today: Option<Day>) -> Result<Demo, Failed> {
     let mut api = api(source).await?;
-    let demo = Demo::on(today, std::mem::take(&mut api.routes)).await?;
+    let routes = std::mem::take(&mut api.routes);
+    let demo = match today {
+        None => Demo::new(routes).await,
+        Some(today) => Demo::on(today, routes).await,
+    }?;
     api.open(demo.router());
     Ok(demo)
 }
@@ -69,10 +77,10 @@ pub async fn start_on(today: Day, source: impl Fn(&str) -> Option<String>) -> Re
 ///
 /// When a demo vendor cannot be started.
 pub async fn routes() -> Result<Vec<Route>, Failed> {
-    Ok(api(|_| None).await?.routes)
+    Ok(api(&|_| None).await?.routes)
 }
 
-async fn api(source: impl Fn(&str) -> Option<String>) -> Result<Api, Failed> {
+async fn api(source: Source<'_>) -> Result<Api, Failed> {
     let log: Log = Arc::new(|line| eprintln!("{line}"));
     let known = |name: &str| {
         source(name).or_else(|| match name {

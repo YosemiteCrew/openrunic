@@ -80,7 +80,7 @@ async fn a_practice_without_a_vendor_is_told_so() {
         "OPENRUNIC_AUTH_MODE" => Some("demo-tokens".to_owned()),
         _ => None,
     };
-    let api = testing::start_with(production).await.unwrap();
+    let api = testing::start_with(&production).await.unwrap();
     let chart = Chart::new(&api, everything(&api, api.practice, OKAFOR).await).await;
     let doctor = api.signed_in(chart.doctor.clone());
     assert!(!chart.rows.contains_key("/telehealth"));

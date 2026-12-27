@@ -44,6 +44,9 @@ crates/database       Every table, the migrations, and the one way to reach a pr
 crates/{ccda,cds-hooks,clinical-safety,collections,fhir,growth,hl7v2,inventory,quality,terminology}
                       The packages of the same name in Rust; each package goes when the API moves
 crates/x12            X12 eligibility, claims, remittance and prior-authorisation codecs (Rust)
+crates/api-core       What every route of the API shares: who is asking, which charts they may open, what is
+                      written down, and how an answer looks. Its README says how to add a route (Rust)
+crates/api-*          The routes themselves, a crate for each area (Rust)
 
 docs/adr              Architecture decisions. Read them before the code they govern:
                       0002 relational Postgres with FHIR at the boundary (schema and FHIR work)

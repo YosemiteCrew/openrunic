@@ -26,11 +26,21 @@ indexing_slicing = "deny"
 
 [workspace.dependencies]
 jiff = { version = "1.1", default-features = false, features = ["std"] }
+openrunic-adapters = { path = "crates/adapters" }
+openrunic-agent = { path = "crates/agent" }
 openrunic-agent-tools = { path = "crates/agent-tools" }
+openrunic-api-core = { path = "crates/api-core" }
+openrunic-api-patients = { path = "crates/api-patients" }
+openrunic-ccda = { path = "crates/ccda" }
+openrunic-cds-hooks = { path = "crates/cds-hooks" }
+openrunic-clinical-safety = { path = "crates/clinical-safety" }
+openrunic-collections = { path = "crates/collections" }
 openrunic-database = { path = "crates/database" }
 openrunic-fhir = { path = "crates/fhir" }
 openrunic-forms-engine = { path = "crates/forms-engine" }
+openrunic-growth = { path = "crates/growth" }
 openrunic-hl7v2 = { path = "crates/hl7v2" }
+openrunic-inventory = { path = "crates/inventory" }
 openrunic-quality = { path = "crates/quality" }
 openrunic-schema = { path = "crates/schema" }
 openrunic-terminology = { path = "crates/terminology" }

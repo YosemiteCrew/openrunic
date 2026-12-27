@@ -298,13 +298,13 @@ async fn without_a_service_there_are_no_rooms() {
     let appointment = booked(&demo, Some(patient), json!({})).await.id;
     let other = booked(&demo, Some(patient), json!({})).await.id;
     let there = under_way(&demo, other, json!({})).await.id;
-    for (address, body) in [
-        (path::open_visit(appointment), json!({})),
-        (path::join_visit(there), guest(patient)),
-        (path::end_visit(there), json!({})),
+    for (step, address, body) in [
+        ("open", path::open_visit(appointment), json!({})),
+        ("join", path::join_visit(there), guest(patient)),
+        ("end", path::end_visit(there), json!({})),
     ] {
         let answer = clinician.post(&address, &body).await;
-        assert_eq!(answer.status, 501, "{address}: {answer}");
+        assert_eq!(answer.status, 501, "{step}: {answer}");
         let said = "This deployment has no telehealth vendor configured.";
         assert_eq!(detail(&answer), said);
     }
@@ -678,7 +678,7 @@ async fn the_visits_of_a_day_can_be_listed() {
     let [first, second, third] = [&there[0], &there[1], &there[2]].map(|visit| visit.id);
     let listed = async |query: &str| {
         let answer = reception.get(&format!("{}?{query}", path::VISITS)).await;
-        assert_eq!(answer.status, 200, "{query}: {answer}");
+        assert_eq!(answer.status, 200, "{answer}");
         let page: Page<VisitAnswer> = answer.json().unwrap();
         page.iter().map(|visit| visit.id).collect::<Vec<_>>()
     };
@@ -739,19 +739,19 @@ async fn rooms_are_for_staff_whatever_says_that_somebody_is_a_patient() {
     for who in patients {
         let person = demo.signed_in(who.clone());
         let answers = [
-            (path::VISITS.to_owned(), person.get(path::VISITS).await),
-            (path::visit(there), person.get(&path::visit(there)).await),
-            (path::open_visit(appointment), {
+            ("list", person.get(path::VISITS).await),
+            ("read", person.get(&path::visit(there)).await),
+            ("open", {
                 person
                     .post(&path::open_visit(appointment), &json!({}))
                     .await
             }),
-            (path::end_visit(there), {
+            ("end", {
                 person.post(&path::end_visit(there), &json!({})).await
             }),
         ];
-        for (address, answer) in answers {
-            assert_eq!(answer.status, 403, "{address} as {who:?}: {answer}");
+        for (step, answer) in answers {
+            assert_eq!(answer.status, 403, "{step} as {who:?}: {answer}");
             assert_eq!(detail(&answer), "Telehealth rooms are managed by staff.");
         }
         let join = person.post(&path::join_visit(there), &guest(patient)).await;
@@ -799,7 +799,7 @@ async fn a_slot_without_a_patient_can_have_a_room() {
 /// Somebody who was looking after a patient and does not any more.
 async fn is_refused(person: &Person<'_>, address: &str, body: &Value) {
     let answer = person.post(address, body).await;
-    assert_eq!(answer.status, 404, "{address}: {answer}");
+    assert_eq!(answer.status, 404, "{answer}");
 }
 
 /// What state a visit is in says that there is one.

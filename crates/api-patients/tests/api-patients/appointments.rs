@@ -680,12 +680,16 @@ async fn whoever_looks_at_bookings_is_written_down() {
         let answer = desk.get(&path).await;
         assert_eq!(answer.status, 200, "{answer}");
         let entries = trail_since(&demo, before).await;
-        assert_eq!(actions(&entries), written, "{path}");
+        assert_eq!(actions(&entries), written);
         let read = entries.last().unwrap();
         assert_eq!(read.patient_id, Some(patient));
         let targets = read.metadata.as_ref().unwrap()["targets"].as_array();
         let shown = targets.unwrap().iter().map(|target| &target["type"]);
         let shown: Vec<_> = shown.collect();
-        assert_eq!(shown, ["Appointment", "AppointmentStatusHistory"], "{path}");
+        assert_eq!(
+            shown,
+            ["Appointment", "AppointmentStatusHistory"],
+            "{written:?}"
+        );
     }
 }

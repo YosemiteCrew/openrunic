@@ -110,7 +110,7 @@ fn a_mistake_in_the_settings_stops_the_assistant_and_nothing_else() {
     let secret = "OPENRUNIC_AGENT_APPROVAL_SECRET";
     let model = "OPENRUNIC_AGENT_BASE_URL";
     let elsewhere = "OPENRUNIC_AGENT_API_BASE_URL";
-    for (name, value, named) in [
+    let mistakes = [
         // Confirmations are signed with it.
         (secret, "", secret),
         (secret, "short", secret),
@@ -121,10 +121,11 @@ fn a_mistake_in_the_settings_stops_the_assistant_and_nothing_else() {
             "OPENRUNIC_AGENT_PHI_EGRESS",
         ),
         (elsewhere, "somewhere", elsewhere),
-    ] {
+    ];
+    for (place, (name, value, named)) in mistakes.into_iter().enumerate() {
         let settings = [(name, value)];
         let (routes, told) = routes_with(also(&settings), None);
-        assert_eq!(routes.len(), 0, "{name}={value}");
+        assert_eq!(routes.len(), 0, "mistake {place}");
         let [told] = &told[..] else {
             panic!("{told:?}");
         };

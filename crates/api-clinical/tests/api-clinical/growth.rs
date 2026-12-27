@@ -465,7 +465,7 @@ async fn everything_else_that_was_observed_stays_on_the_chart_whatever_its_state
 /// An empty chart would say that nobody has ever measured this child.
 #[tokio::test]
 async fn there_is_no_chart_for_somebody_whose_sex_at_birth_is_not_known() {
-    for sex in ["OTHER", "UNKNOWN"] {
+    for (place, sex) in ["OTHER", "UNKNOWN"].into_iter().enumerate() {
         let child = Child::new(sex).await;
         child.weight(9.0, "2025-02-15").await;
         let answer = child
@@ -473,7 +473,7 @@ async fn there_is_no_chart_for_somebody_whose_sex_at_birth_is_not_known() {
             .signed_in_as("clinician")
             .get(&path::growth(child.id))
             .await;
-        assert_eq!(answer.status, 400, "{sex}: {answer}");
+        assert_eq!(answer.status, 400, "{place}: {answer}");
         let problem = answer.problem().unwrap();
         assert_eq!(problem.kind, Kind::MalformedRequest);
         assert_eq!(

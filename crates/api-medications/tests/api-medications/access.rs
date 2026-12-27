@@ -332,24 +332,22 @@ async fn a_list_with_a_strangers_medicine_on_it_is_refused() {
     let clinician = demo.signed_in_as("clinician");
     let patient = stranger_to_all(&demo).await;
     let medicines = Medicines::made_up(&demo, patient).await;
-    for path in [
-        format!("{}?status=ACTIVE&pageSize=100", path::STATEMENTS),
-        format!(
-            "{}?prescriberId={}&pageSize=100",
+    for (list, query) in [
+        (path::STATEMENTS, "status=ACTIVE&pageSize=100".to_owned()),
+        (
             path::PRESCRIPTIONS,
-            clinician.user
+            format!("prescriberId={}&pageSize=100", clinician.user),
         ),
-        format!(
-            "{}?prescriptionId={}",
+        (
             path::FILLS,
-            medicines.prescriptions[1].id
+            format!("prescriptionId={}", medicines.prescriptions[1].id),
         ),
     ] {
-        let answer = clinician.get(&path).await;
+        let answer = clinician.get(&format!("{list}?{query}")).await;
         assert_eq!(
             (answer.status, detail(&answer).as_str()),
             (404, "No such patient."),
-            "{path}"
+            "{list}"
         );
     }
 }

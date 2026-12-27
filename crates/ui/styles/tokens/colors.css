@@ -92,6 +92,9 @@
      it when the message must be unmissable rather than merely present. */
   --status-danger-solid: var(--danger-deep);
   --status-danger-solid-edge: var(--danger-deep-edge);
+  /* What somebody should look at before they go on. It stands between neutral and danger. */
+  --status-caution: var(--caramel);
+  --status-caution-wash: color-mix(in srgb, var(--caramel) 16%, var(--bone));
 
   /* --- data viz: warm-shifted, never library defaults --- */
   --viz-1: #2e211a;

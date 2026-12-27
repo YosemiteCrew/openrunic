@@ -250,6 +250,20 @@ fn a_field_with_a_list_below_it_says_where_the_list_is() {
 }
 
 #[test]
+fn a_field_can_suggest_what_is_often_typed_there() {
+    let room = |list| {
+        shown(Input {
+            label: "Room",
+            list,
+            ..Input::default()
+        })
+    };
+    // Anything else can be typed as well, so it is no menu, and the browser offers the list by itself.
+    assert!(room("rooms").has("input[list=rooms]:not([role])"));
+    assert!(!room("").has("[list]"));
+}
+
+#[test]
 fn a_text_comes_back_as_it_was_typed() {
     // A browser throws away the first line break in a text area.
     for text in [
@@ -370,6 +384,18 @@ fn a_menu_offers_every_option_and_says_which_one_is_chosen() {
     assert!(select.has(".or-select.filters__provider"));
     // The arrow is a picture of what the browser says by itself.
     assert!(select.has("select + svg.or-select__chevron[aria-hidden=true]"));
+}
+
+#[test]
+fn a_menu_outside_of_its_form_says_which_one_it_belongs_to() {
+    let filter = shown(Select {
+        label: "Provider",
+        name: "provider",
+        form: "filters",
+        ..Select::default()
+    });
+    assert!(filter.has("select[name=provider][form=filters]"));
+    assert!(!provider("p1").has("[form]"));
 }
 
 #[test]

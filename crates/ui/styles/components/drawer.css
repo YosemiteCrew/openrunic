@@ -124,6 +124,37 @@
   background: var(--bg-page);
 }
 
+/* On paper --------------------------------------------------------------- */
+
+/* Whoever prints while it is open wants what lies in it, from its first line to its last, and neither the
+   page behind it nor anything to press. */
+@media print {
+  body:has(.or-drawer__panel[open])
+    :not(:has(.or-drawer__panel)):not(.or-drawer__panel):not(.or-drawer__panel *) {
+    display: none;
+  }
+
+  .or-drawer,
+  .or-drawer__panel {
+    position: static;
+    display: block;
+    width: auto;
+    height: auto;
+    max-height: none;
+    background: none;
+    box-shadow: none;
+  }
+
+  .or-drawer__body {
+    overflow: visible;
+  }
+
+  .or-drawer__header .or-icon-btn,
+  .or-drawer__footer {
+    display: none;
+  }
+}
+
 /* Motion ----------------------------------------------------------------- */
 
 /* It comes in from the edge at which it stays. prefers-reduced-motion is handled globally in

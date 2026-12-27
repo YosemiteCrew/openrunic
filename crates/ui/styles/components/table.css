@@ -152,3 +152,14 @@
   z-index: 1;
   background: var(--surface-data);
 }
+
+/* On paper --------------------------------------------------------------- */
+
+/* Nobody can scroll a sheet of paper. The words of a row wrap there, because otherwise the last column is cut off, and
+   that is usually the one with the sum in it. */
+@media print {
+  .or-table__th,
+  .or-table__td {
+    white-space: normal;
+  }
+}

@@ -159,6 +159,38 @@ fn a_drawer_scrolls_as_a_whole_where_the_screen_is_low() {
 }
 
 #[test]
+fn a_drawer_that_is_open_is_printed_whole_and_without_the_page_behind_it() {
+    let on_paper = |value: &str| (value.to_owned(), "@media print".to_owned());
+    let everything_else = "body:has(.or-drawer__panel[open]) \
+                           :not(:has(.or-drawer__panel)):not(.or-drawer__panel):not(.or-drawer__panel *)";
+    assert_eq!(values(everything_else, "display"), [on_paper("none")]);
+    assert_eq!(
+        values(".or-drawer__panel", "max-height").last(),
+        Some(&on_paper("none"))
+    );
+    assert_eq!(
+        values(".or-drawer__body", "overflow"),
+        [on_paper("visible")]
+    );
+    assert_eq!(
+        values(".or-drawer__footer", "display").last(),
+        Some(&on_paper("none"))
+    );
+}
+
+#[test]
+fn a_table_on_paper_wraps_its_words_because_nobody_can_scroll_there() {
+    let on_paper = |value: &str| (value.to_owned(), "@media print".to_owned());
+    for cell in [".or-table__th", ".or-table__td"] {
+        assert_eq!(
+            values(cell, "white-space").last(),
+            Some(&on_paper("normal")),
+            "{cell}"
+        );
+    }
+}
+
+#[test]
 fn a_menu_that_is_open_when_the_window_gets_wide_does_not_fall_out_of_the_bar() {
     let wide = "@media (min-width: 768px)";
     let place = |selector| values(selector, "position");

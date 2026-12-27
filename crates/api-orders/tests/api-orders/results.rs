@@ -1,0 +1,714 @@
+//! Results: what comes back from the laboratory, who looks at it, and what is off their list then.
+
+use openrunic_api_core::{Actor, Kind, Page, Principal};
+use openrunic_api_orders::{
+    path,
+    results::{AnalyteAnswer, ReportAnswer},
+};
+use openrunic_database::tables::{
+    inbox::{Task, TaskStatus},
+    orders::{DiagnosticReport, ResultObservation, ServiceRequest, Specimen},
+};
+use openrunic_schema::Instant;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::support::{Clinic, NOBODY, changes_only, finds, just, refused, says, told, with, wrong};
+
+/// A report about Testina with this to say about it.
+async fn report(clinic: &Clinic, more: Value) -> DiagnosticReport {
+    clinic.add(clinic.testina.new_report(), more).await
+}
+
+#[tokio::test]
+async fn a_report_gets_the_usual_where_nothing_is_said() {
+    let clinic = Clinic::open().await;
+    let doctor = clinic.doctor();
+    let new = clinic.testina.new_report();
+    let answer = doctor.post(path::RESULTS, &new).await;
+    let report: ReportAnswer = told(&answer, 201);
+    // The laboratory has not said when it was, so it was now. That is by the clock of the database.
+    assert_eq!((*report.created_at - *report.issued_at).as_mins(), 0);
+    let address = path::result(report.id);
+    assert_eq!(answer.header("location"), address);
+
+    let usual = json!({
+        "id": report.id,
+        "encounterId": null,
+        "serviceRequestId": null,
+        "specimenId": null,
+        "status": "FINAL",
+        "category": "LAB",
+        "codeSystem": "http://loinc.org",
+        "performingLabName": null,
+        "abnormalFlag": "NORMAL",
+        "narrative": null,
+        "rawStorageKey": null,
+        "effectiveAt": null,
+        "issuedAt": report.issued_at,
+        "reviewedById": null,
+        "reviewedAt": null,
+        "analyteCount": 0,
+        "mostAbnormal": null,
+        "createdAt": report.created_at,
+        "updatedAt": report.updated_at,
+    });
+    assert_eq!(told::<Value>(&answer, 201), with(new, usual));
+    assert_eq!(
+        told::<ReportAnswer>(&doctor.get(&address).await, 200),
+        report
+    );
+    // Nothing was measured one by one, and nothing is made up.
+    let analytes = doctor.get(&path::analytes(report.id)).await;
+    assert_eq!(told::<Page<AnalyteAnswer>>(&analytes, 200).data, []);
+}
+
+#[tokio::test]
+async fn a_report_is_recorded_together_with_everything_that_was_measured() {
+    let clinic = Clinic::open().await;
+    let doctor = clinic.doctor();
+    let order: ServiceRequest = clinic.add(clinic.testina.new_order(), json!({})).await;
+    let specimen: Specimen = clinic.add(clinic.testina.new_specimen(), json!({})).await;
+    let all = json!({
+        "encounterId": clinic.testina.visit,
+        "serviceRequestId": order.id,
+        "specimenId": specimen.id,
+        "status": "PRELIMINARY",
+        "category": "PROCEDURE",
+        "codeSystem": "http://example.invalid/codes",
+        "performingLabName": "Testville Reference Lab",
+        "abnormalFlag": "CRITICAL",
+        "narrative": "Haemoglobin is low.",
+        "rawStorageKey": "results/raw/000114.hl7",
+        "effectiveAt": "2026-08-12T08:00:00.000Z",
+        "issuedAt": "2026-08-12T10:00:00.000Z",
+    });
+    let all = with(clinic.testina.new_report(), all);
+    let least = json!({
+        "sequence": 0,
+        "code": "789-8",
+        "display": "Erythrocytes",
+        "effectiveAt": "2026-08-12T08:30:00.000Z",
+    });
+    let most = json!({
+        "sequence": 1,
+        "status": "PRELIMINARY",
+        "loincCode": "718-7",
+        "code": "HGB",
+        "codeSystem": "http://example.invalid/codes",
+        "display": "Haemoglobin",
+        "valueNumber": 11.2,
+        "valueText": "11.2",
+        "valueCode": "LOW",
+        "unit": "g/dL",
+        "referenceLow": 12.5,
+        "referenceHigh": 16.5,
+        "referenceRangeText": "12.5 to 16.5",
+        "interpretationCode": "L",
+        "abnormalFlag": "ABNORMAL",
+        "effectiveAt": "2026-08-12T08:00:00.000Z",
+    });
+    // The laboratory sends them in any order it likes.
+    let results = json!({ "results": [most, least] });
+    let answer = doctor
+        .post(path::RESULTS, &with(all.clone(), results))
+        .await;
+    says(&answer, 201, &all);
+    says(&doctor.get(answer.header("location")).await, 200, &all);
+
+    let report = told::<ReportAnswer>(&answer, 201).id;
+    let page = doctor.get(&path::analytes(report)).await;
+    let page: Page<Value> = told(&page, 200);
+    let [first, second] = &page.data[..] else {
+        panic!("{:?}", page.data);
+    };
+    let of_the_report = |analyte: &Value| {
+        json!({
+            "id": analyte["id"],
+            "diagnosticReportId": report,
+            "patientId": clinic.testina.patient,
+            "createdAt": analyte["createdAt"],
+            "updatedAt": analyte["updatedAt"],
+        })
+    };
+    let usual = json!({
+        "status": "FINAL",
+        "loincCode": null,
+        "codeSystem": "http://loinc.org",
+        "valueNumber": null,
+        "valueText": null,
+        "valueCode": null,
+        "unit": null,
+        "referenceLow": null,
+        "referenceHigh": null,
+        "referenceRangeText": null,
+        "interpretationCode": null,
+        "abnormalFlag": "NORMAL",
+    });
+    // Neither was measured before.
+    let least = with(least, json!({ "previous": [] }));
+    let most = with(most, json!({ "previous": [] }));
+    assert_eq!(first, &with(with(least, usual), of_the_report(first)));
+    assert_eq!(second, &with(most, of_the_report(second)));
+}
+
+#[tokio::test]
+async fn an_analyte_that_cannot_be_recorded_keeps_the_whole_report_out() {
+    let clinic = Clinic::open().await;
+    let doctor = clinic.doctor();
+    let analyte = |sequence, day: &str| {
+        json!({
+            "sequence": sequence,
+            "code": "718-7",
+            "display": "Haemoglobin",
+            "valueNumber": 11.2,
+            "effectiveAt": format!("{day}T08:00:00.000Z"),
+        })
+    };
+    let before = clinic.records().await;
+    // It is only the table that has no room for the year 0.
+    let results = json!({ "results": [analyte(0, "2026-08-12"), analyte(1, "0000-01-01")] });
+    let answer = doctor
+        .post(path::RESULTS, &with(clinic.testina.new_report(), results))
+        .await;
+    assert_eq!(answer.status, 422, "{answer}");
+    assert_eq!(clinic.records().await, before);
+}
+
+#[tokio::test]
+async fn a_correction_of_a_report_changes_what_it_names_and_nothing_else() {
+    let clinic = Clinic::open().await;
+    let doctor = clinic.doctor();
+    let address = path::result(report(&clinic, json!({})).await.id);
+    for change in [
+        json!({
+            "status": "CORRECTED",
+            "category": "IMAGING",
+            "display": "CBC panel, corrected",
+            "performingLabName": "Testville Reference Lab",
+            "abnormalFlag": "CRITICAL",
+            "narrative": "Corrected haemoglobin.",
+            "rawStorageKey": "results/raw/000115.hl7",
+            "effectiveAt": "2026-08-13T10:00:00.000Z",
+        }),
+        json!({ "status": "AMENDED" }),
+        json!({ "effectiveAt": "2026-08-14T10:00:00.000Z" }),
+    ] {
+        changes_only(&doctor, &address, &change).await;
+    }
+}
+
+#[tokio::test]
+async fn who_has_looked_at_a_report_cannot_be_corrected() {
+    let clinic = Clinic::open().await;
+    let doctor = clinic.doctor();
+    let report = report(&clinic, json!({})).await;
+    let address = path::result(report.id);
+    for change in [
+        json!({ "reviewedAt": "2026-08-13T10:00:00.000Z" }),
+        json!({ "reviewedById": clinic.testina.doctor }),
+        json!({ "patientId": clinic.dummonde.patient }),
+        json!({ "results": [] }),
+    ] {
+        let named = with(
+            json!({ "narrative": "And something else." }),
+            change.clone(),
+        );
+        let answer = doctor.patch(&address, &named).await;
+        assert_eq!(refused(&answer, 422).errors.len(), 1, "{change}: {answer}");
+    }
+    let nothing = doctor.patch(&address, &json!({})).await;
+    assert_eq!(
+        wrong(&nothing),
+        [": the patch must change at least one field"]
+    );
+    assert_eq!(clinic.row::<DiagnosticReport>(report.id).await, report);
+}
+
+#[tokio::test]
+async fn reports_are_found_by_what_they_say_and_by_whether_anybody_has_looked() {
+    let clinic = Clinic::open().await;
+    let doctor = clinic.doctor();
+    let order: ServiceRequest = clinic.add(clinic.testina.new_order(), json!({})).await;
+    let first = json!({
+        "serviceRequestId": order.id,
+        "issuedAt": "2026-08-12T09:00:00.000Z",
+        "createdAt": "2026-08-20T09:00:00.000Z",
+    });
+    let one = report(&clinic, first).await.id;
+    let second = json!({
+        "encounterId": clinic.dummonde.visit,
+        "status": "PRELIMINARY",
+        "category": "IMAGING",
+        "abnormalFlag": "CRITICAL",
+        "issuedAt": "2026-08-18T09:00:00.000Z",
+        "effectiveAt": "2026-08-18T08:00:00.000Z",
+        "reviewedAt": "2026-08-18T12:00:00.000Z",
+        "reviewedById": clinic.dummonde.doctor,
+        "createdAt": "2026-08-19T09:00:00.000Z",
+    });
+    let second: DiagnosticReport = clinic.add(clinic.dummonde.new_report(), second).await;
+    let two = second.id;
+    let of_testina = format!("patientId={}", clinic.testina.patient);
+    let of_the_visit = format!("encounterId={}", clinic.dummonde.visit);
+    let of_the_order = format!("serviceRequestId={}", order.id);
+    let questions: [(&str, &[Uuid]); 19] = [
+        ("", &[one, two]),
+        (&of_testina, &[one]),
+        (&of_the_visit, &[two]),
+        (&of_the_order, &[one]),
+        ("status=PRELIMINARY", &[two]),
+        ("status=CANCELLED", &[]),
+        ("category=IMAGING", &[two]),
+        ("abnormalFlag=CRITICAL", &[two]),
+        ("reviewed=false", &[one]),
+        ("reviewed=true", &[two]),
+        ("from=2026-08-18T09:00:00.000Z", &[two]),
+        ("to=2026-08-18T09:00:00.000Z", &[one]),
+        ("sort=issuedAt", &[one, two]),
+        ("sort=issuedAt&order=desc", &[two, one]),
+        // Without a time it is not the first of all, it is unknown.
+        ("sort=effectiveAt", &[two, one]),
+        ("sort=effectiveAt&order=desc", &[one, two]),
+        ("sort=createdAt", &[two, one]),
+        ("sort=createdAt&order=desc", &[one, two]),
+        ("reviewed=false&abnormalFlag=CRITICAL", &[]),
+    ];
+    finds(&doctor, path::RESULTS, &[one, two], &questions).await;
+}
+
+#[tokio::test]
+async fn a_set_of_reports_is_answered_with_those_that_are_there() {
+    let clinic = Clinic::open().await;
+    let doctor = clinic.doctor();
+    let one = report(&clinic, json!({ "issuedAt": "2026-08-18T09:00:00.000Z" }))
+        .await
+        .id;
+    let two = report(&clinic, json!({ "issuedAt": "2026-08-12T09:00:00.000Z" }))
+        .await
+        .id;
+    // An app writes the comma as `%2C`, a person as a comma.
+    for comma in [",", "%2C"] {
+        let ids = [one, NOBODY, two].map(|id| id.to_string()).join(comma);
+        let answer = doctor.get(&format!("{}?ids={ids}", path::RESULTS)).await;
+        let page: Page<ReportAnswer> = told(&answer, 200);
+        let found: Vec<_> = page.data.iter().map(|report| report.id).collect();
+        assert_eq!(found, [two, one]);
+        assert_eq!(page.page.total, 2);
+    }
+
+    let more_than_a_page = vec![one.to_string(); 101].join(",");
+    for ids in [
+        String::new(),
+        format!("{one},"),
+        "not-one".to_owned(),
+        more_than_a_page,
+    ] {
+        let answer = doctor.get(&format!("{}?ids={ids}", path::RESULTS)).await;
+        let issues = refused(&answer, 400).errors;
+        assert!(!issues.is_empty(), "{answer}");
+        assert!(
+            issues.iter().all(|issue| issue.path.starts_with("ids")),
+            "{answer}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_analytes_of_a_report_come_in_its_own_order_and_in_pages() {
+    let clinic = Clinic::open().await;
+    let doctor = clinic.doctor();
+    let wanted = report(&clinic, json!({})).await.id;
+    let other = report(&clinic, json!({})).await.id;
+    let analyte = async |report: Uuid, sequence: i32, effective: &str, created: &str| {
+        let analyte = json!({
+            "diagnosticReportId": report,
+            "patientId": clinic.testina.patient,
+            "sequence": sequence,
+            "code": "718-7",
+            "display": "Haemoglobin",
+            "effectiveAt": effective,
+            "createdAt": created,
+        });
+        clinic
+            .demo
+            .insert::<ResultObservation>(&analyte)
+            .await
+            .unwrap()
+            .id
+    };
+    let (early, middle, late) = (
+        "2026-08-12T08:00:00.000Z",
+        "2026-08-13T08:00:00.000Z",
+        "2026-08-14T08:00:00.000Z",
+    );
+    let one = analyte(wanted, 1, late, middle).await;
+    let two = analyte(wanted, 2, early, late).await;
+    let ten = analyte(wanted, 10, middle, early).await;
+    analyte(other, 0, early, early).await;
+
+    for (query, expected, total) in [
+        ("", vec![one, two, ten], 3),
+        ("?sort=sequence&order=desc", vec![ten, two, one], 3),
+        ("?sort=effectiveAt", vec![two, ten, one], 3),
+        ("?sort=effectiveAt&order=desc", vec![one, ten, two], 3),
+        ("?sort=createdAt", vec![ten, one, two], 3),
+        ("?sort=createdAt&order=desc", vec![two, one, ten], 3),
+        ("?pageSize=2", vec![one, two], 3),
+        ("?pageSize=2&page=2", vec![ten], 3),
+        ("?pageSize=2&page=3", vec![], 3),
+    ] {
+        let answer = doctor
+            .get(&format!("{}{query}", path::analytes(wanted)))
+            .await;
+        let page: Page<AnalyteAnswer> = told(&answer, 200);
+        let found: Vec<_> = page.data.iter().map(|analyte| analyte.id).collect();
+        assert_eq!((found, page.page.total), (expected, total), "{query}");
+    }
+}
+
+/// A potassium, and what else there is to say about it.
+fn potassium(sequence: i32, value: f64, more: Value) -> Value {
+    let analyte = json!({
+        "sequence": sequence,
+        "code": "2823-3",
+        "display": "Potassium",
+        "valueNumber": value,
+        "unit": "mmol/L",
+        "referenceLow": 3.5,
+        "referenceHigh": 5.1,
+        "effectiveAt": "2026-08-12T08:00:00.000Z",
+    });
+    with(analyte, more)
+}
+
+#[tokio::test]
+async fn a_report_says_which_of_its_values_is_furthest_from_normal() {
+    let clinic = Clinic::open().await;
+    let doctor = clinic.doctor();
+    let sodium = |sequence, flag| {
+        json!({
+            "sequence": sequence,
+            "code": "2951-2",
+            "display": "Sodium",
+            "valueText": "see comment",
+            "valueCode": "SEE",
+            "abnormalFlag": flag,
+            "effectiveAt": "2026-08-12T08:00:00.000Z",
+        })
+    };
+    let found = |value: f64, flag| {
+        json!({
+            "display": "Potassium",
+            "valueNumber": value,
+            "valueText": null,
+            "valueCode": null,
+            "unit": "mmol/L",
+            "referenceLow": 3.5,
+            "referenceHigh": 5.1,
+            "abnormalFlag": flag,
+        })
+    };
+    let said = json!({ "abnormalFlag": "CRITICAL" });
+    let mut reports = Vec::new();
+    for (results, worst) in [
+        (json!([]), Value::Null),
+        // The limits themselves are normal.
+        (
+            json!([potassium(0, 3.5, json!({})), potassium(1, 5.1, json!({}))]),
+            Value::Null,
+        ),
+        // Not the first that is out of its range, and the first of two that are critical, whichever was sent first.
+        (
+            json!([
+                potassium(2, 6.4, said.clone()),
+                sodium(0, "ABNORMAL"),
+                potassium(1, 6.2, said.clone()),
+            ]),
+            found(6.2, "CRITICAL"),
+        ),
+        // The laboratory has sent no flag.
+        (
+            json!([sodium(0, "NORMAL"), potassium(1, 3.4, json!({}))]),
+            found(3.4, "ABNORMAL"),
+        ),
+        (
+            json!([potassium(0, 5.2, json!({}))]),
+            found(5.2, "ABNORMAL"),
+        ),
+        // A flag stands also where the number says nothing.
+        (
+            json!([potassium(0, 4.2, said.clone())]),
+            found(4.2, "CRITICAL"),
+        ),
+        // Whatever was not measured, or was somebody else's, is not a finding, however far it is from normal.
+        (
+            json!([
+                potassium(0, 9.1, with(said.clone(), json!({ "status": "CANCELLED" }))),
+                potassium(1, 9.2, with(said, json!({ "status": "ENTERED_IN_ERROR" }))),
+                potassium(2, 5.3, json!({ "status": "CORRECTED" })),
+            ]),
+            found(5.3, "ABNORMAL"),
+        ),
+        (
+            json!([potassium(0, 9.3, json!({ "status": "ENTERED_IN_ERROR" }))]),
+            Value::Null,
+        ),
+        (
+            json!([sodium(0, "ABNORMAL")]),
+            json!({
+                "display": "Sodium",
+                "valueNumber": null,
+                "valueText": "see comment",
+                "valueCode": "SEE",
+                "unit": null,
+                "referenceLow": null,
+                "referenceHigh": null,
+                "abnormalFlag": "ABNORMAL",
+            }),
+        ),
+    ] {
+        let expected = json!({
+            "analyteCount": results.as_array().map(Vec::len),
+            "mostAbnormal": worst,
+        });
+        let new = with(clinic.testina.new_report(), json!({ "results": results }));
+        let answer = doctor.post(path::RESULTS, &new).await;
+        says(&answer, 201, &expected);
+        let address = answer.header("location");
+        says(&doctor.get(address).await, 200, &expected);
+        let change = json!({ "display": "Corrected" });
+        says(&doctor.patch(address, &change).await, 200, &expected);
+        reports.push((told::<ReportAnswer>(&answer, 201).id, expected));
+    }
+
+    // In a list each has its own, and signing one off does not change what was measured.
+    let ids: Vec<_> = reports.iter().map(|(id, _)| id.to_string()).collect();
+    let list = format!("{}?ids={}", path::RESULTS, ids.join(","));
+    let page: Page<Value> = told(&doctor.get(&list).await, 200);
+    assert_eq!(page.data.len(), reports.len());
+    for (id, expected) in reports {
+        let mut listed = page.data.iter();
+        let listed = listed.find(|report| report["id"] == json!(id)).unwrap();
+        assert_eq!(listed["analyteCount"], expected["analyteCount"]);
+        assert_eq!(listed["mostAbnormal"], expected["mostAbnormal"]);
+        says(
+            &just(&doctor, &path::review_result(id)).await,
+            200,
+            &expected,
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_analyte_comes_with_what_it_was_the_last_times() {
+    let clinic = Clinic::open().await;
+    let doctor = clinic.doctor();
+    let measured = async |about: Value, results: Value| {
+        let new = with(about, json!({ "results": results }));
+        let answer = doctor.post(path::RESULTS, &new).await;
+        told::<ReportAnswer>(&answer, 201).id
+    };
+    let on = |day: &str| json!({ "effectiveAt": format!("2026-{day}T08:00:00.000Z") });
+    let of_testina = || clinic.testina.new_report();
+
+    // The oldest of four is one too many, and the unit is the one of that day.
+    measured(of_testina(), json!([potassium(0, 4.1, on("01-10"))])).await;
+    let march = with(on("03-11"), json!({ "unit": "mg/dL" }));
+    measured(of_testina(), json!([potassium(0, 19.5, march)])).await;
+    let words = json!({
+        "sequence": 0,
+        "code": "2823-3",
+        "display": "Potassium",
+        "valueText": "haemolysed",
+        "valueCode": "HEM",
+        "unit": "mmol/L",
+    });
+    measured(of_testina(), json!([with(words, on("06-14"))])).await;
+    // None of these is an earlier potassium of hers that still stands.
+    for no_value in ["CANCELLED", "ENTERED_IN_ERROR"] {
+        let taken_back = with(on("07-01"), json!({ "status": no_value }));
+        measured(of_testina(), json!([potassium(0, 9.1, taken_back)])).await;
+        let no_report = with(of_testina(), json!({ "status": no_value }));
+        measured(no_report, json!([potassium(0, 9.2, on("07-02"))])).await;
+    }
+    for other in [
+        json!({ "code": "2951-2" }),
+        json!({ "codeSystem": "http://example.invalid/codes" }),
+    ] {
+        let other = with(on("07-03"), other);
+        measured(of_testina(), json!([potassium(0, 9.3, other)])).await;
+    }
+    let of_dummonde = clinic.dummonde.new_report();
+    measured(of_dummonde, json!([potassium(0, 9.4, on("07-04"))])).await;
+    measured(of_testina(), json!([potassium(0, 9.5, on("08-13"))])).await;
+
+    // In the report itself there was an earlier one the same morning.
+    let morning = json!({ "effectiveAt": "2026-08-12T06:00:00.000Z" });
+    let today = json!([potassium(0, 5.9, morning), potassium(1, 6.2, json!({})),]);
+    let today = measured(of_testina(), today).await;
+    let page = doctor.get(&path::analytes(today)).await;
+    let page: Page<Value> = told(&page, 200);
+    let value =
+        |number: Option<f64>, text: Option<&str>, code: Option<&str>, unit: &str, at: &str| {
+            json!({
+                "valueNumber": number,
+                "valueText": text,
+                "valueCode": code,
+                "unit": unit,
+                "effectiveAt": format!("2026-{at}:00:00.000Z"),
+            })
+        };
+    let june = value(None, Some("haemolysed"), Some("HEM"), "mmol/L", "06-14T08");
+    let march = value(Some(19.5), None, None, "mg/dL", "03-11T08");
+    let january = value(Some(4.1), None, None, "mmol/L", "01-10T08");
+    let early = value(Some(5.9), None, None, "mmol/L", "08-12T06");
+    let previous: Vec<&Value> = page.data.iter().map(|one| &one["previous"]).collect();
+    let expected = [json!([june, march, january]), json!([early, june, march])];
+    assert_eq!(previous, expected.iter().collect::<Vec<_>>());
+}
+
+#[tokio::test]
+async fn whoever_signs_a_report_off_is_on_record_with_the_time() {
+    let clinic = Clinic::open().await;
+    let doctor = clinic.doctor();
+    let new = json!({ "narrative": "Haemoglobin is low." });
+    let first = report(&clinic, new.clone()).await.id;
+    let before = Instant::now();
+    let note = json!({ "note": "Discussed with the patient." });
+    let answer = doctor.post(&path::review_result(first), &note).await;
+    let reviewed: ReportAnswer = told(&answer, 200);
+    assert_eq!(reviewed.reviewed_by_id, Some(doctor.user));
+    let at = reviewed.reviewed_at;
+    assert!(at >= Some(before) && at <= Some(Instant::now()), "{at:?}");
+    assert_eq!(
+        reviewed.narrative.as_deref(),
+        Some("Discussed with the patient.")
+    );
+
+    // Whoever has nothing to add leaves what the laboratory wrote.
+    for nothing in [json!({}), json!({ "note": "" })] {
+        let step = path::review_result(report(&clinic, new.clone()).await.id);
+        let answer = doctor.post(&step, &nothing).await;
+        says(
+            &answer,
+            200,
+            &with(new.clone(), json!({ "reviewedById": doctor.user })),
+        );
+    }
+    let step = path::review_result(report(&clinic, new.clone()).await.id);
+    says(&just(&doctor, &step).await, 200, &new);
+}
+
+#[tokio::test]
+async fn a_report_is_signed_off_once() {
+    let clinic = Clinic::open().await;
+    let (doctor, colleague) = (clinic.doctor(), clinic.colleague_at("SPR").await);
+    let step = path::review_result(report(&clinic, json!({})).await.id);
+    let reviewed: ReportAnswer = told(&just(&doctor, &step).await, 200);
+    for person in [&doctor, &colleague] {
+        let again = person.post(&step, &json!({ "note": "Mine." })).await;
+        let problem = refused(&again, 409);
+        assert_eq!(problem.kind, Kind::Conflict);
+        assert_eq!(problem.detail, "That result has already been reviewed.");
+    }
+    let row = doctor.get(&path::result(reviewed.id)).await;
+    assert_eq!(told::<ReportAnswer>(&row, 200), reviewed);
+
+    // Both at the same moment.
+    let report = report(&clinic, json!({})).await.id;
+    let task = clinic.testina.new_task(report);
+    let task: Task = clinic.add(task, json!({})).await;
+    let step = path::review_result(report);
+    let (one, other) = tokio::join!(just(&doctor, &step), just(&colleague, &step));
+    let mut statuses = [one.status, other.status];
+    statuses.sort_unstable();
+    assert_eq!(statuses, [200, 409], "{one} {other}");
+    // Whoever was first has also finished the task.
+    let report: DiagnosticReport = clinic.row(report).await;
+    let task: Task = clinic.row(task.id).await;
+    assert_eq!(task.completed_by_id, report.reviewed_by_id);
+    assert_eq!(task.completed_at, report.reviewed_at);
+}
+
+#[tokio::test]
+async fn a_report_that_is_signed_off_is_off_everybodys_list() {
+    let clinic = Clinic::open().await;
+    let doctor = clinic.doctor();
+    let colleague = clinic.colleague_at("SPR").await;
+    let wanted = report(&clinic, json!({})).await.id;
+    let other = report(&clinic, json!({})).await.id;
+    let practice = clinic.demo.open().await.unwrap();
+    let add = async |about: Uuid, more: Value| {
+        let task = with(clinic.testina.new_task(about), more);
+        practice.insert::<Task>(&task).await.unwrap()
+    };
+    let team = json!({ "assigneeType": "TEAM", "assigneeUserId": null, "assigneeTeamKey": "lab" });
+    let mut waiting = vec![
+        add(wanted, json!({})).await.id,
+        add(wanted, json!({ "assigneeUserId": colleague.user }))
+            .await
+            .id,
+        add(wanted, team).await.id,
+        add(wanted, json!({ "patientId": null })).await.id,
+    ];
+    // More of them than a page of a list has when nobody says how many.
+    for number in 0..26 {
+        let status = ["OPEN", "IN_PROGRESS", "ON_HOLD"][number % 3];
+        waiting.push(add(wanted, json!({ "status": status })).await.id);
+    }
+    let mut others = Vec::new();
+    for (about, more) in [
+        (other, json!({})),
+        (wanted, json!({ "type": "MESSAGE" })),
+        (wanted, json!({ "subjectType": "Document" })),
+        (wanted, json!({ "status": "CANCELLED" })),
+        (wanted, json!({ "status": "EXPIRED" })),
+        (
+            wanted,
+            json!({ "status": "DONE", "outcome": "Called the patient." }),
+        ),
+        // Somebody has filed it in the wrong chart, and that is for those who look after that patient.
+        (wanted, json!({ "patientId": clinic.dummonde.patient })),
+    ] {
+        others.push(add(about, more).await);
+    }
+    practice.commit().await.unwrap();
+
+    let step = path::review_result(wanted);
+    let reviewed: ReportAnswer = told(&just(&doctor, &step).await, 200);
+    for id in waiting {
+        let task: Task = clinic.row(id).await;
+        assert_eq!(task.status, TaskStatus::Done);
+        assert_eq!(task.completed_by_id, Some(doctor.user));
+        assert_eq!(task.completed_at, reviewed.reviewed_at);
+        assert_eq!(task.outcome.as_deref(), Some("Reviewed and signed off"));
+    }
+    for task in others {
+        assert_eq!(clinic.row::<Task>(task.id).await, task);
+    }
+}
+
+#[tokio::test]
+async fn a_program_cannot_sign_a_report_off() {
+    let clinic = Clinic::open().await;
+    let program = clinic.demo.signed_in(Principal {
+        actor: Actor::Service,
+        subject: "nightly-import".to_owned(),
+        ..clinic.demo.principal("clinician")
+    });
+    // It may do everything else with a report.
+    let answer = program
+        .post(path::RESULTS, &clinic.testina.new_report())
+        .await;
+    let report: ReportAnswer = told(&answer, 201);
+    clinic
+        .add::<Task>(clinic.testina.new_task(report.id), json!({}))
+        .await;
+
+    let before = clinic.records().await;
+    let answer = just(&program, &path::review_result(report.id)).await;
+    let problem = refused(&answer, 403);
+    assert_eq!(problem.detail, "This has to be done by a member of staff.");
+    assert_eq!(clinic.records().await, before);
+}

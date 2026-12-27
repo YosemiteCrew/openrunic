@@ -1,0 +1,384 @@
+//! What becomes of a change that the assistant prepared. The change here is always a booking.
+
+use std::sync::Arc;
+
+use jiff::SignedDuration;
+use openrunic_api_assistant::{
+    path,
+    proposals::NewApproval,
+    turns::{Event, Mode, NewTurn},
+};
+use openrunic_api_core::{
+    Principal,
+    testing::{Answered, Demo},
+};
+use openrunic_database::{Filter, tables::scheduling::Appointment};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::support::{
+    Later, ask, booked, follow_up, moment, neighbour, newcomer, noted, prepares, question, testina,
+    trail_since, with,
+};
+
+/// A practice in which the assistant has prepared a booking for the front desk.
+struct Waiting {
+    demo: Demo,
+    patient: Uuid,
+    /// What the model asked the tool for, which is what the front desk has seen.
+    input: Value,
+    proposal: Uuid,
+    signature: String,
+}
+
+impl Waiting {
+    async fn new() -> Self {
+        Self::with(|_| {}).await
+    }
+
+    /// The same when the model asks for something else.
+    async fn with(change: impl FnOnce(&mut Value)) -> Self {
+        let model = Arc::<Later>::default();
+        let demo = with(model.clone(), None).await;
+        let patient = testina(&demo).await;
+        let mut input = follow_up(&demo).await;
+        change(&mut input);
+        Self::prepared(demo, &model, patient, input).await
+    }
+
+    /// The model asks for this while the front desk has this chart open.
+    async fn prepared(demo: Demo, model: &Later, patient: Uuid, input: Value) -> Self {
+        model.does(prepares(&input));
+        let new = NewTurn {
+            message: "Book a follow up for this patient next month.".to_owned(),
+            mode: Mode::Propose,
+            chart_patient_id: Some(patient),
+            ..question()
+        };
+        let events = ask(&demo.signed_in_as("front-desk"), &new).await;
+        let proposed = events.iter().find_map(|event| match event {
+            Event::Proposal {
+                proposal_id,
+                tool_id,
+                approval_signature,
+                ..
+            } => Some((*proposal_id, tool_id.as_str(), approval_signature.clone())),
+            _ => None,
+        });
+        let Some((proposal, "appointments.propose", signature)) = proposed else {
+            panic!("{events:?}");
+        };
+        Self {
+            demo,
+            patient,
+            input,
+            proposal,
+            signature,
+        }
+    }
+
+    /// Somebody confirms it, and says that this is what they have seen.
+    async fn confirm(&self, who: Principal, input: &Value) -> Answered {
+        let new = NewApproval {
+            signature: self.signature.clone(),
+            input: input.clone(),
+        };
+        let who = self.demo.signed_in(who);
+        who.post(&path::approve(self.proposal), &new).await
+    }
+
+    async fn discard(&self, who: Principal) -> Answered {
+        let who = self.demo.signed_in(who);
+        who.post(&path::reject(self.proposal), &()).await
+    }
+
+    fn desk(&self) -> Principal {
+        self.demo.principal("front-desk")
+    }
+
+    /// What was booked. Nobody else in the demo practice says `FOLLOWUP`.
+    async fn booked(&self) -> Vec<Appointment> {
+        let these = Filter::default().is("typeCode", "FOLLOWUP");
+        self.demo.rows(&these).await.unwrap()
+    }
+}
+
+/// The status and the word for a program.
+fn refusal(answer: &Answered) -> (u16, String) {
+    (answer.status, answer.problem().unwrap().title)
+}
+
+fn no_longer_valid() -> (u16, String) {
+    (409, "AGENT_APPROVAL_INVALID".to_owned())
+}
+
+fn not_saved() -> (u16, String) {
+    (409, "AGENT_TOOL_FAILED".to_owned())
+}
+
+#[tokio::test]
+async fn nothing_is_booked_before_a_person_confirms_it_and_then_once() {
+    let waiting = Waiting::new().await;
+    assert_eq!(waiting.booked().await, []);
+
+    let before = waiting.demo.trail().await.unwrap().len();
+    let answer = waiting.confirm(waiting.desk(), &waiting.input).await;
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let [booked] = &waiting.booked().await[..] else {
+        panic!("there is not one booking");
+    };
+    // The answer is what the route for bookings has answered.
+    let made: Value = serde_json::from_str(&answer.text()).unwrap();
+    assert_eq!(made["id"], json!(booked.id));
+    assert_eq!(booked.patient_id, Some(waiting.patient));
+    assert_eq!(json!(booked.start), waiting.input["start"]);
+
+    // The person who confirmed it has booked it. That the assistant prepared it is beside that.
+    let entries = trail_since(&waiting.demo, before).await;
+    let who = waiting.desk().subject;
+    assert!(entries.iter().all(|entry| entry.actor_id == who));
+    let created = entries
+        .iter()
+        .find(|entry| entry.action == "appointment.created")
+        .unwrap();
+    assert_eq!(created.target_id.as_deref(), Some(&*booked.id.to_string()));
+    let approved = entries
+        .iter()
+        .find(|entry| entry.action == "agent.toolCall")
+        .unwrap();
+    assert_eq!(
+        (&*approved.outcome, noted(approved, "decision")),
+        ("success", &json!("approved"))
+    );
+    assert_eq!(noted(approved, "approverUserId"), &json!(who));
+
+    // Whoever presses the button again books nothing.
+    let again = waiting.confirm(waiting.desk(), &waiting.input).await;
+    assert_eq!(refusal(&again), no_longer_valid());
+    assert_eq!(waiting.booked().await.len(), 1);
+}
+
+#[tokio::test]
+async fn two_people_who_confirm_at_the_same_moment_book_once() {
+    let waiting = Waiting::new().await;
+    let (one, other) = tokio::join!(
+        waiting.confirm(waiting.desk(), &waiting.input),
+        waiting.confirm(waiting.demo.principal("clinician"), &waiting.input),
+    );
+    let mut statuses = [one.status, other.status];
+    statuses.sort_unstable();
+    assert_eq!(statuses, [200, 409]);
+    assert_eq!(waiting.booked().await.len(), 1);
+}
+
+/// What was confirmed is what somebody has read on a screen, and that was twenty minutes.
+#[tokio::test]
+async fn nobody_confirms_something_else_than_they_have_seen() {
+    let waiting = Waiting::new().await;
+    let mut longer = waiting.input.clone();
+    longer["durationMinutes"] = json!(120);
+    for other in [longer, json!({}), Value::Null] {
+        let before = waiting.demo.trail().await.unwrap().len();
+        let answer = waiting.confirm(waiting.desk(), &other).await;
+        assert_eq!(refusal(&answer), no_longer_valid());
+        let entries = trail_since(&waiting.demo, before).await;
+        let refused = |entry: &&_| {
+            let entry: &openrunic_database::tables::records::AuditEvent = entry;
+            noted(entry, "decision") == "blocked_by_guardrail" && entry.outcome == "failure"
+        };
+        assert_eq!(entries.iter().filter(refused).count(), 1);
+    }
+    assert_eq!(waiting.booked().await, []);
+}
+
+#[tokio::test]
+async fn only_somebody_who_could_book_it_themselves_can_confirm_it() {
+    let waiting = Waiting::new().await;
+    for who in [
+        waiting.demo.principal("biller"),
+        neighbour(&waiting.demo, "clinician").await,
+        Principal {
+            roles: Vec::new(),
+            ..waiting.desk()
+        },
+    ] {
+        let answer = waiting.confirm(who, &waiting.input).await;
+        assert_eq!(refusal(&answer), no_longer_valid());
+    }
+    assert_eq!(waiting.booked().await, []);
+    // None of them has used it up.
+    let answer = waiting.confirm(waiting.desk(), &waiting.input).await;
+    assert_eq!(answer.status, 200);
+}
+
+/// Holding the permission is not all it takes. The request that books it is checked like every other.
+#[tokio::test]
+async fn a_change_that_the_api_refuses_is_not_reported_as_made() {
+    // Somebody without a grant for the site, and a patient who may book only for themselves.
+    for is_patient in [false, true] {
+        let waiting = Waiting::new().await;
+        let other = newcomer(&waiting.demo, "RIV").await;
+        let who = if is_patient {
+            Principal {
+                subject: other.to_string(),
+                own_chart: Some(other),
+                ..waiting.demo.principal("patient-portal")
+            }
+        } else {
+            Principal {
+                facilities: Vec::new(),
+                ..waiting.desk()
+            }
+        };
+        let before = waiting.demo.trail().await.unwrap().len();
+        let answer = waiting.confirm(who, &waiting.input).await;
+        assert_eq!(refusal(&answer), not_saved());
+        assert_eq!(waiting.booked().await, []);
+        let entries = trail_since(&waiting.demo, before).await;
+        let approved = entries
+            .iter()
+            .find(|entry| entry.action == "agent.toolCall")
+            .unwrap();
+        assert_eq!(
+            (&*approved.outcome, noted(approved, "decision")),
+            ("failure", &json!("approved"))
+        );
+    }
+
+    // A site that there is none of: the assistant can prepare that, and nobody can book it.
+    let waiting = Waiting::with(|input| input["facilityId"] = json!(Uuid::now_v7())).await;
+    let answer = waiting.confirm(waiting.desk(), &waiting.input).await;
+    assert_eq!(refusal(&answer), not_saved());
+    assert_eq!(waiting.booked().await, []);
+}
+
+/// Nor is it enough to work at the site. A chart takes a reason to open it, and an appointment two years ago
+/// is one for whoever it was with, and not for the desk.
+#[tokio::test]
+async fn a_change_in_a_chart_that_somebody_has_no_reason_to_open_is_not_made() {
+    let days = |days: i64| SignedDuration::from_hours(24 * days);
+    for (role, may_open_it) in [("front-desk", false), ("clinician", true)] {
+        let model = Arc::<Later>::default();
+        let demo = with(model.clone(), None).await;
+        let patient = newcomer(&demo, "SPR").await;
+        let long_ago = booked(&demo, patient, days(-730)).await;
+        let input = json!({
+            "mode": "reschedule",
+            "appointmentId": long_ago.id,
+            "currentStatus": "BOOKED",
+            "start": moment(days(30)),
+            "durationMinutes": 20,
+        });
+        let waiting = Waiting::prepared(demo, &model, patient, input).await;
+        let who = waiting.demo.principal(role);
+        let answer = waiting.confirm(who, &waiting.input).await;
+        let this = Filter::default().is("id", long_ago.id);
+        let [now] = &waiting.demo.rows::<Appointment>(&this).await.unwrap()[..] else {
+            panic!("there is not one appointment");
+        };
+        if may_open_it {
+            assert_eq!(answer.status, 200, "{}", answer.text());
+            assert_eq!(json!(now.start), waiting.input["start"]);
+        } else {
+            assert_eq!(refusal(&answer), not_saved());
+            assert_eq!(*now, long_ago);
+        }
+    }
+}
+
+#[tokio::test]
+async fn what_was_discarded_cannot_be_confirmed_any_more() {
+    let waiting = Waiting::new().await;
+    // It is nobody's business in another practice.
+    let stranger = neighbour(&waiting.demo, "front-desk").await;
+    assert_eq!(waiting.discard(stranger).await.status, 404);
+
+    let before = waiting.demo.trail().await.unwrap().len();
+    let answer = waiting.discard(waiting.desk()).await;
+    assert_eq!((answer.status, &*answer.text()), (204, ""));
+    let entries = trail_since(&waiting.demo, before).await;
+    let [discarded] = &entries[..] else {
+        panic!("{entries:?}");
+    };
+    assert_eq!(noted(discarded, "decision"), "rejected");
+    assert_eq!(discarded.actor_id, waiting.desk().subject);
+
+    let answer = waiting.confirm(waiting.desk(), &waiting.input).await;
+    assert_eq!(refusal(&answer), no_longer_valid());
+    assert_eq!(waiting.booked().await, []);
+    let again = waiting.discard(waiting.desk()).await;
+    let problem = again.problem().unwrap();
+    assert_eq!(
+        (again.status, &*problem.detail),
+        (404, "No such pending proposal.")
+    );
+}
+
+#[tokio::test]
+async fn a_confirmation_that_was_never_given_out_is_refused() {
+    let waiting = Waiting::new().await;
+    let desk = waiting.demo.signed_in_as("front-desk");
+    let signed = json!({ "signature": "a".repeat(64), "input": waiting.input });
+    for proposal in [Uuid::now_v7(), waiting.proposal] {
+        let answer = desk.post(&path::approve(proposal), &signed).await;
+        assert_eq!(refusal(&answer), no_longer_valid());
+        let detail = answer.problem().unwrap().detail;
+        assert!(
+            detail.starts_with("That confirmation is no longer valid ("),
+            "{detail}"
+        );
+    }
+    let (signature, input) = (&waiting.signature, &waiting.input);
+    for (what, body) in [
+        ("without a signature", json!({ "input": input })),
+        ("without the change", json!({ "signature": signature })),
+        (
+            "too short",
+            json!({ "signature": "a".repeat(15), "input": {} }),
+        ),
+        (
+            "too long",
+            json!({ "signature": "a".repeat(257), "input": {} }),
+        ),
+        (
+            "with more than that",
+            json!({ "signature": signature, "input": input, "force": true }),
+        ),
+    ] {
+        let answer = desk.post(&path::approve(waiting.proposal), &body).await;
+        assert_eq!(answer.status, 422, "{what}");
+    }
+    for address in [path::approve("not-an-id"), path::reject("not-an-id")] {
+        assert_eq!(desk.post(&address, &signed).await.status, 400);
+    }
+    let stranger = waiting.demo.stranger();
+    for address in [
+        path::approve(waiting.proposal),
+        path::reject(waiting.proposal),
+    ] {
+        assert_eq!(stranger.post(&address, &signed).await.status, 401);
+    }
+    assert_eq!(waiting.booked().await, []);
+}
+
+/// The trail takes no name with a sign in it that is none, which stands for a database that is gone. By then
+/// the change was made or was not. Either way nobody is told that all is well, and nobody can repeat it.
+#[tokio::test]
+async fn a_confirmation_that_cannot_be_written_down_is_not_reported_as_done() {
+    let unwritable = |waiting: &Waiting| Principal {
+        name: Some("\u{0}".to_owned()),
+        ..waiting.desk()
+    };
+    let waiting = Waiting::new().await;
+    let answer = waiting.discard(unwritable(&waiting)).await;
+    assert_eq!(answer.status, 500);
+    let line = "what the assistant did was not written down: ";
+    assert!(waiting.demo.log().iter().any(|told| told.contains(line)));
+
+    let waiting = Waiting::new().await;
+    let answer = waiting.confirm(unwritable(&waiting), &waiting.input).await;
+    assert_eq!(answer.status, 500, "{}", answer.text());
+    let again = waiting.confirm(waiting.desk(), &waiting.input).await;
+    assert_eq!(refusal(&again), no_longer_valid());
+    assert_eq!(waiting.booked().await, []);
+}

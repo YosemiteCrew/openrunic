@@ -1,0 +1,643 @@
+//! The queue of results: what is in it, in which order, and what is said of the rest.
+
+use openrunic_api_inbox::path::TASKS;
+use openrunic_api_orders::path::{RESULTS, result};
+use openrunic_api_patients::path::PATIENTS;
+use openrunic_api_platform::path::ME;
+use openrunic_app_core::testing::{Role, StandIn, Visitor};
+use openrunic_database::Filter;
+use openrunic_database::tables::inbox::Task;
+use openrunic_database::tables::orders::DiagnosticReport;
+use serde_json::{Value, json};
+
+use crate::support::{
+    PATIENT, about, clinic, id, item, lists, page, patient, problem, queries, report, rows,
+    stand_in, there_are, waiting,
+};
+
+const QUEUE: &str = "Results to review";
+
+/// The panels in the queue, from the first row to the last, each with who it is about.
+fn panels(visitor: &Visitor) -> Vec<String> {
+    let queue = visitor.find(Role::List.named(QUEUE));
+    let rows = queue.all(Role::ListItem);
+    let texts = rows.iter().map(|row| row.all(Role::Link)[0].text());
+    texts.collect()
+}
+
+/// Lets the API answer each question about reports with those that are asked for, and says how many questions there were.
+async fn gives_what_is_asked(api: &StandIn, visitor: &mut Visitor, reports: &[Value]) -> usize {
+    let before = queries(api, RESULTS).len();
+    lists(api, RESULTS, &[]);
+    visitor.open("/results").await;
+    let questions = queries(api, RESULTS).split_off(before);
+    for question in &questions {
+        let mut asked = reports.to_vec();
+        asked.retain(|report| question.contains(report["id"].as_str().unwrap()));
+        assert!(asked.len() <= 100);
+        lists(api, &format!("{RESULTS}?{question}"), &asked);
+    }
+    questions.len()
+}
+
+#[tokio::test]
+async fn what_is_furthest_from_normal_comes_first_and_says_why() {
+    let clinic = clinic().await;
+    let visitor = clinic.doctor("/results").await;
+
+    let expected = [
+        "Testperson, Exampla OR-100517 Comprehensive metabolic panel Potassium 6.2 mmol/L, above range \
+         Reported 12 Aug, 09:40, Cedar Reference Lab Critical value Sign Comprehensive metabolic panel",
+        "Notreal, Fictitia OR-100810 Full blood count with differential Haemoglobin 96 g/L, below range \
+         Reported 11 Aug, 08:05, Cedar Reference Lab Above or below range Sign Full blood count with differential",
+        "Patientsson, Tess OR-100482 Lipid panel LDL cholesterol 4.4 mmol/L, above range \
+         Reported 6 Aug, 11:15, Cedar Reference Lab Above or below range Sign Lipid panel",
+        "Mockford, Sampleton OR-100744 Basic metabolic panel 4 analytes, all in range \
+         Reported 11 Aug, 15:40, Cedar Reference Lab In range Sign Basic metabolic panel",
+        "Fixtureby, Demonstra OR-100608 Chest X-ray, two views Impression: clear lung fields with no focal \
+         consolidation. Heart size is within normal limits for age. No pleural effusion. \
+         Reported 7 Aug, 09:30, Birchwood Imaging In range Sign Chest X-ray, two views",
+    ];
+    assert_eq!(rows(&visitor, QUEUE), expected);
+    visitor.sees("5 results");
+    visitor.sees("5 waiting");
+    visitor.does_not_see("cannot be shown here");
+    // The first one is open beside it.
+    visitor.find(
+        Role::Table.named("Comprehensive metabolic panel, values against their reference ranges"),
+    );
+}
+
+#[tokio::test]
+async fn the_queue_is_ones_own_until_somebody_picks_another() {
+    let clinic = clinic().await;
+    let mut visitor = clinic.doctor("/results").await;
+    let whose = visitor.find("Assignment");
+    assert_eq!(whose.chosen(), "Mine");
+    let options: Vec<_> = whose
+        .all(Role::Option)
+        .iter()
+        .map(|option| option.text())
+        .collect();
+    assert_eq!(options, ["Mine", "Team pool", "Everyone"]);
+
+    visitor.choose("Assignment", "Team pool");
+    visitor.press("Show").await;
+    assert_eq!(visitor.address(), "/results?assignment=team");
+    assert_eq!(visitor.find("Assignment").chosen(), "Team pool");
+    let pool = panels(&visitor);
+    assert!(pool[0].contains("Thyroid panel"), "{pool:?}");
+    assert!(pool[1].contains("Urinalysis"), "{pool:?}");
+    assert_eq!(pool.len(), 2);
+
+    visitor.choose("Assignment", "Everyone");
+    visitor.press("Show").await;
+    let all = clinic
+        .demo
+        .rows::<DiagnosticReport>(&Filter::default())
+        .await
+        .unwrap();
+    assert_eq!(panels(&visitor).len(), all.len());
+    visitor.sees(&format!("{} results", all.len()));
+    visitor.sees("7 waiting");
+}
+
+#[tokio::test]
+async fn the_palette_changes_the_queue_and_signs() {
+    let clinic = clinic().await;
+    let mut visitor = clinic.doctor("/results").await;
+    let commands = |visitor: &Visitor| -> Vec<_> {
+        let list = visitor.find(Role::Listbox.named("Commands"));
+        let options = list.all(Role::Option);
+        options.iter().map(|command| command.name()).collect()
+    };
+    let expected = [
+        "Sign the open result",
+        "Sign the open result with a note",
+        "Sign every in-range result",
+        "Show my results",
+        "Show the team pool",
+    ];
+    assert_eq!(commands(&visitor), expected);
+
+    visitor
+        .press(Role::Option.named("Show the team pool"))
+        .await;
+    assert_eq!(visitor.find("Assignment").chosen(), "Team pool");
+    visitor.press(Role::Option.named("Show my results")).await;
+    assert_eq!(visitor.find("Assignment").chosen(), "Mine");
+
+    // It is about the report that is open, not about the first of the list.
+    let count = clinic.report("Full blood count with differential").await;
+    visitor.open(&format!("/results?report={}", count.id)).await;
+    visitor
+        .press(Role::Option.named("Sign the open result"))
+        .await;
+    visitor
+        .find(Role::Dialog.named("Sign this result"))
+        .says("Signing Full blood count with differential for Fictitia Notreal");
+}
+
+#[tokio::test]
+async fn an_empty_queue_says_so_and_offers_nothing_to_sign() {
+    let (api, mut visitor) = stand_in().await;
+    waiting(&api, &[]);
+    visitor.open("/results").await;
+
+    visitor.sees("All results reviewed");
+    let inbox = visitor.find(Role::Link.named("Go to the inbox"));
+    assert_eq!(inbox.attribute("href"), Some("/inbox"));
+    visitor.sees("0 waiting");
+    assert!(visitor.find("No in-range results to batch").is_disabled());
+    visitor.finds_no(Role::Option.named("Sign the open result"));
+    visitor.finds_no(Role::Option.named("Sign every in-range result"));
+    // Reports are never asked for without naming them. Without a name the answer is everybody's.
+    assert!(queries(&api, RESULTS).is_empty());
+
+    for ask in ["sign", "note", "batch"] {
+        visitor.open(&format!("/results?ask={ask}")).await;
+        visitor.finds_no(Role::Dialog);
+    }
+}
+
+#[tokio::test]
+async fn a_queue_that_does_not_come_says_so_and_can_be_asked_for_again() {
+    let (api, mut visitor) = stand_in().await;
+    api.is_silent("GET", TASKS);
+    visitor.open("/results").await;
+
+    visitor.sees("No connection to the server");
+    // Nobody knows how many there are, so no number is there, and least of all a zero.
+    visitor.does_not_see("waiting");
+    visitor.does_not_see("All results reviewed");
+    visitor.finds_no("No in-range results to batch");
+
+    waiting(&api, &[report(10, "Lipid panel", json!({}))]);
+    visitor.press("Try again").await;
+    visitor.sees("1 result");
+}
+
+#[tokio::test]
+async fn whoever_does_not_work_here_has_an_empty_queue_and_not_everybodys() {
+    let (api, mut visitor) = stand_in().await;
+    api.answers(
+        "GET",
+        ME,
+        &json!({ "roles": ["clinician"], "permissions": [], "userId": null }),
+    );
+    visitor.open("/results").await;
+    visitor.sees("All results reviewed");
+    assert!(queries(&api, TASKS).is_empty());
+    assert!(queries(&api, RESULTS).is_empty());
+
+    // And when nobody can say who they are, that is what the page says.
+    api.is_silent("GET", ME);
+    visitor.open("/results").await;
+    visitor.sees("No connection to the server");
+    visitor.does_not_see("All results reviewed");
+    assert!(queries(&api, TASKS).is_empty());
+}
+
+#[tokio::test]
+async fn a_queue_is_made_of_the_tasks_that_ask_for_a_report() {
+    let (api, mut visitor) = stand_in().await;
+    let lipids = report(10, "Lipid panel", json!({}));
+    let count = report(11, "Full blood count", json!({}));
+    let tasks = [
+        about(20, &lipids),
+        about(21, &count),
+        // Two of them can ask for the same report, and one can ask for none.
+        about(22, &lipids),
+        item(
+            23,
+            "RESULT",
+            json!({ "subjectType": "MessageThread", "subjectId": id(99) }),
+        ),
+    ];
+    there_are(&api, &[lipids, count]);
+    lists(&api, TASKS, &tasks);
+    visitor.open("/results").await;
+
+    assert_eq!(panels(&visitor).len(), 2);
+    visitor.sees("2 results");
+    visitor.sees("1 assigned task is about a result that cannot be shown here.");
+    let asked = queries(&api, TASKS);
+    assert_eq!(asked.len(), 1);
+    for part in [
+        "type=RESULT".to_owned(),
+        "assigneeType=USER".to_owned(),
+        format!("inboxFor={}", crate::support::MYSELF),
+        "open=true".to_owned(),
+    ] {
+        assert!(
+            asked[0].split('&').any(|it| it == part),
+            "{part}: {}",
+            asked[0]
+        );
+    }
+    let asked = queries(&api, RESULTS);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(
+        asked[0].matches(&id(10).to_string()).count(),
+        1,
+        "{}",
+        asked[0]
+    );
+    assert!(asked[0].contains(&id(11).to_string()), "{}", asked[0]);
+
+    visitor.open("/results?assignment=team").await;
+    let asked = queries(&api, TASKS);
+    assert!(asked[1].contains("assigneeType=TEAM"), "{}", asked[1]);
+}
+
+#[tokio::test]
+async fn a_critical_result_is_read_however_many_tasks_come_before_it() {
+    let (api, mut visitor) = stand_in().await;
+    let critical = report(10, "Metabolic panel", json!({ "abnormalFlag": "CRITICAL" }));
+    let normal: Vec<Value> = (100..250)
+        .map(|number| report(number, "Lipid panel", json!({})))
+        .collect();
+    let mut tasks: Vec<Value> = (1000..)
+        .zip(&normal)
+        .map(|(number, report)| about(number, report))
+        .collect();
+    tasks.push(about(999, &critical));
+    // The task about it is the last of all, on the second page.
+    api.answers("GET", TASKS, &page(&tasks[..100], tasks.len()));
+    visitor.open("/results").await;
+    let first = queries(&api, TASKS);
+    let second = first[0].replace("page=1&", "page=2&");
+    assert_ne!(first[0], second);
+    api.answers(
+        "GET",
+        &format!("{TASKS}?{second}"),
+        &page(&tasks[100..], tasks.len()),
+    );
+
+    let mut everything = normal;
+    everything.push(critical);
+    there_are(&api, &everything);
+    // No question is longer than the API allows.
+    let questions = gives_what_is_asked(&api, &mut visitor, &everything).await;
+    assert_eq!(questions, 2);
+    visitor.open("/results").await;
+    assert!(panels(&visitor)[0].contains("Metabolic panel"));
+    visitor.sees("100 of 151 results.");
+}
+
+#[tokio::test]
+async fn no_critical_result_is_cut_off_by_a_limit() {
+    let (api, mut visitor) = stand_in().await;
+    let critical = json!({ "abnormalFlag": "CRITICAL" });
+    let mut reports: Vec<Value> = (100..220)
+        .map(|number| report(number, "Metabolic panel", critical.clone()))
+        .collect();
+    reports.push(report(10, "Lipid panel", json!({})));
+    waiting(&api, &reports);
+    gives_what_is_asked(&api, &mut visitor, &reports).await;
+    visitor.open("/results").await;
+
+    let listed = panels(&visitor);
+    assert_eq!(listed.len(), 120);
+    assert!(listed.iter().all(|row| row.contains("Metabolic panel")));
+    visitor.sees("120 of 121 results.");
+}
+
+#[tokio::test]
+async fn a_critical_result_of_the_practice_is_in_the_list_however_old_it_is() {
+    let clinic = clinic().await;
+    let old = clinic.report("Comprehensive metabolic panel").await;
+    // Its laboratory has flagged the potassium in it and not the report.
+    let laboratory = clinic.demo.signed_in_as("clinician");
+    let unflagged = json!({ "abnormalFlag": "NORMAL" });
+    let corrected = laboratory.patch(&result(old.id), &unflagged).await;
+    assert_eq!(corrected.status, 200, "{}", corrected.text());
+    // More reports than one page of the list has came in after the critical one.
+    for number in 0..100 {
+        let newer = json!({
+            "patientId": old.patient_id,
+            "category": "LAB",
+            "status": "FINAL",
+            "code": "24331-1",
+            "codeSystem": "http://loinc.org",
+            "display": format!("Newer panel {number}"),
+            "abnormalFlag": "NORMAL",
+            "issuedAt": "2026-08-12T10:00:00.000Z",
+        });
+        clinic
+            .demo
+            .insert::<DiagnosticReport>(&newer)
+            .await
+            .unwrap();
+    }
+    let all = clinic
+        .demo
+        .rows::<DiagnosticReport>(&Filter::default())
+        .await
+        .unwrap();
+
+    let visitor = clinic.doctor("/results?assignment=everyone").await;
+    let listed = panels(&visitor);
+    assert!(
+        listed[0].contains("Comprehensive metabolic panel"),
+        "{}",
+        listed[0]
+    );
+    // It takes the place of one that can wait.
+    assert_eq!(listed.len(), 100);
+    visitor.sees(&format!("100 of {} results.", all.len()));
+    visitor.sees("107 waiting");
+    // Everybody is named, although the names of more than a hundred rows are more than one question.
+    assert!(
+        !rows(&visitor, QUEUE)
+            .iter()
+            .any(|row| row.contains("Patient record"))
+    );
+}
+
+#[tokio::test]
+async fn a_report_that_is_flagged_only_in_its_values_is_not_among_the_normal_ones() {
+    let (api, mut visitor) = stand_in().await;
+    let hidden = json!({
+        "analyteCount": 3,
+        "mostAbnormal": {
+            "display": "Potassium", "valueNumber": 6.2, "unit": "mmol/L",
+            "referenceLow": 3.5, "referenceHigh": 5.1, "abnormalFlag": "CRITICAL",
+        },
+    });
+    let words = json!({
+        "abnormalFlag": "ABNORMAL",
+        "analyteCount": 1,
+        "mostAbnormal": {
+            "display": "Blood culture", "valueText": "Staphylococcus aureus", "abnormalFlag": "ABNORMAL",
+        },
+    });
+    let whole =
+        json!({ "abnormalFlag": "ABNORMAL", "analyteCount": 2, "narrative": "See the comment." });
+    let reports = [
+        report(10, "Normal panel", json!({ "analyteCount": 1 })),
+        report(11, "Flagged as a whole", whole),
+        report(12, "Culture", words),
+        report(13, "Metabolic panel", hidden),
+    ];
+    waiting(&api, &reports);
+    visitor.open("/results").await;
+
+    let listed = rows(&visitor, QUEUE);
+    assert!(
+        listed[0].contains("Metabolic panel Potassium 6.2 mmol/L, above range"),
+        "{listed:?}"
+    );
+    assert!(listed[0].contains("Critical value"), "{listed:?}");
+    assert!(
+        listed[1].contains("Flagged as a whole See the comment."),
+        "{listed:?}"
+    );
+    assert!(
+        listed[2].contains("Culture Blood culture Staphylococcus aureus"),
+        "{listed:?}"
+    );
+    assert!(
+        listed[3].contains("Normal panel 1 analyte, all in range"),
+        "{listed:?}"
+    );
+    visitor.find("Sign 1 in-range result");
+}
+
+#[tokio::test]
+async fn a_report_without_values_says_what_it_reads_as() {
+    let (api, mut visitor) = stand_in().await;
+    let reports = [
+        report(
+            10,
+            "Chest X-ray",
+            json!({ "narrative": "No acute process.", "category": "IMAGING" }),
+        ),
+        report(
+            11,
+            "Fax of a letter",
+            json!({ "performingLabName": null, "category": "REFERRAL" }),
+        ),
+    ];
+    waiting(&api, &reports);
+    visitor.open("/results").await;
+
+    let listed = rows(&visitor, QUEUE);
+    assert!(
+        listed[0].contains("Chest X-ray No acute process."),
+        "{listed:?}"
+    );
+    assert!(
+        listed[1].contains("Fax of a letter Report attached"),
+        "{listed:?}"
+    );
+    assert!(
+        listed[1].contains("Reported 12 Aug, 09:40, Not recorded"),
+        "{listed:?}"
+    );
+    visitor.finds_no(Role::Table);
+}
+
+#[tokio::test]
+async fn what_somebody_has_signed_comes_after_what_waits_and_cannot_be_signed() {
+    let (api, mut visitor) = stand_in().await;
+    let signed = json!({
+        "abnormalFlag": "CRITICAL",
+        "reviewedAt": "2026-08-12T10:00:00.000Z",
+        "reviewedById": crate::support::MYSELF,
+    });
+    let reports = [
+        report(10, "Signed panel", signed),
+        report(
+            11,
+            "Older panel",
+            json!({ "issuedAt": "2026-08-01T09:00:00.000Z", "status": "CORRECTED" }),
+        ),
+        report(12, "Newer panel", json!({})),
+    ];
+    waiting(&api, &reports);
+    visitor.open("/results").await;
+
+    let listed = rows(&visitor, QUEUE);
+    assert!(listed[0].contains("Newer panel"), "{listed:?}");
+    assert!(listed[1].contains("Older panel"), "{listed:?}");
+    let corrected = "In range Corrected Sign Older panel";
+    assert!(listed[1].ends_with(corrected), "{listed:?}");
+    assert!(listed[2].contains("Signed panel"), "{listed:?}");
+    assert!(listed[2].ends_with("Critical value Signed"), "{listed:?}");
+    visitor.finds_no("Sign Signed panel");
+    visitor.sees("2 waiting");
+    visitor.sees("3 results");
+}
+
+/// A signature is asked for once. Whoever signs what is not final without reading it never hears of the rest.
+#[tokio::test]
+async fn a_report_that_is_not_final_says_so_and_is_read_by_itself() {
+    let (api, mut visitor) = stand_in().await;
+    for (status, badges, is_final) in [
+        ("FINAL", "In range ", true),
+        ("AMENDED", "In range Amended ", true),
+        ("CORRECTED", "In range Corrected ", true),
+        ("APPENDED", "In range Appended ", true),
+        ("REGISTERED", "In range Registered ", false),
+        ("PARTIAL", "In range Partial ", false),
+        ("PRELIMINARY", "In range Preliminary ", false),
+        // What was taken back is not in range, and it is not out of it.
+        ("CANCELLED", "Reference Lab Cancelled ", false),
+        ("ENTERED_IN_ERROR", "Reference Lab Entered in error ", false),
+    ] {
+        waiting(
+            &api,
+            &[report(10, "Lipid panel", json!({ "status": status }))],
+        );
+        visitor.open("/results").await;
+        let listed = rows(&visitor, QUEUE);
+        let expected = format!("{badges}Sign Lipid panel");
+        assert!(listed[0].ends_with(&expected), "{status}: {listed:?}");
+        let pane = visitor.find(Role::Region.named("Lipid panel"));
+        pane.says(&format!(
+            "{}Collected",
+            badges.replace("Reference Lab ", "")
+        ));
+        let batch = if is_final {
+            "Sign 1 in-range result"
+        } else {
+            "No in-range results to batch"
+        };
+        visitor.find(batch);
+        // By itself each of them can be signed: whoever does it sees what it is.
+        assert!(!visitor.find("Sign").is_disabled(), "{status}");
+    }
+    for (status, expected) in [("FINAL", true), ("CANCELLED", false)] {
+        let four = json!({ "status": status, "analyteCount": 4 });
+        waiting(&api, &[report(10, "Lipid panel", four)]);
+        visitor.open("/results").await;
+        let listed = rows(&visitor, QUEUE);
+        let says_so = listed[0].contains("4 analytes, all in range");
+        assert_eq!(says_so, expected, "{status}: {listed:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_report_with_a_gap_is_not_called_in_range_and_is_read_by_itself() {
+    let (api, mut visitor) = stand_in().await;
+    let none = "No in-range results to batch";
+    for (unsettled, line, batch) in [
+        (0, "4 analytes, all in range", "Sign 1 in-range result"),
+        (1, "1 analyte has no final value", none),
+        (2, "2 analytes have no final value", none),
+    ] {
+        let counts = json!({ "analyteCount": 4, "unsettledCount": unsettled });
+        waiting(&api, &[report(10, "Lipid panel", counts)]);
+        visitor.open("/results").await;
+        let listed = rows(&visitor, QUEUE);
+        assert!(listed[0].contains(line), "{listed:?}");
+        visitor.find(batch);
+    }
+}
+
+#[tokio::test]
+async fn a_chart_that_is_closed_does_not_hide_the_results_of_the_others() {
+    let (api, mut visitor) = stand_in().await;
+    let open = report(10, "Metabolic panel", json!({ "abnormalFlag": "CRITICAL" }));
+    let closed = report(11, "Closed panel", json!({}));
+    waiting(&api, &[open, closed]);
+    let refusal = problem(403, "Forbidden", "This chart is closed to you.");
+    api.says("GET", RESULTS, 403, &refusal);
+    api.says("GET", &result(id(11)), 403, &refusal);
+    visitor.open("/results").await;
+
+    let listed = panels(&visitor);
+    assert_eq!(listed.len(), 1);
+    assert!(listed[0].contains("Metabolic panel"));
+    visitor.sees(
+        "1 assigned task is about a result that cannot be shown here. It stays in the inbox.",
+    );
+    visitor.does_not_see("Closed panel");
+
+    // When it is all of them, it does not look as if nothing waited. Neither does the page say that the queue is closed
+    // to somebody: it is the charts that are.
+    api.says("GET", &result(id(10)), 403, &refusal);
+    visitor.open("/results").await;
+    visitor.does_not_see("All results reviewed");
+    visitor.does_not_see("Your role does not include access");
+    visitor.finds_no(Role::List.named(QUEUE));
+    visitor.sees(
+        "2 assigned tasks are about results that cannot be shown here. They stay in the inbox.",
+    );
+
+    // And a report that is not refused but does not come makes the whole queue one that nobody has seen.
+    api.is_silent("GET", &result(id(10)));
+    visitor.open("/results").await;
+    visitor.sees("No connection to the server");
+}
+
+#[tokio::test]
+async fn a_task_about_a_report_that_is_gone_is_counted() {
+    let (api, mut visitor) = stand_in().await;
+    let gone = report(10, "Gone", json!({}));
+    lists(&api, TASKS, &[about(20, &gone), about(21, &gone)]);
+    lists(&api, RESULTS, &[]);
+    visitor.open("/results").await;
+
+    visitor.sees("0 results");
+    visitor.sees(
+        "2 assigned tasks are about results that cannot be shown here. They stay in the inbox.",
+    );
+    visitor.does_not_see("All results reviewed");
+}
+
+#[tokio::test]
+async fn a_patient_whose_name_did_not_come_is_a_patient_all_the_same() {
+    let (api, mut visitor) = stand_in().await;
+    waiting(&api, &[report(10, "Lipid panel", json!({}))]);
+    lists(&api, PATIENTS, &[]);
+    visitor.open("/results").await;
+    assert!(rows(&visitor, QUEUE)[0].starts_with("Patient record Lipid panel"));
+
+    lists(
+        &api,
+        PATIENTS,
+        &[patient(PATIENT, "Testina", "Patientsson")],
+    );
+    visitor.reload().await;
+    assert!(rows(&visitor, QUEUE)[0].starts_with("Patientsson, Testina OR-100482 Lipid panel"));
+}
+
+#[tokio::test]
+async fn the_row_that_is_open_says_so() {
+    let clinic = clinic().await;
+    let mut visitor = clinic.doctor("/results").await;
+    let open = |visitor: &Visitor| -> Vec<bool> {
+        let queue = visitor.find(Role::List.named(QUEUE));
+        let rows = queue.all(Role::ListItem);
+        let links = rows.iter().map(|row| row.all(Role::Link)[0]);
+        links
+            .map(|link| link.attribute("aria-current") == Some("true"))
+            .collect()
+    };
+    assert_eq!(open(&visitor), [true, false, false, false, false]);
+
+    let lipids = clinic.report("Lipid panel").await;
+    let row = panels(&visitor)[2].clone();
+    visitor.press(Role::Link.named(&row)).await;
+    assert_eq!(
+        visitor.address(),
+        format!("/results?assignment=mine&report={}", lipids.id)
+    );
+    assert_eq!(open(&visitor), [false, false, true, false, false]);
+    visitor.find(Role::Table.named("Lipid panel, values against their reference ranges"));
+    // The list is one that the arrow keys go through.
+    let queue = visitor.find(Role::List.named(QUEUE));
+    assert_eq!(queue.attribute("data-arrows"), Some(""));
+}
+
+#[tokio::test]
+async fn every_task_of_the_demo_practice_about_a_result_is_in_one_of_the_queues() {
+    let clinic = clinic().await;
+    let about = Filter::default().is("type", "RESULT").is("status", "OPEN");
+    let tasks = clinic.demo.rows::<Task>(&about).await.unwrap();
+    let mine = panels(&clinic.doctor("/results").await).len();
+    let team = panels(&clinic.doctor("/results?assignment=team").await).len();
+    assert_eq!(mine + team, tasks.len());
+}

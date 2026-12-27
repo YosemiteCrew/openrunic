@@ -1,0 +1,369 @@
+//! The dashboard.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use jiff::SignedDuration;
+use openrunic_api_claims::path::CLAIMS;
+use openrunic_api_payments::path::WORKLIST;
+use openrunic_app_core::testing::{Element, Role, Visitor};
+use openrunic_database::tables::clinical::{ClinicalNote, NoteState};
+use openrunic_database::tables::financial::{Claim, ClaimStatus, Statement, StatementStatus};
+use openrunic_database::tables::orders::{AbnormalFlag, DiagnosticReport};
+use openrunic_database::tables::practice::User;
+use openrunic_database::tables::scheduling::{Appointment, AppointmentStatus};
+use serde_json::json;
+
+use crate::support::{Practice, dollars, nothing_yet, practice, problem};
+
+const TODAY: &str = "2026-08-12";
+
+/// The texts of what stands in a list.
+fn entries(list: &Element<'_>) -> Vec<String> {
+    let entries = list.all(Role::ListItem);
+    entries.iter().map(Element::text).collect()
+}
+
+/// What stands in a readout.
+fn readout(visitor: &Visitor, label: &str) -> String {
+    let entries = visitor.all(Role::ListItem);
+    let mut texts = entries.iter().map(Element::text);
+    texts.find(|text| text.starts_with(label)).unwrap()
+}
+
+/// The notes that their author has not signed.
+async fn unsigned(practice: &Practice) -> Vec<ClinicalNote> {
+    let mut notes = practice.rows::<ClinicalNote>().await;
+    let open = [
+        NoteState::Draft,
+        NoteState::AiDraftReview,
+        NoteState::Unsigned,
+    ];
+    notes.retain(|note| open.contains(&note.state));
+    notes
+}
+
+#[tokio::test]
+async fn every_number_is_counted_in_the_practice_and_says_what_it_is_a_number_of() {
+    let practice = practice().await;
+    let visitor = practice.at("admin", "/reports").await;
+    visitor.sees("As of 12 Aug 2026, 10:20.");
+
+    let mut visits = practice.rows::<Appointment>().await;
+    visits.retain(|visit| visit.start.day().to_string() == TODAY);
+    let with = |status| visits.iter().filter(|visit| visit.status == status).count();
+    let called_off = with(AppointmentStatus::Cancelled) + with(AppointmentStatus::EnteredInError);
+    let expected = format!(
+        "Visits today {} booked {} seen, {} in rooms, {} no-show Last 7 days, ",
+        visits.len() - called_off,
+        with(AppointmentStatus::CheckedOut) + with(AppointmentStatus::Fulfilled),
+        with(AppointmentStatus::Roomed) + with(AppointmentStatus::InProgress),
+        with(AppointmentStatus::Noshow),
+    );
+    let found = readout(&visitor, "Visits today");
+    assert!(found.starts_with(&expected), "{found}, not {expected}");
+
+    let notes = unsigned(&practice).await;
+    let oldest = notes.iter().map(|note| *note.created_at).min().unwrap();
+    let hours = practice.server.now().duration_since(oldest).as_hours();
+    assert!(hours < 24, "the demo practice has only notes of this day");
+    let expected = format!(
+        "Unsigned notes {} notes Within target Oldest is 0 days old Open Unsigned notes",
+        notes.len(),
+    );
+    assert_eq!(readout(&visitor, "Unsigned notes"), expected);
+
+    let mut results = practice.rows::<DiagnosticReport>().await;
+    results.retain(|result| result.reviewed_at.is_none());
+    let abnormal = [AbnormalFlag::Abnormal, AbnormalFlag::Critical];
+    let abnormal = results
+        .iter()
+        .filter(|result| abnormal.contains(&result.abnormal_flag));
+    let expected = format!(
+        "Results awaiting review {} results {} flagged abnormal Open Results awaiting review",
+        results.len(),
+        abnormal.count(),
+    );
+    assert_eq!(readout(&visitor, "Results awaiting review"), expected);
+
+    let claims = practice.rows::<Claim>().await;
+    let denied = claims
+        .iter()
+        .filter(|claim| claim.status == ClaimStatus::Denied);
+    let denied = denied.count();
+    let failed = claims
+        .iter()
+        .filter(|claim| claim.status == ClaimStatus::Draft);
+    let failed = failed.filter(|claim| claim.status_reason.is_some()).count();
+    assert!(denied > 0 && failed > 0, "the demo practice has both");
+    let expected = format!(
+        "Claims needing attention {} claims Needs a biller {denied} denied, 0 rejected, {failed} failed to scrub \
+         Open Claims needing attention",
+        denied + failed,
+    );
+    assert_eq!(readout(&visitor, "Claims needing attention"), expected);
+}
+
+#[tokio::test]
+async fn what_is_owed_is_the_open_part_of_the_claims_and_the_open_statements() {
+    let practice = practice().await;
+    let visitor = practice.at("biller", "/reports").await;
+
+    let sent = [
+        ClaimStatus::Submitted,
+        ClaimStatus::Acknowledged,
+        ClaimStatus::Rejected,
+        ClaimStatus::Denied,
+        ClaimStatus::Partial,
+    ];
+    let claims = practice.rows::<Claim>().await;
+    let claims = claims.iter().filter(|claim| sent.contains(&claim.status));
+    let payers = claims.map(|claim| {
+        i64::from(claim.total_charged_cents)
+            - i64::from(claim.total_paid_cents)
+            - i64::from(claim.total_adjusted_cents)
+            - i64::from(claim.patient_responsibility_cents)
+    });
+    let payers: i64 = payers.sum();
+    let statements = practice.rows::<Statement>().await;
+    let open = [StatementStatus::Generated, StatementStatus::Sent];
+    let statements = statements
+        .iter()
+        .filter(|statement| open.contains(&statement.status));
+    let patients: i64 = statements
+        .map(|statement| i64::from(statement.balance_cents))
+        .sum();
+    assert!(payers > 0 && patients > 0, "the demo practice has both");
+
+    let expected = format!(
+        "Accounts receivable {} {} is patient responsibility Open Accounts receivable",
+        dollars(payers + patients),
+        dollars(patients),
+    );
+    assert_eq!(readout(&visitor, "Accounts receivable"), expected);
+
+    let ages = visitor.find(Role::List.named("Accounts receivable by age"));
+    let ages = entries(&ages);
+    // Counted by hand in the rows of the demo practice. How old a statement is, the API says by its own clock.
+    let payers = [
+        ("0 to 30 days", "Payer $1,057.00,"),
+        ("31 to 60 days", "Payer $41.00,"),
+        ("61 to 90 days", "Payer $0.00,"),
+        ("Over 90 days", "Payer $145.00,"),
+    ];
+    assert_eq!(ages.len(), payers.len());
+    for (age, (label, payer)) in ages.iter().zip(payers) {
+        assert!(age.starts_with(label) && age.contains(payer), "{age}");
+    }
+}
+
+#[tokio::test]
+async fn the_claims_of_this_month_are_counted_stage_by_stage() {
+    let practice = practice().await;
+    let visitor = practice.at("biller", "/reports").await;
+    let mut claims = practice.rows::<Claim>().await;
+    let month = "2026-08-01".parse().unwrap();
+    claims.retain(|claim| claim.created_at.day() >= month && claim.status != ClaimStatus::Void);
+    let with = |has: &dyn Fn(&Claim) -> bool| {
+        let count = claims.iter().filter(|claim| has(claim)).count();
+        let word = if count == 1 { "claim" } else { "claims" };
+        format!("{count} {word}")
+    };
+    let denied = with(&|claim| claim.status == ClaimStatus::Denied);
+    let expected = [
+        format!("Captured {}", with(&|_| true)),
+        format!(
+            "Scrubbed {}",
+            with(&|claim| claim.status != ClaimStatus::Draft)
+        ),
+        format!("Submitted {}", with(&|claim| claim.submitted_at.is_some())),
+        format!(
+            "Acknowledged {}",
+            with(&|claim| claim.acknowledged_at.is_some())
+        ),
+        format!("Paid {}", with(&|claim| claim.status == ClaimStatus::Paid)),
+        if denied.starts_with("0 ") {
+            format!("Denied {denied}")
+        } else {
+            format!("Denied {denied} Needs a biller")
+        },
+    ];
+    let funnel = visitor.find(Role::List.named("Claim funnel by stage"));
+    assert_eq!(entries(&funnel), expected);
+}
+
+#[tokio::test]
+async fn every_number_leads_to_where_it_is_worked_on() {
+    let practice = practice().await;
+    let visitor = practice.at("admin", "/reports").await;
+    for (link, address) in [
+        ("Open Visits today", "/schedule"),
+        ("Open Unsigned notes", "/inbox"),
+        ("Open Results awaiting review", "/results"),
+        ("Open Claims needing attention", "/billing"),
+        ("Open Accounts receivable", "/billing"),
+        ("Open the claim workbench", "/billing"),
+        ("Open collections", "/billing"),
+    ] {
+        let link = visitor.find(Role::Link.named(link));
+        assert_eq!(link.attribute("href"), Some(address));
+    }
+}
+
+#[tokio::test]
+async fn whoever_signs_too_late_is_named_in_words() {
+    let practice = practice().await;
+    let staff = practice.rows::<User>().await;
+    let mut authors: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    for note in unsigned(&practice).await {
+        authors
+            .entry(note.author_id)
+            .or_default()
+            .push(*note.created_at);
+    }
+    // A minute after its two days are over, whoever wrote the oldest one is late, and nobody else yet.
+    let oldest = authors.values().flatten().min().copied().unwrap();
+    let two_days = SignedDuration::from_hours(48);
+    let server = &practice.server;
+    server.is_at(oldest + two_days + SignedDuration::from_mins(1));
+    let visitor = practice.at("admin", "/reports").await;
+    let found = readout(&visitor, "Unsigned notes");
+    assert!(found.contains("Past the 48 hour target"), "{found}");
+    assert!(found.contains("Oldest is 2 days old"), "{found}");
+
+    let table = visitor.find(Role::Table.named("Unsigned notes by provider"));
+    let rows = table.rows();
+    assert_eq!(rows.len(), authors.len());
+    for (author, mut notes) in authors {
+        notes.sort();
+        let author = staff.iter().find(|user| user.id == author).unwrap();
+        let name = format!("{} {}", author.given_name, author.family_name);
+        let row = rows.iter().find(|row| row[0] == name).unwrap();
+        assert_eq!(row[1], notes.len().to_string(), "{name}");
+        let waited = server.now().duration_since(notes[0]);
+        let days = waited.as_hours() / 24;
+        let expected = if days == 1 {
+            "1 day".to_owned()
+        } else {
+            format!("{days} days")
+        };
+        assert_eq!(row[2], expected, "{name}");
+        let expected = if waited > two_days {
+            "Past the 48 hour target"
+        } else {
+            "Within target"
+        };
+        assert_eq!(row[3], expected, "{name}");
+    }
+    let words: Vec<_> = rows.iter().map(|row| row[3].as_str()).collect();
+    let expected = ["Past the 48 hour target", "Within target"];
+    assert_eq!(words, expected, "whoever waits longest is first");
+}
+
+#[tokio::test]
+async fn somebody_gets_only_the_numbers_that_their_role_may_see() {
+    let practice = practice().await;
+    let desk = practice.at("front-desk", "/reports").await;
+    assert_eq!(desk.status(), 200);
+    desk.sees("Visits today");
+    for closed in [
+        "Results awaiting review",
+        "Claims needing attention",
+        "Accounts receivable",
+        "Claims, captured to paid",
+        "$",
+    ] {
+        desk.does_not_see(closed);
+    }
+
+    let biller = practice.at("biller", "/reports").await;
+    biller.sees("Claims needing attention");
+    biller.does_not_see("Results awaiting review");
+
+    let clinician = practice.at("clinician", "/reports").await;
+    clinician.sees("Results awaiting review");
+    clinician.does_not_see("Claims needing attention");
+    clinician.does_not_see("Accounts receivable");
+}
+
+#[tokio::test]
+async fn whoever_may_see_nothing_of_it_is_told_so_and_not_that_there_is_nothing() {
+    let practice = practice().await;
+    let visitor = practice.at("stock-keeper", "/reports").await;
+    visitor.sees("Your role does not include access to the practice dashboard.");
+    visitor.sees("Your role does not include access to the visits report.");
+    visitor.does_not_see("Nothing to report yet");
+    visitor.does_not_see("No visits match these filters");
+}
+
+#[tokio::test]
+async fn a_practice_that_has_not_begun_is_led_to_the_schedule() {
+    let (_, _, mut visitor) = nothing_yet("admin").await;
+    visitor.open("/reports").await;
+    visitor.sees("Nothing to report yet");
+    let way = visitor.find(Role::Link.named("Go to the schedule"));
+    assert_eq!(way.attribute("href"), Some("/schedule"));
+    visitor.does_not_see("Visits today");
+}
+
+#[tokio::test]
+async fn a_dashboard_without_an_answer_says_so_and_the_report_still_stands() {
+    let practice = practice().await;
+    practice.api.is_silent("GET", WORKLIST);
+    let mut visitor = practice.at("admin", "/reports").await;
+    assert_eq!(visitor.status(), 200);
+    let alert = visitor.find(Role::Alert);
+    alert.says("openrunic could not reach the server, so the practice dashboard did not load.");
+    visitor.does_not_see("Visits today");
+    visitor.find(Role::Table.named("Visits from 10 Aug 2026 to 12 Aug 2026"));
+
+    let worklist = json!({ "items": [], "total": 0 });
+    practice.api.answers("GET", WORKLIST, &worklist);
+    visitor.press("Try again").await;
+    visitor.sees("Visits today");
+    readout(&visitor, "Accounts receivable");
+}
+
+#[tokio::test]
+async fn a_failure_is_never_a_nought() {
+    let practice = practice().await;
+    practice
+        .api
+        .says("GET", CLAIMS, 500, &problem(500, "Broken."));
+    let visitor = practice.at("biller", "/reports").await;
+    let alerts = visitor.all(Role::Alert);
+    assert_eq!(
+        alerts.len(),
+        2,
+        "the dashboard and the report both need the claims"
+    );
+    for alert in alerts {
+        alert.says("The server could not answer");
+    }
+    visitor.does_not_see("$");
+}
+
+#[tokio::test]
+async fn no_two_regions_of_the_page_have_the_same_name() {
+    // Whoever goes from region to region hears only the name. A card around a table with the same words would be a second one.
+    let visitor = practice().await.at("admin", "/reports").await;
+    let regions = visitor.all(Role::Region);
+    let names: Vec<String> = regions.iter().map(Element::name).collect();
+    let different: BTreeSet<&String> = names.iter().collect();
+    assert!(
+        names
+            .iter()
+            .any(|name| name == "Unsigned notes by provider")
+    );
+    assert_eq!(names.len(), different.len(), "{names:?}");
+}
+
+#[tokio::test]
+async fn all_of_it_can_be_read_in_spanish() {
+    let practice = practice().await;
+    let mut visitor = practice.server.signed_in("admin");
+    visitor.reads("es");
+    visitor.open("/reports").await;
+    readout(&visitor, "Consultas de hoy");
+    visitor.does_not_see("Visits");
+    visitor.does_not_see("Unsigned");
+}

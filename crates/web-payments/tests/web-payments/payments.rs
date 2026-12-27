@@ -1,0 +1,642 @@
+//! Taking a payment.
+
+use openrunic_api_payments::path;
+use openrunic_app_core::testing::{Role, Visitor};
+use openrunic_database::Filter;
+use openrunic_database::tables::financial::{
+    PaymentAllocation, PaymentMethod, PaymentSource, PaymentStatus,
+};
+use serde_json::json;
+
+use crate::support::{Office, office, print_button, stand_in};
+
+const PAYMENTS: &str = "/billing/payments";
+const TAKE: &str = "Take payment";
+const OLDEST: &str = "Allocate oldest first";
+const FAKELEY: &str = "Fakeley, Syntheta $33.00";
+const FIRST: &str = "Amount allocated to the visit on 14 Apr 2026";
+const SECOND: &str = "Amount allocated to the visit on 28 Apr 2026";
+
+/// Chooses who is paying, and waits for their visits.
+async fn choose(visitor: &mut Visitor, account: &str) {
+    visitor.choose("Patient", account);
+    visitor.leave("Patient").await;
+}
+
+/// The two amounts of the account that is chosen when the page opens.
+fn allocated(visitor: &Visitor) -> [String; 2] {
+    [FIRST, SECOND].map(|field| visitor.find(field).value())
+}
+
+#[tokio::test]
+async fn the_desk_opens_on_whoever_owes_the_most() {
+    let visitor = office().await.at(PAYMENTS).await;
+    visitor.find(Role::Heading.named("Payments"));
+    let patients = visitor.find("Patient");
+    assert_eq!(patients.chosen(), "Stubbins, Dummonde $310.00");
+    let names: Vec<_> = patients
+        .all(Role::Option)
+        .iter()
+        .map(|option| option.name())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "Stubbins, Dummonde $310.00",
+            "Sandboxer, Prototypo $165.00",
+            "Redactor, Anonyma $145.00",
+            "Patientsson, Tess $122.50",
+            "Testperson, Exampla $75.00",
+            "Nullsson, Placeholder $60.00",
+            FAKELEY,
+            "Mockford, Sampleton $25.00",
+            "Notreal, Fictitia $14.00",
+        ]
+    );
+    visitor.sees("OR-100866");
+    visitor.sees("Balance $310.00");
+    let visits = visitor.find(Role::Table.named("Open visits")).rows();
+    assert_eq!(visits.len(), 2);
+    assert_eq!(visits[0][..2], ["14 Apr 2026", "Deep cleaning of a wound"]);
+    assert_eq!(visits[1][..2], ["28 Apr 2026", "Heart tracing with report"]);
+    assert!(visits[0][2].contains("214.00") && visits[1][2].contains("96.00"));
+    // The caret is where a desk starts, once somebody asks for it.
+    visitor.find(Role::Heading.named("Who is paying"));
+    visitor.find(Role::Group.named("Payment method"));
+}
+
+#[tokio::test]
+async fn nothing_can_be_taken_until_all_of_it_is_for_a_visit() {
+    let office = office().await;
+    let mut visitor = office.at(PAYMENTS).await;
+    assert!(visitor.find(TAKE).is_disabled());
+    visitor.sees("Still to allocate");
+
+    visitor.fill("Amount", "20");
+    visitor.leave("Amount").await;
+    assert!(visitor.find(TAKE).is_disabled());
+    visitor.sees("$20.00");
+
+    // More than there is, is wrong and not only worth a warning.
+    visitor.fill(FIRST, "25");
+    visitor.leave(FIRST).await;
+    assert!(visitor.find(TAKE).is_disabled());
+    visitor.sees("Over-allocated");
+    visitor.sees("($5.00)");
+
+    visitor.fill(FIRST, "20");
+    visitor.leave(FIRST).await;
+    assert!(!visitor.find(TAKE).is_disabled());
+    visitor.sees("Fully allocated");
+    visitor.sees("Every amount is applied to a visit.");
+}
+
+#[tokio::test]
+async fn the_oldest_visit_is_paid_first_and_none_gets_more_than_is_open_on_it() {
+    let mut visitor = office().await.at(PAYMENTS).await;
+    for (amount, divided) in [
+        ("100", ["100", "0"]),
+        ("214", ["214", "0"]),
+        ("250.55", ["214", "36.55"]),
+        ("310", ["214", "96"]),
+        ("9999", ["214", "96"]),
+    ] {
+        visitor.fill("Amount", amount);
+        visitor.press(OLDEST).await;
+        assert_eq!(allocated(&visitor), divided, "{amount}");
+        assert_eq!(visitor.find("Amount").value(), amount);
+        assert_eq!(visitor.find(TAKE).is_disabled(), amount == "9999");
+    }
+    // What nobody owes stays to be allocated, and is not taken.
+    visitor.sees("$9,689.00");
+
+    visitor.press("Clear allocation").await;
+    assert_eq!(allocated(&visitor), ["", ""]);
+    assert_eq!(visitor.find("Amount").value(), "9999");
+}
+
+#[tokio::test]
+async fn a_payment_is_divided_to_the_cent() {
+    let mut visitor = office().await.at(PAYMENTS).await;
+    visitor.fill("Amount", "38.4");
+    visitor.fill(FIRST, "12.1");
+    visitor.fill(SECOND, "26.3");
+    visitor.leave(SECOND).await;
+    visitor.sees("Fully allocated");
+    assert!(!visitor.find(TAKE).is_disabled());
+}
+
+#[tokio::test]
+async fn a_payment_pays_the_visits_and_the_statement_and_gives_a_receipt() {
+    let office = office().await;
+    let statement = office.statement(31_000).await;
+    let before = office.payments().await.len();
+    let mut visitor = office.at(PAYMENTS).await;
+    visitor.fill("Amount", "250");
+    visitor.press(OLDEST).await;
+    visitor.press(TAKE).await;
+
+    let payments = office.payments().await;
+    assert_eq!(payments.len(), before + 1);
+    let payment = payments.last().unwrap();
+    assert_eq!(payment.patient_id, Some(statement.patient_id));
+    assert_eq!(payment.amount_cents, 25_000);
+    assert_eq!(payment.source, PaymentSource::Patient);
+    assert_eq!(payment.method, PaymentMethod::Card);
+    assert_eq!(payment.status, PaymentStatus::Posted);
+    assert_eq!(payment.reference, None);
+    let allocations = office
+        .demo
+        .rows::<PaymentAllocation>(&Filter::default())
+        .await
+        .unwrap();
+    let mut parts: Vec<_> = allocations
+        .iter()
+        .filter(|part| part.payment_id == payment.id)
+        .collect();
+    parts.sort_by_key(|part| part.amount_cents);
+    assert_eq!(
+        parts
+            .iter()
+            .map(|part| part.amount_cents)
+            .collect::<Vec<_>>(),
+        [3_600, 21_400]
+    );
+    assert!(
+        parts
+            .iter()
+            .all(|part| part.patient_id == statement.patient_id)
+    );
+    assert_eq!(office.now(statement.id).await.balance_cents, 6_000);
+
+    // The receipt is the first thing that is there, and it lies over the same account.
+    let id = payment.id.simple().to_string().to_uppercase();
+    let number = format!("RCP-{}", &id[24..]);
+    let receipt = visitor.find(Role::Dialog.named(&format!("Receipt {number}")));
+    receipt.says("Dummonde Stubbins");
+    receipt.says("OR-100866");
+    receipt.says("Amount 250.00 US dollars");
+    receipt.says("Captured");
+    let paid = visitor
+        .find(Role::Table.named("What this payment paid"))
+        .rows();
+    assert_eq!(paid.len(), 2);
+    assert_eq!(paid[0][..2], ["14 Apr 2026", "Deep cleaning of a wound"]);
+    assert!(paid[0][2].contains("214.00") && paid[1][2].contains("36.00"));
+    assert!(print_button(&mut visitor).await.contains("Print receipt"));
+
+    visitor.press(Role::Link.named("Close")).await;
+    visitor.finds_no(Role::Dialog);
+    assert_eq!(
+        visitor.find("Patient").chosen(),
+        "Stubbins, Dummonde $60.00"
+    );
+    visitor.sees("Balance $60.00");
+    assert_eq!(visitor.find("Amount").value(), "");
+}
+
+#[tokio::test]
+async fn whoever_has_paid_everything_stays_on_the_page_and_has_no_open_visits() {
+    let office = office().await;
+    let statement = office.statement(3_300).await;
+    let mut visitor = office.at(PAYMENTS).await;
+    choose(&mut visitor, FAKELEY).await;
+    visitor.sees("OR-100702");
+    visitor.fill("Amount", "33");
+    visitor.press(OLDEST).await;
+    visitor.press(TAKE).await;
+    visitor.find(Role::Dialog).says("33.00 US dollars");
+    visitor.press(Role::Link.named("Close")).await;
+    assert_eq!(visitor.find("Patient").chosen(), "Fakeley, Syntheta $0.00");
+    visitor.sees("Syntheta Fakeley has no open visits.");
+    assert_eq!(office.now(statement.id).await.balance_cents, 0);
+    // Who it was is in no address, and in no line of the log.
+    assert!(!visitor.address().contains("Fakeley"));
+    assert!(!office.server.log().join("\n").contains("Fakeley"));
+}
+
+#[tokio::test]
+async fn two_statements_of_one_patient_are_paid_together() {
+    let office = office().await;
+    let (older, newer) = (office.statement(8_450).await, office.statement(3_800).await);
+    let mut visitor = office.at(PAYMENTS).await;
+    choose(&mut visitor, "Patientsson, Tess $122.50").await;
+    assert_eq!(
+        visitor.find(Role::Table.named("Open visits")).rows().len(),
+        3
+    );
+    visitor.fill("Amount", "100");
+    visitor.press(OLDEST).await;
+    visitor.press(TAKE).await;
+    visitor.find(Role::Dialog).says("100.00 US dollars");
+    assert_eq!(office.now(older.id).await.balance_cents, 0);
+    assert_eq!(office.now(newer.id).await.balance_cents, 2_250);
+}
+
+#[tokio::test]
+async fn another_patient_clears_the_amounts_and_keeps_the_method() {
+    let mut visitor = office().await.at(PAYMENTS).await;
+    visitor.choose("Payment method", "Check");
+    visitor.leave("Check").await;
+    visitor.fill("Check number", "10442");
+    visitor.fill("Amount", "100");
+    visitor.press(OLDEST).await;
+    choose(&mut visitor, FAKELEY).await;
+    assert_eq!(visitor.find("Amount").value(), "");
+    assert_eq!(
+        visitor
+            .find("Amount allocated to the visit on 12 Jun 2026")
+            .value(),
+        ""
+    );
+    assert_eq!(visitor.find("Check number").value(), "");
+    assert!(visitor.find(Role::Radio.named("Check")).is_on());
+}
+
+#[tokio::test]
+async fn the_number_of_a_check_is_asked_for_only_when_it_is_one() {
+    let office = office().await;
+    let mut visitor = office.at(PAYMENTS).await;
+    visitor.finds_no("Check number");
+    visitor.choose("Payment method", "Check");
+    visitor.leave("Check").await;
+    visitor.fill("Check number", " 10442 ");
+    visitor.fill("Amount", "10");
+    visitor.press(OLDEST).await;
+    // Whoever changes their mind twice does not type it twice.
+    visitor.choose("Payment method", "Cash");
+    visitor.leave("Cash").await;
+    visitor.finds_no("Check number");
+    visitor.choose("Payment method", "Check");
+    visitor.leave("Check").await;
+    visitor.press(TAKE).await;
+    visitor.find(Role::Dialog).says("Check 10442");
+    let payment = office.payments().await.pop().unwrap();
+    assert_eq!(payment.method, PaymentMethod::Check);
+    assert_eq!(payment.reference.as_deref(), Some("10442"));
+}
+
+#[tokio::test]
+async fn cash_has_no_number_even_if_one_was_typed_before() {
+    let office = office().await;
+    let mut visitor = office.at(PAYMENTS).await;
+    visitor.choose("Payment method", "Check");
+    visitor.leave("Check").await;
+    visitor.fill("Check number", "10442");
+    visitor.choose("Payment method", "Cash");
+    visitor.leave("Cash").await;
+    visitor.fill("Amount", "10");
+    visitor.press(OLDEST).await;
+    visitor.press(TAKE).await;
+    visitor.find(Role::Dialog).says("Cash");
+    let payment = office.payments().await.pop().unwrap();
+    assert_eq!(
+        (payment.method, payment.reference),
+        (PaymentMethod::Cash, None)
+    );
+}
+
+#[tokio::test]
+async fn no_visit_takes_more_than_is_open_on_it() {
+    let office = office().await;
+    let before = office.payments().await.len();
+    let mut visitor = office.at(PAYMENTS).await;
+    visitor.fill("Amount", "215");
+    visitor.fill(FIRST, "215");
+    visitor.leave(FIRST).await;
+    let says = "Only $214.00 is outstanding on this visit.";
+    visitor.sees(says);
+    visitor.press(TAKE).await;
+    assert_eq!(visitor.status(), 422);
+    assert_eq!(visitor.find(FIRST).mistake().as_deref(), Some(says));
+    assert_eq!(visitor.find("Amount").value(), "215");
+    assert_eq!(office.payments().await.len(), before);
+}
+
+#[tokio::test]
+async fn an_amount_that_cannot_be_read_counts_as_nothing_and_says_so() {
+    let mut visitor = office().await.at(PAYMENTS).await;
+    visitor.fill("Amount", "38.005");
+    visitor.leave("Amount").await;
+    assert!(visitor.find(TAKE).is_disabled());
+    let says = "Enter the amount that is being paid, such as 38.00.";
+    assert_eq!(visitor.find("Amount").mistake().as_deref(), Some(says));
+    visitor.fill("Amount", "38");
+    visitor.fill(FIRST, "1e1");
+    visitor.leave(FIRST).await;
+    let says = "Enter an amount such as 38.00, or leave this empty.";
+    assert_eq!(visitor.find(FIRST).mistake().as_deref(), Some(says));
+    visitor.sees("$38.00");
+    assert!(visitor.find(TAKE).is_disabled());
+}
+
+#[tokio::test]
+async fn what_somebody_else_was_paid_in_the_meantime_is_not_paid_twice() {
+    let office = office().await;
+    let mut first = office.at(PAYMENTS).await;
+    let mut second = office.at(PAYMENTS).await;
+    for visitor in [&mut first, &mut second] {
+        visitor.fill("Amount", "50");
+        visitor.press(OLDEST).await;
+    }
+    let before = office.payments().await.len();
+    first.press(TAKE).await;
+    second.press(TAKE).await;
+    assert_eq!(second.status(), 422);
+    second.sees("What Dummonde Stubbins owes has changed since this page was opened.");
+    assert_eq!(office.payments().await.len(), before + 1);
+    // The amounts are still there, beside what is open now, and it can go on from here.
+    assert_eq!(allocated(&second), ["50", "0"]);
+    second.sees("Balance $260.00");
+    second.press(TAKE).await;
+    second.find(Role::Dialog).says("50.00 US dollars");
+    assert_eq!(office.payments().await.len(), before + 2);
+    assert_eq!(office.statement(21_000).await.balance_cents, 21_000);
+}
+
+/// The page looks over the form whenever somebody leaves a field. It must not take what has changed for granted then.
+#[tokio::test]
+async fn whoever_goes_on_typing_is_told_that_somebody_else_was_paid() {
+    let office = office().await;
+    let mut first = office.at(PAYMENTS).await;
+    let mut second = office.at(PAYMENTS).await;
+    first.fill("Amount", "50");
+    first.press(OLDEST).await;
+    first.press(TAKE).await;
+    second.fill("Amount", "50");
+    second.leave("Amount").await;
+    second.press(OLDEST).await;
+    let before = office.payments().await.len();
+    second.press(TAKE).await;
+    assert_eq!(second.status(), 422);
+    second.sees("What Dummonde Stubbins owes has changed since this page was opened.");
+    assert_eq!(office.payments().await.len(), before);
+}
+
+#[tokio::test]
+async fn a_balance_that_was_brought_along_moves_by_what_was_paid_and_no_more() {
+    let office = office().await;
+    // It says 40 dollars more than its visits come to.
+    let statement = office.statement(3_300).await;
+    let more = json!({ "balanceCents": 7_300 });
+    let patched = office
+        .demo
+        .signed_in_as("biller")
+        .patch(&path::statement(statement.id), &more)
+        .await;
+    assert_eq!(patched.status, 200);
+    let mut visitor = office.at(PAYMENTS).await;
+    choose(&mut visitor, "Fakeley, Syntheta $73.00").await;
+    visitor.fill("Amount", "33");
+    visitor.press(OLDEST).await;
+    visitor.press(TAKE).await;
+    visitor.find(Role::Dialog).says("33.00 US dollars");
+    assert_eq!(office.now(statement.id).await.balance_cents, 4_000);
+}
+
+/// Neither can happen without the other, so no statement asks for what was paid.
+#[tokio::test]
+async fn a_payment_and_its_statement_are_one_request() {
+    let office = office().await;
+    let statement = office.statement(3_300).await;
+    let mut visitor = office.at(PAYMENTS).await;
+    choose(&mut visitor, FAKELEY).await;
+    visitor.fill("Amount", "33");
+    visitor.press(OLDEST).await;
+    visitor.press(TAKE).await;
+    assert_eq!(office.now(statement.id).await.balance_cents, 0);
+    let asked = office.api.asked().into_iter();
+    let changes: Vec<_> = asked.filter(|asked| asked.method != "GET").collect();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].address, path::PAYMENTS);
+}
+
+#[tokio::test]
+async fn whoever_presses_twice_takes_one_payment() {
+    let office = office().await;
+    let before = office.payments().await.len();
+    let mut visitor = office.at(PAYMENTS).await;
+    visitor.fill("Amount", "50");
+    visitor.press(OLDEST).await;
+    visitor.press_twice(TAKE).await;
+    // The second answer is the one that they see, and it leads to the payment that the first one took.
+    let payments = office.payments().await;
+    assert_eq!(payments.len(), before + 1);
+    assert!(visitor.address().contains(&payments[before].id.to_string()));
+    visitor.find(Role::Dialog).says("50.00 US dollars");
+    assert_eq!(office.statement(26_000).await.balance_cents, 26_000);
+}
+
+/// Records what the button on this page would record, as if its answer had never arrived.
+async fn taken_without_an_answer(office: &Office, visitor: &Visitor, cents: i32) {
+    let take = visitor.find(TAKE).attribute("value").unwrap().to_owned();
+    let statement = office.statement(31_000).await;
+    let payment = json!({
+        "id": take, "patientId": statement.patient_id, "source": "PATIENT", "method": "CARD",
+        "status": "POSTED", "amountCents": cents, "settles": true,
+    });
+    let biller = office.demo.signed_in_as("biller");
+    assert_eq!(biller.post(path::PAYMENTS, &payment).await.status, 201);
+}
+
+#[tokio::test]
+async fn whoever_presses_once_more_because_no_answer_came_finds_the_payment() {
+    let office = office().await;
+    let before = office.payments().await.len();
+    let mut visitor = office.at(PAYMENTS).await;
+    visitor.fill("Amount", "50");
+    visitor.press(OLDEST).await;
+    let take = visitor.find(TAKE).attribute("value").map(str::to_owned);
+    office.api.is_silent("POST", path::PAYMENTS);
+    visitor.press(TAKE).await;
+    visitor.sees("It is not certain whether this was saved.");
+    assert_eq!(
+        visitor.find(TAKE).attribute("value").map(str::to_owned),
+        take
+    );
+    taken_without_an_answer(&office, &visitor, 5_000).await;
+    visitor.press(TAKE).await;
+    visitor.find(Role::Dialog).says("50.00 US dollars");
+    assert_eq!(office.payments().await.len(), before + 1);
+}
+
+/// Somebody has gone back to a page whose payment was taken, and types another amount.
+#[tokio::test]
+async fn another_amount_is_not_taken_for_the_payment_that_is_there() {
+    let office = office().await;
+    let before = office.payments().await.len();
+    let mut visitor = office.at(PAYMENTS).await;
+    visitor.fill("Amount", "60");
+    visitor.press(OLDEST).await;
+    taken_without_an_answer(&office, &visitor, 5_000).await;
+    visitor.press(TAKE).await;
+    assert_eq!(visitor.status(), 422);
+    visitor.does_not_see("taken");
+    assert_eq!(visitor.find("Amount").value(), "60");
+    assert_eq!(office.payments().await.len(), before + 1);
+}
+
+#[tokio::test]
+async fn enter_in_a_field_takes_no_payment() {
+    let office = office().await;
+    let before = office.payments().await.len();
+    let mut visitor = office.at(PAYMENTS).await;
+    visitor.fill("Amount", "50");
+    visitor.press(OLDEST).await;
+    visitor.press_enter("Amount").await;
+    assert_eq!(visitor.status(), 200);
+    assert_eq!(visitor.find("Amount").value(), "50");
+    assert!(!visitor.find(TAKE).is_disabled());
+    assert_eq!(office.payments().await.len(), before);
+}
+
+/// Nothing sends the form by itself then, so a button does.
+#[tokio::test]
+async fn a_payment_is_divided_by_hand_without_the_program() {
+    let office = office().await;
+    let mut visitor = office.at(PAYMENTS).await;
+    let show = |region| Role::Button.named("Show").within(Role::Region, region);
+    visitor.choose("Patient", FAKELEY);
+    visitor.press(show("Who is paying")).await;
+    visitor.sees("Balance $33.00");
+    let field = "Amount allocated to the visit on 12 Jun 2026";
+    visitor.choose("Payment method", "Check");
+    visitor.fill("Amount", "20");
+    visitor.fill(field, "20");
+    visitor.press(show("Which visits this pays")).await;
+    visitor.sees("Fully allocated");
+    visitor.fill("Check number", "10442");
+    visitor.press(TAKE).await;
+    visitor.find(Role::Dialog).says("Check 10442");
+    assert_eq!(office.statement(1_300).await.balance_cents, 1_300);
+}
+
+#[tokio::test]
+async fn nobody_is_told_that_a_payment_was_taken_when_no_answer_came() {
+    let office = office().await;
+    let mut visitor = office.at(PAYMENTS).await;
+    visitor.fill("Amount", "50");
+    visitor.press(OLDEST).await;
+    office.api.is_silent("POST", path::PAYMENTS);
+    visitor.press(TAKE).await;
+    assert_eq!(visitor.status(), 422);
+    visitor.does_not_see("taken");
+    visitor.sees("It is not certain whether this was saved.");
+    assert_eq!(visitor.find("Amount").value(), "50");
+    assert_eq!(allocated(&visitor), ["50", "0"]);
+}
+
+#[tokio::test]
+async fn whoever_may_only_look_is_told_so_and_nothing_is_recorded() {
+    let office = office().await;
+    let before = office.payments().await.len();
+    let mut visitor = office.server.signed_in("front-desk");
+    visitor.open(PAYMENTS).await;
+    visitor.fill("Amount", "50");
+    visitor.press(OLDEST).await;
+    visitor.press(TAKE).await;
+    assert_eq!(visitor.status(), 422);
+    visitor.sees("Your role does not include access to this screen.");
+    assert_eq!(visitor.find("Amount").value(), "50");
+    assert_eq!(office.payments().await.len(), before);
+}
+
+#[tokio::test]
+async fn the_empty_desk_says_that_there_is_nothing_to_collect() {
+    let (_, _, mut visitor) = stand_in().await;
+    visitor.open(PAYMENTS).await;
+    visitor.sees("No balances to collect");
+    visitor.finds_no(TAKE);
+    visitor.sees("No payments yet");
+    visitor.sees("Nothing has been taken today.");
+    let schedule = visitor.find(Role::Link.named("Go to the schedule"));
+    assert_eq!(schedule.attribute("href"), Some("/schedule"));
+}
+
+#[tokio::test]
+async fn accounts_that_did_not_come_can_be_asked_for_again() {
+    let office = office().await;
+    office.api.is_silent("GET", path::WORKLIST);
+    let visitor = office.at(PAYMENTS).await;
+    assert_eq!(visitor.status(), 200);
+    visitor.finds_no(TAKE);
+    visitor.find(Role::Link.named("Try again"));
+    // What was taken is another question, and has its answer.
+    visitor.sees("RCP-70412");
+}
+
+#[tokio::test]
+async fn what_was_typed_survives_an_api_that_is_away_for_a_moment() {
+    let office = office().await;
+    let mut visitor = office.at(PAYMENTS).await;
+    let there = office.demo.signed_in_as("biller").get(path::WORKLIST).await;
+    let there: serde_json::Value = serde_json::from_str(&there.text()).unwrap();
+    visitor.fill("Amount", "50");
+    office.api.is_silent("GET", path::WORKLIST);
+    visitor.press(OLDEST).await;
+    visitor.finds_no("Amount");
+    office.api.answers("GET", path::WORKLIST, &there);
+    visitor.press("Try again").await;
+    assert_eq!(visitor.find("Amount").value(), "50");
+    assert_eq!(
+        visitor.find("Patient").chosen(),
+        "Stubbins, Dummonde $310.00"
+    );
+}
+
+#[tokio::test]
+async fn the_palette_leads_to_the_amount_the_allocation_and_the_newest_receipt() {
+    let mut visitor = office().await.at(PAYMENTS).await;
+    visitor.fill("Amount", "40");
+    visitor
+        .press("Allocate this payment oldest visit first")
+        .await;
+    assert_eq!(allocated(&visitor), ["40", "0"]);
+    visitor.press("Open the last receipt").await;
+    visitor.find(Role::Dialog.named("Receipt RCP-70412"));
+}
+
+#[tokio::test]
+async fn whoever_looks_at_a_receipt_does_not_turn_to_somebody_else() {
+    let mut visitor = office().await.at(PAYMENTS).await;
+    choose(&mut visitor, FAKELEY).await;
+    let links = visitor.all(Role::Link);
+    let receipt = links.iter().find(|link| link.name().contains("RCP-70412"));
+    let receipt = receipt.unwrap().name();
+    visitor.press(receipt.as_str()).await;
+    visitor.find(Role::Dialog).says("Tess Patientsson");
+    visitor.press("Refund payment").await;
+    visitor.press("Refund payment").await;
+    visitor.press("Keep payment").await;
+    visitor.press(Role::Link.named("Close")).await;
+    assert_eq!(visitor.find("Patient").chosen(), FAKELEY);
+}
+
+#[tokio::test]
+async fn an_older_receipt_opens_over_what_is_typed_and_closes_without_losing_it() {
+    let mut visitor = office().await.at(PAYMENTS).await;
+    visitor.choose("Payment method", "Check");
+    visitor.fill("Amount", "50");
+    visitor.press(OLDEST).await;
+    visitor.fill("Check number", "10442");
+    let buttons = visitor.all(Role::Button);
+    let receipt = buttons
+        .iter()
+        .find(|button| button.name().contains("RCP-70412"));
+    let receipt = receipt.unwrap().name();
+    visitor.press(receipt.as_str()).await;
+    let there = visitor.find(Role::Dialog.named("Receipt RCP-70412"));
+    there.says("Tess Patientsson");
+    visitor.press("Close").await;
+    visitor.finds_no(Role::Dialog);
+    assert_eq!(visitor.find("Amount").value(), "50");
+    assert_eq!(visitor.find("Check number").value(), "10442");
+    visitor.sees("Fully allocated");
+    assert!(!visitor.find(TAKE).is_disabled());
+    // The palette opens the last one the same way.
+    visitor
+        .press(Role::Option.named("Open the last receipt"))
+        .await;
+    visitor.press("Close").await;
+    assert_eq!(visitor.find("Amount").value(), "50");
+}

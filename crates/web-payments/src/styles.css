@@ -1,0 +1,91 @@
+/* The screens for what patients owe. What they share with the other billing pages is in the stylesheet of those. */
+
+.or-statement {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+/* The sentence the patient will read, in the words of the portal. */
+.or-statement__sentence {
+  max-width: 60ch;
+  margin: 0;
+}
+
+.or-receipt {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  align-items: flex-start;
+}
+
+/* A table takes the width that it is given and has none of its own. */
+.or-receipt > .or-table {
+  align-self: stretch;
+}
+
+/* The cards of a payment, and the list of balances under what was wrong with a choice in it. */
+.or-tender,
+.or-balances {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+/* What a question asks for, under what was wrong with the last answer. */
+.or-question {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+/* The lines of one receipt stand close together, so that one can see where the next begins. */
+.or-receipts {
+  line-height: normal;
+}
+
+.or-method-set {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-4);
+  padding: 0;
+  border: 0;
+}
+
+/* What is left to divide is the loudest number on the page, on purpose. */
+.or-remainder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.or-remainder__mistake {
+  margin: var(--space-1) 0 0;
+  color: var(--status-danger);
+}
+
+/* What is for the office and not for whoever gets the paper: why a balance is on hold, or what somebody noted
+   about a payment. */
+@media print {
+  .or-office {
+    display: none;
+  }
+}
+
+/* The way to a receipt is a button once something is typed, and looks like the link that it is otherwise. */
+button.or-era-list__button {
+  font: inherit;
+  letter-spacing: inherit;
+}
+
+/* "Preview statement run" is wider than a phone in Spanish, so there a long button takes a second line. */
+@media (max-width: 480px) {
+  .or-billing__action .or-btn {
+    line-height: var(--lh-h3);
+    text-align: start;
+    white-space: normal;
+  }
+}

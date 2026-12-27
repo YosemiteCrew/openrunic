@@ -1,0 +1,954 @@
+//! Taking a payment: who is paying, how, and which visits it pays. Beside it what was taken today, and the last receipts.
+
+use maud::{Html, html};
+use openrunic_api_core::{Direction, Page as Rows, Paging, PaymentAnswer};
+use openrunic_api_payments::path;
+use openrunic_api_payments::payments::{NewPayment, PaymentQuery, PaymentSort};
+use openrunic_app_core::format::{self, Money};
+use openrunic_app_core::{
+    Answer, Asked, Change, Command, Form, Message, Mistakes, Page, PostForm, Reply, Visit, address,
+    field, name, rows,
+};
+use openrunic_database::tables::financial::{PaymentMethod, PaymentSource, PaymentStatus};
+use openrunic_i18n::{Language, message, say};
+use openrunic_schema::Instant;
+use openrunic_ui::{
+    Badge, BadgeTone, Button, ButtonVariant, Card, Column, EmptyState, Icon, Input, InputKind,
+    Press, Radio, StatusTone, Table, VitalStat,
+};
+use openrunic_web_claims::shared::{action, cents, totals};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::accounts::{Account, OpenVisit, People, accounts, open_visits, worklist};
+use crate::money::typed;
+use crate::receipt::{self, Undo, amount, is_undone, method, number};
+
+/// The address of the page.
+pub(crate) const PAYMENTS: &str = "/billing/payments";
+
+/// The id of the form, and the beginning of the ids in it.
+const FORM: &str = "tender";
+
+/// As many receipts as stand beside the form.
+const RECENT: u32 = 50;
+
+/// What the address says.
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub(crate) struct Shown {
+    /// Who is paying: a patient. Whoever owes the most is, when nobody is named.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) account: Option<Uuid>,
+    /// The payment whose receipt lies open.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) receipt: Option<Uuid>,
+    /// Which way to take it back somebody is asked about.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) ask: Option<Undo>,
+}
+
+/// What somebody types to take a payment.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(crate) struct Tender {
+    account: String,
+    /// The account that everything below was typed for.
+    typed_for: String,
+    /// What was open on its visits when somebody began with it, in cents.
+    seen: String,
+    amount: String,
+    method: String,
+    reference: String,
+    lines: Vec<Line>,
+    /// The identifier that the payment gets. The button that takes it says it, so pressing twice records one payment.
+    take: Option<Uuid>,
+    /// An older receipt that somebody looks at in between.
+    receipt: Option<Uuid>,
+    step: Step,
+}
+
+/// How much of the payment is for one visit.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(crate) struct Line {
+    visit: String,
+    amount: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Step {
+    /// Look over what is there. Nothing is recorded, so it is also what happens when no button was pressed.
+    #[default]
+    Look,
+    /// The whole amount goes to the visits, and the oldest one is paid first.
+    Oldest,
+    /// Nothing is for any visit any more.
+    Clear,
+}
+
+const fn step(value: &'static str) -> Press<'static> {
+    Press::SubmitAs {
+        name: "step",
+        value,
+    }
+}
+
+const OLDEST: Press = step("oldest");
+const CLEAR: Press = step("clear");
+
+/// A way to pay, with its name in the form.
+struct Way {
+    id: &'static str,
+    method: PaymentMethod,
+    label: openrunic_i18n::Message,
+    hint: openrunic_i18n::Message,
+}
+
+const WAYS: [Way; 3] = [
+    Way {
+        id: "CARD",
+        method: PaymentMethod::Card,
+        label: message!("billing.payments.method.cardManual"),
+        hint: message!("billing.payments.method.cardManualHint"),
+    },
+    Way {
+        id: "CASH",
+        method: PaymentMethod::Cash,
+        label: message!("billing.payments.method.cash"),
+        hint: message!("billing.payments.method.cashHint"),
+    },
+    Way {
+        id: "CHECK",
+        method: PaymentMethod::Check,
+        label: message!("billing.payments.method.check"),
+        hint: message!("billing.payments.method.checkHint"),
+    },
+];
+
+const CARD: &str = "CARD";
+
+impl Tender {
+    /// Nothing is typed yet.
+    fn blank() -> Self {
+        Self {
+            method: CARD.to_owned(),
+            ..Self::default()
+        }
+    }
+
+    fn way(&self) -> Option<PaymentMethod> {
+        let way = WAYS.iter().find(|way| way.id == self.method);
+        way.map(|way| way.method)
+    }
+
+    fn takes(&self) -> i64 {
+        cents(&self.amount).unwrap_or_default()
+    }
+
+    /// Whether anything would be lost with this form. An address says only who is paying.
+    fn has_something(&self) -> bool {
+        let lines = self.lines.iter().map(|line| &line.amount);
+        let mut typed = lines.chain([&self.amount, &self.reference]);
+        self.method != CARD || typed.any(|typed| !typed.is_empty())
+    }
+
+    /// What is for the visits altogether. A line that is no amount counts as nothing, and says so itself.
+    fn allocated(&self) -> i64 {
+        let lines = self.lines.iter();
+        lines.filter_map(|line| cents(&line.amount)).sum()
+    }
+
+    fn split(&self) -> Split {
+        let left = self.takes() - self.allocated();
+        match left {
+            ..0 => Split::Over,
+            0 if self.takes() > 0 => Split::Balanced,
+            _ => Split::Short,
+        }
+    }
+
+    /// Puts one line under each visit, with what was typed for it.
+    ///
+    /// The visits are those of now. One that somebody has paid in the meantime is gone, and what was typed for it with it.
+    fn fit(&mut self, desk: &Desk) {
+        let before = std::mem::take(&mut self.lines);
+        self.lines = desk
+            .visits
+            .iter()
+            .map(|visit| {
+                let id = visit.id.to_string();
+                let line = before.iter().find(|line| line.visit == id);
+                Line {
+                    amount: line.map(|line| line.amount.clone()).unwrap_or_default(),
+                    visit: id,
+                }
+            })
+            .collect();
+        self.account = desk
+            .account
+            .as_ref()
+            .map_or_else(String::new, |account| account.patient.to_string());
+        if self.typed_for != self.account {
+            self.typed_for.clone_from(&self.account);
+            self.seen = desk.outstanding().to_string();
+        }
+    }
+
+    /// Divides what is being paid over the visits. No visit gets more than is open on it, and all of them together no more
+    /// than there is.
+    fn oldest_first(&mut self, visits: &[OpenVisit]) {
+        let mut left = self.takes();
+        for (line, visit) in self.lines.iter_mut().zip(visits) {
+            let part = left.min(visit.outstanding);
+            left -= part;
+            line.amount = typed(part);
+        }
+    }
+
+    fn clear(&mut self) {
+        for line in &mut self.lines {
+            line.amount.clear();
+        }
+    }
+
+    /// What the API is to record, or what is wrong.
+    fn checked(&self, t: Language, desk: &Desk) -> Result<NewPayment, Mistakes> {
+        let mut mistakes = Mistakes::default();
+        let Some(account) = &desk.account else {
+            mistakes.at(
+                name!(self.account),
+                say!(t, "billing.payments.mistake.account"),
+            );
+            return Err(mistakes);
+        };
+        let money = |cents: i64| Money::new(t, cents, account.currency()).text();
+        if self.seen != desk.outstanding().to_string() {
+            let name = desk.people.full(t, account.patient);
+            mistakes.at("", say!(t, "billing.payments.mistake.changed", name = name));
+        }
+        let paid = cents(&self.amount).filter(|paid| *paid > 0);
+        if paid.is_none() {
+            mistakes.at(
+                name!(self.amount),
+                say!(t, "billing.payments.mistake.amount"),
+            );
+        }
+        let paid = paid.unwrap_or_default();
+        let paid = i32::try_from(paid).unwrap_or_else(|_| {
+            let most = money(i32::MAX.into());
+            mistakes.at(
+                name!(self.amount),
+                say!(t, "billing.payments.mistake.amountTooLarge", amount = most),
+            );
+            i32::MAX
+        });
+        let mut allocations = Vec::new();
+        for (row, (line, visit)) in self.lines.iter().zip(&desk.visits).enumerate() {
+            let part = match line.amount.trim() {
+                "" => Some(0),
+                amount => cents(amount),
+            };
+            let mut wrong = Mistakes::default();
+            match part {
+                None => wrong.at(name!(line.amount), say!(t, "billing.payments.mistake.line")),
+                Some(part) if part > visit.outstanding => {
+                    let most = money(visit.outstanding);
+                    wrong.at(
+                        name!(line.amount),
+                        say!(t, "billing.payments.mistake.lineTooLarge", amount = most),
+                    );
+                }
+                // More than fits into a payment is more than this one, which is said below.
+                Some(part) => {
+                    let part = i32::try_from(part).unwrap_or(i32::MAX);
+                    allocations.extend(visit.apply(account.patient, part));
+                }
+            }
+            mistakes.within(name!(self.lines), row, wrong);
+        }
+        if mistakes.is_empty() && self.split() != Split::Balanced {
+            // The line beside the button says it too, and the fields themselves are right.
+            mistakes.at("", t.text(self.split().hint()));
+        }
+        if !mistakes.is_empty() {
+            return Err(mistakes);
+        }
+        let method = self.way().unwrap_or(PaymentMethod::Other);
+        let reference = self.reference.trim();
+        Ok(NewPayment {
+            id: self.take,
+            patient_id: Some(account.patient),
+            payer_id: None,
+            remittance_id: None,
+            source: PaymentSource::Patient,
+            method,
+            status: Some(PaymentStatus::Posted),
+            amount_cents: paid,
+            currency: Some(account.currency().to_owned()),
+            reference: (method == PaymentMethod::Check && !reference.is_empty())
+                .then(|| reference.to_owned()),
+            adapter_ref: None,
+            received_at: None,
+            note: None,
+            allocations: Some(allocations),
+            settles: Some(true),
+        })
+    }
+}
+
+/// How what is for the visits compares with what is being paid.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Split {
+    Over,
+    Balanced,
+    Short,
+}
+
+impl Split {
+    fn label(self) -> openrunic_i18n::Message {
+        match self {
+            Self::Over => message!("billing.allocationState.over"),
+            Self::Balanced => message!("billing.allocationState.balanced"),
+            Self::Short => message!("billing.allocationState.short"),
+        }
+    }
+
+    /// The line beside the button, which says why it cannot be pressed.
+    fn hint(self) -> openrunic_i18n::Message {
+        match self {
+            Self::Over => message!("billing.allocationHint.over"),
+            Self::Balanced => message!("billing.allocationHint.balanced"),
+            Self::Short => message!("billing.allocationHint.short"),
+        }
+    }
+}
+
+/// Everybody who owes something, and what the one who is paying owes it for.
+struct Desk {
+    accounts: Vec<Account>,
+    people: People,
+    account: Option<Account>,
+    visits: Vec<OpenVisit>,
+}
+
+impl Desk {
+    async fn of(visit: &Visit, asked: Option<Uuid>) -> Answer<Self> {
+        let mut owing = accounts(worklist(visit).await?);
+        let first = owing.first().filter(|account| account.balance() > 0);
+        let chosen = asked.or_else(|| first.map(|account| account.patient));
+        // Whoever has paid all of it stays on the page they have just paid on.
+        let account = chosen.map(|patient| {
+            let place = owing.iter().position(|account| account.patient == patient);
+            place.map_or_else(
+                || Account {
+                    patient,
+                    statements: Vec::new(),
+                },
+                |place| owing.remove(place),
+            )
+        });
+        owing.retain(|account| account.balance() > 0);
+        let named = owing.iter().chain(&account).map(|account| account.patient);
+        let people = People::of(visit, named).await;
+        let visits = match &account {
+            Some(account) => open_visits(visit, &account.statements).await?,
+            None => Vec::new(),
+        };
+        Ok(Self {
+            accounts: owing,
+            people,
+            account,
+            visits,
+        })
+    }
+
+    /// What is open on all visits together.
+    fn outstanding(&self) -> i64 {
+        self.visits.iter().map(|visit| visit.outstanding).sum()
+    }
+
+    /// Everybody who can be chosen, with whoever owes the most first.
+    fn choices(&self, t: Language) -> Vec<(String, String)> {
+        let mut choices: Vec<_> = self.accounts.iter().chain(&self.account).collect();
+        choices.sort_by_key(|account| std::cmp::Reverse(account.balance()));
+        let choices = choices.into_iter().map(|account| {
+            let name = self.people.listing(t, account.patient);
+            let balance = Money::new(t, account.balance(), account.currency()).text();
+            (account.patient.to_string(), format!("{name} {balance}"))
+        });
+        choices.collect()
+    }
+}
+
+pub(crate) async fn show(visit: Visit, Asked(shown): Asked<Shown>) -> Answer {
+    let dialog = match shown.receipt {
+        Some(id) => receipt::dialog(&visit, id, shown, None).await?,
+        None => Html::default(),
+    };
+    around(&visit, shown.account, dialog).await
+}
+
+/// The page with nothing typed into it, and with this in front of it.
+pub(crate) async fn around(visit: &Visit, account: Option<Uuid>, dialog: Html) -> Answer {
+    let desk = Desk::of(visit, account).await;
+    let mut tender = Tender::blank();
+    if let Ok(desk) = &desk {
+        tender.fit(desk);
+    }
+    page(visit, &Form::new(&tender).named(FORM), desk, dialog).await
+}
+
+/// Everything that the form can do. Only one of its buttons records something.
+pub(crate) async fn act(mut change: Change<Tender>) -> Answer<Reply> {
+    let t = change.t;
+    let (step, take) = (change.values.step, change.values.take);
+    let has_turned = change.values.account != change.values.typed_for;
+    if has_turned && step == Step::Look && take.is_none() {
+        // Somebody else is paying, so the amounts mean nothing any more. How it is paid stays.
+        change.values.amount.clear();
+        change.values.reference.clear();
+        change.values.lines.clear();
+    }
+    let desk = match Desk::of(&change, chosen(&change.values)).await {
+        Ok(desk) => desk,
+        Err(failure) => {
+            let none = Mistakes::default();
+            let form = change.form(&none).named(FORM);
+            return change.ask(page(&change, &form, Err(failure), Html::default()).await?);
+        }
+    };
+    change.values.fit(&desk);
+    match step {
+        Step::Oldest => change.values.oldest_first(&desk.visits),
+        Step::Clear => change.values.clear(),
+        Step::Look => {}
+    }
+    let checked = change.values.checked(t, &desk);
+    let Some(take) = take else {
+        let mistakes = checked.err().unwrap_or_default();
+        let form = change.form_so_far(&mistakes).named(FORM);
+        let dialog = in_between(&change).await?;
+        return change.ask(page(&change, &form, Ok(desk), dialog).await?);
+    };
+    let recorded = match checked {
+        Ok(new) => change.post(path::PAYMENTS, &new).await,
+        Err(mistakes) => Err(mistakes),
+    };
+    let recorded = match recorded {
+        // Somebody may have pressed twice, or once more because no answer came. Then it is there already.
+        Err(mistakes) => {
+            let there: Answer<PaymentAnswer> = change.get(&path::payment(take)).await;
+            let takes = change.values.takes();
+            let is_this = |payment: &PaymentAnswer| {
+                !is_undone(payment) && i64::from(payment.amount_cents) == takes
+            };
+            there.ok().filter(is_this).ok_or(mistakes)
+        }
+        recorded => recorded,
+    };
+    match recorded {
+        // What the next page says is what the API has recorded, and not what was typed.
+        Ok(payment) => {
+            let amount = amount(t, &payment).text();
+            let number = number(&payment);
+            let message = Message::done(
+                say!(t, "billing.payments.toast.taken", amount = amount),
+                say!(t, "billing.payments.toast.recorded", number = number),
+            );
+            change.done(receipt_of(&payment, payment.patient_id), message)
+        }
+        Err(mistakes) => {
+            // Whoever presses once more has seen what is open now.
+            change.values.seen = desk.outstanding().to_string();
+            let form = change.form(&mistakes).named(FORM);
+            let page = page(&change, &form, Ok(desk), Html::default()).await?;
+            change.again(&mistakes, page)
+        }
+    }
+}
+
+/// The receipt that somebody looks at while they take a payment. What they have typed so far stands around it, so that
+/// closing it brings that back.
+async fn in_between(change: &Change<Tender>) -> Answer<Html> {
+    let t = change.t;
+    let Some(id) = change.values.receipt else {
+        return Ok(Html::default());
+    };
+    let shown = Shown {
+        account: chosen(&change.values),
+        ..Shown::default()
+    };
+    let receipt = receipt::dialog(change, id, shown, Some(step("look"))).await?;
+    let form = Form::new(&change.values).named("behind");
+    let inside = html! { (kept(&form)) (receipt) };
+    Ok(html! { (PostForm::new(t, &form, PAYMENTS, inside)) })
+}
+
+fn chosen(tender: &Tender) -> Option<Uuid> {
+    Uuid::try_parse(&tender.account).ok()
+}
+
+async fn page(visit: &Visit, form: &Form<'_, Tender>, desk: Answer<Desk>, dialog: Html) -> Answer {
+    let t = visit.t;
+    let is_ready = desk.as_ref().is_ok_and(|desk| desk.account.is_some());
+    let subject = say!(t, "billing.payments.subject");
+    let draw = |desk: Desk| match &desk.account {
+        Some(account) => fields(t, form, &desk, account),
+        None => nobody(t),
+    };
+    // What was typed is on no page when the accounts did not come. It stands around the button then, so that trying again
+    // brings it back.
+    let has_typed = !form.values.typed_for.is_empty();
+    let taking = match desk {
+        Err(failure) if has_typed => {
+            let again = form.part(visit, subject, Err(failure), draw)?;
+            html! { (PostForm::new(t, form, PAYMENTS, html! { (kept(form)) (again) })) }
+        }
+        desk => visit.part(subject, desk, draw)?,
+    };
+    let recent = visit
+        .find::<Rows<PaymentAnswer>>(
+            path::PAYMENTS,
+            &PaymentQuery {
+                paging: Paging {
+                    page: 1,
+                    page_size: RECENT,
+                },
+                source: Some(PaymentSource::Patient),
+                sort: PaymentSort::ReceivedAt,
+                order: Direction::Desc,
+                ..PaymentQuery::default()
+            },
+        )
+        .await;
+    let newest = recent.as_ref().ok().and_then(|recent| recent.first());
+    let newest = newest.cloned();
+    let payers = recent
+        .iter()
+        .flat_map(|recent| recent.iter())
+        .filter_map(|payment| payment.patient_id);
+    let people = People::of(visit, payers).await;
+    let recent = visit.part(
+        say!(t, "billing.payments.recentSubject"),
+        recent,
+        |recent| receipts(t, &recent, &people, form.values),
+    )?;
+    let body = html! {
+        @if is_ready {
+            (PostForm { live: PAYMENTS, class: "or-tender", ..PostForm::new(t, form, PAYMENTS, taking) })
+        } @else {
+            (taking)
+        }
+        (dialog)
+    };
+    let split = form.values.split();
+    let take = form.values.take.unwrap_or_else(Uuid::now_v7).to_string();
+    Ok(Page {
+        description: say!(t, "billing.payments.description").to_owned(),
+        actions: is_ready.then(|| {
+            let button = html! {
+                // Enter in a field presses the first button of its form. It must not take a payment, so the first one is
+                // this, which only looks over what is there.
+                button type="submit" form=(FORM) name="step" value="look" hidden {}
+                (Button {
+                    label: say!(t, "billing.payments.take"),
+                    icon: Some(Icon::Check),
+                    press: Press::SubmitAs { name: "take", value: &take },
+                    form: FORM,
+                    disabled: split != Split::Balanced,
+                    ..Button::default()
+                })
+            };
+            action(&button, t.text(split.hint()))
+        }),
+        rail: Some(html! { (today(visit).await?) (recent) }),
+        commands: Some(commands(t, is_ready, form.values, newest.as_ref())),
+        ..Page::new(say!(t, "billing.payments.title"), body)
+    })
+}
+
+/// Everything that was typed, for a page that has no room to show it.
+fn kept(form: &Form<'_, Tender>) -> Html {
+    html! {
+        (field!(form.account).hidden())
+        (field!(form.typed_for).hidden())
+        (field!(form.seen).hidden())
+        (field!(form.amount).hidden())
+        (field!(form.method).hidden())
+        (field!(form.reference).hidden())
+        @for line in rows!(form.lines) {
+            (field!(line.visit).hidden())
+            (field!(line.amount).hidden())
+        }
+    }
+}
+
+fn commands(t: Language, is_ready: bool, tender: &Tender, newest: Option<&PaymentAnswer>) -> Html {
+    html! {
+        @if is_ready {
+            (Command {
+                words: say!(t, "billing.payments.command.amount.keywords"),
+                ..Command::new(
+                    "take-payment",
+                    Icon::CreditCard,
+                    say!(t, "billing.payments.command.amount"),
+                    Press::Open("#tender-amount"),
+                )
+            })
+            (Command {
+                words: say!(t, "billing.payments.command.allocate.keywords"),
+                form: FORM,
+                ..Command::new(
+                    "allocate",
+                    Icon::WandSparkles,
+                    say!(t, "billing.payments.command.allocate"),
+                    OLDEST,
+                )
+            })
+        }
+        @if let Some(newest) = newest {
+            @let there = receipt_of(newest, chosen(tender));
+            @let id = newest.id.to_string();
+            (Command {
+                words: say!(t, "billing.payments.command.receipt.keywords"),
+                form: if tender.has_something() { FORM } else { "" },
+                ..Command::new(
+                    "last-receipt",
+                    Icon::Receipt,
+                    say!(t, "billing.payments.command.receipt"),
+                    if tender.has_something() {
+                        Press::SubmitAs { name: "receipt", value: &id }
+                    } else {
+                        Press::Open(&there)
+                    },
+                )
+            })
+        }
+    }
+}
+
+fn nobody(t: Language) -> Html {
+    html! {
+        (EmptyState {
+            title: say!(t, "billing.payments.empty.title"),
+            message: say!(t, "billing.payments.empty.message"),
+            icon: Some(Icon::CreditCard),
+            action: Some(html! {
+                (Button {
+                    label: say!(t, "billing.payments.empty.action"),
+                    press: Press::Open("/schedule"),
+                    ..Button::default()
+                })
+            }),
+        })
+    }
+}
+
+fn fields(t: Language, form: &Form<'_, Tender>, desk: &Desk, account: &Account) -> Html {
+    let person = desk.people.get(account.patient);
+    let balance = Money::new(t, account.balance(), account.currency()).text();
+    html! {
+        (field!(form.typed_for).hidden())
+        (field!(form.seen).hidden())
+        (Card {
+            overline: say!(t, "billing.payments.payer"),
+            title: say!(t, "billing.payments.whoIsPaying"),
+            body: html! {
+                div class="or-field-row" {
+                    (field!(form.account).select(say!(t, "billing.payments.patient"), desk.choices(t)))
+                    (Input {
+                        kind: InputKind::Number,
+                        mono: true,
+                        placeholder: "0.00",
+                        ..field!(form.amount).input(say!(t, "billing.payments.amount"))
+                    })
+                    (apply(t))
+                }
+                div class="or-visit-header" {
+                    @if let Some(person) = person { span class="or-mono" { (format::mrn(&person.mrn)) } }
+                    span class="or-small" { (say!(t, "billing.payments.balance", amount = balance)) }
+                }
+            },
+            ..Card::default()
+        })
+        (Card {
+            overline: say!(t, "billing.payments.method.overline"),
+            title: say!(t, "billing.payments.method.title"),
+            body: ways(t, form),
+            ..Card::default()
+        })
+        (Card {
+            overline: say!(t, "billing.payments.allocationOverline"),
+            title: say!(t, "billing.payments.allocationTitle"),
+            body: html! {
+                @if desk.visits.is_empty() {
+                    p class="or-body" {
+                        (say!(t, "billing.payments.noOpenVisits", name = desk.people.full(t, account.patient)))
+                    }
+                } @else {
+                    (allocation(t, form, desk, account.currency()))
+                }
+            },
+            footer: Some(remainder(t, form.values, account.currency())),
+            ..Card::default()
+        })
+    }
+}
+
+/// Sends the form where nothing sends it by itself, so that the page shows what was chosen and typed.
+fn apply(t: Language) -> Html {
+    let label = say!(t, "common.show");
+    html! {
+        (Button { label, variant: ButtonVariant::Secondary, alone: true, ..Button::default() })
+    }
+}
+
+fn ways(t: Language, form: &Form<'_, Tender>) -> Html {
+    let method = field!(form.method);
+    html! {
+        fieldset class="or-method-set" {
+            legend class="or-visually-hidden" { (say!(t, "billing.payments.method.legend")) }
+            @for way in &WAYS {
+                (Radio { hint: t.text(way.hint), ..method.radio(t.text(way.label), way.id) })
+            }
+        }
+        @if form.values.way() == Some(PaymentMethod::Check) {
+            (Input {
+                mono: true,
+                autocomplete: "off",
+                ..field!(form.reference).input(say!(t, "billing.payments.checkNumber"))
+            })
+        } @else {
+            // It comes back when somebody changes their mind.
+            (field!(form.reference).hidden())
+        }
+    }
+}
+
+fn allocation(t: Language, form: &Form<'_, Tender>, desk: &Desk, currency: &str) -> Html {
+    let lines: Vec<_> = rows!(form.lines).zip(&desk.visits).collect();
+    html! {
+        div class="or-field-row" {
+            (Button {
+                label: say!(t, "billing.payments.allocateOldest"),
+                icon: Some(Icon::WandSparkles),
+                variant: ButtonVariant::Secondary,
+                press: OLDEST,
+                ..Button::default()
+            })
+            (Button {
+                label: say!(t, "billing.payments.clearAllocation"),
+                variant: ButtonVariant::Ghost,
+                press: CLEAR,
+                ..Button::default()
+            })
+            (apply(t))
+        }
+        (Table {
+            caption: say!(t, "billing.allocation.caption"),
+            rows: &lines,
+            columns: &[
+                Column {
+                    header: say!(t, "billing.allocation.column.visit"),
+                    cell: &|(_, visit)| html! { (format::date(t, visit.day)) },
+                    ..Column::default()
+                },
+                Column {
+                    header: say!(t, "billing.allocation.column.description"),
+                    cell: &|(_, visit)| html! { (visit.services) },
+                    ..Column::default()
+                },
+                Column {
+                    header: say!(t, "billing.allocation.column.outstanding"),
+                    numeric: true,
+                    cell: &|(_, visit)| html! { (Money::new(t, visit.outstanding, currency)) },
+                    ..Column::default()
+                },
+                Column {
+                    header: say!(t, "billing.allocation.column.allocated"),
+                    numeric: true,
+                    cell: &|(line, visit)| allocated(t, line, visit),
+                    ..Column::default()
+                },
+            ],
+            ..Table::default()
+        })
+    }
+}
+
+/// How much is still to be divided, and how much is.
+fn remainder(t: Language, tender: &Tender, currency: &str) -> Html {
+    let split = tender.split();
+    let left = Money::new(t, tender.takes() - tender.allocated(), currency).text();
+    html! {
+        div class="or-remainder" {
+            (VitalStat {
+                label: say!(t, "billing.payments.unallocated"),
+                value: html! { (left) },
+                state: if split == Split::Balanced { StatusTone::Success } else { StatusTone::Danger },
+                state_label: t.text(split.label()),
+                ..VitalStat::default()
+            })
+            (Money::new(t, tender.allocated(), currency))
+        }
+    }
+}
+
+/// How much of the payment is for this visit.
+fn allocated(t: Language, line: &Form<'_, Line>, visit: &OpenVisit) -> Html {
+    let label = say!(
+        t,
+        "billing.allocation.amountFor",
+        date = format::date(t, visit.day)
+    );
+    let amount = field!(line.amount);
+    amount.draw(&label);
+    let mistake = amount.mistake.map(|_| format!("{}-message", amount.id));
+    html! {
+        (field!(line.visit).hidden())
+        input class="or-units-field or-mono" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0"
+            name=(amount.name) id=(amount.id) value=(amount.value) aria-label=(label)
+            aria-invalid=[amount.mistake.map(|_| "true")] aria-describedby=[&mistake];
+        @if let Some(says) = amount.mistake {
+            p class="or-caption or-remainder__mistake" id=[&mistake] { (says) }
+        }
+    }
+}
+
+/// What was taken today and still stands, by the way it was paid. What was given back today for an earlier day is not
+/// in it.
+async fn today(visit: &Visit) -> Answer<Html> {
+    let t = visit.t;
+    let day = Instant::from(visit.now).day();
+    let query = PaymentQuery {
+        source: Some(PaymentSource::Patient),
+        status: Some(PaymentStatus::Posted),
+        from: Some(day.begins()),
+        to: day
+            .tomorrow()
+            .ok()
+            .map(|next| openrunic_schema::Day::from(next).begins()),
+        ..PaymentQuery::default()
+    };
+    let taken = visit.all::<PaymentAnswer>(path::PAYMENTS, &query).await;
+    let taken = visit.part(say!(t, "billing.payments.todaySubject"), taken, |taken| {
+        let Some(currency) = taken.first().map(|payment| payment.currency.clone()) else {
+            return html! { p class="or-small" { (say!(t, "billing.payments.todayNone")) } };
+        };
+        let sum = |payments: &[&PaymentAnswer]| {
+            let cents = payments
+                .iter()
+                .map(|payment| i64::from(payment.amount_cents));
+            Money::new(t, cents.sum::<i64>(), &currency)
+        };
+        let words = [
+            say!(t, "billing.payments.method.card"),
+            say!(t, "billing.payments.method.cash"),
+            say!(t, "billing.payments.method.check"),
+            say!(t, "billing.payments.method.transfer"),
+            say!(t, "billing.payments.method.other"),
+        ];
+        let by_way = words.map(|word| {
+            let paid = |payment: &&PaymentAnswer| receipt::way(t, payment.method) == word;
+            (word, taken.iter().filter(paid).collect::<Vec<_>>())
+        });
+        let by_way = by_way.iter().filter(|(_, payments)| !payments.is_empty());
+        let mut sums: Vec<_> = by_way
+            .map(|(word, payments)| (*word, sum(payments)))
+            .collect();
+        let all = Money {
+            is_total: true,
+            ..sum(&taken.iter().collect::<Vec<_>>())
+        };
+        sums.push((say!(t, "billing.payments.todayTotal"), all));
+        totals(&sums)
+    })?;
+    Ok(html! {
+        (Card {
+            overline: say!(t, "billing.payments.todayOverline"),
+            title: say!(t, "billing.payments.todayTitle"),
+            body: taken,
+            ..Card::default()
+        })
+    })
+}
+
+/// The address of a receipt, with this account behind it. Whoever looks at it does not turn to somebody else.
+fn receipt_of(payment: &PaymentAnswer, account: Option<Uuid>) -> String {
+    let shown = Shown {
+        account,
+        receipt: Some(payment.id),
+        ask: None,
+    };
+    address(PAYMENTS, &shown)
+}
+
+fn receipt_line(t: Language, payment: &PaymentAnswer, people: &People) -> Html {
+    html! {
+        span class="or-era-list__payer" {
+            (people.listing(t, payment.patient_id.unwrap_or_default()))
+        }
+        " "
+        span class="or-mono or-caption" { (number(payment)) }
+        " "
+        span class="or-era-list__meta" {
+            (amount(t, payment))
+            " "
+            span class="or-caption" { (t.short_date_without_year(*payment.received_at.day())) }
+        }
+        " "
+        @if is_undone(payment) {
+            (Badge {
+                label: say!(t, "billing.payments.reversed"),
+                tone: BadgeTone::Danger,
+                ..Badge::default()
+            })
+        } @else {
+            (Badge {
+                label: &method(t, payment),
+                icon: Some(Icon::Minus),
+                ..Badge::default()
+            })
+        }
+    }
+}
+
+fn receipts(t: Language, recent: &[PaymentAnswer], people: &People, tender: &Tender) -> Html {
+    let list = html! {
+        @if recent.is_empty() {
+            (EmptyState {
+                title: say!(t, "billing.payments.recent.empty.title"),
+                message: say!(t, "billing.payments.recent.empty.message"),
+                icon: Some(Icon::Receipt),
+                ..EmptyState::default()
+            })
+        } @else {
+            ul class="or-era-list or-receipts" {
+                @for payment in recent {
+                    li {
+                        // Once something is typed, the way to a receipt takes it along.
+                        @if tender.has_something() {
+                            button class="or-era-list__button" type="submit" form=(FORM) name="receipt" value=(payment.id) {
+                                (receipt_line(t, payment, people))
+                            }
+                        } @else {
+                            a class="or-era-list__button" href=(receipt_of(payment, chosen(tender))) {
+                                (receipt_line(t, payment, people))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    html! {
+        (Card {
+            overline: say!(t, "billing.payments.recentOverline"),
+            title: say!(t, "billing.payments.recentTitle"),
+            body: list,
+            ..Card::default()
+        })
+    }
+}

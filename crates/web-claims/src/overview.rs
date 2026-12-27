@@ -1,0 +1,272 @@
+//! The first page of billing: where the money is today, and the workbench that moves it.
+
+use std::collections::BTreeSet;
+
+use maud::{Html, html};
+use openrunic_api_claims::claims::{ClaimAnswer, ClaimQuery};
+use openrunic_api_claims::path::CLAIMS;
+use openrunic_api_claims::remittances::RemittanceAnswer;
+use openrunic_api_payments::path::WORKLIST;
+use openrunic_api_payments::worklist::{AgeingBucket, Worklist, WorklistEntry};
+use openrunic_app_core::format::Money;
+use openrunic_app_core::{Answer, Page, Visit};
+use openrunic_database::tables::financial::ClaimStatus;
+use openrunic_i18n::{Language, Message, counted, message, say};
+use openrunic_ui::{
+    Badge, BadgeTone, Button, ButtonVariant, Card, Icon, Press, Size, StatusTone, VitalStat,
+};
+
+use crate::shared::{dollars, known, strip, sum};
+use crate::{charges, queue, remittances};
+
+/// A page of billing, with what it is called and what it is for.
+struct Area {
+    address: &'static str,
+    title: Message,
+    description: Message,
+}
+
+/// The pages, in the order in which the money passes through them.
+const AREAS: [Area; 5] = [
+    Area {
+        address: charges::CHARGES,
+        title: message!("billing.home.area.charges.title"),
+        description: message!("billing.home.area.charges.description"),
+    },
+    Area {
+        address: queue::CLAIMS,
+        title: message!("billing.home.area.claims.title"),
+        description: message!("billing.home.area.claims.description"),
+    },
+    Area {
+        address: remittances::REMITTANCES,
+        title: message!("billing.home.area.remittance.title"),
+        description: message!("billing.home.area.remittance.description"),
+    },
+    Area {
+        address: "/billing/statements",
+        title: message!("billing.home.area.statements.title"),
+        description: message!("billing.home.area.statements.description"),
+    },
+    Area {
+        address: "/billing/payments",
+        title: message!("billing.home.area.payments.title"),
+        description: message!("billing.home.area.payments.description"),
+    },
+];
+
+/// What the readouts count. Whatever somebody may not see is missing.
+struct Today {
+    /// The claims that only have to be sent.
+    ready: Option<Vec<ClaimAnswer>>,
+    denied: Option<Vec<ClaimAnswer>>,
+    /// The remittances that no payment was made of yet.
+    unposted: Option<Vec<RemittanceAnswer>>,
+    /// What patients owe.
+    owed: Option<Vec<WorklistEntry>>,
+}
+
+impl Today {
+    async fn of(visit: &Visit) -> Answer<Self> {
+        let claims = async |status| {
+            let query = ClaimQuery {
+                status: Some(status),
+                ..ClaimQuery::default()
+            };
+            known(visit.all(CLAIMS, &query).await)
+        };
+        let worklist: Option<Worklist> = known(visit.get(WORKLIST).await)?;
+        Ok(Self {
+            ready: claims(ClaimStatus::Scrubbed).await?,
+            denied: claims(ClaimStatus::Denied).await?,
+            unposted: known(remittances::unposted(visit).await)?,
+            owed: worklist.map(|worklist| worklist.items),
+        })
+    }
+}
+
+pub(crate) async fn show(visit: Visit) -> Answer {
+    let t = visit.t;
+    let subject = say!(t, "billing.home.subject");
+    let today = Today::of(&visit).await;
+    let owed = today.as_ref().ok().and_then(|today| today.owed.as_deref());
+    let oldest = owed.map(|owed| aged(t, owed));
+    let money = visit.part(subject, today, |today| readouts(t, &today))?;
+    let body = html! {
+        (money)
+        // The way to the work is there whether or not the sums came.
+        (areas(t))
+        @if let Some(oldest) = oldest { (oldest) }
+    };
+    Ok(Page {
+        description: say!(t, "billing.home.description").to_owned(),
+        ..Page::new(say!(t, "billing.home.title"), body)
+    })
+}
+
+fn readouts(t: Language, today: &Today) -> Html {
+    let ready = today.ready.as_ref().map(|claims| {
+        let (state, words) = if claims.is_empty() {
+            (
+                StatusTone::Success,
+                say!(t, "billing.home.nothingWaiting").to_owned(),
+            )
+        } else {
+            let waiting = say!(t, "billing.home.waitingOnSubmit").to_owned();
+            (StatusTone::Neutral, waiting)
+        };
+        let label = say!(t, "billing.home.readyToSubmit");
+        (label, t.number(claims.len()).to_string(), state, words)
+    });
+    let denied = today.denied.as_ref().map(|claims| {
+        let amount = sum(claims.iter().map(|claim| claim.totals.charged_cents));
+        let words = counted!(
+            t,
+            "billing.home.deniedClaims.one",
+            "billing.home.deniedClaims.other",
+            claims.len(),
+        );
+        let state = red_if(!claims.is_empty());
+        let label = say!(t, "billing.home.denied");
+        (label, dollars(t, amount).text(), state, words)
+    });
+    let exceptions = today.unposted.as_ref().map(|remittances| {
+        let count = sum(remittances.iter().map(|one| one.exception_count));
+        let words = match (count, remittances.len()) {
+            (0, 0) => say!(t, "billing.home.allPosted").to_owned(),
+            (0, waiting) => counted!(
+                t,
+                "billing.home.toPost.one",
+                "billing.home.toPost.other",
+                waiting,
+            ),
+            _ => say!(t, "billing.home.needsDecision").to_owned(),
+        };
+        let label = say!(t, "billing.home.exceptions");
+        (label, t.number(count).to_string(), red_if(count > 0), words)
+    });
+    let owed = today.owed.as_ref().map(|owed| {
+        let (state, words) = if over_90(owed).next().is_some() {
+            (
+                StatusTone::Danger,
+                say!(t, "billing.home.someOver90").to_owned(),
+            )
+        } else {
+            let words = counted!(
+                t,
+                "billing.home.accountCount.one",
+                "billing.home.accountCount.other",
+                accounts(owed),
+            );
+            (StatusTone::Neutral, words)
+        };
+        let amount = sum(owed.iter().map(|entry| entry.balance_cents));
+        let label = say!(t, "billing.home.patientAr");
+        (label, dollars(t, amount).text(), state, words)
+    });
+    let known: Vec<_> = [ready, denied, exceptions, owed]
+        .into_iter()
+        .flatten()
+        .collect();
+    let readouts: Vec<_> = known
+        .iter()
+        .map(|(label, value, state, words)| VitalStat {
+            label,
+            value: html! { (value) },
+            state: *state,
+            state_label: words,
+            ..VitalStat::default()
+        })
+        .collect();
+    html! {
+        @if !readouts.is_empty() { (strip(say!(t, "billing.home.strip"), &readouts)) }
+    }
+}
+
+const fn red_if(is_bad: bool) -> StatusTone {
+    if is_bad {
+        StatusTone::Danger
+    } else {
+        StatusTone::Success
+    }
+}
+
+fn over_90<'a>(
+    owed: impl IntoIterator<Item = &'a WorklistEntry>,
+) -> impl Iterator<Item = &'a WorklistEntry> {
+    let entries = owed.into_iter();
+    entries.filter(|entry| entry.bucket == AgeingBucket::Over90)
+}
+
+/// How many patients they are. One can owe for more than one statement.
+fn accounts<'a>(owed: impl IntoIterator<Item = &'a WorklistEntry>) -> usize {
+    let patients: BTreeSet<_> = owed.into_iter().map(|entry| entry.patient_id).collect();
+    patients.len()
+}
+
+fn areas(t: Language) -> Html {
+    html! {
+        (Card {
+            overline: say!(t, "billing.home.workbenches"),
+            title: say!(t, "billing.home.whereToGo"),
+            body: html! {
+                ul class="or-area-list" {
+                    @for area in &AREAS {
+                        li class="or-area-list__item" {
+                            div class="or-area-list__body" {
+                                p class="or-area-list__title" { (t.text(area.title)) }
+                                p class="or-small" { (t.text(area.description)) }
+                            }
+                            (Button {
+                                label: say!(t, "billing.home.open"),
+                                // Five links called "Open" say nothing to somebody who hears only the links.
+                                name: &say!(t, "billing.home.openArea", area = t.text(area.title)),
+                                icon_after: Some(Icon::ArrowRight),
+                                variant: ButtonVariant::Ghost,
+                                size: Size::Small,
+                                press: Press::Open(area.address),
+                                ..Button::default()
+                            })
+                        }
+                    }
+                }
+            },
+            ..Card::default()
+        })
+    }
+}
+
+/// The money that has waited longest, because the chance to get it falls with every month.
+fn aged(t: Language, owed: &[WorklistEntry]) -> Html {
+    let amount = sum(over_90(owed).map(|entry| entry.balance_cents));
+    let sentence = counted!(
+        t,
+        "billing.home.agedSentence.one",
+        "billing.home.agedSentence.other",
+        accounts(over_90(owed)),
+    );
+    let (label, tone) = if amount > 0 {
+        (say!(t, "billing.home.workTheseFirst"), BadgeTone::Danger)
+    } else {
+        (say!(t, "billing.home.nothingAged"), BadgeTone::Success)
+    };
+    html! {
+        (Card {
+            overline: say!(t, "billing.home.oldestMoney"),
+            title: say!(t, "billing.home.agedBalances"),
+            body: html! {
+                p class="or-body" {
+                    (Money { is_total: true, ..dollars(t, amount) }) " " (sentence) " "
+                    (Badge { label, tone, ..Badge::default() })
+                }
+                (Button {
+                    label: say!(t, "billing.home.openStatements"),
+                    variant: ButtonVariant::Secondary,
+                    press: Press::Open("/billing/statements"),
+                    ..Button::default()
+                })
+            },
+            ..Card::default()
+        })
+    }
+}

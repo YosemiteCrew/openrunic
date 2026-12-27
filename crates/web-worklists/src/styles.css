@@ -1,0 +1,260 @@
+/* What waits for somebody: the results and the inbox. */
+
+/* Whose work is shown, in the top bar. */
+.or-worklist__whose {
+  display: flex;
+  gap: var(--space-2);
+  align-items: end;
+}
+
+/* The results: the queue, and the report that is open. */
+.or-results {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+  align-items: start;
+}
+
+/* Beside each other from where the frame gives the page a column of its own. Below that the report stands under the
+   queue and does not go away. */
+@media (min-width: 1280px) {
+  .or-results {
+    grid-template-columns: minmax(320px, 2fr) minmax(0, 3fr);
+  }
+}
+
+.or-results__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.or-results__count {
+  margin: var(--space-3) 0 0;
+}
+
+.or-result-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: var(--space-2) 0;
+  border-bottom: var(--hairline) solid var(--border-hairline);
+}
+
+.or-result-row:last-child {
+  border-bottom: 0;
+}
+
+/* The text keeps enough room for a name. Where the badge and the button leave less, they go below it. */
+.or-result-row__open,
+.or-result-row__open:hover,
+.or-result-row__open:visited {
+  display: flex;
+  flex: 1 1 14rem;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  border-left: 2px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--text-ink);
+  font-family: var(--font-text);
+  font-size: var(--text-small);
+  line-height: normal;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+/* On the washed ground, under the pointer and in the row that is open, the quieter ink is too pale to be read. */
+@media (hover: hover) {
+  .or-result-row__open:hover {
+    --text-secondary: var(--text-ink);
+
+    background: var(--surface-wash);
+  }
+}
+
+.or-result-row__open:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.or-result-row[data-selected='true'] .or-result-row__open {
+  --text-secondary: var(--text-ink);
+
+  border-left-color: var(--action-accent);
+  background: var(--surface-wash);
+}
+
+.or-result-row__head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: baseline;
+}
+
+.or-result-row__patient {
+  font-weight: var(--wght-semibold);
+}
+
+.or-result-row__headline {
+  color: var(--text-secondary);
+}
+
+.or-result-row__flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 0;
+}
+
+/* A long label takes two lines in its button. In one it runs over the edge of the card. */
+.or-result-row__flags .or-btn,
+.or-inbox__actions .or-btn {
+  max-width: 100%;
+  height: auto;
+  padding-block: var(--space-1);
+  line-height: 1.25;
+  text-align: left;
+  white-space: normal;
+}
+
+@media (min-width: 768px) {
+  .or-result-row__flags .or-btn,
+  .or-inbox__actions .or-btn {
+    min-height: var(--control-h-sm);
+  }
+}
+
+.or-reading__head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+}
+
+/* The text of the laboratory and a note under it are paragraphs of their own. */
+.or-reading__narrative {
+  max-width: 68ch;
+  margin-bottom: var(--space-4);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.or-reading__state {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+/* The inbox: the streams above the list. */
+.or-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.or-filter {
+  display: inline-flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-height: var(--control-h-sm);
+  padding: 0 var(--space-3);
+  border: var(--hairline) solid var(--border-hairline);
+  border-radius: var(--radius-pill);
+  background: var(--surface-card);
+  color: var(--text-ink);
+  font-family: var(--font-text);
+  font-size: var(--text-small);
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .or-filter:hover {
+    background: var(--surface-wash);
+  }
+}
+
+/* The one that is picked has another border and another weight as well, for whoever sees no colours. */
+.or-filter[aria-pressed='true'] {
+  border-color: var(--action-accent);
+  background: var(--surface-wash);
+  font-weight: var(--wght-semibold);
+}
+
+.or-filter:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.or-filter__count {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.or-inbox__list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  container: inbox / inline-size;
+}
+
+.or-inbox__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  padding: var(--space-4) 0;
+  border-bottom: var(--hairline) solid var(--border-hairline);
+}
+
+.or-inbox__row:last-child {
+  border-bottom: 0;
+}
+
+/* The list is asked how wide it is, and not the window: the navigation and the column at the right take their part of
+   the window first. The four columns with the space between them need 732 pixels. */
+@container inbox (min-width: 736px) {
+  .or-inbox__row {
+    grid-template-columns: 96px minmax(272px, 1fr) 184px 144px;
+    align-items: start;
+  }
+}
+
+.or-inbox__stream {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  color: var(--text-secondary);
+}
+
+/* All of it is text that somebody has typed, so a word can be longer than the column. */
+.or-inbox__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.or-inbox__summary {
+  color: var(--text-ink);
+  font-family: var(--font-text);
+  font-size: var(--text-body);
+}
+
+.or-inbox__state,
+.or-inbox__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}

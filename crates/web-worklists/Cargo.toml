@@ -1,0 +1,34 @@
+[package]
+name = "openrunic-web-worklists"
+description = "The screens of what waits for somebody: results to review, and the inbox."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+axum = { version = "0.8", default-features = false }
+maud = "0.28"
+openrunic-api-clinical.workspace = true
+openrunic-api-core.workspace = true
+openrunic-api-inbox.workspace = true
+openrunic-api-orders.workspace = true
+openrunic-api-patients.workspace = true
+openrunic-api-platform.workspace = true
+openrunic-app-core.workspace = true
+openrunic-database.workspace = true
+openrunic-i18n.workspace = true
+openrunic-schema.workspace = true
+openrunic-ui.workspace = true
+serde.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+jiff.workspace = true
+openrunic-app-core = { workspace = true, features = ["testing"] }
+serde_json.workspace = true
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

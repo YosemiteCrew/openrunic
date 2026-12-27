@@ -68,6 +68,9 @@ nobody here knows. So no rule is a sentence in a prompt.
   exact input, the proposal, the person and the practice. It holds once and for fifteen minutes.
   Confirming is a request of its own, by somebody who has the permission themselves, and it goes
   through the address the screens use.
+- **It says where it has it from.** What was read goes to the screen beside the answer, with the way to
+  each record, so that somebody can look.
+- **It ranks nobody.** No tool answers who is sicker or what is more urgent, and none may be added.
 - **It stops.** A person has one turn at a time. Each half of it asks the model five times at most and
   runs five tools at most, and after a minute the model is not asked again. A practice has a budget
   for the day and one for the month. When one of them is spent there is no assistant until the next

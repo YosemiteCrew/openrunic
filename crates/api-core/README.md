@@ -276,7 +276,9 @@ async fn correct(
   function has decided is still right. Whoever has to wait for a row for more than four seconds is
   told so with a 409. `None` leaves a column as it is, and `.emptying("column")` on the held row
   empties it.
-- **Who did it is `caller.user()?`, and when is `caller.now()`.** Neither is ever a field of a body. Which
+- **Who did it is `caller.user()?`, and when is `caller.now()`.** Neither is ever a field of a body. An
+  addendum once took its author from there, and a page sent the author of the note: a correction by one
+  clinician then stood under the name of another, for good. Which
   day that is at a site is `day_in(&site.timezone, caller.now())?`, and the site where somebody mainly
   works is `caller.main_site().await?`.
 - **A site has to be granted, and a patient has to be there.** Any other identifier that points at
@@ -334,6 +336,9 @@ again, so writing it down must not fail because the database has a bad moment ju
 does it anew for up to half a minute when it does not work. The route needs time for that, with `.may_take(…)`.
 
 ## Write down what is not a row
+
+No route adds an entry that somebody sent. Whoever could write one could write their own alibi, so the trail
+can be read and checked from outside, and nothing more.
 
 Every row that is read, added or changed, every chart that is opened and every refusal is in the audit
 trail by itself. What is left is something that is not a row: a document that was put together, an

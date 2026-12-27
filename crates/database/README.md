@@ -157,8 +157,19 @@ The first two have to be true, and the last has to be false.
 **Never edit a migration that has been merged**, not even a comment. The databases that have it will
 not run it again.
 
-A new table needs `ENABLE` and `FORCE ROW LEVEL SECURITY` and the same policy as the others. The
-tests fail for a table without. One that is only ever added to also belongs in `LEDGERS`, in the same
+A new table needs `ENABLE` and `FORCE ROW LEVEL SECURITY` and the same policy as the others:
+
+```sql
+CREATE POLICY "tenant_isolation" ON "Letter"
+  USING ("tenantId" = nullif(current_setting('openrunic.tenant_id', true), '')::uuid)
+  WITH CHECK ("tenantId" = nullif(current_setting('openrunic.tenant_id', true), '')::uuid);
+```
+
+Without a practice there is no row, so a statement that forgot to say whose rows it wants finds
+nothing instead of somebody else's. `nullif` is needed: a setting that was made for one transaction
+reads as an empty text after it, and an empty text is no `uuid`. The practice is set for a transaction
+and never for a session, because the next one on the same connection belongs to somebody else. The
+tests fail for a table without the policy. One that is only ever added to also belongs in `LEDGERS`, in the same
 file as the names of the migrations.
 
 A statement that changes rows sees none of them, because the owner is held to the policies too. So a
@@ -219,5 +230,6 @@ cargo test -p openrunic-database
 ```
 
 Without it they fail and say so. The first run makes a database with every migration in it, and
-later runs use it again. Another crate that needs one turns on the feature `testing` for its tests
+later runs use it again. One that finds it larger than a gigabyte makes it anew, so do not start
+another run next to a long one. Another crate that needs one turns on the feature `testing` for its tests
 and asks `testing::database()` for it and `testing::practice()` for a practice of its own.

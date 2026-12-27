@@ -7,6 +7,12 @@ the health record with the forms is in `openrunic-portal-record`, and the assist
 The people here are patients. They are often on a phone and often unwell, and some of them read for a child or
 a parent. Whoever changes something here writes for somebody who sees the page for the first time.
 
+- **Plain words.** No shorthand of a clinic, and nothing that has to be looked up.
+- **Calmer than the staff app,** and with less on a page. What the staff needs in one look is too much here.
+- **"Ask your care team" is an answer,** when it is the honest one, with the way to do it. Nothing here
+  reads like advice, a diagnosis or a score.
+- **One record, and it is theirs.** Whose it is comes from who has signed in, never from an address or a form.
+
 How a page is written is in the README of `crates/app-core`. This is about what is here.
 
 | Module         |                                                                    |

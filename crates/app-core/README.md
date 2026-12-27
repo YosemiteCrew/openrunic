@@ -250,6 +250,8 @@ with a question, or another page with a message.
   and the rest above the form.
 - **Everything typed is still there,** whatever the API has answered, except a password. When the session is
   over it is gone, unless the form has `kept: true` (see below).
+- **Nothing says that it is done before the API has said so.** What cannot be done yet has no button, and
+  the page says that too.
 - **No answer is not a refusal.** The page says that it is not certain whether it was saved. Never
   write "not saved" yourself.
 - **What was not there is named by the API,** in its own words: "No such patient."

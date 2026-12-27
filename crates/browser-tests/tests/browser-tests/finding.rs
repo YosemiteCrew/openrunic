@@ -80,6 +80,18 @@ fn one_thing_is_meant_unless_the_test_says_which() {
 }
 
 #[test]
+fn things_are_counted_in_the_order_they_are_read() {
+    let markup = "<ul><li><button>Fever</button><ul><li><button>Since Monday</button></ul>
+        <li><button>Cough</button></ul>";
+    on(markup, |page| {
+        for (at, name) in ["Fever", "Since Monday", "Cough"].into_iter().enumerate() {
+            assert_eq!(page.name_of(&any("button").at(at)).unwrap(), name);
+        }
+        assert_eq!(page.name_of(&any("button").last()).unwrap(), "Cough");
+    });
+}
+
+#[test]
 fn what_is_there_instead_is_said() {
     let markup = "<button>Book</button><button>Cancel</button><label>Reason <input></label>
         <p>Nothing is booked yet.</p><div role=status>Saved</div>";

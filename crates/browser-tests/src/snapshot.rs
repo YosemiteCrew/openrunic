@@ -176,10 +176,12 @@ impl Snapshot {
         part.map(|part| tidy(&part.says)).unwrap_or_default()
     }
 
-    /// Whether an element belongs to the page. What a browser puts into a field by itself, such as the
-    /// parts of a date, does not.
-    pub(crate) fn has(&self, node: i64) -> bool {
-        self.parts.iter().any(|part| part.node == node)
+    /// Which place an element has on the page, or in another element. What a browser puts into a field by
+    /// itself, such as the parts of a date, has none, and nothing is inside itself.
+    pub(crate) fn place(&self, node: i64, scope: Option<i64>) -> Option<usize> {
+        let place = self.parts.iter().position(|part| part.node == node)?;
+        let part = self.parts.get(place)?;
+        self.is_in(part, scope).then_some(place)
     }
 
     /// Whether anything of an element can be seen.

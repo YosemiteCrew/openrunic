@@ -216,11 +216,11 @@ impl Page<'_> {
         };
         let look = match &what.by {
             By::Role(role, name) => {
-                let all = self.with_roles(snapshot, scope, Some(role), &[role])?;
+                let all = self.with_roles(snapshot, scope, &[role])?;
                 sorted(all, name.as_ref(), role)?
             }
             By::Field(label) => {
-                let all = self.with_roles(snapshot, scope, None, FIELDS)?;
+                let all = self.with_roles(snapshot, scope, FIELDS)?;
                 sorted(all, Some(label), "field")?
             }
             By::Text(words) => {
@@ -264,30 +264,23 @@ impl Page<'_> {
         &mut self,
         snapshot: &Snapshot,
         scope: Option<i64>,
-        asked: Option<&str>,
         roles: &[&str],
     ) -> Result<Vec<Seen>, Trouble> {
-        let start = match scope {
-            Some(node) => node.into(),
-            None => at(&self.root()?, "/backendNodeId").clone(),
-        };
-        let question = match asked {
-            Some(role) => json!({ "backendNodeId": start, "role": role }),
-            None => json!({ "backendNodeId": start }),
-        };
-        let found = self.ask("Accessibility.queryAXTree", question)?;
-        Ok(list(&found, "/nodes")
+        // The browser can look for a role by itself. When that is asked while a page is only just coming, it
+        // may never answer such a question about this page again, so it tells all there is.
+        let told = self.ask("Accessibility.getFullAXTree", json!({}))?;
+        let mut found: Vec<(usize, Seen)> = list(&told, "/nodes")
             .iter()
             .filter(|node| *at(node, "/ignored") != true)
             .filter(|node| roles.contains(&word(node, "/role/value")))
-            .filter_map(|node| {
-                let is_called = tidy(word(node, "/name/value"));
-                let node = at(node, "/backendDOMNodeId").as_i64()?;
-                // Something is not inside itself.
-                let is_meant = Some(node) != scope && snapshot.has(node);
-                is_meant.then_some(Seen { node, is_called })
+            .filter_map(|known| {
+                let node = at(known, "/backendDOMNodeId").as_i64()?;
+                let is_called = tidy(word(known, "/name/value"));
+                Some((snapshot.place(node, scope)?, Seen { node, is_called }))
             })
-            .collect())
+            .collect();
+        found.sort_by_key(|(place, _)| *place);
+        Ok(found.into_iter().map(|(_, seen)| seen).collect())
     }
 
     /// Everything a selector picks.

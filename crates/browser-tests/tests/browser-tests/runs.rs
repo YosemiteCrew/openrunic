@@ -54,6 +54,17 @@ fn a_run_that_cannot_fetch_the_accessibility_rules_is_no_pass() {
         said.contains("could not run: the accessibility rules cannot be had: curl"),
         "{said}"
     );
+
+    // A computer without the program that fetches them.
+    let run = program(&["components"])
+        .env("CARGO_TARGET_DIR", folder("without-curl"))
+        .env("PATH", "/no/such/folder")
+        .output()
+        .unwrap();
+    assert_eq!(run.status.code(), Some(2));
+    let said = printed(&run);
+    let expected = "could not run: the accessibility rules cannot be had: No such file";
+    assert!(said.contains(expected), "{said}");
 }
 
 /// A gallery with a page for each of these examples.
@@ -187,6 +198,26 @@ fn a_component_somebody_cannot_use_fails_the_run() {
         }
     }
     assert!(said.contains("8 of 10 tests failed."), "{said}");
+}
+
+/// GitHub shows a line of the log beside the change when it is written like this.
+#[test]
+fn a_failure_in_the_pipeline_is_shown_beside_the_change() {
+    let gallery = gallery(&[("Badge: 50% there", "")]);
+    let address = gallery.address();
+    let settings = [
+        ("OPENRUNIC_E2E_GALLERY_URL", address.as_str()),
+        ("CI", "true"),
+    ];
+    let (code, said) = run("annotated", "components", &settings);
+    assert_eq!(code, Some(1), "{said}");
+    let title = "::error title=phone-375 components: Badge: 50%25 there: everybody can use it::";
+    let (_, shown) = said.split_once(title).expect(&said);
+    let shown = shown.lines().next().unwrap();
+    assert!(
+        shown.contains("%0A%0AWhat it looked like is in "),
+        "{shown}"
+    );
 }
 
 #[test]

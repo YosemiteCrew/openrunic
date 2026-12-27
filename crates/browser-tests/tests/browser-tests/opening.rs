@@ -2,9 +2,11 @@
 
 use crate::support::{hasty, on, on_server, on_with, page, site, why, with_browser};
 use openrunic_browser_tests::{
-    Answer, Failure, Request, Situation, StandIn, button, exactly, link, matching, selector, text,
+    Answer, Failure, Find, Page, Request, Situation, StandIn, button, exactly, link, matching,
+    selector, text,
 };
 use serde_json::json;
+use std::path::Path;
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -207,6 +209,58 @@ fn a_page_that_crashes_fails_at_once() {
         let asked = Instant::now();
         assert_eq!(page.address(), Err(failure));
         assert!(asked.elapsed() < Duration::from_secs(10));
+    });
+}
+
+#[test]
+fn nothing_can_be_done_with_a_page_that_has_crashed() {
+    type Act = fn(&mut Page<'_>, &Find) -> Result<(), Failure>;
+    let acts: [Act; 30] = [
+        |page, it| page.press(it),
+        |page, it| page.focus(it),
+        |page, _| page.press_key("Enter"),
+        |page, _| page.type_text("a"),
+        |page, it| page.fill(it, "a"),
+        |page, it| page.choose(it, "a"),
+        |page, it| page.choose_at(it, 0).map(drop),
+        |page, it| page.upload(it, Path::new("a")),
+        |page, it| page.scroll(it, 0.0, 1.0),
+        |page, it| page.replace(it, "a"),
+        |page, it| page.set_width(it, 1),
+        |page, it| page.sees(it),
+        |page, it| page.does_not_see(it),
+        |page, it| page.count(it).map(drop),
+        |page, it| page.says(it, "a".to_owned()),
+        |page, it| page.sees_enabled(it),
+        |page, it| page.sees_disabled(it),
+        |page, it| page.name_of(it).map(drop),
+        |page, it| page.text_of(it).map(drop),
+        |page, it| page.property_of(it, "id").map(drop),
+        |page, it| page.attribute_of(it, "id").map(drop),
+        |page, it| page.style_of(it, "width").map(drop),
+        |page, it| page.area_of(it).map(drop),
+        |page, it| page.boxes_of(it).map(drop),
+        |page, _| page.words().map(drop),
+        |page, _| page.open("/"),
+        |page, _| page.arrives_at("/"),
+        |page, _| page.evaluate("1").map(drop),
+        |page, _| page.belongs_to("http://127.0.0.1", Vec::new()),
+        |page, _| page.picture().map(drop),
+    ];
+    on("<button>Save</button>", |page| {
+        page.command("Page.crash", json!({})).unwrap_err();
+        page.prepare("/a", Answer::BreaksOff).unwrap_err();
+        for it in [button("Save"), selector("button")] {
+            for (at, act) in acts.iter().enumerate() {
+                let asked = Instant::now();
+                let went = act(page, &it);
+                assert!(
+                    matches!(&went, Err(why) if why.to_string().contains("the page crashed")),
+                    "{at}: {went:?}"
+                );
+                assert!(asked.elapsed() < Duration::from_secs(5), "{at}");
+            }
+        }
     });
 }
 

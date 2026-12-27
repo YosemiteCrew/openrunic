@@ -5,6 +5,8 @@ use openrunic_browser_tests::{
     Answer, Request, Situation, StandIn, button, exactly, matching, selector, text,
 };
 use serde_json::json;
+use std::io::{Read, Write};
+use std::net::{Shutdown, TcpStream};
 
 #[test]
 fn whatever_goes_wrong_on_a_page_is_a_failure() {
@@ -192,4 +194,33 @@ fn a_stand_in_answers_and_remembers_who_asked() {
     assert_eq!(asked.len(), 2);
     assert_eq!(asked[0].address, "/visits?day=1");
     assert_eq!(asked[0].header("x-who"), Some("Tess"));
+}
+
+#[test]
+fn a_stand_in_is_not_put_off_by_half_a_question() {
+    let server = StandIn::start(|request| Answer::json(200, &json!(request.body))).unwrap();
+    let place = server.address().replace("http://", "");
+    let ask = |words: &[u8]| {
+        let mut connection = TcpStream::connect(&place).unwrap();
+        connection.write_all(words).unwrap();
+        connection.shutdown(Shutdown::Write).unwrap();
+        let mut answer = String::new();
+        // To be hung up on is one way to get none.
+        let _ = connection.read_to_string(&mut answer);
+        answer
+    };
+    for half in [
+        b"".as_slice(),
+        b"\xff\r\n\r\n",
+        b"POST\r\n\r\n",
+        b"POST / HTTP/1.1\r\nContent-Length: many\r\n\r\nx",
+        b"POST / HTTP/1.1\r\nContent-Length: 9\r\n\r\nx",
+        b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n\xff\r\n",
+        b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\nmany\r\nx",
+        b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n9\r\nx",
+    ] {
+        assert_eq!(ask(half), "", "{}", String::from_utf8_lossy(half));
+    }
+    assert!(ask(b"POST / HTTP/1.1\r\nContent-Length: 1\r\n\r\nx").ends_with("\"x\""));
+    assert_eq!(server.asked().len(), 1);
 }

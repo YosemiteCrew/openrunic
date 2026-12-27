@@ -1,8 +1,9 @@
 //! Starting a browser, and leaving none behind.
 
-use crate::support::without_browser;
+use crate::support::{folder, without_browser};
 use openrunic_browser_tests::{Browser, Situation};
 use std::net::TcpListener;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::thread;
@@ -49,6 +50,15 @@ fn a_program_that_is_no_browser_is_said_to_be_gone() {
         missing.starts_with("could not run: the browser went away, and the last it printed was\n")
             && missing.contains("/no/such/browser"),
         "{missing}"
+    );
+
+    // It answers, and not as a browser does.
+    let babbler = folder("babbler").join("browser");
+    fs::write(&babbler, "#!/bin/sh\nprintf 'hello\\0' >&4\ncat <&3\n").unwrap();
+    fs::set_permissions(&babbler, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(
+        start(&babbler.to_string_lossy()),
+        "could not run: the browser went away, and it printed nothing"
     );
 }
 

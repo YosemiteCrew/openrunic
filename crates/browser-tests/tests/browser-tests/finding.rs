@@ -2,7 +2,8 @@
 
 use crate::support::{hasty, on, on_with, why};
 use openrunic_browser_tests::{
-    Area, any, button, dialog, exactly, field, heading, link, matching, role, selector, text,
+    Answer, Area, Failure, any, button, dialog, exactly, field, heading, link, matching, role,
+    selector, text,
 };
 
 #[test]
@@ -317,10 +318,22 @@ fn everything_about_an_element_can_be_read() {
 #[test]
 fn a_pattern_that_is_none_is_a_fault_of_the_test() {
     on_with("<p>x</p>", hasty(), |page| {
-        let failure = page.sees(&text(matching("("))).unwrap_err();
-        assert!(
-            failure.to_string().starts_with("could not run: "),
-            "{failure}"
-        );
+        let (it, none) = (selector("p"), || matching("("));
+        for went in [
+            page.sees(&text(none())),
+            page.sees(&button(none())),
+            page.sees(&selector("p").saying(none())),
+            page.says(&it, none()),
+            page.choose(&it, none()),
+            page.arrives_at(none()),
+            page.receives(none()).map(drop),
+            page.tolerates(none()),
+            page.prepare(none(), Answer::BreaksOff),
+        ] {
+            assert!(
+                matches!(&went, Err(Failure::CouldNotRun(why)) if why.contains("cannot be compared")),
+                "{went:?}"
+            );
+        }
     });
 }

@@ -7,6 +7,7 @@ use openrunic_browser_tests::{
 use serde_json::{Value, json};
 use std::cell::Cell;
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::time::Duration;
 
 /// Three tests of two suites on two devices, so that no count is right by accident.
@@ -235,9 +236,9 @@ fn what_an_earlier_run_left_is_removed_first() {
 #[test]
 fn a_test_this_computer_cannot_do_neither_passes_nor_fails() {
     let to = into("not-here");
-    let silent = Test::new("it speaks", |_| {
-        Err(Failure::NotHere("there is no voice here".to_owned()))
-    });
+    let failure = Failure::NotHere("there is no voice here".to_owned());
+    assert_eq!(failure.to_string(), "not tried: there is no voice here");
+    let silent = Test::new("it speaks", move |_| Err(failure.clone()));
     run(&to, vec![silent]).unwrap();
     let report = report(&to);
     assert_eq!(report["tests"][0]["outcome"], "not tried");
@@ -297,4 +298,42 @@ fn what_is_private_does_not_get_into_a_folder_that_is_published() {
         "{why}"
     );
     assert!(!why.contains("a-private-value"));
+}
+
+#[test]
+fn a_page_that_has_crashed_leaves_the_reason_in_place_of_a_picture() {
+    let to = into("crashed");
+    let crashes = Test::new("a visit is booked", |page| {
+        page.open("/")?;
+        page.command("Page.crash", json!({})).map(drop)
+    });
+    let failed = why(run(&to, vec![crashes]));
+    assert!(failed.starts_with("1 of 1 tests failed."), "{failed}");
+    let folder = "phone-375/schedule/a-visit-is-booked/attempt-1";
+    let left = |name: &str| fs::read_to_string(to.results.join(folder).join(name)).unwrap();
+    assert_eq!(left("no-picture.txt"), "the page crashed");
+    assert_eq!(
+        left("page.txt"),
+        "the page could not be read: the page crashed"
+    );
+}
+
+#[test]
+fn a_folder_for_the_results_that_cannot_be_used_is_said() {
+    let to = into("no-folder");
+    // Nobody can say that nothing private is in what cannot be read.
+    let missing = to.keeps_what_is_private();
+    fs::create_dir(&to.results).unwrap();
+    symlink("/no/such/file", to.results.join("app.log")).unwrap();
+    let unread = to.keeps_what_is_private();
+    fs::remove_dir_all(&to.results).unwrap();
+    fs::write(&to.results, "a file in its place").unwrap();
+    let unwritten = to.write("app.log", "started");
+    let expected = format!("the folder {} cannot be used: ", to.results.display());
+    for went in [missing, unread, unwritten] {
+        assert!(
+            matches!(&went, Err(Failure::CouldNotRun(why)) if why.starts_with(&expected)),
+            "{went:?}"
+        );
+    }
 }

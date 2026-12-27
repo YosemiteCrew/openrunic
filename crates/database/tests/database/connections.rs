@@ -148,6 +148,31 @@ async fn whoever_waits_too_long_for_a_row_hears_that_somebody_is_busy_with_it() 
     assert_eq!(refused.to_string(), expected);
 }
 
+/// Everybody before them is quick enough, and all of them together are not.
+#[tokio::test]
+async fn whoever_is_too_far_back_in_the_queue_for_a_row_hears_the_same() {
+    let opened = Opened::new().await;
+    let this = Filter::default().is("id", opened.patient.id);
+    let first = opened.open().await;
+    let (second, last) = (opened.open().await, opened.open().await);
+    first.hold::<Patient>(&this).await.unwrap();
+    let first = async {
+        sleep(Duration::from_secs(3)).await;
+        first.commit().await
+    };
+    let last = async {
+        // The other one is in the queue by then.
+        sleep(Duration::from_millis(500)).await;
+        last.hold::<Patient>(&this).await
+    };
+    let (first, held, refused) = tokio::join!(first, second.hold::<Patient>(&this), last);
+    first.unwrap();
+    held.unwrap();
+    assert!(refused.unwrap_err().busy());
+    let expected = "somebody else had the row all the time";
+    assert_eq!(Error::Busy.to_string(), expected);
+}
+
 #[tokio::test]
 async fn one_of_two_who_wait_for_each_other_hears_the_same() {
     let opened = Opened::new().await;

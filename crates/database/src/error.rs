@@ -11,6 +11,8 @@ pub enum Error {
     Unavailable(String),
     /// The database refused what it was asked, or went away while it was answering.
     Refused(tokio_postgres::Error),
+    /// Somebody else had the row for as long as anybody waits for one.
+    Busy,
     /// These columns of a new or changed row name a row that the practice does not have.
     Dangling(Vec<String>),
     /// A row is not what its struct says, or a value cannot be written as a row.
@@ -38,14 +40,23 @@ impl Error {
     /// were waiting for each other. Trying it again later can go well.
     #[must_use]
     pub fn busy(&self) -> bool {
-        let Self::Refused(error) = self else {
-            return false;
-        };
         let busy = [
             SqlState::LOCK_NOT_AVAILABLE,
             SqlState::T_R_DEADLOCK_DETECTED,
         ];
-        error.code().is_some_and(|code| busy.contains(code))
+        match self {
+            Self::Busy => true,
+            Self::Refused(error) => error.code().is_some_and(|code| busy.contains(code)),
+            _ => false,
+        }
+    }
+
+    /// Whether the database gave up because a statement took too long.
+    pub(crate) fn is_late(&self) -> bool {
+        let Self::Refused(error) = self else {
+            return false;
+        };
+        error.code() == Some(&SqlState::QUERY_CANCELED)
     }
 
     /// The columns that name a row which is not there, when it was refused because of that. There are
@@ -103,6 +114,7 @@ impl fmt::Display for Error {
                     reasons(error)
                 ),
             },
+            Self::Busy => f.write_str("somebody else had the row all the time"),
             Self::Dangling(columns) => {
                 write!(
                     f,

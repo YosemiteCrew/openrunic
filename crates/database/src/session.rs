@@ -241,7 +241,12 @@ impl Practice {
     pub async fn hold<T: Table>(&self, filter: &Filter) -> Result<Option<T>, Error> {
         let mut statement = self.about::<T>("SELECT to_json(t)::text FROM ");
         statement.filter(filter).part(&[], 0..1).push(" FOR UPDATE");
-        Ok(self.rows(&statement).await?.pop())
+        match self.rows(&statement).await {
+            // One row is found at once, so the time went by in the queue for it. The database counts the
+            // time to wait anew for everybody who is served before.
+            Err(error) if error.is_late() => Err(Error::Busy),
+            rows => Ok(rows?.pop()),
+        }
     }
 
     /// Part of the rows that match: `0..50` for the first fifty.

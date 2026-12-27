@@ -6,6 +6,7 @@ use openrunic_app_core::testing::Server;
 use openrunic_app_core::{App, Person};
 use openrunic_browser_tests::{Failure, Page};
 use std::error::Error;
+use std::sync::Arc;
 use tokio::runtime::Runtime;
 
 /// The day of the practice. The test server of an app begins on it at twenty past ten in the morning: some
@@ -23,9 +24,9 @@ pub struct Practice {
     /// The app, whose clock a test can turn.
     pub app: Server,
     address: String,
-    /// Where both run. They end with the practice, and so do their connections to the database, which has only
-    /// so many of them for all the scenes of a day.
-    _runtime: Runtime,
+    /// Where both run. They end with the practice and with the page that shows it, and so do their connections
+    /// to the database, which has only so many of them for all the scenes of a day.
+    runtime: Arc<Runtime>,
 }
 
 impl Practice {
@@ -49,7 +50,7 @@ impl Practice {
             api,
             app,
             address,
-            _runtime: runtime,
+            runtime: Arc::new(runtime),
         })
     }
 
@@ -73,7 +74,7 @@ impl Practice {
 
     /// Somebody sits down at the computer, and nobody knows yet who it is.
     pub fn has_a_visitor(&self, page: &mut Page<'_>) -> Result<(), Failure> {
-        page.belongs_to(&self.address, Vec::new())
+        self.is_shown_on(page, Vec::new())
     }
 
     /// Somebody of the practice with this role sits down at the computer, and has just signed in.
@@ -85,6 +86,15 @@ impl Practice {
             roles: somebody.roles,
         };
         let cookies = self.app.cookies(person, &format!("token-of-{role}"));
+        self.is_shown_on(page, cookies)
+    }
+
+    fn is_shown_on(
+        &self,
+        page: &mut Page<'_>,
+        cookies: Vec<(String, String)>,
+    ) -> Result<(), Failure> {
+        page.needs(Arc::clone(&self.runtime));
         page.belongs_to(&self.address, cookies)
     }
 }

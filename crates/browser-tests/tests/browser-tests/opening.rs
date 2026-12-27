@@ -5,6 +5,7 @@ use openrunic_browser_tests::{
     Answer, Failure, Request, Situation, StandIn, button, exactly, link, matching, selector, text,
 };
 use serde_json::json;
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -234,4 +235,15 @@ fn somebody_else_sits_down_with_a_session_of_their_own() {
         assert_eq!(page.text_of(&selector("p")).unwrap(), "session=Exampla");
         assert!(page.address().unwrap().starts_with(&other.address()));
     });
+}
+
+#[test]
+fn what_a_page_needs_is_there_until_it_is_closed() {
+    let (site, needed) = (site(&[("/", "<h1>One</h1>")]), Arc::new("a server"));
+    on_server(&site, Situation::default(), |page| {
+        page.needs(Arc::clone(&needed));
+        page.open("/").unwrap();
+        assert_eq!(Arc::strong_count(&needed), 2);
+    });
+    assert_eq!(Arc::strong_count(&needed), 1);
 }

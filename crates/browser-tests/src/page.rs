@@ -11,6 +11,7 @@ use crate::{Failure, Situation};
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use serde_json::{Value, json};
+use std::any::Any;
 use std::time::{Duration, Instant};
 
 /// How long to wait before looking again.
@@ -42,6 +43,7 @@ pub struct Page<'browser> {
     steps: Vec<String>,
     /// What was checked and is written into the report, whether it failed or not.
     pub(crate) notes: Vec<Value>,
+    needed: Vec<Box<dyn Any>>,
 }
 
 impl<'browser> Page<'browser> {
@@ -69,6 +71,7 @@ impl<'browser> Page<'browser> {
             hearing: Hearing::of(&target),
             steps: Vec::new(),
             notes: Vec::new(),
+            needed: Vec::new(),
         };
         for (method, parameters) in surroundings(situation, &name) {
             page.command(method, parameters)?;
@@ -296,6 +299,12 @@ impl<'browser> Page<'browser> {
         self.command("Network.clearBrowserCookies", json!({}))?;
         let cookies = held(&self.situation);
         self.command("Network.setCookies", cookies).map(drop)
+    }
+
+    /// Keeps something until the page is closed, like the server it comes from. A browser still asks for one
+    /// thing or another after the last step of a test, and would find nobody there.
+    pub fn needs(&mut self, what: impl Any) {
+        self.needed.push(Box::new(what));
     }
 
     /// Waits for an answer from an address with this in it. Each answer is given once, so asking

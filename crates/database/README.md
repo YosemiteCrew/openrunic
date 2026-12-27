@@ -146,6 +146,9 @@ SELECT count(*) FILTER (WHERE relrowsecurity AND relforcerowsecurity) = count(*)
 
 The first two have to be true, and the last has to be false.
 
+A migration that was applied is never edited, so a few of them still send the reader to
+`packages/database/README.md`. That is this file.
+
 ## Changing the tables
 
 1. Write the SQL in a new folder under `migrations/`, named after the date

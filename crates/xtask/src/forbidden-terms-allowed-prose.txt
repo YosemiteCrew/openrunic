@@ -14,11 +14,9 @@
 # A line that is matched here is a mistake in the pattern and not in the prose. Fix the pattern.
 
 # README.md
-Open-Source Operating System for Human Health
 and the open platform that grows around it.
 for animal health, and applies the same philosophy to human healthcare: open standards, a fast and
 - A FHIR R4 API at the service boundary, so integrations speak an open standard from day one
-is invented, and the build that opens its sign-in door cannot be pointed at a real API.
 openssl rand -hex 32
 
 # CONTRIBUTING.md
@@ -27,12 +25,16 @@ openssl rand -hex 32
 - **Security vulnerabilities**: never open a public issue. Follow [SECURITY.md](SECURITY.md).
 
 # docs/demo.md
-So there is a door, and it takes two conditions to open, both in `lib/auth/build.ts`:
-anyway. A build pointed at a real deployment can never open the door, whatever the flag says, and
-is already serving invented records to everyone who reaches it, so the door opens onto a room that
+Put a reverse proxy with a certificate in front of port 3000, and open nothing else. Visitors need no
+**It is not a security boundary.** Anybody can sign in as anybody. That is the point of it, and it is
+No page of a demonstration asks to be found by a search engine, the public ones included. They would
+
+# docs/self-hosting.md
+up and names the variable it wants is a much shorter afternoon.
+openrunic comes without an assistant, and is complete without one. Nothing in it
 
 # docs/quality-gates.md
-OpenSSF Scorecard, how well this repository guards its supply chain, published. It fails nothing
+| `Scorecard analysis`                                       | `scorecard.yml`         | OpenSSF Scorecard, how well this repository guards its supply chain, published. It fails nothing                                                              | no                                                                            |
 project as a whole must sit at 95% coverage, zero duplication and zero open issues.
 project as of its last commit, while `violations` counts the issues open on the pull request itself.
 
@@ -42,7 +44,7 @@ That matters more here than in a typical project: openrunic ships images that cl
 found by whoever opened the next unrelated change, which is late and somebody else's problem. The
 
 # docs/ops-runbook.md
-against this package, once per call that opens a path held in a variable. Every
+For openrunic maintainers. The operator-facing guide is
 
 # docs/compliance.md
 bug and open an issue.

@@ -7,6 +7,15 @@ Accepted
 Supplements [ADR-0004](0004-no-ml-runtime-in-core.md) and amends exactly one clause of it, named
 below. ADR-0004 is not superseded and remains Accepted.
 
+Amended 2026-12-27 by [ADR-0009](0009-rust.md), in what the layer is built with and not in any rule. The
+loop is `crates/agent` and the tools are `crates/agent-tools`.
+
+- No tool receives a database, and a test follows everything these two crates are built from and fails if
+  one of them could open one. That takes the place of the lint.
+- What speaks to an endpoint is code of our own. There is no provider library any more that could send a
+  bare model name to a gateway of its choice, so the rule about it is kept by there being nothing to ban:
+  every address that is asked is built from the one the deployer has set.
+
 ## Date
 
 2026-08-13

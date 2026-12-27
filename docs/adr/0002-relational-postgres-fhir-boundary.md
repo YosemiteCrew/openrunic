@@ -23,8 +23,8 @@ Amended 2026-12-26 by [ADR-0009](0009-rust.md), in two of the names the Decision
 of its rules is tested. The decision itself is unchanged.
 
 - The schema and its migrations are plain SQL in `crates/database`, which applies them without
-  Prisma, and the mappers are in `crates/fhir`. `packages/database` and `packages/fhir` stay until the
-  API has moved.
+  Prisma, and the mappers are in `crates/fhir`. The boundary that the Decision places in `apps/api` is
+  `crates/api-fhir`.
 - The rule that every mapper ships with a round-trip test was made to show what a mapper loses. A
   mapper that only writes has no way back, so in `crates/fhir` the same is shown for every column on
   its own: a test changes it through every kind of value and names the ones that make no difference.

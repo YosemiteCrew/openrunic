@@ -33,6 +33,12 @@ unable to cover. One further parenthetical below has been overtaken by events ra
 "Tags (when releases begin)" was written before there were any, and releases begin at 0.1.0. This
 ADR is amended, not superseded, and everything else in it stands.
 
+Amended 2026-12-27 by [ADR-0009](0009-rust.md), in names only. What the text calls
+`Analyze (javascript-typescript)` is `Analyze (rust)`, and every job of the pipelines runs programs of this
+repository instead of Node. The names of the required checks have not changed. `Storybook Required` keeps
+its name although the components are looked at in a gallery of our own, because a required check that is
+renamed holds up every open pull request. [Quality gates](../quality-gates.md) has the list of today.
+
 ## Date
 
 2026-08-12

@@ -1,0 +1,106 @@
+//! Which entries of a list answer what somebody types, and which one an arrow key leads to.
+//!
+//! A server uses the same ranking, so a list looks the same whether the browser narrowed it or a
+//! page did.
+
+use crate::text::{is_space, trimmed};
+
+/// How closely an entry answers what was typed: the lower, the closer. `None` means that it does
+/// not, and that it is left out.
+///
+/// `label` is what the entry says and `words` are more words it can be found by. The letters only
+/// have to appear in the right order, so "fesh" finds "Fee sheet", but such an entry never comes
+/// before one that starts with what was typed. A list that jumps about is worse than one that
+/// never moves.
+#[must_use]
+pub fn closeness(label: &str, words: &str, typed: &str) -> Option<u8> {
+    let typed = trimmed(typed).to_lowercase();
+    let label = label.to_lowercase();
+    let everything = format!("{label} {}", words.to_lowercase());
+    if typed.is_empty() {
+        Some(1)
+    } else if label.starts_with(&typed) {
+        Some(0)
+    } else if label.split(is_space).any(|word| word.starts_with(&typed)) {
+        Some(1)
+    } else if everything.contains(&typed) {
+        Some(2)
+    } else if appear_in_order(&typed, &everything) {
+        Some(3)
+    } else {
+        None
+    }
+}
+
+fn appear_in_order(letters: &str, text: &str) -> bool {
+    let mut text = text.chars();
+    letters
+        .chars()
+        .all(|letter| text.any(|character| character == letter))
+}
+
+/// The entries that answer what was typed, closest first, as places in the given order. Entries
+/// that answer equally well keep that order, so the second one is always the same one.
+#[must_use]
+pub fn answering<'a>(
+    entries: impl IntoIterator<Item = (&'a str, &'a str)>,
+    typed: &str,
+) -> Vec<usize> {
+    let mut found: Vec<(u8, usize)> = entries
+        .into_iter()
+        .enumerate()
+        .filter_map(|(place, (label, words))| Some((closeness(label, words, typed)?, place)))
+        .collect();
+    found.sort_unstable();
+    found.into_iter().map(|(_, place)| place).collect()
+}
+
+/// A key that moves along a list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Move {
+    /// Arrow down, or right along a strip of tabs.
+    Next,
+    /// Arrow up, or left along a strip of tabs.
+    Previous,
+    /// Home.
+    First,
+    /// End.
+    Last,
+}
+
+impl Move {
+    /// What a key means in a list that runs from top to bottom.
+    #[must_use]
+    pub fn along_a_list(key: &str) -> Option<Self> {
+        match key {
+            "ArrowDown" => Some(Self::Next),
+            "ArrowUp" => Some(Self::Previous),
+            "Home" => Some(Self::First),
+            "End" => Some(Self::Last),
+            _ => None,
+        }
+    }
+
+    /// What a key means in a strip of tabs.
+    #[must_use]
+    pub fn along_a_strip(key: &str) -> Option<Self> {
+        match key {
+            "ArrowRight" => Some(Self::Next),
+            "ArrowLeft" => Some(Self::Previous),
+            _ => Self::along_a_list(key).filter(|to| matches!(to, Self::First | Self::Last)),
+        }
+    }
+
+    /// Where it leads in a list of `count` entries, round the end and the beginning. From
+    /// nowhere, an arrow leads to the entry it would reach first. An empty list has no answer.
+    #[must_use]
+    pub fn from(self, place: Option<usize>, count: usize) -> Option<usize> {
+        let last = count.checked_sub(1)?;
+        Some(match (self, place) {
+            (Self::Next, Some(place)) if place < last => place + 1,
+            (Self::Previous, Some(place)) if place > 0 => place - 1,
+            (Self::First | Self::Next, _) => 0,
+            (Self::Last | Self::Previous, _) => last,
+        })
+    }
+}

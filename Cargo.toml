@@ -29,8 +29,11 @@ jiff = { version = "1.1", default-features = false, features = ["std"] }
 openrunic-adapters = { path = "crates/adapters" }
 openrunic-agent = { path = "crates/agent" }
 openrunic-agent-tools = { path = "crates/agent-tools" }
+openrunic-api-assistant = { path = "crates/api-assistant" }
 openrunic-api-core = { path = "crates/api-core" }
 openrunic-api-patients = { path = "crates/api-patients" }
+openrunic-api-portal = { path = "crates/api-portal" }
+openrunic-browser-tests = { path = "crates/browser-tests" }
 openrunic-ccda = { path = "crates/ccda" }
 openrunic-cds-hooks = { path = "crates/cds-hooks" }
 openrunic-clinical-safety = { path = "crates/clinical-safety" }

@@ -1,0 +1,93 @@
+[package]
+name = "openrunic-client"
+description = "The program that runs in the browser: it changes only what differs from page to page."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# Only a build for the browser needs these. The decisions compile without them on any machine.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+
+# Everything of the browser this program touches, and nothing else.
+[target.'cfg(target_arch = "wasm32")'.dependencies.web-sys]
+version = "0.3"
+features = [
+    "AbortController",
+    "AbortSignal",
+    "AddEventListenerOptions",
+    "Blob",
+    "Clipboard",
+    "CssStyleDeclaration",
+    "Document",
+    "DocumentFragment",
+    "DomParser",
+    "DomRect",
+    "DomRectList",
+    "Element",
+    "Event",
+    "EventInit",
+    "EventTarget",
+    "FocusOptions",
+    "Headers",
+    "History",
+    "HtmlAnchorElement",
+    "HtmlAudioElement",
+    "HtmlCollection",
+    "HtmlDialogElement",
+    "HtmlElement",
+    "HtmlFormElement",
+    "HtmlInputElement",
+    "HtmlMediaElement",
+    "HtmlOptionElement",
+    "HtmlTemplateElement",
+    "KeyboardEvent",
+    "Location",
+    "MediaDevices",
+    "MediaStream",
+    "MediaStreamConstraints",
+    "MediaStreamTrack",
+    "MessageEvent",
+    "MouseEvent",
+    "Navigator",
+    "Node",
+    "NodeList",
+    "ReadableStream",
+    "ReadableStreamDefaultReader",
+    "RequestCache",
+    "RequestInit",
+    "RequestMode",
+    "RequestRedirect",
+    "Response",
+    "RtcDataChannel",
+    "RtcDataChannelState",
+    "RtcPeerConnection",
+    "RtcPeerConnectionState",
+    "RtcRtpTransceiver",
+    "RtcRtpTransceiverDirection",
+    "RtcRtpTransceiverInit",
+    "RtcSdpType",
+    "RtcSessionDescriptionInit",
+    "ScrollIntoViewOptions",
+    "ScrollLogicalPosition",
+    "ScrollRestoration",
+    "Selection",
+    "SpeechSynthesis",
+    "SpeechSynthesisUtterance",
+    "SpeechSynthesisVoice",
+    "SubmitEvent",
+    "SupportedType",
+    "ToggleEvent",
+    "Url",
+    "UrlSearchParams",
+    "Window",
+    "console",
+    "css",
+]

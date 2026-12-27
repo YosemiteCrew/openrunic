@@ -114,6 +114,10 @@ crates/{ccda,cds-hooks,clinical-safety,collections,fhir,growth,hl7v2,inventory,q
 crates/x12                X12 5010: 270/271, 837P, 835, 277, 999, 278 (Rust)
 crates/api-core           What every route of the API shares, and how to add one (Rust)
 crates/api-*              The routes of the API, a crate for each area (Rust)
+crates/{ui,i18n}          The design system and the texts of both apps (Rust)
+crates/client             The program in the browser, compiled to WebAssembly (Rust)
+crates/client-files       Builds it for the servers, and tests it in a real browser (Rust)
+crates/browser-tests      The tests that use the apps and the gallery as a person does (Rust)
 
 docs/                     ADRs, the capability map, self-hosting, and the gate documentation
 ```

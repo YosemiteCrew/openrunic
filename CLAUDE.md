@@ -47,6 +47,11 @@ crates/x12            X12 eligibility, claims, remittance and prior-authorisatio
 crates/api-core       What every route of the API shares: who is asking, which charts they may open, what is
                       written down, and how an answer looks. Its README says how to add a route (Rust)
 crates/api-*          The routes themselves, a crate for each area (Rust)
+crates/{ui,i18n}      The design system and the texts of both apps (Rust)
+crates/client         The program in the browser, compiled to WebAssembly. Its README has every attribute a
+                      page can ask it with; there is no script to write (Rust)
+crates/client-files   Builds it and gives the servers its two files; its tests drive a real browser (Rust)
+crates/browser-tests  The tests that use the apps and the gallery as a person does, in a browser (Rust)
 
 docs/adr              Architecture decisions. Read them before the code they govern:
                       0002 relational Postgres with FHIR at the boundary (schema and FHIR work)

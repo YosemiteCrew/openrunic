@@ -54,7 +54,7 @@ template to fill in silently.
 ## Verifying before you load
 
 ```bash
-pnpm --filter @openrunic/ops run ops terminology verify \
+cargo ops terminology verify \
   --manifest ./manifest.json \
   --content ./codes.ndjson \
   --format ndjson

@@ -37,10 +37,11 @@ organised by what you see on screen, not by what is wrong underneath.
 You do **not** need to install a database or a web server. Both run inside
 containers that openrunic builds for you.
 
-Node.js and pnpm are a separate question. The setup, backup and upgrade tooling
-runs from this repository rather than from inside a container, so a machine that
-will be looked after wants them. Step 3 below is the path for one that has
-neither.
+Rust is a separate question. The commands for setup, backups and upgrades run
+from this repository rather than from inside a container, so a machine that will
+be looked after wants [rustup](https://rustup.rs) as well. The first of them takes
+a minute or two longer, because it builds the commands. Step 3 below is the path
+for a machine that has no Rust.
 
 Check what you have:
 
@@ -67,15 +68,15 @@ cd openrunic
 ### 2. Install it
 
 ```bash
-pnpm install
-pnpm setup:selfhost
+cargo ops setup
 ```
 
 That is the whole install, and it is one command because each step of it can
 fail in a way worth naming. It checks your prerequisites and reports all of them
 together, rather than letting you find the fourth problem one five-minute build
 after fixing the third. It writes a `.env` from `.env.example` with a generated
-database password and a generated session key, readable only by you. It builds
+password for each of the two database roles and a generated session key, readable
+only by you. It builds
 the images, starts the stack, waits for every container to report healthy, and
 then reads the demo practice back out of Postgres, because "the containers
 started" and "the practice can book somebody in" are not the same claim. At the
@@ -89,13 +90,13 @@ and it prints a lot on the way.
 
 ### 3. Or drive Docker Compose yourself
 
-The stack underneath is plain Docker Compose, so a machine with no Node.js on it
-can run openrunic without the installer. One value has no default and compose
-refuses to start without it: `SESSION_COOKIE_SECRET`, the key the web
-application seals its session cookie with. That refusal is deliberate. A default
-would mean a deployment that builds, starts, reports itself healthy, and then
-answers 503 to every sign-in, which is a far longer afternoon than a stack that
-will not come up and names the variable it wants.
+The stack underneath is plain Docker Compose, so a machine with no Rust on it
+can run openrunic without the installer. Three values have no default and compose
+refuses to start without them: `SESSION_COOKIE_SECRET`, the key the web
+application seals its session cookie with, and the name and password of the
+database role the API connects as. That refusal is deliberate. A default would be
+a key that everybody can read in this repository, and a stack that will not come
+up and names the variable it wants is a much shorter afternoon.
 
 ```bash
 cp .env.example .env
@@ -104,9 +105,12 @@ openssl rand -hex 32    # once per `generate-me` in the file
 docker compose up --build
 ```
 
-Two keys carry that `generate-me` sentinel: `POSTGRES_PASSWORD` and
-`SESSION_COOKIE_SECRET`. Replace both before starting. Every other value in the
-file already has a working default, and each one says what it is for.
+Three keys carry that `generate-me` sentinel: `POSTGRES_PASSWORD`,
+`OPENRUNIC_DB_APP_PASSWORD` and `SESSION_COOKIE_SECRET`. Replace all three before
+starting, each with a value of its own. The web application does not start with
+the sentinel. The database would, and it is a word that is published here. Every
+other value in the file already has a working default, and each one says what it
+is for.
 
 You are waiting for these lines:
 
@@ -118,30 +122,34 @@ api      | openrunic-api listening on port 4000
 
 Then open **http://localhost:3000** in a browser on that machine.
 
-Timings measured on a 4-core, 8 GB machine:
+How long it takes, measured on a machine with 4 cores:
 
-|                                             | Time            |
-| ------------------------------------------- | --------------- |
-| First run, compiling everything from source | 5 to 25 minutes |
-| Starting an already-built stack             | about 1 minute  |
-| Booting to a working, seeded practice       | 56 seconds      |
+|                                                       | Time             |
+| ----------------------------------------------------- | ---------------- |
+| First run, compiling everything from source           | about 17 minutes |
+| Starting a stack that is built, until it is all there | half a minute    |
 
 Almost all of the first run is compilation. Later starts reuse the built images.
+With 2 cores, plan for twice that.
 
 ### What you get
 
 A demo practice, so the software has something in it on the first day:
 
-- one practice with two sites
-- twenty invented patients, with charts, appointments, results and claims
-- five staff accounts
+- one practice with five sites
+- twenty invented patients, with charts, appointments, results and claims, in the
+  middle of a working day
+- eight people on the staff
 
 Every name in it is obviously fake ("Testina Patientsson", "Placeholder Mutual
 Health"). None of it is real patient information, and it never will be.
 
 To start with an empty database instead, set `OPENRUNIC_SEED=never` in `.env`
-before the first start. Once the database has been created, changing this has no
-effect - the demo data is only ever written into an empty database.
+before the first start. With `OPENRUNIC_ENV=production` in the same file, the
+first start stops until you have. If you change your mind, set it to `if-empty`
+and run `docker compose up -d`. The demo practice is only ever added to a
+database that has no practice in it, so once there is one, this setting has no
+effect.
 
 ### Signing in
 
@@ -150,23 +158,24 @@ Ask for anything clinical, the schedule or a chart or the billing screens, and
 you are redirected to a sign-in screen instead, carrying where you were headed
 so that is where you land afterwards.
 
-That screen asks for an access token rather than a username and a password: the
-API resolves a bearer token to a user. A development build also lists the demo
-identities on it as buttons, so signing in as one is a click rather than
-something to type.
+That screen has two ways in:
 
-**A production build offers none of them, and `docker compose` builds for
-production.** `apps/web/src/lib/auth/directory.ts` returns an empty list of
-credentials under `NODE_ENV=production`, and the sign-in endpoint refuses every
-token for the same reason: a token the API has already decided to reject should
-not be able to mint a session here. The consequence is worth stating plainly
-rather than leaving you to find it. **The staff screens of a compose stack
-cannot be signed into yet.** That is the state of the project, not a fault in
-your install, and it is the same gap the [Security](#security) section is about.
+- **At the identity provider of your practice**, once you have configured it. See
+  [Security](#security). That is the way for everybody who works in a practice.
+- **As somebody of the demo practice**, with a button for each of them, when
+  `.env` says `OPENRUNIC_DEMO_MODE=true`. Run `docker compose up -d` after you
+  have set it.
 
-What the demo practice is reachable through in the meantime is the API, which
-accepts six demo tokens directly. Put one of these in an
-`Authorization: Bearer` header on a request to port 4000:
+**Until one of the two is set, nobody can sign in to the staff screens.** The page
+then has a field for a token and accepts none. That is on purpose: a way in that
+is open unless somebody closes it is how a demo account ends up in a real clinic.
+With `OPENRUNIC_DEMO_MODE=true` anybody who can reach the page can be anybody, so
+it is for trying openrunic out, and [Running a public demonstration](demo.md) says
+what else to know about it.
+
+The API accepts six demo tokens directly for as long as no identity provider is
+configured. Put one of these in an `Authorization: Bearer` header on a request to
+port 4000:
 
 | Token               | Who they are                                        |
 | ------------------- | --------------------------------------------------- |
@@ -224,7 +233,7 @@ therefore ships with a verifier, and the verifier is the part that matters.
 ### Take a backup
 
 ```bash
-pnpm ops:backup
+cargo ops backup
 ```
 
 This writes two files into `./backups`:
@@ -239,7 +248,7 @@ fingerprint of one patient's entire chart.
 ### Prove the backup works
 
 ```bash
-pnpm ops:verify-backup
+cargo ops verify-backup
 ```
 
 This restores the backup into a **separate scratch database** - your live data is
@@ -255,14 +264,19 @@ Tuesday rather than during an outage.
 To restore over the live database, replacing everything currently in it:
 
 ```bash
-pnpm ops:restore -- --yes
+cargo ops restore --yes
 docker compose restart api
 ```
+
+A backup does not hold the rights of the database role that the API connects as.
+The restore gives them back by running the `migrate` container once more. When the
+backup is older than the release you are running, it does not do that by itself,
+because it would change the restored database as well. Then it says what to run.
 
 To restore beside the live database, so you can look before committing:
 
 ```bash
-pnpm ops:restore -- --into openrunic_check
+cargo ops restore --into openrunic_check
 ```
 
 Measured on the demo practice (590 rows, 48 tables): the backup takes 0.7
@@ -292,8 +306,8 @@ failures cannot quietly age out your last good copy.
 
 ```bash
 git pull
-pnpm ops:upgrade            # says what would happen, changes nothing
-pnpm ops:upgrade -- --apply # does it
+cargo ops upgrade            # says what would happen, changes nothing
+cargo ops upgrade --apply # does it
 ```
 
 The first command is a dry run. It tells you which database changes are pending
@@ -303,8 +317,8 @@ and, importantly, whether they can be applied while people are working.
 for one in `OPENRUNIC_BACKUP_DIR` and refuses to apply if the database holds
 rows and there is nothing to go back to. It does not take the backup for you, on
 purpose: a backup taken by the thing that is about to change the database is a
-backup nobody has verified. Run `pnpm ops:backup` and then
-`pnpm ops:verify-backup` first. A brand-new install with an empty database is
+backup nobody has verified. Run `cargo ops backup` and then
+`cargo ops verify-backup` first. A brand-new install with an empty database is
 exempt, because there is nothing to lose yet.
 
 **Most upgrades need no downtime.** openrunic only ships database changes that
@@ -314,13 +328,13 @@ afterwards, and nobody notices.
 
 **Some upgrades cannot work that way.** If a release removes or narrows
 something, the version that is currently running would break the moment the
-change lands. `pnpm ops:upgrade` detects this, refuses the live path, and tells
+change lands. `cargo ops upgrade` detects this, refuses the live path, and tells
 you. For those:
 
 ```bash
-pnpm ops:backup && pnpm ops:verify-backup   # do not skip this
+cargo ops backup && cargo ops verify-backup   # do not skip this
 docker compose stop web api                 # patients cannot reach it now
-pnpm ops:upgrade -- --apply --force
+cargo ops upgrade --apply --force
 docker compose up -d                        # back online
 ```
 
@@ -363,7 +377,8 @@ Read this section before openrunic sees a real patient.
 
 **Configure an identity provider before this holds a real record.** Until you
 do, the tokens above are published in the source, and anyone who can reach port
-3000 or port 4000 can read and change everything. Setting `OIDC_ISSUER`,
+4000 can read and change everything. With `OPENRUNIC_DEMO_MODE=true` so can
+anyone who can reach port 3000. Setting `OIDC_ISSUER`,
 `OIDC_AUDIENCE` and `OIDC_JWKS_URI` makes the API verify real tokens, and
 `OIDC_CLIENT_ID` with `OIDC_REDIRECT_URI` gives staff a sign-in that redirects
 to your provider. See `.env.example` for the full list. Without them, openrunic
@@ -372,20 +387,16 @@ must only run on a machine that only you can reach.
 The API refuses a half-set group on purpose: `OIDC_ISSUER`, `OIDC_AUDIENCE` and
 `OIDC_JWKS_URI` are set together or not at all, because an issuer with no key
 set would otherwise leave the stack quietly on the demo tokens while looking
-configured. All of these are read at runtime, so changing one means
-`docker compose up -d` and not a rebuild - unlike `NEXT_PUBLIC_API_BASE_URL`,
-which Next.js inlines into the image.
+configured. All of these are read when a container starts, so changing one means
+`docker compose up -d` and not a rebuild.
 
-**Tell the API which web address is yours.** The web application runs in the
-browser and calls the API directly, and the API answers a browser only when the
-page it came from is on its list. `OPENRUNIC_ALLOWED_ORIGINS` is that list:
-the address staff type to reach the web application, exactly as the browser
-shows it, comma separated if there is more than one. Left blank it allows
-`http://localhost:3000` (or whatever `WEB_PORT` is), which is right on a laptop.
-Once the stack has a hostname, set it, for example
-`OPENRUNIC_ALLOWED_ORIGINS=https://emr.example.org`, and run
-`docker compose up -d`. Every screen saying it has no connection to the server
-while `/readyz` reports `ok` is this setting.
+**An application of your own needs to be on a list.** The staff application asks
+the API from its own server, so there is nothing to set for it, whatever address
+people reach it at. A page of your own that calls the API from the browser is
+answered only when its address is in `OPENRUNIC_ALLOWED_ORIGINS`: exactly as the
+browser shows it, comma separated if there is more than one, for example
+`OPENRUNIC_ALLOWED_ORIGINS=https://app.example.org`. Run `docker compose up -d`
+after changing it.
 
 **Do not put it on the internet.** Not behind a password-protected reverse
 proxy either. The gap is not the front door; there is no lock on any of the
@@ -395,15 +406,17 @@ rooms.
 from the other containers. Backups work through the container, so there is no
 reason to open it, and you should not.
 
-**Change the seeded password.** The stack refuses to start with no `.env` at
-all, but it starts quite happily with `POSTGRES_PASSWORD` still set to the
-`generate-me` sentinel that ships in `.env.example`, which is a string published
-in this repository. `pnpm setup:selfhost` replaces it with a generated one, and
-`openssl rand -hex 32` does the same by hand.
+**Change the passwords that came with it.** The stack refuses to start with no
+`.env` at all, but the database starts quite happily with `POSTGRES_PASSWORD`
+still set to the `generate-me` sentinel that ships in `.env.example`, which is a
+string published in this repository. `cargo ops setup` replaces each of them with
+a generated one, and `openssl rand -hex 32` does the same by hand.
 
 **Keep the containers non-root.** They already are - everything runs as an
 unprivileged user with id 10001. If you bind-mount a directory into a container,
-it has to be readable by that id.
+it has to be readable by that id. The API and the migration step have no shell in
+their images either: `docker compose exec api openrunic-api health` asks the
+server whether it is well, and everything else is in `docker compose logs`.
 
 **The API connects as its own database role, and it matters that it is not the
 owner.** Every table carries a row-level security policy that filters on the
@@ -412,13 +425,15 @@ tenant isolation: the one that still holds when something above it goes wrong. A
 Postgres SUPERUSER bypasses them entirely, silently and completely, and
 `POSTGRES_USER` is a superuser because that is what the official image's initdb
 creates. So the API uses `OPENRUNIC_DB_APP_USER`, created on a first run by
-`ops/postgres/initdb/10-app-role.sh` and granted what it needs by the migration
-that creates the policies. The `migrate` container keeps the owner, because it
-creates tables and the API must not be able to.
+`ops/postgres/initdb/10-app-role.sh` and given what it needs by the `migrate`
+container every time that runs. The `migrate` container keeps the owner, because
+it creates tables and the API must not be able to.
 
 That script runs once, on an empty data directory. **A stack upgrading a volume
 that already exists has to create the role by hand**, because initdb will not
-run again. Open a psql session on the running database:
+run again. Until somebody has, the log of the `migrate` container ends with a
+warning that the role does not exist. Open a psql session on the running
+database:
 
 ```bash
 docker compose exec -it postgres psql -U openrunic -d openrunic
@@ -435,10 +450,55 @@ GRANT CONNECT ON DATABASE openrunic TO openrunic_app;
 \password openrunic_app
 ```
 
-Then put the same value in `OPENRUNIC_DB_APP_PASSWORD`, re-run `migrate` so the
-grants in the row-level security migration are applied to the new role, and
-restart the API. `packages/database/README.md` has the query that verifies it
-worked.
+Then put the same value in `OPENRUNIC_DB_APP_PASSWORD` and run
+`docker compose up -d`. That runs `migrate` again, which gives the new role its
+rights, and starts the API with the new password.
+[`crates/database/README.md`](../crates/database/README.md) has the query that
+verifies it worked.
+
+---
+
+## An assistant, if you want one
+
+openrunic comes without an assistant, and is complete without one. Nothing in it
+waits for one, and no screen keeps a place for it. A practice that wants one names
+a model that answers for it, and openrunic sends nothing to anybody else.
+
+The simplest arrangement keeps everything in the building: a model on a server of
+your own that speaks the usual chat-completions format. Three lines in `.env`, and
+`docker compose up -d`:
+
+```bash
+OPENRUNIC_AGENT_BASE_URL=http://models.clinic.internal:8000/v1
+OPENRUNIC_AGENT_MODEL=the-name-your-server-gives-it
+OPENRUNIC_AGENT_APPROVAL_SECRET=   # openssl rand -hex 32
+```
+
+An address counts as one in the building when it is a private one, such as
+`192.168.1.20`, or a name that has no dot in it or ends in `.internal` or
+`.local`.
+
+**A model that somebody else runs for you receives health records.** So its
+address and its key are not enough. The assistant starts only when you have also
+said which agreement covers it and who in your practice answers for it:
+
+| Setting                                                                                                                                          | What it is                                                                           |
+| ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------ |
+| `OPENRUNIC_AGENT_API_KEY`                                                                                                                        | The key of the endpoint, if it wants one                                             |
+| `OPENRUNIC_AGENT_PROVIDER`                                                                                                                       | `openai-compatible`, which is the default, or `anthropic`                            |
+| `OPENRUNIC_AGENT_PHI_EGRESS`                                                                                                                     | `configured-baa` for a remote endpoint. `none` says that nothing leaves              |
+| `OPENRUNIC_AGENT_PHI_EGRESS_AGREEMENT`                                                                                                           | The agreement you have signed with whoever runs it                                   |
+| `OPENRUNIC_AGENT_PHI_EGRESS_RESPONSIBLE_PARTY`                                                                                                   | Who answers for it                                                                   |
+| `OPENRUNIC_AGENT_DAILY_BUDGET_CENTS`, `OPENRUNIC_AGENT_MONTHLY_BUDGET_CENTS`                                                                     | Where the practice stops for the day (2000) and for the month (40000)                |
+| `OPENRUNIC_AGENT_FALLBACK_BASE_URL`, `OPENRUNIC_AGENT_FALLBACK_MODEL`, `OPENRUNIC_AGENT_FALLBACK_API_KEY`, `OPENRUNIC_AGENT_FALLBACK_PHI_EGRESS` | A spare endpoint. It is refused unless records leave for it as they do for the first |
+
+When something is missing, the log of the API says what, and everything but the
+assistant works as before.
+
+The answers can be read aloud. Where a device has no voice of its own, a voice
+service of yours can do it: see "Hosted Voice" in `.env.example`. Dictation uses
+what the browser brings along. A dictation service of your own has to be added in
+the code of the API, and there is no setting for it.
 
 ---
 
@@ -479,16 +539,21 @@ after the database was created. A password change after first start does not
 change the password Postgres already has; either put the old one back, or delete
 the volume and start over - **which deletes all data**.
 
+If those lines are a warning that a role does not exist, `migrate` itself has
+succeeded, and it is the API that cannot connect until somebody has made that
+role. [Security](#security) says how.
+
 ### The page loads but there are no patients in it
 
-The demo data is only written into an empty database. If you started once with
-`OPENRUNIC_SEED=never` and then changed your mind, the database is no longer
-empty - it has tables, just no rows.
+The demo practice is left out when `OPENRUNIC_SEED` is `never`. Set it to
+`if-empty` in `.env` and start again. Nothing has to be deleted for that:
 
 ```bash
-docker compose down --volumes    # deletes the database
 docker compose up -d
+docker compose logs migrate    # says what it did about the demo practice
 ```
+
+It is never added next to a practice that is already there.
 
 ### A red banner says records cannot be saved
 

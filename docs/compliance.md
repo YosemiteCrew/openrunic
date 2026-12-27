@@ -21,7 +21,7 @@ evaluating the software. It is deliberately conservative: we claim nothing we ca
 While openrunic cannot make a deployment compliant, it is designed so that a competent deployer
 can build a compliant deployment on top of it:
 
-- **Audit logging from day one.** The first model in `packages/database` is `AuditEvent`.
+- **Audit logging from day one.** The first table in `crates/database` was `AuditEvent`.
   Security-relevant actions (who did what, to which record, when) are recorded as a core feature,
   not a bolt-on, because access accounting is a baseline expectation in every healthcare
   regulatory regime.
@@ -48,18 +48,17 @@ Findings that shape the FHIR boundary (researched August 2026):
 - **FHIR R4 (4.0.1) exclusively.** US Core/USCDI and the HL7 Europe EHDS implementation guides
   are all R4-based; R4B and R5 have no regulatory driver. The next regulatory jump is R6
   (US Core v10 + USCDI v7, expected around May 2027). Resource handling stays behind the mapping
-  layer in `packages/fhir` so a future R4-to-R6 migration is a mapper change, not a rewrite.
+  layer in `crates/fhir` so a future R4-to-R6 migration is a mapper change, not a rewrite.
 - **Terminology is bring-your-own.** SNOMED CT content is license-restricted and must never be
   vendored into this repository. Terminology support will be a pluggable service interface
   (for example Snowstorm Lite, HAPI terminology, or tx.fhir.org). LOINC, ICD-10-CM, and RxNorm
   have friendlier licensing but still ship as deployment-time content, not repo content.
 - **Auth: OIDC first, SMART on FHIR later.** Bulk export has since arrived: `$export` is served at
   system and Patient-compartment level, and it filters on the caller's own scopes rather than
-  handing out everything. OIDC is written and not in use. `apps/api/src/auth/oidc-resolver.ts`
-  verifies a bearer token against an issuer's published keys, and `apps/api/src/index.ts` installs
-  it in place of the demo-token table when `OIDC_ISSUER`, `OIDC_AUDIENCE` and `OIDC_JWKS_URI` are
-  all set; no shipped deployment sets them, nothing here issues such a token, and the staff sign-in
-  screen has no provider redirect, so every install today authenticates nobody and says so on every
+  handing out everything. With `OIDC_ISSUER`, `OIDC_AUDIENCE` and `OIDC_JWKS_URI` set, the API
+  verifies every bearer token against the published keys of that provider, and with
+  `OIDC_CLIENT_ID` and `OIDC_REDIRECT_URI` the staff sign-in leads there. openrunic issues no
+  credentials of its own. An install that sets none of these keeps nobody out and says so on every
   boot. SMART App Launch (v2 granular scopes) and SMART Backend Services are the outstanding piece:
   `.well-known/smart-configuration` is served and claims only the launch modes that exist, but
   there is no authorisation server behind it. The data-access layer already enforces scope-to-filter

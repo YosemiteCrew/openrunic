@@ -1,111 +1,73 @@
 # Running a public demonstration
 
-`apps/web` ships a complete set of fixtures, so every screen works with no database, no API and no
-network. That is what makes a hosted demonstration cheap: it is the web application, built, with the
-data layer left on its default.
+A demonstration is an ordinary installation with one setting. It runs the same images, asks the same
+API and keeps its records in a real database, so what a visitor sees is what a practice gets. What is
+different is who may come in: anybody, as somebody of the demo practice.
 
-One thing was in the way, and this document exists because of it.
+## Set it up
 
-## Why a production build used to have no way in
+Follow [`docs/self-hosting.md`](self-hosting.md) up to the installation, and leave out the identity
+provider. Then say in `.env` what it is, and start it:
 
-`lib/auth/directory.ts` refuses to offer any credential under `NODE_ENV=production`, and says why:
-
-> a convenience default that survives into production is how a demo token becomes a credential
-
-That objection is right and it stands. What it also produced was a build nobody outside a checkout
-could look at. Deployed as it was, a visitor got four marketing pages and a sign-in form that
-refused everything they typed.
-
-So there is a door, and it takes two conditions to open, both in `lib/auth/build.ts`:
-
-1. **`NEXT_PUBLIC_DEMO_MODE=true`.** Nothing defaults to it and nothing else spells it. Not
-   truthiness: the exact word, so a stray `1` or `yes` leaves it shut.
-2. **The data layer is reading fixtures.** `NEXT_PUBLIC_API_MODE` is anything but `live`.
-
-The second is what makes the first safe to exist. The credentials the door opens are the API's
-public development principals, and that API refuses to start with them under `NODE_ENV=production`
-anyway. A build pointed at a real deployment can never open the door, whatever the flag says, and
-that was verified rather than assumed - see the table at the end.
-
-## What to set
-
-| Variable                | Value                     | Why                                                                         |
-| ----------------------- | ------------------------- | --------------------------------------------------------------------------- |
-| `NEXT_PUBLIC_DEMO_MODE` | `true`                    | Opens the door                                                              |
-| `NEXT_PUBLIC_API_MODE`  | `mock`                    | The default; set it explicitly so the demonstration says what it is         |
-| `SESSION_COOKIE_SECRET` | `openssl rand -base64 32` | A production build cannot seal a session cookie without one and answers 503 |
-| `NODE_ENV`              | `production`              | Set by every host; listed because it is what closes the door by default     |
-
-Nothing else. No `NEXT_PUBLIC_API_BASE_URL`, because nothing is fetched. No database URL, no API
-container, no migration.
-
-### Vercel
-
-Framework preset Next.js, root directory `apps/web`, and the four variables above as Environment
-Variables on the Production environment. The build command is the repository default; `pnpm` and the
-workspace are detected from the lockfile.
-
-### Anything that runs a container
-
-`apps/web/Dockerfile` builds the same artifact:
-
-```
-docker build -f apps/web/Dockerfile \
-  --build-arg NEXT_PUBLIC_API_MODE=mock \
-  --build-arg NEXT_PUBLIC_DEMO_MODE=true \
-  -t openrunic-demo .
+```bash
+OPENRUNIC_DEMO_MODE=true
 ```
 
-Both are build arguments rather than run-time environment, and both have defaults that make an
-ordinary image an ordinary image: `live` and `false`. `SESSION_COOKIE_SECRET` is passed at run time,
-because it is the only one of the four that is a secret.
+```bash
+docker compose up -d
+```
+
+| Setting                 | Value         | Why                                                                                   |
+| ----------------------- | ------------- | ------------------------------------------------------------------------------------- |
+| `OPENRUNIC_DEMO_MODE`   | `true`        | Offers the people of the demo practice on the sign-in page. It takes this word only   |
+| `OPENRUNIC_SEED`        | `if-empty`    | The default. It adds the demo practice, without which there is nobody to sign in as   |
+| `OPENRUNIC_AUTH_MODE`   | `demo-tokens` | The default. The API takes the tokens of these people, and says so whenever it starts |
+| `OPENRUNIC_ENV`         | empty         | With `production` the demo practice is refused                                        |
+| `OIDC_*`                | not set       | With an identity provider the API takes the tokens of that one, and these no longer   |
+| `SESSION_COOKIE_SECRET` | a secret      | Not published anywhere, as in every installation. `cargo ops setup` makes one         |
+
+Put a reverse proxy with a certificate in front of port 3000, and open nothing else. Visitors need no
+way to port 4000: the web application asks the API from its own server.
+
+## Start it anew every night
+
+What a visitor changes is saved, and everybody else can see it. The demo practice is also laid out
+around the day it was added on: people sit in the waiting room on that day and on no other. So a
+demonstration that stays up is to be started anew every night:
+
+```bash
+docker compose down --volumes    # deletes the database, and with it all that visitors have left
+docker compose up -d
+```
+
+A line for `cron` does it. Whoever is signed in at that moment has to sign in again.
 
 ## What a visitor sees
 
-They land on the marketing pages, which are the real ones. The sign-in screen offers four people to
-be - a clinician, the front desk, a biller, a second clinician - under a heading that says
-**Demonstration** and a sentence saying every record is invented and nothing is saved. Inside, every
-screen carries a **Demo data** badge in the top bar beside the clinic's name, which is not new: it
-has always rendered whenever the data layer is reading fixtures.
+They land on the public pages, which are the real ones. The sign-in page has six people to be, from
+the clinician to the auditor, under a heading that says **Demonstration** and a sentence saying that
+every record is invented, that everybody can see what is changed, and that it is thrown away. Inside,
+every screen has a **Demo data** badge in the top bar.
 
-The four public pages are served `noindex` in a demonstration build. Indexed, they would compete
-with the real site for the same words and teach a crawler that the canonical answer is a sandbox.
-The staff screens were already `noindex`, from the root layout, which is fail-closed.
+No page of a demonstration asks to be found by a search engine, the public ones included. They would
+compete with the real site for the same words, and teach a crawler that the canonical answer is a
+sandbox.
 
 ## What it is not
 
-**It is not a trial.** Nothing is saved. Every reload restores the same fixtures, and the admin
-controls that would change something are disabled and say so (#178).
+**It is not a security boundary.** Anybody can sign in as anybody. That is the point of it, and it is
+only acceptable because the records are invented. Never set `OPENRUNIC_DEMO_MODE` where there is a real
+patient in the database.
 
-**It is not a security boundary.** Anyone can sign in as anyone. That is the point of it, and it is
-only acceptable because the records are invented. Do not point a demonstration build at anything
-real; it cannot open the door if you do, but do not rely on that as the only thing stopping you.
+**It is not private.** Say so if you invite people: what they type can be read by the next visitor until
+the night is over.
 
-**It does not exercise the API.** The FHIR boundary, the BFF, the database and the audit chain are
-not running. A demonstration shows what the product looks like and how it behaves, not that the
-server works.
+**It is not a partner.** Prescriptions do not leave, claims are not sent, and there is no video room,
+because a demonstration has no more partners than any other new installation.
 
 ## Turning it off
 
-Rebuild without `NEXT_PUBLIC_DEMO_MODE`. Removing the variable from a running deployment is not
-enough on its own, and the reason is worth knowing: Next inlines `NEXT_PUBLIC_*` into the artifact
-when it has a value at build time, so a demonstration artifact stays one.
-
-The same mechanism runs the other way. A build made without the flag reads it from the environment
-at run time, so a **mock-mode** deployment can be turned into a demonstration by setting a variable
-and restarting, with no rebuild. That is acceptable rather than overlooked: a mock-mode deployment
-is already serving invented records to everyone who reaches it, so the door opens onto a room that
-was already empty. A `live` deployment is the case that matters, and it refuses.
-
-## How the four combinations behave
-
-Verified against a real build and a running server, not reasoned about:
-
-| Built with the flag | Flag set at run time | `NEXT_PUBLIC_API_MODE` | `POST /session` with `dev-clinician-a`   |
-| ------------------- | -------------------- | ---------------------- | ---------------------------------------- |
-| yes                 | yes                  | mock                   | 200, session minted                      |
-| yes                 | no                   | mock                   | 200 - the artifact carries it            |
-| no                  | yes                  | mock                   | 200 - read from the environment          |
-| yes                 | yes                  | **live**               | **401, the credential was not accepted** |
-
-The last row is the one the design rests on.
+Take the line out of `.env` and run `docker compose up -d`. The buttons are gone, and so is every way in
+until an identity provider is configured. The invented patients stay in the database, so begin with a
+new one before anything real is written into it: `docker compose down --volumes`, and
+`OPENRUNIC_SEED=never` in `.env`.

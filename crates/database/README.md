@@ -42,9 +42,11 @@ the value the table has for it.
 
 - **Nothing is kept until `commit`.** A practice that is let go of undoes everything, whether that
   was an error or somebody who closed the page.
-- **Nobody waits for good.** The database gives up on a statement after five seconds, and on an open
-  practice that asks nothing after thirty. A connection that says nothing for ten seconds is closed;
-  for the answer to `commit` it gets a minute.
+- **Nobody waits for good.** The database gives up on a row that somebody else is changing after four
+  seconds, on a statement after five, and on an open practice that asks nothing after thirty. A connection
+  that says nothing for ten seconds is closed; for the answer to `commit` it gets a minute, and so does each
+  step of adding the demo practice, which nobody at a desk is waiting for. `Error::busy` tells the first of
+  these from the others.
 - **A moment is an `Instant`.** The columns have no zone, and Postgres drops the one that comes with
   a text instead of converting it.
 - **A message never repeats a value.** What the database says about data it cannot use quotes that

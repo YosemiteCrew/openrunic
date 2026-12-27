@@ -17,7 +17,12 @@ use tokio_postgres::{
 };
 use uuid::Uuid;
 
-use crate::{Error, Filter, Order, address::Address, filter::Statement, tables::Table};
+use crate::{
+    Error, Filter, Order,
+    address::Address,
+    filter::Statement,
+    tables::{STAMPED, Table},
+};
 
 /// How many connections one process keeps open at most.
 const CONNECTIONS: usize = 10;
@@ -29,6 +34,14 @@ const PATIENCE: Duration = Duration::from_secs(5);
 /// answer that takes longer than this is no better than an error.
 const LIMIT: &str = "5s";
 
+/// How long one may take that adds a whole practice. Nobody is at the desk and waits for that, and a
+/// computer that is busy with something else takes its time.
+const UNHURRIED: &str = "50s";
+
+/// How long to wait for a row that somebody else is changing. This is less than a statement may take,
+/// so whoever waited in vain hears that it was somebody else and not that the database is slow.
+const TURN: &str = "4s";
+
 /// How long a practice may stay open without a statement. A program that asks nothing for this long
 /// has stopped or cannot be reached any more, and others may be waiting for a row that it changed.
 const PAUSE: &str = "30s";
@@ -38,8 +51,9 @@ const PAUSE: &str = "30s";
 /// that nobody uses without telling either side.
 const SILENCE: Duration = Duration::from_secs(10);
 
-/// How long to wait to hear that a change was kept. Whoever gives up on that does not know whether it
-/// was, so this is longer than it takes a database that is only slow.
+/// How long to wait to hear that a change was kept, or that a whole practice was added. Whoever gives up
+/// on the first does not know whether it was, so this is longer than it takes a database that is only
+/// slow.
 const LAST_WORD: Duration = Duration::from_secs(60);
 
 /// For each table, the columns that name a row of another one, and which.
@@ -110,11 +124,21 @@ impl Database {
     ///
     /// When there is no connection to be had.
     pub async fn practice(&self, id: Uuid) -> Result<Practice, Error> {
+        self.open(id, LIMIT, SILENCE).await
+    }
+
+    /// The same for somebody who adds everything in it, and has time.
+    pub(crate) async fn new_practice(&self, id: Uuid) -> Result<Practice, Error> {
+        self.open(id, UNHURRIED, LAST_WORD).await
+    }
+
+    async fn open(&self, id: Uuid, limit: &str, silence: Duration) -> Result<Practice, Error> {
         let practice = Practice {
             id,
             connection: Arc::new(self.pool.get().await?),
             references: Arc::clone(&self.references),
             runtime: Handle::current(),
+            silence,
             is_over: false,
         };
         // `LOCAL` is what makes this safe on a connection that others use next: Postgres forgets the
@@ -124,12 +148,13 @@ impl Database {
         let start = format!(
             "BEGIN;
             SET LOCAL openrunic.tenant_id = '{id}';
-            SET LOCAL statement_timeout = '{LIMIT}';
+            SET LOCAL statement_timeout = '{limit}';
+            SET LOCAL lock_timeout = '{TURN}';
             SET LOCAL idle_in_transaction_session_timeout = '{PAUSE}';
             SET LOCAL search_path = public;
             SET LOCAL timezone = 'UTC'"
         );
-        within(SILENCE, practice.connection.batch_execute(&start)).await?;
+        within(silence, practice.connection.batch_execute(&start)).await?;
         Ok(practice)
     }
 
@@ -182,6 +207,8 @@ pub struct Practice {
     connection: Arc<Object>,
     references: Arc<OnceCell<References>>,
     runtime: Handle,
+    /// How long it may say nothing before it is taken for dead.
+    silence: Duration,
     is_over: bool,
 }
 
@@ -209,7 +236,8 @@ impl Practice {
     ///
     /// # Errors
     ///
-    /// When the database refuses or cannot be reached, and when the wait is too long.
+    /// When the database refuses or cannot be reached. [`Error::busy`] tells whether the wait was too
+    /// long.
     pub async fn hold<T: Table>(&self, filter: &Filter) -> Result<Option<T>, Error> {
         let mut statement = self.about::<T>("SELECT to_json(t)::text FROM ");
         statement.filter(filter).part(&[], 0..1).push(" FOR UPDATE");
@@ -269,7 +297,7 @@ impl Practice {
     ///
     /// The row can be anything whose fields are named like the columns. What is left out gets the
     /// value the database has for it. The practice is filled in here, and so are the identifier and
-    /// the times it was made and changed when they are not given.
+    /// every time that is now when nothing else is said.
     ///
     /// A moment has to be an [`Instant`]. The columns have no zone, and Postgres drops the one that
     /// comes with a text instead of converting it.
@@ -295,8 +323,15 @@ impl Practice {
         row.entry("id")
             .or_insert_with(|| Uuid::now_v7().to_string().into());
         let now = Value::from(Instant::now().to_string());
-        row.entry("createdAt").or_insert_with(|| now.clone());
-        row.entry("updatedAt").or_insert(now);
+        let stamped = STAMPED.iter().filter(|(of, _)| *of == table);
+        // The database would fill these in as well, but by its own clock. If that is a little ahead of the
+        // one here, a refund would seem to be older than the payment.
+        for column in stamped
+            .map(|(_, column)| *column)
+            .chain(["createdAt", "updatedAt"])
+        {
+            row.entry(column).or_insert_with(|| now.clone());
+        }
         row.insert(practice.to_owned(), self.id.to_string().into());
 
         let columns: Vec<_> = row.keys().cloned().collect();
@@ -479,7 +514,7 @@ impl Practice {
             .map(|value| (value as &(dyn ToSql + Sync), Type::UNKNOWN))
             .collect();
         let rows = self.connection.query_typed(&statement.sql, &values);
-        let rows = within(SILENCE, rows).await?;
+        let rows = within(self.silence, rows).await?;
         rows.iter()
             .map(|row| {
                 // An empty column is empty as JSON too, instead of `null`.

@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 
 use openrunic_database::{
     tables::{
-        Table, care::*, clinical::*, financial::*, forms::*, inbox::*, orders::*, practice::*,
-        records::*, registration::*, scheduling::*, stock::*,
+        STAMPED, Table, care::*, clinical::*, financial::*, forms::*, inbox::*, orders::*,
+        practice::*, records::*, registration::*, scheduling::*, stock::*,
     },
     testing::OWNER,
 };
@@ -155,6 +155,18 @@ async fn every_table_has_a_struct_and_every_struct_a_table() {
     let tables: BTreeSet<_> = columns.iter().map(|column| column.table.as_str()).collect();
     let structs: BTreeSet<_> = STRUCTS.iter().map(|(name, _)| *name).collect();
     assert_eq!(tables, structs);
+}
+
+/// Whoever adds a column that the database fills with the time learns here that it has to be on the list.
+#[tokio::test]
+async fn every_time_that_is_now_unless_something_else_is_said_is_on_the_list() {
+    let owner = connect(OWNER).await;
+    let sql = "SELECT table_name || ' ' || column_name FROM information_schema.columns
+        WHERE table_schema = 'public' AND column_default = 'CURRENT_TIMESTAMP'
+            AND column_name <> 'createdAt'";
+    let filled: BTreeSet<_> = ask(&owner, sql).await.unwrap().into_iter().collect();
+    let listed = STAMPED.map(|(table, column)| Some(format!("{table} {column}")));
+    assert_eq!(filled, BTreeSet::from(listed));
 }
 
 #[tokio::test]

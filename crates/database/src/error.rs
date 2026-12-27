@@ -34,6 +34,20 @@ impl Error {
             .then(|| refusal.constraint().unwrap_or_default())
     }
 
+    /// Whether somebody else was busy with the same rows for longer than anybody waits for that, or two
+    /// were waiting for each other. Trying it again later can go well.
+    #[must_use]
+    pub fn busy(&self) -> bool {
+        let Self::Refused(error) = self else {
+            return false;
+        };
+        let busy = [
+            SqlState::LOCK_NOT_AVAILABLE,
+            SqlState::T_R_DEADLOCK_DETECTED,
+        ];
+        error.code().is_some_and(|code| busy.contains(code))
+    }
+
     /// The columns that name a row which is not there, when it was refused because of that. There are
     /// none when it is two columns that do not go together.
     #[must_use]

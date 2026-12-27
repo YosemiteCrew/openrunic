@@ -48,6 +48,30 @@ pub trait Table: DeserializeOwned {
     const PRACTICE: &'static str = "tenantId";
 }
 
+/// The columns, each after its table, that get the time at which a row is written when nothing is said
+/// about them. On every table, `createdAt` and `updatedAt` do so too.
+pub const STAMPED: [(&str, &str); 19] = [
+    ("AllergyIntolerance", "recordedAt"),
+    ("AppointmentStatusHistory", "occurredAt"),
+    ("AuditEvent", "occurredAt"),
+    ("BreakGlassGrant", "grantedAt"),
+    ("ClaimStatusHistory", "occurredAt"),
+    ("Condition", "recordedAt"),
+    ("ConsentGrant", "effectiveFrom"),
+    ("DiagnosticReport", "issuedAt"),
+    ("Document", "receivedAt"),
+    ("FormSubmission", "effectiveAt"),
+    ("MedicationRequest", "writtenAt"),
+    ("MedicationStatement", "reportedAt"),
+    ("Message", "sentAt"),
+    ("Payment", "receivedAt"),
+    ("PaymentAllocation", "appliedAt"),
+    ("Procedure", "recordedAt"),
+    ("Remittance", "receivedAt"),
+    ("ServiceRequest", "requestedAt"),
+    ("Statement", "generatedAt"),
+];
+
 /// Reads a list. One that was never filled in is stored as nothing at all, and is an empty list.
 fn list<'de, D: Deserializer<'de>, T: Deserialize<'de>>(column: D) -> Result<Vec<T>, D::Error> {
     Ok(Option::deserialize(column)?.unwrap_or_default())

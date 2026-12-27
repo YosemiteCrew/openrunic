@@ -89,7 +89,7 @@ pub(crate) async fn write(
     id: Uuid,
     tables: Vec<(String, Vec<Row>)>,
 ) -> Result<Vec<(String, usize)>, Error> {
-    let practice = database.practice(id).await?;
+    let practice = database.new_practice(id).await?;
     let mut added = Vec::new();
     for (table, rows) in tables {
         added.push((table.clone(), rows.len()));

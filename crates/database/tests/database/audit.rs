@@ -262,7 +262,7 @@ fn a_reason_is_published_by_name() {
     assert_eq!(json!(reasons), json!(names));
 }
 
-fn registered(patient: &Patient) -> Entry {
+pub fn registered(patient: &Patient) -> Entry {
     Entry {
         actor_type: "user".to_owned(),
         actor_id: "user-42".to_owned(),

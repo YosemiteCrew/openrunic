@@ -8,6 +8,7 @@ use openrunic_database::{
     tables::{
         Table,
         care::{CarePlan, CareTeam, CareTeamParticipant, Device, Goal},
+        financial::Payment,
         practice::{Facility, Organisation, OrganisationMode, OrganisationStatus, Role, User},
         records::BreakGlassGrant,
         registration::{AdministrativeGender, Patient, RelatedPerson},
@@ -47,6 +48,19 @@ async fn a_new_row_is_complete() {
         .await
         .unwrap();
     assert_eq!(found.as_ref(), Some(patient));
+}
+
+/// A payment and what came of it later are read in the order of these times, so all of them are from one clock.
+#[tokio::test]
+async fn a_time_that_nobody_gave_is_the_one_at_which_the_row_was_made() {
+    let opened = Opened::new().await;
+    let open = opened.open().await;
+    let row: Payment = open.insert(&json!({ "amountCents": 1 })).await.unwrap();
+    assert_eq!(row.received_at, row.created_at);
+    let given = "2026-08-17T09:30:00Z";
+    let row = json!({ "amountCents": 1, "receivedAt": given });
+    let row: Payment = open.insert(&row).await.unwrap();
+    assert_eq!(json!(row.received_at), json!("2026-08-17T09:30:00.000Z"));
 }
 
 #[test]

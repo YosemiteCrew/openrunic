@@ -248,8 +248,8 @@ impl Practice {
         &self,
         entries: impl IntoIterator<Item = &'a Entry>,
     ) -> Result<Vec<AuditEvent>, Error> {
-        let mut entries = entries.into_iter().peekable();
-        if entries.peek().is_none() {
+        let entries: Vec<_> = entries.into_iter().collect();
+        if entries.is_empty() {
             return Ok(Vec::new());
         }
         let mut lock = Statement::new(format!("SELECT (pg_advisory_xact_lock({LOCK}, hashtext("));
@@ -259,7 +259,9 @@ impl Practice {
 
         let all = Filter::default();
         let last: Option<AuditEvent> = self.list(&all, &[Order::Falling("seq")], 0..1).await?.pop();
-        let new = entries.map(|entry| (entry, Uuid::now_v7(), Instant::now()));
+        let new = entries
+            .into_iter()
+            .map(|entry| (entry, Uuid::now_v7(), Instant::now()));
         self.follow(last.map(Tail::from), new).await
     }
 

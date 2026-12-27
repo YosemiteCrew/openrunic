@@ -22,6 +22,8 @@ use openrunic_schema::{Day, Instant};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
+use crate::support::connect_to;
+
 /// The rows as the file has them, under the names of their tables.
 fn file() -> Vec<(String, Value)> {
     let file = include_str!("../../seed/demo.jsonl").lines();
@@ -59,6 +61,20 @@ async fn it_is_added_once_and_completely() {
     let again = database.seed().await.unwrap_err();
     assert_eq!(again.taken(), Some("Organisation_pkey"));
     assert_eq!(all::<Patient>(&database, demo::PRACTICE).await.len(), 20);
+    testing::discard(&address).await.unwrap();
+}
+
+/// Nobody at a desk waits for it, so a computer that is busy with something else may take longer than
+/// for an answer, and longer than a connection may say nothing.
+#[tokio::test]
+async fn there_is_time_to_add_it() {
+    let address = testing::empty().await.unwrap();
+    let database = Database::at(&address).unwrap();
+    database.migrate(testing::APPLICATION).await.unwrap();
+    let slow = r#"ALTER TABLE "Organisation" ADD COLUMN "slow" TEXT DEFAULT pg_sleep(11)::text"#;
+    let owner = connect_to(&address).await;
+    owner.batch_execute(slow).await.unwrap();
+    database.seed().await.unwrap();
     testing::discard(&address).await.unwrap();
 }
 

@@ -3,9 +3,10 @@
 //! `DATABASE_URL` names the administrator of a Postgres that is kept for tests. The README has the
 //! commands that start one.
 //!
-//! There the first test makes a database, which later runs use again until a migration is added.
-//! Tests run at the same time in it, and none can see another's rows, because each has a practice
-//! of its own. That is the isolation the application relies on, so a hole in it shows here.
+//! There the first test makes a database, which later runs use again until a migration is added or
+//! it has grown to a gigabyte. Tests run at the same time in it, and none can see another's rows,
+//! because each has a practice of its own. That is the isolation the application relies on, so a
+//! hole in it shows here.
 //!
 //! Without the address a test fails and says so. One that was skipped would look like one that
 //! passed.
@@ -29,6 +30,9 @@ pub const OWNER: &str = "openrunic_test_owner";
 
 /// What the name of every database made here starts with.
 const PREFIX: &str = "openrunic_test_";
+
+/// Every test leaves its practice behind. From this many bytes on the database is made anew.
+const FULL: i64 = 1 << 30;
 
 /// The number of the lock that makes one test process wait for another to finish preparing.
 const LOCK: i64 = 0x006f_7065_6e72;
@@ -121,14 +125,44 @@ pub async fn empty() -> Result<String, Error> {
 ///
 /// When the database refuses.
 pub async fn discard(address: &str) -> Result<(), Error> {
-    let name = address
-        .split(['/', '?'])
-        .find(|part| part.starts_with(PREFIX));
-    let drop = format!(
-        "DROP DATABASE IF EXISTS {} WITH (FORCE)",
-        name.unwrap_or(PREFIX)
-    );
+    let drop = format!("DROP DATABASE IF EXISTS {} WITH (FORCE)", name_in(address));
     Ok(administrator().await?.batch_execute(&drop).await?)
+}
+
+/// Deletes a database that has more than this many bytes, unless somebody is connected to it.
+///
+/// # Errors
+///
+/// When there is no Postgres for tests, or it does not answer.
+pub async fn discard_above(address: &str, bytes: i64) -> Result<(), Error> {
+    drop_above(&administrator().await?, name_in(address), bytes).await
+}
+
+/// The name of the database in an address that was made here.
+fn name_in(address: &str) -> &str {
+    let mut parts = address.split(['/', '?']);
+    parts
+        .find(|part| part.starts_with(PREFIX))
+        .unwrap_or(PREFIX)
+}
+
+async fn drop_above(
+    administrator: &deadpool_postgres::ClientWrapper,
+    name: &str,
+    bytes: i64,
+) -> Result<(), Error> {
+    let above = "SELECT FROM pg_database WHERE datname = $1 AND pg_database_size(oid) > $2";
+    if !administrator
+        .query(above, &[&name, &bytes])
+        .await?
+        .is_empty()
+    {
+        // It is refused while somebody is connected. Then it goes another time.
+        let _ = administrator
+            .batch_execute(&format!("DROP DATABASE {name}"))
+            .await;
+    }
+    Ok(())
 }
 
 /// The address of one database on the server that is kept for tests. With many tests at once,
@@ -173,6 +207,7 @@ async fn prepare() -> Result<String, Error> {
         ));
     }
     administrator.batch_execute(&start).await?;
+    drop_above(&administrator, &name, FULL).await?;
 
     let known = format!(r"SELECT datname FROM pg_database WHERE starts_with(datname, '{PREFIX}')");
     let known = administrator.query(&known, &[]).await?;

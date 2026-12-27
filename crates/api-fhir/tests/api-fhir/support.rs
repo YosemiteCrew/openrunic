@@ -119,7 +119,7 @@ pub async fn copy<T: Serialize + Table>(demo: &Demo, row: &T, changes: Value) ->
 /// What is there, as JSON. A test that wants something else than an answer says so itself.
 pub async fn get(person: &Person<'_>, address: &str) -> Value {
     let answer = person.get(address).await;
-    assert_eq!(answer.status, 200, "{address}: {}", answer.text());
+    assert_eq!(answer.status, 200, "{}", answer.text());
     assert_eq!(answer.header("content-type"), "application/fhir+json");
     answer.json().unwrap()
 }

@@ -5,10 +5,10 @@ use std::{future::pending, net::Ipv4Addr};
 use openrunic_api::testing;
 use openrunic_api_assistant::path::TURNS;
 use openrunic_api_core::{
-    axum::{Router, body::Bytes, routing::post},
+    axum::{Router, routing::post},
     listen,
 };
-use serde_json::{Value, json};
+use serde_json::json;
 use tokio::net::TcpListener;
 
 use crate::support::with_an_assistant;
@@ -16,10 +16,8 @@ use crate::support::with_an_assistant;
 /// A model on this computer that wants to know who the patients are, and answers as soon as it has been told.
 /// It gives its address.
 async fn a_model() -> String {
-    let says = async |asked: Bytes| {
-        let asked: Value = serde_json::from_slice(&asked).unwrap();
-        let mut messages = asked["messages"].as_array().unwrap().iter();
-        let (delta, why) = if messages.any(|message| message["role"] == "tool") {
+    let says = async |asked: String| {
+        let (delta, why) = if asked.contains(r#""role":"tool""#) {
             (json!({ "content": "They are all here." }), "stop")
         } else {
             let search =

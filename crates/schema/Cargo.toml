@@ -10,6 +10,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+## Lets every test live on the same day, whenever it is run.
+testing = []
+
 [dependencies]
 jiff.workspace = true
 regex = "1"
@@ -19,3 +23,6 @@ serde.workspace = true
 serde_json.workspace = true
 serde_path_to_error = "0.1"
 url = "2"
+
+[dev-dependencies]
+openrunic-schema = { path = ".", features = ["testing"] }

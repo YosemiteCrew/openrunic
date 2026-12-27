@@ -1997,6 +1997,7 @@ name = "openrunic-schema"
 version = "0.5.0"
 dependencies = [
  "jiff",
+ "openrunic-schema",
  "regex",
  "ryu-js",
  "schemars",

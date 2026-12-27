@@ -2,3 +2,9 @@
 [alias]
 xtask = "run --quiet --package openrunic-xtask --"
 ops = "run --locked --quiet --release --package openrunic-ops --"
+
+# The records of the demo practice are from August 2026, and some rules go by how long ago something was: whoever has
+# seen a patient within a year may open the chart. So every test lives on this day, whenever it is run. Only what is
+# built with the feature `testing` looks at it. See `Instant::now` in `crates/schema`.
+[env]
+DAY_OF_THE_TESTS = "2026-12-27"

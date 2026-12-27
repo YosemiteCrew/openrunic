@@ -12,7 +12,7 @@ workspace = true
 
 [features]
 # A real database for the tests of this crate and of those that use it.
-testing = ["tokio/sync", "uuid/v4"]
+testing = ["openrunic-schema/testing", "tokio/sync", "uuid/v4"]
 
 [dependencies]
 bytes = "1"

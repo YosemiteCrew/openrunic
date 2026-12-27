@@ -17,7 +17,7 @@ use openrunic_database::{
     },
     testing::{self, APPLICATION, OWNER},
 };
-use openrunic_schema::Day;
+use openrunic_schema::{Day, Instant};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -36,7 +36,7 @@ async fn a_new_row_is_complete() {
     // Left to the database.
     assert_eq!(patient.sex_at_birth, AdministrativeGender::Unknown);
     assert_eq!(patient.race_codes, [""; 0]);
-    let age = Timestamp::now().duration_since(*patient.created_at);
+    let age = Instant::now().duration_since(*patient.created_at);
     assert!(age.abs() < jiff::SignedDuration::from_secs(30), "{age}");
     // So a row that was changed later can be told from one that never was.
     assert_eq!(patient.updated_at, patient.created_at);

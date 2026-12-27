@@ -107,6 +107,21 @@ fn what_is_finer_than_a_millisecond_is_dropped_and_never_rounded_up() {
     assert_eq!(instant(&now.to_string()), now);
 }
 
+/// Otherwise the records of the demo practice are too old one day, and nobody in it may open a chart any more.
+#[test]
+fn every_test_lives_on_the_same_day() {
+    let began = instant(concat!(env!("DAY_OF_THE_TESTS"), "T00:00:00Z"));
+    let now = Instant::now();
+    // Whoever begins before midnight sees the next one too.
+    let since = now.duration_since(*began);
+    assert!((0..48).contains(&since.as_hours()), "{now}");
+    let days_and_a_moment = Timestamp::now().duration_since(*now).as_secs();
+    assert!(
+        days_and_a_moment.rem_euclid(24 * 60 * 60) < 60,
+        "the time of day is the one it is: {now}"
+    );
+}
+
 /// In UTC the first of these is in the year 10000 and the last in the year -1, which nobody could read back.
 /// The one between them would be in the year 10000 somewhere.
 #[test]

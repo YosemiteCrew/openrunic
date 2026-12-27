@@ -1,5 +1,7 @@
 use std::{borrow::Cow, fmt, ops::Deref, str::FromStr, sync::LazyLock};
 
+#[cfg(feature = "testing")]
+use jiff::SignedDuration;
 use jiff::{RoundMode, Timestamp, TimestampRound, Unit, tz::Offset};
 use regex::Regex;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
@@ -33,11 +35,26 @@ const FORM: &str = concat!(
     r"(?:(?<fraction>\.[0-9]{1,9})[0-9]*)?(?<zone>[Zz]|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])?$"
 );
 
+/// How many whole days have gone by since the day on which every test lives, `DAY_OF_THE_TESTS`.
+///
+/// `.cargo/config.toml` says which day that is and why. So a program that cargo has not started goes by the clock,
+/// even if it was built with this by mistake.
+#[cfg(feature = "testing")]
+static SINCE_THAT_DAY: LazyLock<SignedDuration> = LazyLock::new(|| {
+    let day = std::env::var("DAY_OF_THE_TESTS").unwrap_or_default();
+    let began = format!("{day}T00:00:00Z").parse::<Timestamp>();
+    let since = began.map(|began| Timestamp::now().duration_since(began));
+    SignedDuration::from_hours(since.map_or(0, |since| since.as_hours().div_euclid(24) * 24))
+});
+
 impl Instant {
-    /// The present moment.
+    /// The present moment. In a test it is the time that it is, on the day on which every test lives.
     #[must_use]
     pub fn now() -> Self {
-        Timestamp::now().into()
+        let now = Timestamp::now();
+        #[cfg(feature = "testing")]
+        let now = now - *SINCE_THAT_DAY;
+        now.into()
     }
 
     /// The day that it is at this moment in UTC.

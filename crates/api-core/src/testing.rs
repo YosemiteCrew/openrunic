@@ -97,7 +97,7 @@ impl Demo {
     /// The same routes on the practice in the middle of the clinic day that is given: some wait, some sit in a
     /// room, and the inbox is full. The tests of the pages know it on 12 August 2026.
     ///
-    /// What is written afterwards has the date of the computer all the same.
+    /// What is written afterwards is from the day on which every test lives, all the same.
     ///
     /// # Errors
     ///

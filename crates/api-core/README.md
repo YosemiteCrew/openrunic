@@ -417,8 +417,9 @@ people who use them. The README of `crates/database` says how to start the Postg
 A role that does not exist ends the test, because nobody has it and everything would be refused. When a test
 fails, the log of the server is in its output, with the reason for a 500.
 
-The days in the demo practice are days of August 2026 and stay there. So a test that needs somebody who
-was here within the last year, or a booking for tomorrow, adds a row with a time that it counts from now.
+The days in the demo practice are days of August 2026, and every test lives on 27 December of that year,
+whenever it is run: `.cargo/config.toml` says so, and `Instant::now` keeps to it. A test that needs somebody
+who was here yesterday, or a booking for tomorrow, adds a row with a time that it counts from there.
 
 Every group has these tests, besides those about what it does:
 

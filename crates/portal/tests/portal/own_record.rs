@@ -1,6 +1,6 @@
 //! A patient sees their own record and nothing else, whatever address they type. Behind these pages is the API itself.
 
-use jiff::{SignedDuration, Timestamp};
+use jiff::SignedDuration;
 use openrunic_api_core::DEMO_STAFF;
 use openrunic_api_core::testing::Demo;
 use openrunic_app_core::testing::{self, Role, Server, StandIn, Visitor};
@@ -10,6 +10,7 @@ use openrunic_database::tables::inbox::{Message, MessageThread};
 use openrunic_database::tables::practice::{Facility, User};
 use openrunic_database::tables::registration::Patient;
 use openrunic_database::tables::scheduling::Appointment;
+use openrunic_schema::Instant;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -204,8 +205,8 @@ async fn an_appointment_that_is_booked_is_the_next_one() {
     let portal = portal().await;
     let testina = portal.testinas_id().await;
     let other = portal.somebody_else().await;
-    // The API has the clock of this computer, and not the one of the practice, which stands at a morning in August.
-    let tomorrow = Timestamp::now() + SignedDuration::from_hours(24);
+    // The API has the day of the tests, and not the one of the practice, which stands at a morning in August.
+    let tomorrow = *Instant::now() + SignedDuration::from_hours(24);
     let facility = portal.demo.id_of::<Facility>("code", "SPR").await.unwrap();
     let provider = portal.demo.id_of::<User>("email", "a.okafor@demo.invalid");
     let provider = provider.await.unwrap();

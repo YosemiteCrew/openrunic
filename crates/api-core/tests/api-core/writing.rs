@@ -5,8 +5,8 @@ use std::{slice, sync::Arc, time::Duration};
 
 use axum::extract::Path;
 use openrunic_api_core::{
-    AnyJson, Caller, Id, Json, Method, Outside, Page, Paging, Principal, Problem, Query, Route,
-    Shared, signed_in,
+    AnyJson, Caller, Held, Id, Json, Method, Outside, Page, Paging, Principal, Problem, Query,
+    Route, Shared, signed_in,
     testing::{Answered, Demo},
 };
 use openrunic_database::{
@@ -15,7 +15,7 @@ use openrunic_database::{
         care::{CarePlan, CareTeam},
         clinical::{ClinicalNote, Encounter, NoteAddendum},
         forms::FormDefinition,
-        orders::{DiagnosticReport, ResultObservation},
+        orders::{DiagnosticReport, ResultObservation, ServiceRequest},
         registration::{Document, Patient, PatientIdentifier, Payer, RelatedPerson},
         scheduling::Appointment,
     },
@@ -857,6 +857,89 @@ async fn a_part_belongs_to_whoever_the_whole_belongs_to() {
     assert_eq!(
         demo.rows::<DiagnosticReport>(&report).await.unwrap()[0].patient_id,
         patient
+    );
+}
+
+/// Records a report, and changes the order that it names along with it.
+async fn report(caller: &mut Caller, AnyJson(report): AnyJson) -> Result<Json<Value>, Problem> {
+    let report: DiagnosticReport = caller.insert(&report).await?;
+    let order: Option<Held<ServiceRequest>> =
+        caller.hold_named(&report, "serviceRequestId").await?;
+    let Some(order) = order else {
+        return Ok(Json(json!(null)));
+    };
+    told(
+        caller
+            .update(order, &json!({ "status": "RESULTED" }))
+            .await?,
+    )
+}
+
+/// The same for a report that was only read.
+async fn answer(caller: &mut Caller, Id(id): Id) -> Result<Json<Value>, Problem> {
+    let report: DiagnosticReport = caller.read(id).await?;
+    let order: Option<Held<ServiceRequest>> =
+        caller.hold_named(&report, "serviceRequestId").await?;
+    Ok(Json(json!(order.is_some())))
+}
+
+#[tokio::test]
+async fn what_a_new_row_names_can_be_changed_along_with_it() {
+    let demo = Demo::new(vec![
+        Route::unlisted(Method::POST, "/reports", signed_in(report)),
+        Route::unlisted(Method::POST, "/reports/{id}/answer", signed_in(answer)),
+    ])
+    .await
+    .unwrap();
+    let there = Somewhere::of(&demo).await;
+    let (patient, other) = (known(&demo, &there).await, known(&demo, &there).await);
+    let order = json!({ "orderedById": there.colleague, "code": "24323-8", "display": "Panel" });
+    let order = with(order, json!({ "codeSystem": "http://loinc.org" }));
+    let order = with(order, json!({ "patientId": patient }));
+    let order: ServiceRequest = demo.insert(&order).await.unwrap();
+    let new = |about: Uuid, order: Option<Uuid>| {
+        let new = json!({ "patientId": about, "code": "24323-8", "display": "Panel" });
+        with(new, json!({ "serviceRequestId": order }))
+    };
+    // A laboratory looks after nobody.
+    let laboratory = demo.signed_in(Principal {
+        facilities: Vec::new(),
+        ..demo.principal("clinician")
+    });
+    let nothing = json!(null);
+
+    let before = demo.trail().await.unwrap().len();
+    let none = laboratory.post("/reports", &new(patient, None)).await;
+    assert_eq!(none.json::<Value>().unwrap(), nothing);
+    // One for somebody else is not touched.
+    let wrong = laboratory
+        .post("/reports", &new(other, Some(order.id)))
+        .await;
+    assert_eq!(wrong.json::<Value>().unwrap(), nothing);
+    let entries = trail_since(&demo, before).await;
+    assert_eq!(actions(&entries), ["result.created", "result.created"]);
+
+    let before = demo.trail().await.unwrap().len();
+    let answer = laboratory
+        .post("/reports", &new(patient, Some(order.id)))
+        .await;
+    let changed: ServiceRequest = answer.json().unwrap();
+    assert_eq!(json!(changed.status), "RESULTED");
+    let entries = trail_since(&demo, before).await;
+    assert_eq!(actions(&entries), ["result.created", "order.updated"]);
+
+    // Without a word about the one, nothing is done to the other.
+    let theirs = Filter::default().is("serviceRequestId", order.id);
+    let theirs = theirs.is("patientId", patient);
+    let report = demo.rows::<DiagnosticReport>(&theirs).await.unwrap()[0].id;
+    let address = format!("/reports/{report}/answer");
+    let answer = demo.signed_in_as("clinician").post(&address, &()).await;
+    assert_eq!(answer.status, 500);
+    let why = "a ServiceRequest was to be changed along with a DiagnosticReport without an entry";
+    assert!(
+        demo.log().iter().any(|line| line.contains(why)),
+        "{:?}",
+        demo.log()
     );
 }
 

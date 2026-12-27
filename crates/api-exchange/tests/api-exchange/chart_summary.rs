@@ -20,7 +20,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::support::{
-    at, demo, entries, newcomer, noted, patient_of_the_clinician, site, takes_care, testberg, with,
+    at, clinician_at, demo, entries, newcomer, noted, patient_of_the_clinician, site, takes_care,
+    testberg, with,
 };
 
 /// The document as whoever receives it reads it, and what was left out of it.
@@ -915,6 +916,45 @@ async fn a_visit_without_a_reason_is_named_by_what_kind_it_was() {
         "Virtual visit",
     ];
     assert_eq!(kinds, expected);
+}
+
+/// Whoever receives it would take the visits at one site for all of them.
+#[tokio::test]
+async fn visits_that_are_out_of_sight_are_said_to_be_missing() {
+    let demo = demo().await;
+    let patient = patient_of_the_clinician(&demo).await;
+    let (springfield, testberg) = (site(&demo, "SPR").await, testberg(&demo).await);
+    let riverbend = site(&demo, "RIV").await;
+    let near = clinician_at(&demo, springfield);
+    let asks = async |person: &Person<'_>| {
+        let answer = person.get(&path::chart_summary(patient)).await;
+        let summary: ChartSummary = answer.json().unwrap();
+        let more = "More is recorded than this summary includes.";
+        let says_so = summary.document.contains(more);
+        let document = ccda::read(&summary.document).unwrap().document;
+        (document.encounters.len(), summary.withheld, says_so)
+    };
+    let none = Vec::<String>::new;
+
+    // One that did not take place is missing for nobody.
+    let cancelled = json!({ "status": "CANCELLED" });
+    recorded::<Encounter>(&demo, patient, visit(riverbend, testberg), cancelled).await;
+    assert_eq!(asks(&near).await, (0, none(), false));
+    recorded::<Encounter>(&demo, patient, visit(riverbend, testberg), json!({})).await;
+    let encounters = vec!["encounters".to_owned()];
+    assert_eq!(asks(&near).await, (0, encounters.clone(), false));
+    let answer = near.get(&path::chart_summary(patient)).await;
+    let summary: ChartSummary = answer.json().unwrap();
+    let nothing = "No encounters recorded.";
+    assert!(!summary.document.contains(nothing), "{}", summary.document);
+
+    recorded::<Encounter>(&demo, patient, visit(springfield, testberg), json!({})).await;
+    assert_eq!(asks(&near).await, (1, encounters, true));
+    let written = entries(&demo, "ccd.generated").await.pop().unwrap();
+    assert_eq!(noted(&written)["withheld"], json!(["encounters"]));
+    // With a grant for both nothing is missing.
+    let everywhere = demo.signed_in_as("clinician");
+    assert_eq!(asks(&everywhere).await, (2, none(), false));
 }
 
 /// Most of a chart can be left empty, and a small practice leaves most of it so.

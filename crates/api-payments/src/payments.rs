@@ -334,7 +334,9 @@ pub(crate) fn routes() -> Vec<Route> {
              written in the same transaction, so a payment never exists without knowing what it was \
              applied to. With `settles` the balances of the statements move in it as well.",
         ),
-        PAYMENTS.create(record),
+        PAYMENTS
+            .create(record)
+            .says(409, "It settles a statement in another currency."),
         PAYMENTS.read(read),
         PAYMENTS.update(correct),
         Route::new(
@@ -451,7 +453,7 @@ async fn record(
     caller
         .insert_parts::<_, PaymentAllocation>(&payment, allocations)
         .await?;
-    owed.settle(caller).await?;
+    owed.settle(caller, &payment.currency).await?;
     Ok(Created::at(path::payment(payment.id), payment.into()))
 }
 
@@ -495,7 +497,7 @@ async fn post(
         "postedById": caller.user()?,
     });
     let payment = caller.update(payment, &posted).await?;
-    owed.settle(caller).await?;
+    owed.settle(caller, &payment.currency).await?;
     Ok(Json(payment.into()))
 }
 
@@ -550,7 +552,7 @@ async fn undo(
         });
         caller.insert::<PaymentAllocation>(&counterpart).await?;
     }
-    owed.settle(caller).await?;
+    owed.settle(caller, &payment.currency).await?;
     Ok(Json(payment.into()))
 }
 

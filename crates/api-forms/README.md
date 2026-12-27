@@ -47,6 +47,11 @@ programs are told about one in [`openrunic-fhir`](../fhir/README.md).
   gets at a form, and only whoever has to do with the patient gets at the answers.
 - **Patients fill forms in and do not draw them up.** They have the same permission as the staff, because what
   they fill in is written with it too. A form is for everybody, so changing one is refused to them.
+- **Patients answer the forms of the portal, and nothing else about a form is theirs to say.** Which visit it
+  belongs to, that it was a mistake, that it was finished on another day and what takes the place of a signed
+  answer is for the staff, and so is every form that is not for the portal. The permission does not tell them
+  apart, so each of these is refused to them here, and a form that a patient begins or finishes never says that
+  the staff has filled it in.
 - **A form can be begun for every patient of the practice.** It can be the first thing that somebody does for
   a patient, before there is a visit that would open the chart to them. Everything after that takes more, also
   reading it.

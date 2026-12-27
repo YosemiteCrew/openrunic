@@ -249,20 +249,11 @@ async fn nobody_gets_at_the_medicines_of_another_practice() {
 
     for (method, path, body, told) in medicines.ways_in(patient) {
         let answer = ask(&somebody, method, &path, &body).await;
-        if path.contains('?') {
-            let page = answer.json::<Value>().unwrap();
-            assert_eq!(
-                (&page["data"], &page["page"]["total"]),
-                (&json!([]), &json!(0)),
-                "{path}"
-            );
-        } else {
-            assert_eq!(
-                (answer.status, detail(&answer).as_str()),
-                (404, told),
-                "{method} {path}"
-            );
-        }
+        assert_eq!(
+            (answer.status, detail(&answer).as_str()),
+            (404, told),
+            "{method} {path}"
+        );
     }
     assert_eq!(Medicines::of(&demo, patient).await, medicines);
     assert_eq!(network.asked(), []);

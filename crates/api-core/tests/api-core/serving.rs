@@ -474,6 +474,45 @@ async fn the_practice_may_be_named_and_has_to_be_ones_own() {
     }
 }
 
+async fn nothing(_: &mut Caller) -> Result<NoContent, Problem> {
+    Ok(NoContent)
+}
+
+/// What kind of record an address is about is only said under `/fhir`.
+#[tokio::test]
+async fn a_token_for_single_kinds_of_records_is_good_for_nothing_else() {
+    let demo = Demo::new(vec![
+        Route::unlisted(Method::GET, REPORTS, signed_in(nothing)),
+        Route::unlisted(Method::GET, "/fhir/Observation", signed_in(nothing)),
+    ]);
+    let demo = demo.await.unwrap();
+    let asks = async |scopes: &[&str], path: &str| {
+        let program = demo.signed_in(Principal {
+            scopes: scopes.iter().map(|scope| (*scope).to_owned()).collect(),
+            ..demo.principal("clinician")
+        });
+        program.get(path).await
+    };
+    let narrow = ["openid", "user/Observation.rs"];
+    for (scopes, path, expected) in [
+        (&narrow[..], REPORTS, 403),
+        (&narrow, "/fhir/Observation", 204),
+        (&["openid profile"], REPORTS, 204),
+        (&["user/Observation.rs", "user/*.read"], REPORTS, 204),
+    ] {
+        let answer = asks(scopes, path).await;
+        assert_eq!(answer.status, expected, "{scopes:?} {path}: {answer}");
+    }
+    let answer = asks(&narrow, REPORTS).await;
+    assert_eq!(
+        answer.problem().unwrap().detail,
+        "This token is limited to some kinds of records, and only the addresses under /fhir can keep to that."
+    );
+    let last = demo.trail().await.unwrap().pop().unwrap();
+    assert_eq!(last.action, "authorisation.denied");
+    assert_eq!(last.metadata.unwrap()["reason"], "scope");
+}
+
 #[tokio::test]
 async fn a_permission_that_is_missing_is_named_and_the_refusal_is_written_down() {
     let demo = Demo::new(reports::routes()).await.unwrap();
@@ -507,9 +546,6 @@ async fn a_permission_that_is_missing_is_named_and_the_refusal_is_written_down()
 
 #[tokio::test]
 async fn every_permission_a_route_needs_is_needed() {
-    async fn nothing(_: &mut Caller) -> Result<NoContent, Problem> {
-        Ok(NoContent)
-    }
     let both = needs(Permission::PatientRead, nothing).and(Permission::AuditRead);
     let demo = Demo::new(vec![Route::unlisted(Method::GET, "/both", both)]);
     let demo = demo.await.unwrap();

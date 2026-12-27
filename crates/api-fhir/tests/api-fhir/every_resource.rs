@@ -127,8 +127,15 @@ async fn narrows(person: &Person<'_>, kind: &str, parameter: &Parameter) -> Resu
         if total != 0 {
             return Err(format!("it finds {total} for {nobodys}, which nobody has"));
         }
-    } else if answer.status != 400 {
-        return Err(format!("it answers {} for {nobodys}", answer.status));
+    } else {
+        // Whose records are asked for has to be somebody they look after.
+        let refusal = match parameter.name {
+            "patient" => 404,
+            _ => 400,
+        };
+        if answer.status != refusal {
+            return Err(format!("it answers {} for {nobodys}", answer.status));
+        }
     }
 
     let all = found(&everything(person, kind).await);

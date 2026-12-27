@@ -56,6 +56,7 @@ use crate::{
     openapi,
     problem::CHALLENGE,
     route::Service,
+    scope::name_kinds,
     trail::{Asked, is_fhir},
 };
 
@@ -356,6 +357,7 @@ async fn respond(
     let named = request.headers().get(PRACTICE).map(HeaderValue::as_bytes);
     let elsewhere =
         named.is_some_and(|named| Uuid::try_parse_ascii(named).ok() != Some(principal.practice));
+    let is_limited = name_kinds(&principal.scopes) && !is_fhir(request.uri().path());
     let asked = Asked {
         permissions: principal.permissions(),
         principal,
@@ -374,6 +376,11 @@ async fn respond(
         let Some(Service::SignedIn(needed, run)) = served else {
             return Err(Problem::not_found("No route matches this path."));
         };
+        if is_limited {
+            let detail = "This token is limited to some kinds of records, and only the addresses under /fhir can keep \
+                          to that.";
+            return Err(caller.turn_away(json!({ "reason": "scope" }), detail));
+        }
         for permission in needed {
             caller.needs(*permission)?;
         }

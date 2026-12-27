@@ -3,19 +3,24 @@
 use std::slice;
 
 use openrunic_api_core::{
-    Caller, Id, Json, Method, Principal, Problem, Route, signed_in, testing::Demo,
+    Actor, Caller, Id, Json, Method, Principal, Problem, Route, limits::Kept, signed_in,
+    testing::Demo,
 };
 use openrunic_database::{
     Filter,
     tables::{
         care::CareTeam,
-        clinical::Encounter,
+        clinical::{ClinicalNote, Encounter, Observation},
+        financial::Statement,
+        inbox::{Message, MessageThread},
+        orders::{DiagnosticReport, ResultObservation},
         practice::Facility,
         registration::{Document, Patient},
         scheduling::{Appointment, TelehealthVisit},
         stock::{StockItem, StockLot, StockMovement, StockPosting},
     },
 };
+use openrunic_schema::Instant;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -32,6 +37,7 @@ fn letter(patient: Option<Uuid>) -> Value {
         "contentType": "application/pdf",
         "sha256": "0".repeat(64),
         "byteSize": 1024,
+        "status": "FILED",
     })
 }
 
@@ -52,10 +58,8 @@ async fn a_patient_sees_their_own_chart_and_nothing_else() {
         .rows::<Encounter>(&Filter::default().is("patientId", me))
         .await
         .unwrap();
-    let letters = demo
-        .rows::<Document>(&Filter::default().is("patientId", me))
-        .await
-        .unwrap();
+    let letters = Filter::default().is("patientId", me).is("status", "FILED");
+    let letters = demo.rows::<Document>(&letters).await.unwrap();
 
     let practice = demo.open().await.unwrap();
     let other = newcomer(&practice).await;
@@ -118,7 +122,6 @@ async fn a_patient_sees_their_own_chart_and_nothing_else() {
         ),
         (all::<TelehealthVisit>(), 1),
         (all::<Document>(), letters.len() + 1),
-        (format!("{}?patientId={other}", all::<Document>()), 0),
         (all::<Facility>(), 2),
         (all::<StockItem>(), 0),
     ] {
@@ -141,12 +144,193 @@ async fn a_patient_sees_their_own_chart_and_nothing_else() {
         (Some(me), "patient")
     );
 
-    // That somebody asked for the chart of another patient is written down as just that.
-    let before = demo.trail().await.unwrap().len();
-    person.get(&ids[1][0]).await;
-    let entries = trail_since(&demo, before).await;
-    assert_eq!(actions(&entries), ["chart.access.denied"]);
-    assert_eq!(entries[0].patient_id, Some(other));
+    // That somebody asked for the chart of another patient is written down as just that, however they asked.
+    let their_letters = format!("{}?patientId={other}", all::<Document>());
+    for path in [
+        ids[1][0].clone(),
+        format!("/fhir{their_letters}"),
+        their_letters,
+    ] {
+        let before = demo.trail().await.unwrap().len();
+        let refused = person.get(&path).await;
+        assert_eq!(refused.status, 404, "{path}: {refused}");
+        let entries = trail_since(&demo, before).await;
+        assert_eq!(actions(&entries), ["chart.access.denied"], "{path}");
+        assert_eq!(entries[0].patient_id, Some(other), "{path}");
+    }
+}
+
+/// A row in the chart of a patient, and whether it is meant for them.
+struct Row {
+    table: String,
+    id: Uuid,
+    is_for_them: bool,
+}
+
+/// Rows that differ from the usual one in these fields, each with whether it is meant for the patient.
+async fn some<T: Kept>(demo: &Demo, usual: Value, kinds: &[(Value, bool)]) -> Vec<Row> {
+    let mut rows = Vec::new();
+    for (differs, is_for_them) in kinds {
+        let row: T = demo
+            .insert(&with(usual.clone(), differs.clone()))
+            .await
+            .unwrap();
+        let id = json!(row)["id"].as_str().unwrap().parse().unwrap();
+        rows.push(Row {
+            table: all::<T>(),
+            id,
+            is_for_them: *is_for_them,
+        });
+    }
+    rows
+}
+
+#[tokio::test]
+async fn a_patient_sees_what_of_their_chart_is_meant_for_them() {
+    let mut routes = over::<ClinicalNote>();
+    routes.extend(over::<Observation>());
+    routes.extend(over::<DiagnosticReport>());
+    routes.extend(over::<ResultObservation>());
+    routes.extend(over::<Document>());
+    routes.extend(over::<MessageThread>());
+    routes.extend(over::<Message>());
+    routes.extend(over::<Statement>());
+    let demo = Demo::new(routes).await.unwrap();
+    let there = Somewhere::of(&demo).await;
+    let portal = demo.principal("patient-portal");
+    let me = portal.own_chart.unwrap();
+    let now = Instant::now();
+    let visit: Encounter = demo.insert(&there.visit(me)).await.unwrap();
+    let coded = json!({
+        "patientId": me, "code": "718-7", "codeSystem": "http://loinc.org",
+        "display": "Haemoglobin", "category": "LABORATORY", "effectiveAt": now, "issuedAt": now,
+    });
+    let without = |usual: &Value, column: &str| {
+        let mut usual = usual.clone();
+        usual.as_object_mut().unwrap().remove(column).unwrap();
+        usual
+    };
+    let states = |column: &str, all: &[&str], meant: &[&str]| {
+        let state = |state: &&str| (json!({ column: state }), meant.contains(state));
+        all.iter().map(state).collect::<Vec<_>>()
+    };
+
+    let note = json!({
+        "patientId": me, "encounterId": visit.id, "authorId": there.colleague, "title": "Visit",
+        "blocks": [],
+    });
+    let all_states = [
+        "DRAFT",
+        "AI_DRAFT_REVIEW",
+        "UNSIGNED",
+        "SIGNED",
+        "AMENDED",
+        "ENTERED_IN_ERROR",
+    ];
+    let notes = states("state", &all_states, &["SIGNED", "AMENDED"]);
+    let mut rows = some::<ClinicalNote>(&demo, note, &notes).await;
+
+    let all_states = [
+        "REGISTERED",
+        "PRELIMINARY",
+        "FINAL",
+        "AMENDED",
+        "CORRECTED",
+        "CANCELLED",
+        "ENTERED_IN_ERROR",
+    ];
+    let settled = ["FINAL", "AMENDED", "CORRECTED"];
+    let values = states("status", &all_states, &settled);
+    rows.extend(some::<Observation>(&demo, coded.clone(), &values).await);
+
+    let mut reports = states("status", &all_states, &settled);
+    reports.extend(states("status", &["PARTIAL", "APPENDED"], &["APPENDED"]));
+    let report = with(coded.clone(), json!({ "category": "LAB" }));
+    let found = some::<DiagnosticReport>(&demo, report, &reports).await;
+    let line = with(
+        without(&without(&coded, "category"), "issuedAt"),
+        json!({ "diagnosticReportId": found[2].id }),
+    );
+    let lines = (1..).zip(&values);
+    let lines = lines.map(|(sequence, (state, is_for_them))| {
+        let numbered = json!({ "sequence": sequence });
+        (with(numbered, state.clone()), *is_for_them)
+    });
+    let lines: Vec<_> = lines.collect();
+    rows.extend(some::<ResultObservation>(&demo, line, &lines).await);
+    rows.extend(found);
+
+    let all_states = ["INBOX", "FILED", "SUPERSEDED", "ENTERED_IN_ERROR"];
+    let mut papers = states("status", &all_states, &["FILED"]);
+    papers.extend(states(
+        "sensitivityClass",
+        &["RESTRICTED", "VERY_RESTRICTED"],
+        &[],
+    ));
+    rows.extend(some::<Document>(&demo, letter(Some(me)), &papers).await);
+
+    let all_kinds = ["PATIENT", "STAFF", "CARE_TEAM"];
+    let threads = states("kind", &all_kinds, &["PATIENT"]);
+    let thread = json!({ "patientId": me, "subject": "Bruises" });
+    let threads = some::<MessageThread>(&demo, thread, &threads).await;
+    let message = json!({
+        "patientId": me, "senderType": "USER", "senderUserId": there.colleague,
+        "body": "Bruises again.", "sentAt": now,
+    });
+    let messages: Vec<_> = threads
+        .iter()
+        .map(|thread| (json!({ "threadId": thread.id }), thread.is_for_them))
+        .collect();
+    rows.extend(some::<Message>(&demo, message, &messages).await);
+    rows.extend(threads);
+
+    let all_states = ["DRAFT", "GENERATED", "SENT", "PAID", "VOID", "WRITTEN_OFF"];
+    let bills = states("status", &all_states, &["SENT", "PAID"]);
+    let bill = json!({ "patientId": me, "balanceCents": 100, "generatedAt": now });
+    rows.extend(some::<Statement>(&demo, bill, &bills).await);
+
+    // The token of a program can lack either of the two things that say it is a patient.
+    let by_role = Principal {
+        actor: Actor::User,
+        ..portal.clone()
+    };
+    let by_kind = Principal {
+        roles: vec!["clinician".to_owned()],
+        ..portal.clone()
+    };
+    // A program that a member of staff has started for one chart is theirs, and shows what they may see.
+    let of_the_staff = Principal {
+        own_chart: Some(me),
+        ..demo.principal("clinician")
+    };
+    for (who, is_patient) in [
+        (portal, true),
+        (by_role, true),
+        (by_kind, true),
+        (of_the_staff, false),
+    ] {
+        let person = demo.signed_in(who.clone());
+        let mut lists = Vec::new();
+        for row in &rows {
+            let Row { table, id, .. } = row;
+            let is_there = row.is_for_them || !is_patient;
+            for all in [table.clone(), format!("/fhir{table}")] {
+                if !lists.iter().any(|(known, _)| *known == all) {
+                    let page = person.get(&format!("{all}?pageSize=100")).await;
+                    assert_eq!(page.status, 200, "{who:?}, {all}: {page}");
+                    lists.push((all.clone(), page.text()));
+                }
+                let (_, listed) = lists.iter().find(|(known, _)| *known == all).unwrap();
+                let listed = listed.contains(&format!("\"id\":\"{id}\""));
+                assert_eq!(listed, is_there, "{who:?}, {all}, {id}");
+            }
+            let one = format!("{table}/{id}");
+            let expected = if is_there { 200 } else { 404 };
+            for answer in [person.get(&one).await, person.patch(&one, &json!({})).await] {
+                assert_eq!(answer.status, expected, "{who:?}, {one}: {answer}");
+            }
+        }
+    }
 }
 
 /// What somebody was handed, and out of which lot.

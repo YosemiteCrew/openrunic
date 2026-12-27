@@ -165,7 +165,8 @@ pub(crate) fn route() -> Route {
 }
 
 /// Paid, voided and written off are outcomes and no work. A list that kept them would only ever grow,
-/// and nobody would look at it any more.
+/// and nobody would look at it any more. A statement on which nothing is open any more stays here, as settled, for as
+/// long as its state does not say that it is paid.
 async fn worklist(
     caller: &mut Caller,
     Query(query): Query<WorklistQuery>,

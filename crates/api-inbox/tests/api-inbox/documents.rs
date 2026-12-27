@@ -543,7 +543,7 @@ async fn copies_that_arrive_at_the_same_moment_are_one_document() {
 }
 
 #[tokio::test]
-async fn two_people_can_say_at_once_that_the_document_of_the_other_is_newer() {
+async fn of_two_documents_only_one_can_be_the_newer_one() {
     let demo = practice().await;
     let clinician = demo.signed_in_as("clinician");
     let replaced = async |older: Uuid, newer: Uuid| {
@@ -552,13 +552,25 @@ async fn two_people_can_say_at_once_that_the_document_of_the_other_is_newer() {
             .post(&path::supersede_document(older), &newer)
             .await
     };
+    let gone = "The replacement does not count any more itself: it was replaced or taken back.";
+    // Two people who say it at the same moment: whoever is first is right.
     for _ in 0..3 {
         let one = document(&demo, json!({})).await.id;
         let other = document(&demo, json!({})).await.id;
         let (first, second) = join(replaced(one, other), replaced(other, one)).await;
-        for (answer, newer) in [(first, other), (second, one)] {
-            let replaced: DocumentAnswer = told(&answer, 200);
-            assert_eq!(replaced.superseded_by_id, Some(newer));
-        }
+        let ((right, newer), late) = if first.status == 200 {
+            ((first, other), second)
+        } else {
+            ((second, one), first)
+        };
+        let right: DocumentAnswer = told(&right, 200);
+        assert_eq!(right.superseded_by_id, Some(newer));
+        assert_eq!(refused(&late, 409), gone);
+        let still = row::<Document>(&demo, newer).await;
+        assert_eq!(still.status, DocumentStatus::Inbox);
     }
+    // One that was put into the wrong chart replaces nothing either.
+    let wrong = document(&demo, json!({ "status": "ENTERED_IN_ERROR" })).await;
+    let older = document(&demo, json!({})).await.id;
+    assert_eq!(refused(&replaced(older, wrong.id).await, 409), gone);
 }

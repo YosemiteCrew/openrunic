@@ -152,7 +152,9 @@ pub struct ImmunisationChange {
     /// Whatever else there is to say about it.
     #[serde(flatten)]
     pub details: ImmunisationDetails,
-    /// When the registry was told.
+    /// When the registry was told, for a practice that reports in another way than with the messages of this API. Those
+    /// set it by themselves once the registry has accepted them. A dose that has it is not waiting to be reported any
+    /// more.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reported_to_registry_at: Option<Instant>,
 }

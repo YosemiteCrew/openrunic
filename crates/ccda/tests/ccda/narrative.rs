@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use openrunic_ccda::{Document, Medication, SectionName, read};
+use openrunic_ccda::{Document, Gap, Medication, SectionName, read};
 use roxmltree::Node;
 
 use crate::support::{
@@ -168,8 +168,8 @@ fn every_entry_points_at_its_row() {
 /// directions, and neither is "this person has no allergies".
 #[test]
 fn a_section_with_nothing_in_it_says_so() {
-    let shown = |not_included: &[SectionName]| {
-        look(&empty().write(not_included), |root| {
+    let shown = |gaps: &[(SectionName, Gap)]| {
+        look(&empty().write(gaps), |root| {
             TITLES.map(|title| {
                 let section = section_called(root, title);
                 assert_eq!(attribute(section, "nullFlavor"), Some("NI"));
@@ -193,8 +193,31 @@ fn a_section_with_nothing_in_it_says_so() {
 
     expected[3] = "Not included in this summary.";
     expected[8] = "Not included in this summary.";
-    let left_out = [SectionName::SocialHistory, SectionName::Results];
+    let left_out = [
+        (SectionName::SocialHistory, Gap::Everything),
+        (SectionName::Results, Gap::Something),
+    ];
     assert_eq!(shown(&left_out), expected);
+}
+
+/// Somebody who counts the visits in the table would believe that these are all.
+#[test]
+fn a_section_with_a_part_of_it_says_that_there_is_more() {
+    let xml = sample().write(&[(SectionName::Encounters, Gap::Something)]);
+    assert_eq!(read(&xml).unwrap().document, sample());
+    look(&xml, |root| {
+        for title in TITLES {
+            let section = section_called(root, title);
+            let said = all(section, "text/paragraph").into_iter();
+            let said: Vec<_> = said.map(|paragraph| paragraph.text().unwrap()).collect();
+            let expected: &[&str] = match title {
+                "Encounters" => &["More is recorded than this summary includes."],
+                _ => &[],
+            };
+            assert_eq!(said, expected, "{title}");
+            assert_eq!(attribute(section, "nullFlavor"), None, "{title}");
+        }
+    });
 }
 
 /// What is left out is left out, also when the caller has it.
@@ -209,7 +232,8 @@ fn a_section_that_is_not_included_gives_nothing_away() {
         SectionName::Encounters,
         SectionName::Plan,
         SectionName::SocialHistory,
-    ];
+    ]
+    .map(|section| (section, Gap::Everything));
     let xml = sample().write(&all_but_allergies);
     let expected = Document {
         allergies: sample().allergies,

@@ -239,6 +239,8 @@ async fn later(seconds: u64) {
 async fn a_token_says_who_somebody_is() {
     let (_provider, signer, sign_in) = provider().await;
     let least = signer.token("RS256", "first", &claims(json!({})));
+    let person = claims(json!({ "actor_type": "user" }));
+    let person = signer.token("RS256", "first", &person);
     let expected = Principal {
         subject: SOMEBODY.to_string(),
         practice: PRACTICE,
@@ -251,6 +253,7 @@ async fn a_token_says_who_somebody_is() {
         purpose_of_use: "TREAT".to_owned(),
     };
     assert_eq!(who(&sign_in, &least).await, Some(expected.clone()));
+    assert_eq!(who(&sign_in, &person).await, Some(expected.clone()));
 
     let everything = claims(json!({
         "name": "Dr. Adaeze Okafor",

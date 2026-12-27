@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use openrunic_api_core::{
     Actor, Caller, DEMO_PATIENT, DEMO_STAFF, DemoTokens, Json, Method, Permission, Problem, Route,
     permission::{ROLES, ROLES_ARE_NOT_ENFORCED, of_roles},
-    scope::{Compartment, Interaction, confine, granted},
+    scope::{Compartment, Interaction, confine, granted, name_kinds},
     signed_in,
     testing::Demo,
 };
@@ -217,6 +217,27 @@ fn the_narrowest_scope_that_grants_something_is_the_one_that_counts() {
     // Whoever holds one about a patient is confined to that chart, for whatever they do.
     assert!(confine(&["openid user/*.*", "patient/Condition.r"]));
     assert!(!confine(&["user/*.*", "system/*.read", "launch/patient"]));
+}
+
+/// Our own programs have a token for every kind of record, or one that says nothing about records.
+#[test]
+fn a_token_can_be_for_single_kinds_of_records() {
+    for scopes in [
+        &["user/Observation.rs"][..],
+        &["openid patient/Observation.rs", "launch/patient"],
+        &["system/Patient.read", "user/Condition.write"],
+    ] {
+        assert!(name_kinds(scopes), "{scopes:?}");
+    }
+    for scopes in [
+        &[][..],
+        &["openid profile email"],
+        &["patient/*.read", "launch/patient"],
+        &["user/Observation.rs", "user/*.read"],
+        &["user/*.read user/Observation.rs"],
+    ] {
+        assert!(!name_kinds(scopes), "{scopes:?}");
+    }
 }
 
 async fn me(caller: &mut Caller) -> Result<Json<Value>, Problem> {

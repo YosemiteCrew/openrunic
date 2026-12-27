@@ -1,13 +1,14 @@
 //! The sites somebody works at, and what they see of the others.
 
 use openrunic_api_core::{
-    Actor, Caller, Json, Method, Principal, Problem, Route, signed_in, testing::Demo,
+    Actor, Caller, Id, Json, Method, Principal, Problem, Route, signed_in, testing::Demo,
 };
 use openrunic_database::{
     Filter,
     tables::{
         Table,
         clinical::Encounter,
+        financial::ChargeItem,
         practice::{Facility, Role, RoleAssignment, UserFacility},
         records::AuditEvent,
         registration::Patient,
@@ -380,6 +381,67 @@ async fn whoever_is_registered_elsewhere_is_not_in_the_list_and_can_be_looked_up
             .status,
         422
     );
+}
+
+async fn charged(caller: &mut Caller, Id(patient): Id) -> Result<Json<i32>, Problem> {
+    let theirs = Filter::default().is("patientId", patient);
+    let charges: Vec<ChargeItem> = caller.across_sites(&theirs, &[]).await?;
+    Ok(Json(
+        charges.iter().map(|charge| charge.total_price_cents).sum(),
+    ))
+}
+
+/// Somebody at one site can say what a patient owes for all of them, and sees no row of the others.
+#[tokio::test]
+async fn what_a_patient_owes_is_worked_out_across_the_sites() {
+    let sum = Route::unlisted(Method::GET, "/charged/{id}", signed_in(charged));
+    let mut routes = over::<ChargeItem>();
+    routes.push(sum);
+    let demo = Demo::new(routes).await.unwrap();
+    let there = Somewhere::of(&demo).await;
+    let practice = demo.open().await.unwrap();
+    let [seen, stranger] = [newcomer(&practice).await, newcomer(&practice).await];
+    let elsewhere = json!({ "facilityId": there.elsewhere });
+    for (visit, cents) in [
+        (there.visit(seen), 1_000),
+        (with(there.visit(seen), elsewhere.clone()), 200),
+        (with(there.visit(stranger), elsewhere), 30),
+    ] {
+        let visit: Encounter = practice.insert(&visit).await.unwrap();
+        let charge = json!({
+            "facilityId": visit.facility_id, "encounterId": visit.id, "patientId": visit.patient_id,
+            "code": "99213", "display": "Office visit", "unitPriceCents": cents,
+            "totalPriceCents": cents, "renderingProviderId": there.colleague,
+            "serviceDate": "2026-12-27",
+        });
+        practice.insert::<ChargeItem>(&charge).await.unwrap();
+    }
+    practice.commit().await.unwrap();
+
+    let person = demo.signed_in(at(&demo, vec![there.here]));
+    let before = demo.trail().await.unwrap().len();
+    let sum = person.get(&format!("/charged/{seen}")).await;
+    assert_eq!(sum.json::<i32>().unwrap(), 1_200);
+    // They have looked into the chart, and no row of it was shown to them.
+    assert_eq!(actions(&trail_since(&demo, before).await), ["chart.access"]);
+    let list = format!("{}?patientId={seen}", all::<ChargeItem>());
+    let page = rows::<ChargeItem>(&person.get(&list).await);
+    assert_eq!(
+        (page.page.total, page.data[0].total_price_cents),
+        (1, 1_000)
+    );
+
+    // That it is about money is no reason of its own.
+    let refused = person.get(&format!("/charged/{stranger}")).await;
+    assert_eq!(refused.status, 404, "{refused}");
+    let portal = demo.signed_in(Principal {
+        own_chart: Some(seen),
+        ..demo.principal("patient-portal")
+    });
+    for (patient, cents) in [(seen, 1_200), (stranger, 0)] {
+        let sum = portal.get(&format!("/charged/{patient}")).await;
+        assert_eq!(sum.json::<i32>().unwrap(), cents);
+    }
 }
 
 /// It is asked for on every page, so an entry each time would bury the others.

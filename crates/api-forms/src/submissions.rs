@@ -8,7 +8,8 @@ use openrunic_api_core::{
 use openrunic_database::{
     Filter,
     tables::forms::{
-        FormCompletedByType, FormDefinition, FormStatus, FormSubmission, FormSubmissionStatus,
+        FormBinding, FormCompletedByType, FormDefinition, FormStatus, FormSubmission,
+        FormSubmissionStatus,
     },
 };
 use openrunic_schema::{Broken, Instant, Rules};
@@ -272,10 +273,20 @@ pub(crate) fn routes() -> Vec<Route> {
         ),
         SUBMISSIONS
             .create(begin)
+            .describe(
+                "A patient fills in the forms that are bound to the portal, or a relative does. Which visit \
+                 it belongs to, and that it was finished elsewhere, is for the staff to say.",
+            )
             .says(404, "No such patient.")
             .says(409, no_place),
         SUBMISSIONS.read(read),
-        SUBMISSIONS.update(edit).says(409, no_place),
+        SUBMISSIONS
+            .update(edit)
+            .describe(
+                "A patient changes the answers, and when they are true, of a form that is bound to the \
+                 portal. Everything else is for the staff.",
+            )
+            .says(409, no_place),
         Route::new(
             Method::POST,
             path::complete_submission("{id}"),
@@ -285,7 +296,8 @@ pub(crate) fn routes() -> Vec<Route> {
                 tag,
                 summary: "Complete a form submission.",
                 description: "IN_PROGRESS becomes COMPLETED, stamping when it was completed, which \
-                              a completed submission must record.",
+                              a completed submission must record. When a patient does it, they have \
+                              filled it in, and it was now.",
                 answers: as_it_is,
             },
         )
@@ -299,7 +311,8 @@ pub(crate) fn routes() -> Vec<Route> {
                 operation: "signFormSubmission",
                 tag,
                 summary: "Sign a form submission.",
-                description: "COMPLETED becomes SIGNED, stamping who signed it and when.",
+                description: "COMPLETED becomes SIGNED, stamping who signed it and when. A patient \
+                              signs what they have filled in themselves, and does so now.",
                 answers: as_it_is,
             },
         )
@@ -314,7 +327,7 @@ pub(crate) fn routes() -> Vec<Route> {
                 tag,
                 summary: "Amend a signed form submission.",
                 description: "SIGNED becomes AMENDED and takes the replacement answer set. A signed \
-                              submission is never edited in place.",
+                              submission is never edited in place. This is for the staff.",
                 answers: as_it_is,
             },
         )
@@ -347,6 +360,40 @@ async fn read(caller: &mut Caller, Id(id): Id) -> Result<Json<SubmissionAnswer>,
     Ok(Json(caller.read::<FormSubmission>(id).await?.into()))
 }
 
+/// Whether it is a patient who is asking, and then only as long as they keep to what is theirs: the answers to a form of
+/// the portal. `more` is whether they have said anything else about it.
+///
+/// Patients and staff have the same permission, because both write answers with it. Without this a patient could write
+/// into what a clinician has taken down, or say that a clinician did.
+async fn is_a_patient(caller: &mut Caller, form: Uuid, more: bool) -> Result<bool, Problem> {
+    if !caller.principal().is_patient() {
+        return Ok(false);
+    }
+    let form = caller.find::<FormDefinition>(form).await?;
+    if form.is_some_and(|form| form.bind_to == FormBinding::Portal) && !more {
+        return Ok(true);
+    }
+    Err(for_the_staff(caller))
+}
+
+fn for_the_staff(caller: &mut Caller) -> Problem {
+    let why = json!({ "reason": "staff-only" });
+    let detail =
+        "Patients answer the forms of the portal. Everything else about a form is for the staff.";
+    caller.turn_away(why, detail)
+}
+
+/// Whether a patient has filled it in, or somebody close to them.
+const fn is_theirs(by: FormCompletedByType) -> bool {
+    use FormCompletedByType::{Patient, RelatedPerson};
+    matches!(by, Patient | RelatedPerson)
+}
+
+/// Whether this says that it was somebody else.
+fn is_by_others(by: Option<FormCompletedByType>, whom: Option<Uuid>) -> bool {
+    whom.is_some() || !by.is_none_or(is_theirs)
+}
+
 /// Answers belong to a version of a form that will not change any more. A draft is still being drawn up,
 /// and later nobody could tell which questions these were the answers to.
 async fn begin(
@@ -360,6 +407,16 @@ async fn begin(
         let why = "no such form definition in this organisation";
         Problem::invalid("formDefinitionId", why)
     })?;
+    let begun = Some(FormSubmissionStatus::InProgress);
+    let more = new.encounter_id.is_some()
+        || new.completed_at.is_some()
+        || new.status.or(begun) != begun
+        || is_by_others(new.completed_by_type, new.completed_by_user_id);
+    if is_a_patient(caller, form.id, more).await? {
+        // It would say that the staff has filled it in otherwise.
+        new.completed_by_type
+            .get_or_insert(FormCompletedByType::Patient);
+    }
     if form.status != FormStatus::Published {
         return Err(Problem::conflict(format!(
             "Version {} of the form {} is {}. A submission may only be recorded against a PUBLISHED \
@@ -396,6 +453,10 @@ async fn edit(
     Change(change): Change<SubmissionChange>,
 ) -> Result<Json<SubmissionAnswer>, Problem> {
     let submission = caller.hold::<FormSubmission>(id).await?;
+    let more = change.status.is_some()
+        || change.encounter_id.is_some()
+        || is_by_others(change.completed_by_type, change.completed_by_user_id);
+    is_a_patient(caller, submission.form_definition_id, more).await?;
     if let Some(Withdrawn::EnteredInError) = change.status {
         step(&submission, FormSubmissionStatus::EnteredInError)?;
     }
@@ -421,12 +482,18 @@ async fn complete(
     Body(completion): Body<Completion>,
 ) -> Result<Json<SubmissionAnswer>, Problem> {
     let submission = caller.hold::<FormSubmission>(id).await?;
+    let mut by = completion.completed_by_type;
+    let more =
+        completion.completed_at.is_some() || is_by_others(by, completion.completed_by_user_id);
+    if is_a_patient(caller, submission.form_definition_id, more).await? {
+        by.get_or_insert(FormCompletedByType::Patient);
+    }
     let completed = FormSubmissionStatus::Completed;
     step(&submission, completed)?;
     let change = json!({
         "status": completed,
         "completedAt": completion.completed_at.unwrap_or(caller.now()),
-        "completedByType": completion.completed_by_type,
+        "completedByType": by,
         "completedByUserId": completion.completed_by_user_id,
     });
     Ok(Json(caller.update(submission, &change).await?.into()))
@@ -441,6 +508,10 @@ async fn sign(
     Body(signature): Body<Signature>,
 ) -> Result<Json<SubmissionAnswer>, Problem> {
     let submission = caller.hold::<FormSubmission>(id).await?;
+    let is_theirs = is_theirs(submission.completed_by_type) && signature.signed_at.is_none();
+    if caller.principal().is_patient() && !is_theirs {
+        return Err(for_the_staff(caller));
+    }
     let signed = FormSubmissionStatus::Signed;
     step(&submission, signed)?;
     let who = caller.principal();
@@ -463,6 +534,9 @@ async fn amend(
     Body(amendment): Body<Amendment>,
 ) -> Result<Json<SubmissionAnswer>, Problem> {
     let submission = caller.hold::<FormSubmission>(id).await?;
+    if caller.principal().is_patient() {
+        return Err(for_the_staff(caller));
+    }
     let amended = FormSubmissionStatus::Amended;
     step(&submission, amended)?;
     let change = json!({

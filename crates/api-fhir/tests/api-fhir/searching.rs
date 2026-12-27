@@ -147,7 +147,9 @@ async fn a_patient_is_named_with_and_without_the_kind() {
         assert_eq!(page["total"], 2, "{reference}");
     }
     let nobody = format!("/fhir/Observation?patient={}", Uuid::now_v7());
-    assert_eq!(get(&person, &nobody).await["total"], 0);
+    let nobody = person.get(&nobody).await;
+    assert_eq!(nobody.status, 404);
+    assert_eq!(complaints(&nobody), ["not-found: No such patient."]);
 }
 
 #[tokio::test]

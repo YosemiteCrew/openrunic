@@ -42,6 +42,8 @@ How a document is written and read is in [`openrunic-ccda`](../ccda/README.md), 
   one that is over, whatever its state says.
 - **A section that somebody may not see is left out, and the document and the answer both say so.** An empty
   section means that there is nothing. Each section takes the permissions that its rows take everywhere else.
+  Visits at a site that is closed to whoever asks are missing one by one, and then the section says that there are
+  more.
 - **A code goes out with its own system, or not at all.** A receiver looks it up where it is said to be from. When
   nobody can say where that is, only the words go out. When a laboratory has codes of its own, the one of LOINC goes
   out that is next to it.

@@ -247,7 +247,8 @@ returned: a row that names no chart (an unfiled fax) has none to check and comes
 does is refused unless the reader is in that patient's care, which turns a broad clinical search into
 a chart-scoped one. `Patient` is the one exception, and only for a search that names no chart, because
 finding a patient by name and birth date is how registration reaches a chart there is no relationship
-with yet.
+with yet. A search of chart data that names a patient is gated on that chart whatever it finds, because
+an empty answer is about somebody too.
 
 **The relationship check is not audited as the reader's access.**
 Deciding whether a read is allowed means querying the rows that would authorise it - an encounter, an

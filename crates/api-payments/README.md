@@ -67,8 +67,10 @@ let found: Page<StatementAnswer> = /* what the server answers to GET address */;
   corrects it.
 - **A payment can move the balance of its statements as well.** Whoever records, voids or refunds one with
   `settles` gets both in one step or neither. The balance moves by as much as the visits have moved. It is
-  not set to what they come to, because a balance from another program has no visits, and a visit at a site
-  that is closed to the caller is not in their sum. A statement that was given up stays as it is.
+  not set to what they come to, because a balance from another program has no visits. Visits at every site
+  count, also at one that is closed to whoever takes the payment: the patient owes the same whoever is at the
+  desk, and nobody is shown those visits. A statement that was given up stays as it is, and one in another
+  currency than the payment is refused.
 - **The caller can name a payment.** Under an `id` that is taken nothing is recorded, so a request that is sent
   twice pays once.
 - **Nobody is asked twice for the same money.** What a patient paid for a claim or a charge that is gone

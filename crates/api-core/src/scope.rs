@@ -118,6 +118,15 @@ pub fn granted<S: AsRef<str>>(
     granting.map(|scope| scope.compartment).min()
 }
 
+/// Whether these are for single kinds of records, such as `user/Observation.rs`, and none is for every kind.
+///
+/// What kind of record a request is about is known only to the FHIR interface, so nothing else can keep to it.
+#[must_use]
+pub fn name_kinds<S: AsRef<str>>(scopes: &[S]) -> bool {
+    let mut scopes = each(scopes).peekable();
+    scopes.peek().is_some() && scopes.all(|scope| scope.resource != "*")
+}
+
 /// Whether any of these is about one patient. Whoever holds one is confined to that chart.
 #[must_use]
 pub fn confine<S: AsRef<str>>(scopes: &[S]) -> bool {

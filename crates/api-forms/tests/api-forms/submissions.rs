@@ -10,9 +10,9 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::support::{
-    acting_for, complaints, everything, finds, form, her_visit, in_the_portal, intake, listed,
-    new_submission, noted, practice, program, refused, row, rows, says, sorts, submission, testina,
-    text, told, with, wrong,
+    acting_for, complaints, entries, everything, finds, form, her_visit, in_the_portal, intake,
+    listed, new_submission, noted, practice, program, refused, row, rows, says, sorts, submission,
+    testina, text, told, with, wrong,
 };
 
 #[tokio::test]
@@ -430,13 +430,132 @@ async fn patients_sign_what_they_filled_in_and_a_program_signs_nothing() {
     assert_eq!(kept.status, FormSubmissionStatus::Completed);
 }
 
+/// Patients and staff write answers with the same permission. What else there is to say about a form is for the staff.
+#[tokio::test]
+async fn a_patient_answers_the_forms_of_the_portal_and_does_nothing_else_with_a_form() {
+    let demo = practice().await;
+    let testina = testina(&demo).await;
+    let portal = in_the_portal(&demo, testina);
+    let why =
+        "Patients answer the forms of the portal. Everything else about a form is for the staff.";
+    let said = json!({ "bindTo": "PATIENT", "status": "PUBLISHED" });
+    let of_the_chart = form(&demo, said).await.id;
+    let (nurse, visit) = (Uuid::now_v7(), her_visit(&demo).await);
+    let then = "2026-08-01T09:00:00.000Z";
+    let new = new_submission(&demo, testina).await;
+
+    // It is not the staff who does this, whatever is left out, and it can be about another day.
+    for (said, by) in [
+        (json!({}), FormCompletedByType::Patient),
+        (
+            json!({ "status": "IN_PROGRESS", "completedByType": "PATIENT", "effectiveAt": then }),
+            FormCompletedByType::Patient,
+        ),
+        (
+            json!({ "completedByType": "RELATED_PERSON" }),
+            FormCompletedByType::RelatedPerson,
+        ),
+    ] {
+        let begun = portal
+            .post(path::SUBMISSIONS, &with(new.clone(), said))
+            .await;
+        let begun: SubmissionAnswer = told(&begun, 201);
+        assert_eq!(begun.completed_by_type, by);
+    }
+    let elsewhere = json!({ "status": "COMPLETED", "completedAt": then });
+    for said in [
+        json!({ "formDefinitionId": of_the_chart }),
+        json!({ "encounterId": visit }),
+        json!({ "completedByType": "SYSTEM" }),
+        json!({ "completedByType": "USER", "completedByUserId": nurse }),
+        json!({ "completedByUserId": nurse }),
+        json!({ "completedAt": then }),
+        json!({ "status": "SIGNED" }),
+        elsewhere,
+    ] {
+        let answer = portal
+            .post(path::SUBMISSIONS, &with(new.clone(), said.clone()))
+            .await;
+        assert_eq!(refused(&answer, 403), why, "{said}");
+    }
+
+    let hers = submission(&demo, testina, json!({})).await.id;
+    let of_the_staff = json!({ "formDefinitionId": of_the_chart });
+    let of_the_staff = submission(&demo, testina, of_the_staff).await.id;
+    let answers = json!({ "values": { "painScore": 9 }, "effectiveAt": then });
+    for (id, change) in [
+        (of_the_staff, answers.clone()),
+        (hers, json!({ "status": "ENTERED_IN_ERROR" })),
+        (hers, json!({ "encounterId": visit })),
+        (hers, json!({ "completedByUserId": nurse })),
+    ] {
+        let answer = portal.patch(&path::submission(id), &change).await;
+        assert_eq!(refused(&answer, 403), why, "{change}");
+    }
+    let changed = portal.patch(&path::submission(hers), &answers).await;
+    says(&told(&changed, 200), &answers);
+
+    for (id, completion) in [
+        (of_the_staff, json!({})),
+        (hers, json!({ "completedAt": then })),
+        (
+            hers,
+            json!({ "completedByType": "USER", "completedByUserId": nurse }),
+        ),
+        (hers, json!({ "completedByUserId": nurse })),
+    ] {
+        let address = path::complete_submission(id);
+        let answer = portal.post(&address, &completion).await;
+        assert_eq!(refused(&answer, 403), why, "{completion}");
+    }
+    let address = path::complete_submission(hers);
+    let completed: SubmissionAnswer = told(&portal.post(&address, &json!({})).await, 200);
+    assert_eq!(completed.completed_by_type, FormCompletedByType::Patient);
+
+    // She signs what she has filled in, and not what a clinician has.
+    let by_a_clinician = json!({ "status": "COMPLETED" });
+    let by_a_clinician = submission(&demo, testina, by_a_clinician).await.id;
+    let by_a_device = json!({ "status": "COMPLETED", "completedByType": "SYSTEM" });
+    let by_a_device = submission(&demo, testina, by_a_device).await.id;
+    for (id, signature) in [
+        (by_a_clinician, json!({})),
+        (by_a_device, json!({})),
+        (hers, json!({ "signedAt": then })),
+    ] {
+        let answer = portal.post(&path::sign_submission(id), &signature).await;
+        assert_eq!(refused(&answer, 403), why, "{signature}");
+    }
+    let signed = portal.post(&path::sign_submission(hers), &json!({})).await;
+    told::<SubmissionAnswer>(&signed, 200);
+    let amended = portal
+        .post(&path::amend_submission(hers), &json!({ "values": {} }))
+        .await;
+    assert_eq!(refused(&amended, 403), why);
+    // Each time it is written down that somebody has tried.
+    assert_eq!(
+        entries(&demo, "authorisation.denied").await.len(),
+        8 + 4 + 4 + 3 + 1
+    );
+
+    // The staff write down for patients what they say, on every kind of form.
+    let clinician = demo.signed_in_as("clinician");
+    let taken_down = json!({
+        "formDefinitionId": of_the_chart, "encounterId": visit, "completedByType": "RELATED_PERSON",
+        "completedAt": then, "status": "COMPLETED",
+    });
+    let answer = clinician
+        .post(path::SUBMISSIONS, &with(new, taken_down.clone()))
+        .await;
+    says(&told(&answer, 201), &taken_down);
+}
+
 /// Whoever signs for a child has the chart of the child open, and is not the child.
 #[tokio::test]
 async fn a_signature_is_of_whoever_is_asking_and_not_of_the_chart_that_is_open() {
     let demo = practice().await;
     let testina = testina(&demo).await;
     let finished = async || {
-        let said = json!({ "status": "COMPLETED" });
+        let said = json!({ "status": "COMPLETED", "completedByType": "PATIENT" });
         submission(&demo, testina, said).await.id
     };
     let parent = Uuid::now_v7().to_string();
@@ -468,7 +587,7 @@ async fn at_the_same_moment_a_form_is_signed_once() {
         demo.signed_in_as("clinician"),
         in_the_portal(&demo, testina),
     );
-    let said = json!({ "status": "COMPLETED" });
+    let said = json!({ "status": "COMPLETED", "completedByType": "PATIENT" });
     let id = submission(&demo, testina, said).await.id;
     let (address, nothing) = (path::sign_submission(id), json!({}));
     let (one, other) = tokio::join!(

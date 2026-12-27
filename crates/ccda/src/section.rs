@@ -45,6 +45,15 @@ impl fmt::Display for SectionName {
     }
 }
 
+/// How much of a section a document leaves out on purpose.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Gap {
+    /// All of it, also what the document would have had for it.
+    Everything,
+    /// Something that is not in the document either.
+    Something,
+}
+
 /// How a section is recognised and introduced.
 pub(crate) struct About {
     pub name: SectionName,
@@ -81,15 +90,19 @@ pub(crate) struct Section<T: 'static> {
 ///
 /// One with nothing in it is still there and says so, because "nothing is recorded" and "this document
 /// does not say" send a clinician in different directions. That is also why a section that was left out
-/// does not claim that nothing is recorded.
+/// does not claim that nothing is recorded, and one with a part of it not that this is all.
 pub(crate) fn write<'a, T>(
     section: &Section<T>,
     entries: &'a [T],
-    not_included: &[SectionName],
+    gaps: &[(SectionName, Gap)],
 ) -> Element<'a> {
     let about = &section.about;
-    let is_included = !not_included.contains(&about.name);
-    let entries = if is_included { entries } else { &[] };
+    let gap = gaps.iter().find(|(name, _)| *name == about.name);
+    let gap = gap.map(|(_, gap)| *gap);
+    let entries = match gap {
+        Some(Gap::Everything) => &[],
+        Some(Gap::Something) | None => entries,
+    };
 
     let mut rows: Vec<(String, Vec<String>)> = Vec::new();
     let mut statements = Vec::new();
@@ -106,15 +119,13 @@ pub(crate) fn write<'a, T>(
         statements.extend(statement.map(|statement| Element::new("entry").with([statement])));
     }
 
-    let narrative = if entries.is_empty() {
-        let nothing = if is_included {
-            about.nothing
-        } else {
-            "Not included in this summary."
-        };
-        Element::new("text").with([Element::new("paragraph").with_text(nothing)])
-    } else {
-        table(about.columns, rows)
+    let paragraph = |said| Element::new("paragraph").with_text(said);
+    let narrative = match (entries, gap) {
+        ([], None) => Element::new("text").with([paragraph(about.nothing)]),
+        ([], Some(_)) => Element::new("text").with([paragraph("Not included in this summary.")]),
+        (_, None) => table(about.columns, rows),
+        (_, Some(_)) => table(about.columns, rows)
+            .with([paragraph("More is recorded than this summary includes.")]),
     };
     let section = Element::new("section")
         .attr_if("nullFlavor", statements.is_empty().then_some("NI"))

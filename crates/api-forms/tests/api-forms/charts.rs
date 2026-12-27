@@ -172,9 +172,14 @@ async fn a_patient_sees_what_they_filled_in_and_nothing_else() {
     let demo = practice().await;
     let (testina, newcomer) = (testina(&demo).await, newcomer(&demo).await);
     let portal = in_the_portal(&demo, testina);
-    let (hers, others) = (doors(&demo, testina).await, doors(&demo, newcomer).await);
+    let (mut hers, others) = (doors(&demo, testina).await, doors(&demo, newcomer).await);
     all_are_closed(&demo, &others, &portal).await;
+    // The last one is for the staff: her answers are signed by then, and an amendment replaces them.
+    let amend = hers.pop().unwrap();
     all_are_open(&hers, &portal).await;
+    let why =
+        "Patients answer the forms of the portal. Everything else about a form is for the staff.";
+    assert_eq!(refused(&amend.tried_by(&portal).await, 403), why);
 
     let rows = rows::<FormSubmission>(&demo).await;
     let list = format!("{}?pageSize=100", path::SUBMISSIONS);
@@ -184,7 +189,7 @@ async fn a_patient_sees_what_they_filled_in_and_nothing_else() {
     .await;
     // Not even to ask for somebody else shows that there is anything.
     let answer = portal.get(&format!("{list}&patientId={newcomer}")).await;
-    assert!(listed(&answer).is_empty());
+    assert_eq!(refused(&answer, 404), "No such patient.");
 
     for (patient, status) in [(testina, 201), (newcomer, 404)] {
         let new = new_submission(&demo, patient).await;

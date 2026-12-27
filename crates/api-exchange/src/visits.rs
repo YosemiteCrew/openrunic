@@ -20,8 +20,8 @@ use openrunic_adapters::{
     },
 };
 use openrunic_api_core::{
-    About, Actor, Body, Caller, Created, Direction, Id, Json, Method, Outside, Page, Paging,
-    Permission, Problem, Purpose, Query, Route, needs,
+    About, Body, Caller, Created, Direction, Id, Json, Method, Outside, Page, Paging, Permission,
+    Problem, Purpose, Query, Route, needs,
 };
 use openrunic_database::{
     Filter,
@@ -403,10 +403,7 @@ pub(crate) fn routes() -> Vec<Route> {
 /// practice trusts is none, and may open rooms like its staff.
 fn staff_only(caller: &mut Caller) -> Result<(), Problem> {
     let who = caller.principal();
-    let is_patient = who.own_chart.is_some()
-        || who.actor == Actor::Patient
-        || who.roles.iter().any(|role| role == "patient-portal");
-    if !is_patient {
+    if who.own_chart.is_none() && !who.is_patient() {
         return Ok(());
     }
     let why = json!({ "reason": "staff-only" });

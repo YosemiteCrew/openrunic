@@ -15,7 +15,9 @@ use openrunic_api_payments::{
 use openrunic_database::{
     Filter,
     tables::{
-        financial::{ChargeItem, Claim, ClaimLine, PaymentAllocation, Statement, StatementStatus},
+        financial::{
+            ChargeItem, Claim, ClaimLine, Payment, PaymentAllocation, Statement, StatementStatus,
+        },
         practice::Facility,
     },
 };
@@ -679,6 +681,75 @@ async fn a_statement_moves_with_a_payment_when_that_is_said() {
     becomes(path::void_payment(apart), json!({})).await;
     assert_eq!(says().await, 2_500);
     assert_eq!(line(&demo, &bill).await.outstanding_cents, 2_500);
+}
+
+/// Nobody here knows what a euro is worth in dollars, so the balance cannot move by either of the two numbers.
+#[tokio::test]
+async fn a_payment_settles_no_statement_in_another_currency() {
+    let demo = clinic_day().await;
+    let (bill, charge) = twenty_five_dollars(&demo).await;
+    let biller = demo.signed_in_as("biller");
+    let pays = async |except: Value| {
+        let payment = paid_towards(&bill, charge, 500, &except);
+        biller.post(path::PAYMENTS, &payment).await
+    };
+    let says = async || row::<Statement>(&demo, bill.id).await.balance_cents;
+    let recorded = async || {
+        let paid = Filter::default().is("patientId", bill.patient_id);
+        demo.rows::<Payment>(&paid).await.unwrap().len()
+    };
+    let before = recorded().await;
+    let answer = pays(json!({ "currency": "EUR" })).await;
+    assert_eq!(answer.status, 409, "{answer}");
+    let expected = "A payment in EUR cannot settle a statement in USD.";
+    assert_eq!(answer.problem().unwrap().detail, expected);
+    assert_eq!((says().await, recorded().await), (2_500, before));
+
+    // Whoever does not ask for the balance to move can record it.
+    let answer = pays(json!({ "currency": "EUR", "settles": false })).await;
+    assert_eq!((answer.status, says().await), (201, 2_500), "{answer}");
+    // Whichever way the three letters are written, they are the same money.
+    let answer = pays(json!({ "currency": "usd" })).await;
+    assert_eq!((answer.status, says().await), (201, 2_000), "{answer}");
+}
+
+/// Somebody at the desk of one site gives back what was paid for a visit at another. Nobody shows them that visit, and
+/// the patient owes the money for it again all the same.
+#[tokio::test]
+async fn a_statement_moves_with_a_payment_for_a_visit_that_is_out_of_sight() {
+    let demo = clinic_day().await;
+    let elsewhere = json!({ "facilityId": demo.id_of::<Facility>("code", "RIV").await.unwrap() });
+    let of_the_visit = |bill: &Statement, visit: Uuid| {
+        Filter::default()
+            .is("patientId", bill.patient_id)
+            .is("encounterId", visit)
+    };
+    let (by_charge, charge) = twenty_five_dollars(&demo).await;
+    let by_claim = owed(&demo, 3_800).await;
+    let claim = claim_of(&demo, &by_claim).await.id;
+    for (bill, towards) in [
+        (by_charge, json!({ "chargeItemId": charge })),
+        (by_claim, json!({ "claimId": claim })),
+    ] {
+        let visit = line(&demo, &bill).await.encounter_id;
+        let charges = of_the_visit(&bill, visit);
+        alter::<ChargeItem>(&demo, &charges, elsewhere.clone()).await;
+        let near = biller_at(&demo, "CEDAR").await;
+        assert_eq!(lines(&near, bill.id).await, []);
+        let says = async || row::<Statement>(&demo, bill.id).await.balance_cents;
+
+        let part = json!({ "patientId": bill.patient_id, "amountCents": 500 });
+        let part = with(part, &towards);
+        let payment = paid_towards(&bill, charge, 500, &json!({ "allocations": [part] }));
+        let paid = near.post(path::PAYMENTS, &payment).await;
+        assert_eq!(paid.status, 201, "{paid}");
+        assert_eq!(says().await, bill.balance_cents - 500, "{towards}");
+        let paid = paid.json::<PaymentAnswer>().unwrap().id;
+        let back = json!({ "settles": true });
+        let back = near.post(&path::refund_payment(paid), &back).await;
+        assert_eq!(back.status, 200, "{back}");
+        assert_eq!(says().await, bill.balance_cents, "{towards}");
+    }
 }
 
 /// Nobody asks for the money any more, so what the statement said last is what was given up.

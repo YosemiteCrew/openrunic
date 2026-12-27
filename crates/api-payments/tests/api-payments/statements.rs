@@ -766,13 +766,14 @@ async fn patients_see_their_own_statements() {
     let own = statement(&demo, patient, json!({ "status": "SENT" })).await;
     let of_the_other = statement(&demo, other, json!({ "status": "SENT" })).await;
     let portal = in_the_portal(&demo, patient);
-    for query in [String::new(), format!("?patientId={other}")] {
-        let list = portal.get(&format!("{}{query}", path::STATEMENTS)).await;
-        let list: Page<StatementAnswer> = list.json().unwrap();
-        let ids: Vec<_> = list.data.iter().map(|statement| statement.id).collect();
-        assert!(!ids.contains(&of_the_other.id));
-        assert_eq!(ids.contains(&own.id), query.is_empty());
-    }
+    let list: Page<StatementAnswer> = portal.get(path::STATEMENTS).await.json().unwrap();
+    let ids: Vec<_> = list.data.iter().map(|statement| statement.id).collect();
+    assert!(ids.contains(&own.id) && !ids.contains(&of_the_other.id));
+    let of_them = format!("{}?patientId={other}", path::STATEMENTS);
+    assert_eq!(
+        refusal(&portal.get(&of_them).await),
+        (404, "No such patient.".to_owned(), vec![])
+    );
     assert_eq!(portal.get(&path::statement(own.id)).await.status, 200);
     let answer = portal.get(&path::statement(of_the_other.id)).await;
     assert_eq!(

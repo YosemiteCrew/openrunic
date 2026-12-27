@@ -3,34 +3,42 @@
 //! This is the one list of it. A table that is not here cannot be read or written by a route at all,
 //! and a route has no way to say anything else about one that is.
 //!
-//! A new table needs an answer to three questions. Whose is a row: one patient's, everybody's who may
-//! use the route, or only the staff's? Does it belong to a site? And what does the audit trail say
-//! about it beyond which fields changed?
+//! A new table needs an answer to four questions. Whose is a row: one patient's, everybody's who may
+//! use the route, or only the staff's? Does it belong to a site? May the patient whose it is see every
+//! one of them? And what does the audit trail say about it beyond which fields changed?
 
-use openrunic_database::tables::{
-    Table,
-    care::{CarePlan, CareTeam, CareTeamParticipant, Device, Goal},
-    clinical::{
-        AllergyIntolerance, ClinicalNote, Condition, Encounter, Immunization, MedicationRequest,
-        MedicationStatement, NoteAddendum, Observation, PrescriptionFill, Procedure,
+use openrunic_database::{
+    Filter,
+    tables::{
+        Table,
+        care::{CarePlan, CareTeam, CareTeamParticipant, Device, Goal},
+        clinical::{
+            AllergyIntolerance, ClinicalNote, Condition, Encounter, Immunization,
+            MedicationRequest, MedicationStatement, NoteAddendum, NoteState, Observation,
+            ObservationStatus, PrescriptionFill, Procedure,
+        },
+        financial::{
+            ChargeItem, Claim, ClaimLine, ClaimStatusHistory, Payment, PaymentAllocation,
+            Remittance, RemittanceLine, Statement, StatementStatus,
+        },
+        forms::{FormDefinition, FormPromotedValue, FormSubmission},
+        inbox::{Message, MessageThread, Task, ThreadKind},
+        orders::{
+            DiagnosticReport, DiagnosticReportStatus, ImagingStudy, Referral, ResultObservation,
+            ServiceRequest, Specimen,
+        },
+        practice::{
+            Facility, Organisation, Permission, Role, RoleAssignment, RolePermission, User,
+            UserFacility,
+        },
+        records::{BreakGlassGrant, ConsentGrant, TerminologyCode, ValueSet},
+        registration::{
+            Coverage, Document, DocumentStatus, Patient, PatientIdentifier, Payer, RelatedPerson,
+            SensitivityClass,
+        },
+        scheduling::{Appointment, AppointmentStatusHistory, TelehealthVisit},
+        stock::{StockItem, StockLot, StockLotStatusChange, StockMovement, StockPosting},
     },
-    financial::{
-        ChargeItem, Claim, ClaimLine, ClaimStatusHistory, Payment, PaymentAllocation, Remittance,
-        RemittanceLine, Statement,
-    },
-    forms::{FormDefinition, FormPromotedValue, FormSubmission},
-    inbox::{Message, MessageThread, Task},
-    orders::{
-        DiagnosticReport, ImagingStudy, Referral, ResultObservation, ServiceRequest, Specimen,
-    },
-    practice::{
-        Facility, Organisation, Permission, Role, RoleAssignment, RolePermission, User,
-        UserFacility,
-    },
-    records::{BreakGlassGrant, ConsentGrant, TerminologyCode, ValueSet},
-    registration::{Coverage, Document, Patient, PatientIdentifier, Payer, RelatedPerson},
-    scheduling::{Appointment, AppointmentStatusHistory, TelehealthVisit},
-    stock::{StockItem, StockLot, StockLotStatusChange, StockMovement, StockPosting},
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -89,6 +97,9 @@ pub struct Limits<T> {
     pub is_account: bool,
     /// Which site it belongs to.
     pub site: Site,
+    /// Which rows of their own chart a patient may see. The others are not finished yet, or are for the practice to
+    /// talk about first. It holds for every way to them: the portal, its assistant, and a program the patient uses.
+    pub for_patients: fn(Filter) -> Filter,
     /// What to say when there is one like it already. `{mrn}` stands for that field of the new row.
     pub taken: Option<&'static str>,
     /// What an entry about a row says besides the names of its fields, given the row and what it was
@@ -106,6 +117,7 @@ impl<T> Limits<T> {
             chart: Chart::Of("patientId"),
             is_account: false,
             site: Site::None,
+            for_patients: |filter| filter,
             taken: None,
             noted: |_, _| json!({}),
         }
@@ -283,6 +295,7 @@ impl Kept for Encounter {
 
 impl Kept for ClinicalNote {
     const LIMITS: Limits<Self> = Limits {
+        for_patients: |filter| filter.is_one_of("state", [NoteState::Signed, NoteState::Amended]),
         noted: |row, before| match before {
             None => json!({ "state": row.state }),
             Some(before) if before.state == row.state => json!({}),
@@ -333,8 +346,18 @@ impl Kept for Immunization {
 }
 
 impl Kept for Observation {
-    const LIMITS: Limits<Self> = Limits::of_a_patient("observation", "observation");
+    const LIMITS: Limits<Self> = Limits {
+        for_patients: |filter| filter.is_one_of("status", SETTLED),
+        ..Limits::of_a_patient("observation", "observation")
+    };
 }
+
+/// A value that somebody stands by. Every other one may still change, or was taken back.
+const SETTLED: [ObservationStatus; 3] = [
+    ObservationStatus::Final,
+    ObservationStatus::Amended,
+    ObservationStatus::Corrected,
+];
 
 impl Kept for CareTeam {
     const LIMITS: Limits<Self> = Limits::of_a_patient("care team", "careTeam");
@@ -382,6 +405,15 @@ impl Kept for Specimen {
 
 impl Kept for DiagnosticReport {
     const LIMITS: Limits<Self> = Limits {
+        for_patients: |filter| {
+            let settled = [
+                DiagnosticReportStatus::Final,
+                DiagnosticReportStatus::Amended,
+                DiagnosticReportStatus::Corrected,
+                DiagnosticReportStatus::Appended,
+            ];
+            filter.is_one_of("status", settled)
+        },
         noted: |row, before| {
             let before = before.map(|before| before.status);
             let flag = json!({ "abnormalFlag": row.abnormal_flag });
@@ -392,7 +424,10 @@ impl Kept for DiagnosticReport {
 }
 
 impl Kept for ResultObservation {
-    const LIMITS: Limits<Self> = Limits::of_a_patient("analyte", "resultObservation");
+    const LIMITS: Limits<Self> = Limits {
+        for_patients: |filter| filter.is_one_of("status", SETTLED),
+        ..Limits::of_a_patient("analyte", "resultObservation")
+    };
 }
 
 impl PartOf<DiagnosticReport> for ResultObservation {
@@ -413,6 +448,12 @@ impl Kept for Referral {
 
 impl Kept for Document {
     const LIMITS: Limits<Self> = Limits {
+        // What is in the inbox was looked at by nobody, and it can belong to somebody else.
+        for_patients: |filter| {
+            filter
+                .is("status", DocumentStatus::Filed)
+                .is("sensitivityClass", SensitivityClass::Normal)
+        },
         noted: |row, before| {
             let before = before.map(|before| before.status);
             let category = json!({ "category": row.category });
@@ -438,13 +479,24 @@ impl Kept for Task {
 
 impl Kept for MessageThread {
     const LIMITS: Limits<Self> = Limits {
+        for_patients: with_the_patient,
         noted: |row, _| json!({ "kind": row.kind }),
         ..Limits::of_a_patient("message thread", "messageThread")
     };
 }
 
+/// The staff talk about a patient among themselves as well.
+fn with_the_patient(filter: Filter) -> Filter {
+    filter.is("kind", ThreadKind::Patient)
+}
+
 impl Kept for Message {
-    const LIMITS: Limits<Self> = Limits::of_a_patient("message", "message");
+    const LIMITS: Limits<Self> = Limits {
+        for_patients: |filter| {
+            filter.whose::<MessageThread>("threadId", with_the_patient(Filter::default()))
+        },
+        ..Limits::of_a_patient("message", "message")
+    };
 }
 
 // Money.
@@ -532,6 +584,11 @@ impl PartOf<Remittance> for RemittanceLine {
 
 impl Kept for Statement {
     const LIMITS: Limits<Self> = Limits {
+        // One that was not sent yet is the practice's own business, and so is one that was taken back or written off:
+        // nobody has told the patient about it.
+        for_patients: |filter| {
+            filter.is_one_of("status", [StatementStatus::Sent, StatementStatus::Paid])
+        },
         noted: |row, before| {
             let balance =
                 json!({ "balanceCents": row.balance_cents, "dunningCycle": row.dunning_cycle });

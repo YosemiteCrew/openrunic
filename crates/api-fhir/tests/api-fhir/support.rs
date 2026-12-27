@@ -32,10 +32,12 @@ pub async fn with(routes: Vec<Route>) -> Demo {
     Demo::with(routes, equip).await.unwrap()
 }
 
-/// The clinician, with every role there is and every site.
+/// The clinician, with every site and every role there is for the staff.
 pub fn somebody_with_every_role(demo: &Demo) -> Principal {
+    let staff = permission::ROLES.into_iter();
+    let staff = staff.filter(|role| *role != "patient-portal");
     Principal {
-        roles: permission::ROLES.map(str::to_owned).into(),
+        roles: staff.map(str::to_owned).collect(),
         ..demo.principal("clinician")
     }
 }

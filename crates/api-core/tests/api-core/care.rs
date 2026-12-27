@@ -707,6 +707,67 @@ async fn a_page_ends_at_the_first_patient_out_of_reach() {
     assert_eq!(clinician.get(&refused).await.status, 404);
 }
 
+/// That there is no such row, or how many there are, is something about the patient as well.
+#[tokio::test]
+async fn whoever_has_no_reason_does_not_learn_that_there_is_nothing_either() {
+    let demo = Demo::new(over::<CareTeam>()).await.unwrap();
+    let there = Somewhere::of(&demo).await;
+    let practice = demo.open().await.unwrap();
+    let [planned, empty] = [newcomer(&practice).await, newcomer(&practice).await];
+    for _ in 0..2 {
+        plan(&practice, planned).await;
+    }
+    practice.commit().await.unwrap();
+    let clinician = demo.signed_in_as("clinician");
+    let teams = all::<CareTeam>();
+    let asks = async |question: String, about: Uuid, reason: Option<&str>| {
+        let before = demo.trail().await.unwrap().len();
+        let answer = clinician.get(&format!("{teams}?{question}")).await;
+        let entries = trail_since(&demo, before).await;
+        let expected = reason.map_or("chart.access.denied", |_| "chart.access");
+        assert_eq!(actions(&entries), [expected], "{question}");
+        assert_eq!(entries[0].patient_id, Some(about), "{question}");
+        assert_eq!(
+            noted(&entries[0], "relationship").as_str(),
+            reason,
+            "{question}"
+        );
+        answer
+    };
+
+    let nobody = Uuid::now_v7();
+    let mut answers = Vec::new();
+    for (question, about) in [
+        // There are two, one page of them, and this is the page after it.
+        (format!("patientId={planned}&page=2"), planned),
+        ("page=2".to_owned(), planned),
+        (format!("patientId={empty}"), empty),
+        (format!("patientId={nobody}"), nobody),
+    ] {
+        let answer = asks(question, about, None).await;
+        assert_eq!(answer.status, 404, "{answer}");
+        answers.push(said(&answer));
+    }
+    answers.dedup();
+    assert_eq!(answers.len(), 1, "{answers:?}");
+
+    // For somebody with a reason both are answers, and it is written down that the chart was opened for them.
+    let practice = demo.open().await.unwrap();
+    for patient in [planned, empty] {
+        Visit(json!({})).add(&practice, &there, patient).await;
+    }
+    practice.commit().await.unwrap();
+    for (question, about, there_are) in [
+        (format!("patientId={planned}&page=2"), planned, 2),
+        ("page=2".to_owned(), planned, 2),
+        (format!("patientId={empty}"), empty, 0),
+    ] {
+        let page = asks(question, about, Some("facility-activity")).await;
+        let page = rows::<CareTeam>(&page);
+        assert_eq!((page.len(), page.page.total), (0, there_are));
+    }
+}
+
 /// What an answer says, without what is different in every answer.
 fn said(answer: &Answered) -> Value {
     let mut problem: Value = answer.json().unwrap();

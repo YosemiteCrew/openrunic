@@ -343,11 +343,6 @@ async fn nothing_of_another_practice_is_there() {
         let person = demo.signed_in_as(role);
         for ask in theirs.all() {
             let answer = ask.by(&person).await;
-            if ask.address.contains('?') {
-                let page: Value = answer.json().unwrap();
-                assert_eq!((&page["items"], &page["total"]), (&json!([]), &json!(0)));
-                continue;
-            }
             assert_eq!(answer.status, 404, "{} as {role}: {answer}", ask.address);
         }
         let new = person.post(path::REFERRALS, &theirs.new_referral()).await;

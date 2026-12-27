@@ -42,7 +42,7 @@ async fn what_is_not_there_is_not_there_on_any_route() {
         dose: Uuid::now_v7(),
         observation: Uuid::now_v7(),
     };
-    for ask in nothing.every_route().iter().filter(|ask| !ask.lists()) {
+    for ask in nothing.every_route() {
         let answer = ask.by(&clinician).await;
         assert_eq!(answer.status, 404, "{ask}: {answer}");
         let detail = answer.problem().unwrap().detail;
@@ -107,10 +107,7 @@ async fn nothing_of_another_practice_is_there() {
     let before = theirs.contents(&other).await;
     for ask in theirs.every_route() {
         let answer = ask.by(&clinician).await;
-        if ask.lists() {
-            let page: Page<Value> = answer.json().unwrap();
-            assert_eq!((page.data.len(), page.page.total), (0, 0), "{ask}");
-        } else if ask.route() == "POST /bff/v0/encounters" {
+        if ask.route() == "POST /bff/v0/encounters" {
             // The site comes first, and is one that this clinician was not granted.
             assert_eq!(answer.status, 403, "{ask}: {answer}");
         } else {
@@ -128,7 +125,12 @@ async fn a_patient_sees_their_own_chart_and_no_other() {
     let own = Chart::of(&demo, patient.user, clinician.user).await;
     for ask in own.every_route() {
         let answer = ask.by(&patient).await;
-        let expected = if ask.method == Method::GET { 200 } else { 403 };
+        let expected = match ask.method {
+            // Nobody has put their name under it yet.
+            Method::GET if ask.path == path::note(own.draft) => 404,
+            Method::GET => 200,
+            _ => 403,
+        };
         assert_eq!(answer.status, expected, "{ask}: {answer}");
     }
 
@@ -139,12 +141,7 @@ async fn a_patient_sees_their_own_chart_and_no_other() {
         .filter(|ask| ask.method == Method::GET)
     {
         let answer = ask.by(&patient).await;
-        if ask.lists() {
-            let page: Page<Value> = answer.json().unwrap();
-            assert_eq!((page.data.len(), page.page.total), (0, 0), "{ask}");
-        } else {
-            assert_eq!(answer.status, 404, "{ask}: {answer}");
-        }
+        assert_eq!(answer.status, 404, "{ask}: {answer}");
     }
 
     for list in LISTS {

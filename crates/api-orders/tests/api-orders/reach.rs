@@ -30,7 +30,8 @@ struct Wish {
     body: Value,
     /// What is said to somebody who has nothing to do with the patient.
     refusal: &'static str,
-    /// The status when there is no such thing at all. A list is empty then, and nothing is reported.
+    /// The status when there is no such thing at all. A list that names nobody is empty then, and nothing is
+    /// reported.
     without: u16,
 }
 
@@ -74,7 +75,7 @@ async fn wishes(practice: Practice, chart: Chart) -> Vec<Wish> {
     };
     let list = |of: &str| {
         let address = format!("{of}?patientId={}", chart.patient);
-        wish(Method::GET, address, json!({}), NO_PATIENT, 200)
+        wish(Method::GET, address, json!({}), NO_PATIENT, 404)
     };
     let read = |address, refusal| wish(Method::GET, address, json!({}), refusal, 404);
     let change = |address, body, refusal| wish(Method::PATCH, address, body, refusal, 404);

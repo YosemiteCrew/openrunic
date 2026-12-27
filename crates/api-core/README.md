@@ -195,6 +195,8 @@ pub struct AppointmentQuery {
 | This one, if there is one                 | `caller.find::<T>(id)`                                           |
 | One page of those that match              | `caller.list::<T>(&filter, &order, paging)`                      |
 | All of them, when they are few            | `caller.all::<T>(&filter, &order)`, `caller.first`               |
+| Whether a closed site has more of them    | `caller.leaves_out::<T>(&filter)`                                |
+| What somebody owes, at whichever site     | `caller.across_sites::<T>(&filter, &order)`                      |
 | What belongs to them: lines of a claim    | `caller.parts(&claims, &order)`                                  |
 | One page of that: the addenda of a note   | `caller.page_of_parts(&note, &order, paging)`                    |
 | What they name: the product of a movement | `caller.named_by(&movements)`                                    |
@@ -224,11 +226,15 @@ it. A table that is not in it cannot be read.
 - **The patient.** Whoever is asking has to look after everybody whose chart a row is in: be in the care
   team, have seen or be booked for them, have a task about them from somebody else, or work at a site
   they have been to within a year. Otherwise there is "No such patient.", and the attempt is written
-  down. A row that is in nobody's chart is not asked about. For what somebody owes and who pays it the
+  down. A filter that names a patient is asked about in the same way, also when nothing matches it or the
+  page is past the last one. A row that is in nobody's chart is not asked about. For what somebody owes and who pays it the
   year does not count, because a bill can be paid long after the last visit: `Limits::of_an_account`.
 - **One's own chart.** A patient in the portal finds their own rows, at whichever site they were written,
-  and what the practice shares, such as its sites. Of everything else there is none. To change something
-  at a site they need a grant for it like everybody else.
+  and what the practice shares, such as its sites. Of everything else there is none. Of what is in their
+  chart they find what is meant for them, whichever program they use: notes that are signed, results that
+  are settled, documents that are filed and in no special class, conversations with them, and statements
+  that were sent. `for_patients` says it for each table. To change something at a site they need a grant
+  for it like everybody else.
 
 `every_chart` is for the few lists that cannot ask for the third: finding a patient, the diary of a day,
 declaring an emergency, a number about the whole practice, and an export. Each is a `Purpose` and needs
@@ -454,6 +460,8 @@ When the server starts, and in the test that makes the document:
 On every request, before the function runs:
 
 - the token, the practice and the permissions,
+- that a token for single kinds of records, such as `user/Observation.rs`, is used under `/fhir`. Nothing else
+  can tell what kind of record it is asked for,
 - the identifier, the query and the body, against what is published,
 - how large the body is.
 

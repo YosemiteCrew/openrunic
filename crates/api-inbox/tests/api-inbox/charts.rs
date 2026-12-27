@@ -39,10 +39,22 @@ struct Door {
 
 impl Pile {
     async fn of(demo: &Demo, patient: Option<Uuid>) -> Self {
+        Self::with(demo, patient, json!({}), json!({})).await
+    }
+
+    /// The same, with documents and a thread that are meant for the patient.
+    async fn meant_for(demo: &Demo, patient: Uuid) -> Self {
+        let (filed, asked) = (json!({ "status": "FILED" }), json!({ "kind": "PATIENT" }));
+        Self::with(demo, Some(patient), filed, asked).await
+    }
+
+    /// The same, with something else about the documents and the thread.
+    async fn with(demo: &Demo, patient: Option<Uuid>, filed: Value, asked: Value) -> Self {
         let theirs = json!({ "patientId": patient });
-        let document = async || document(demo, theirs.clone()).await.id;
+        let filed = with(filed, theirs.clone());
+        let document = async || document(demo, filed.clone()).await.id;
         let task = async || task(demo, theirs.clone()).await.id;
-        let thread = thread(demo, theirs.clone()).await;
+        let thread = thread(demo, with(asked, theirs.clone())).await;
         Self {
             documents: [document().await, document().await, document().await],
             tasks: [task().await, task().await],
@@ -319,8 +331,14 @@ async fn a_patient_sees_their_own_chart_and_nothing_else() {
         assert_eq!(doors.len(), 7);
         doors
     };
-    for chart in [Some(newcomer), None] {
-        let doors = theirs(Pile::of(&demo, chart).await.doors(testina, newer));
+    // What is in their own chart and not filed yet, and what the staff write to each other about them, is not
+    // for them either.
+    for pile in [
+        Pile::meant_for(&demo, newcomer).await,
+        Pile::of(&demo, None).await,
+        Pile::of(&demo, Some(testina)).await,
+    ] {
+        let doors = theirs(pile.doors(testina, newer));
         let before = everything(&demo).await;
         all_are_closed(&doors, &portal).await;
         assert!(
@@ -328,18 +346,28 @@ async fn a_patient_sees_their_own_chart_and_nothing_else() {
             "somebody changed what is not theirs"
         );
     }
-    let doors = Pile::of(&demo, Some(testina)).await.doors(testina, newer);
-    all_are_open(&theirs(doors), &portal).await;
+    let pile = Pile::meant_for(&demo, testina).await;
+    all_are_open(&theirs(pile.doors(testina, newer)), &portal).await;
 
-    for (list, rows) in [
-        (path::DOCUMENTS, rows::<Document>(&demo).await),
-        (path::THREADS, rows::<MessageThread>(&demo).await),
+    for (list, rows, column, value) in [
+        (
+            path::DOCUMENTS,
+            rows::<Document>(&demo).await,
+            "status",
+            "FILED",
+        ),
+        (
+            path::THREADS,
+            rows::<MessageThread>(&demo).await,
+            "kind",
+            "PATIENT",
+        ),
     ] {
-        let hers = |row: &Value| row["patientId"] == json!(testina);
+        let hers = |row: &Value| row["patientId"] == json!(testina) && row[column] == value;
         finds(&portal, &format!("{list}?pageSize=100"), &rows, hers).await;
         // Not even to ask for somebody else shows that there is anything.
         let others = portal.get(&format!("{list}?patientId={newcomer}")).await;
-        assert!(listed(&others).is_empty(), "{list}");
+        assert_eq!(refused(&others, 404), "No such patient.", "{list}");
     }
 
     for (chart, status) in [(Some(testina), 201), (Some(newcomer), 404), (None, 404)] {

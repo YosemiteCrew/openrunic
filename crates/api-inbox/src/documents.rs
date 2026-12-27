@@ -318,7 +318,8 @@ pub(crate) fn routes() -> Vec<Route> {
                 tag: DOCUMENTS.tag,
                 summary: "Record that a newer document replaces this one.",
                 description: "The document becomes superseded and points at its replacement, which \
-                    must already exist and must not be the document itself.",
+                    must already exist, must not be the document itself, and must not have been \
+                    replaced or taken back.",
                 answers: moved,
             },
         ),
@@ -501,6 +502,12 @@ async fn supersede(
     }
     // The newer one can be in another chart, and to point at it is to reach into that one too.
     let newer: Document = caller.read(newer).await?;
+    // Two that each point at the other would both be out of date, and nobody would know which one counts.
+    if let DocumentStatus::Superseded | DocumentStatus::EnteredInError = newer.status {
+        return Err(Problem::conflict(
+            "The replacement does not count any more itself: it was replaced or taken back.",
+        ));
+    }
     let superseded = json!({ "status": to, "supersededById": newer.id });
     Ok(Json(caller.update(document, &superseded).await?.into()))
 }

@@ -58,4 +58,11 @@ impl Principal {
     pub fn permissions(&self) -> BTreeSet<Permission> {
         permission::of_roles(&self.roles)
     }
+
+    /// Whether it is a patient, who sees no more than their own chart, and of that what is meant for them. Whoever has
+    /// the role of the portal is one as well, whatever the token says they are.
+    #[must_use]
+    pub fn is_patient(&self) -> bool {
+        self.actor == Actor::Patient || self.roles.iter().any(|role| role == "patient-portal")
+    }
 }

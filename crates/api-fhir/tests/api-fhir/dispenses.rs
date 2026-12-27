@@ -287,7 +287,9 @@ async fn a_patient_reads_what_they_were_handed_and_nothing_else() {
         assert_eq!(found, all, "{list}");
     }
     let of_another = format!("/fhir/MedicationDispense?patient={}", other.id);
-    assert_eq!(ids(&get(&person, &of_another).await), [""; 0]);
+    let of_another = person.get(&of_another).await;
+    assert_eq!(of_another.status, 404);
+    assert_eq!(complaints(&of_another), ["not-found: No such patient."]);
 }
 
 /// What came in, what was thrown away and what was taken for the ward stand in the same ledger. They say what

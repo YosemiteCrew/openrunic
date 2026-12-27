@@ -91,9 +91,17 @@ async fn lines(
     Id(id): Id,
 ) -> Result<Json<Page<StatementLineAnswer>>, Problem> {
     let statement: Statement = caller.read(id).await?;
-    let ledger = Ledger::of(caller, &statement).await?;
+    let charges = caller.all(&charged_to(&statement), &BY_DAY).await?;
+    let ledger = Ledger::of(caller, &statement, charges).await?;
     Ok(Json(Page::whole(ledger.lines(), 500)))
 }
+
+/// The charges of whoever a statement is for.
+fn charged_to(statement: &Statement) -> Filter {
+    Filter::default().is("patientId", statement.patient_id)
+}
+
+const BY_DAY: [Order; 2] = [Order::Rising("serviceDate"), Order::Rising("id")];
 
 /// Statements that somebody still has to pay, with what was open on their visits before a payment moved.
 /// Nobody else can change one of them until this request is over.
@@ -125,12 +133,18 @@ impl Owed {
 
     /// Moves each balance by as much as its visits have moved.
     ///
-    /// It is not set to what they come to. Whoever has no grant for a site does not see the visits there, and
-    /// a balance that another program brought along has no visits at all.
-    pub(crate) async fn settle(self, caller: &mut Caller) -> Result<(), Problem> {
+    /// It is not set to what they come to, because a balance that another program brought along has no visits at all. A
+    /// payment in another currency is refused: nobody here knows how much of the balance it would be.
+    pub(crate) async fn settle(self, caller: &mut Caller, currency: &str) -> Result<(), Problem> {
         for (statement, before) in self.0 {
             let moved = outstanding(caller, &statement).await? - before;
             if moved != 0 {
+                let asks_for = &statement.currency;
+                if !asks_for.eq_ignore_ascii_case(currency) {
+                    return Err(Problem::conflict(format!(
+                        "A payment in {currency} cannot settle a statement in {asks_for}."
+                    )));
+                }
                 let balance = i64::from(statement.balance_cents) + moved;
                 let settled = json!({ "balanceCents": balance });
                 caller.update(statement, &settled).await?;
@@ -140,9 +154,12 @@ impl Owed {
     }
 }
 
-/// What the visits of a statement come to.
+/// What the visits of a statement come to, at whichever site they were. Somebody at another one can take a payment for
+/// them, and the patient owes that much less then.
 async fn outstanding(caller: &mut Caller, statement: &Statement) -> Result<i64, Problem> {
-    let lines = Ledger::of(caller, statement).await?.lines();
+    let charges = charged_to(statement);
+    let charges = caller.across_sites(&charges, &BY_DAY).await?;
+    let lines = Ledger::of(caller, statement, charges).await?.lines();
     Ok(lines.iter().map(|line| line.outstanding_cents).sum())
 }
 
@@ -170,10 +187,14 @@ struct Ledger {
 }
 
 impl Ledger {
-    async fn of(caller: &mut Caller, statement: &Statement) -> Result<Self, Problem> {
+    /// The ledger of a statement, from these charges of the patient.
+    async fn of(
+        caller: &mut Caller,
+        statement: &Statement,
+        charges: Vec<ChargeItem>,
+    ) -> Result<Self, Problem> {
         let theirs = Filter::default().is("patientId", statement.patient_id);
-        let order = [Order::Rising("serviceDate"), Order::Rising("id")];
-        let visits = within(statement, caller.all(&theirs, &order).await?);
+        let visits = within(statement, charges);
 
         let encounters = visits.keys().map(|(_, encounter)| encounter);
         let about = theirs.clone().is_one_of("encounterId", encounters);

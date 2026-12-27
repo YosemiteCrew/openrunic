@@ -180,10 +180,12 @@ async fn what_was_shown_is_counted_and_only_so_much_of_it_named() {
     let clinician = demo.signed_in_as("clinician");
     let desk = format!("/desk/{patient}");
 
-    // Nothing that was shown is nothing to write down.
+    // Nothing was shown. That somebody has looked into the chart is all there is to write down.
     let before = demo.trail().await.unwrap().len();
     assert_eq!(clinician.get(&desk).await.json::<usize>().unwrap(), 0);
-    assert_eq!(trail_since(&demo, before).await, []);
+    let entries = trail_since(&demo, before).await;
+    assert_eq!(actions(&entries), ["chart.access"]);
+    assert_eq!(entries[0].patient_id, Some(patient));
 
     // A row in nobody's chart does not make it unclear whose chart the others are in.
     demo.insert::<Document>(&fax()).await.unwrap();

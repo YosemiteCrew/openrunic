@@ -184,12 +184,8 @@ fn principal(claims: &Map<String, Value>) -> Option<Principal> {
     } else {
         None
     };
-    let patient = actor == Actor::Patient || roles.iter().any(|role| role == "patient-portal");
-    if patient && own_chart.is_none() {
-        return None;
-    }
     let facilities = words(claims.get("facilities")).into_iter();
-    Some(Principal {
+    let principal = Principal {
         subject: text("sub")?.to_owned(),
         practice: Uuid::try_parse(text("tenant")?).ok()?,
         actor,
@@ -202,7 +198,10 @@ fn principal(claims: &Map<String, Value>) -> Option<Principal> {
         scopes,
         own_chart,
         purpose_of_use: text("purpose_of_use").unwrap_or("TREAT").to_owned(),
-    })
+    };
+    // Without a chart of their own nothing would keep a patient out of those of the others.
+    let is_somebody = !principal.is_patient() || principal.own_chart.is_some();
+    is_somebody.then_some(principal)
 }
 
 /// Several words, with spaces between them or as a list. What is not a word is left out: it can only

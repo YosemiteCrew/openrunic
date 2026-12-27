@@ -62,7 +62,8 @@ Findings that shape the FHIR boundary (researched August 2026):
   boot. SMART App Launch (v2 granular scopes) and SMART Backend Services are the outstanding piece:
   `.well-known/smart-configuration` is served and claims only the launch modes that exist, but
   there is no authorisation server behind it. The data-access layer already enforces scope-to-filter
-  rules, which is what keeps that layering additive.
+  rules, which is what keeps that layering additive. A token whose scopes name single kinds of records,
+  such as `user/Observation.rs`, is accepted under `/fhir` and nowhere else.
 
 ## Future considerations, not current claims
 

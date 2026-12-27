@@ -9,7 +9,7 @@ use openrunic_api_core::{
     About, Caller, Event, Id, Json, Method, Permission, Problem, Route, needs,
 };
 use openrunic_ccda as ccda;
-use openrunic_ccda::{CodedValue, SectionName, Status, Timestamp};
+use openrunic_ccda::{CodedValue, Gap, SectionName, Status, Timestamp};
 use openrunic_database::{
     Filter, Order,
     tables::{
@@ -42,7 +42,7 @@ use crate::path;
 pub struct ChartSummary {
     /// The document, as XML.
     pub document: String,
-    /// The sections that are not in it because whoever asked may not see them, such as `results`. The
+    /// The sections of which something is not in it because whoever asked may not see it, such as `results`. The
     /// document says so too.
     pub withheld: Vec<String>,
 }
@@ -61,6 +61,8 @@ pub(crate) fn routes() -> Vec<Route> {
                 own routes, so each section is included only where the caller holds that permission - and \
                 `withheld` names the ones that were not. A section silently missing is indistinguishable \
                 from a section that is empty, and those mean opposite things to the clinician receiving it. \
+                It names `encounters` also when some were at a site without a grant: the section has the \
+                others then, and says that there are more. \
                 What did not happen or was entered in error is not in the document, and a problem that is \
                 not confirmed says so.",
             answers: &[(
@@ -120,6 +122,8 @@ async fn write(caller: &mut Caller, Id(id): Id) -> Result<Json<ChartSummary>, Pr
         ..ccda::Document::default()
     };
     let theirs = Filter::default().is("patientId", id);
+    let whole = withheld.iter().map(|section| (*section, Gap::Everything));
+    let mut gaps: Vec<_> = whole.collect();
     for section in &included {
         match section {
             SectionName::Allergies => document.allergies = allergies(caller, &theirs).await?,
@@ -128,7 +132,14 @@ async fn write(caller: &mut Caller, Id(id): Id) -> Result<Json<ChartSummary>, Pr
             SectionName::Results => document.results = results(caller, &theirs).await?,
             SectionName::Vitals => document.vitals = vitals(caller, &theirs).await?,
             SectionName::Immunisations => document.immunisations = doses(caller, &theirs).await?,
-            SectionName::Encounters => document.encounters = visits(caller, &theirs).await?,
+            SectionName::Encounters => {
+                let real = took_place(&theirs);
+                document.encounters = visits(caller, &real).await?;
+                if caller.leaves_out::<Encounter>(&real).await? {
+                    gaps.push((*section, Gap::Something));
+                    withheld.push(*section);
+                }
+            }
             SectionName::Plan => document.plan = plan(caller, &theirs).await?,
             SectionName::SocialHistory => document.social_history = habits(caller, &theirs).await?,
         }
@@ -150,7 +161,7 @@ async fn write(caller: &mut Caller, Id(id): Id) -> Result<Json<ChartSummary>, Pr
         metadata,
     });
     Ok(Json(ChartSummary {
-        document: document.write(&withheld),
+        document: document.write(&gaps),
         withheld: left_out,
     }))
 }
@@ -624,16 +635,17 @@ async fn doses(caller: &mut Caller, theirs: &Filter) -> Result<Vec<ccda::Immunis
 }
 
 /// The visits that have taken place, or are taking place.
-async fn visits(caller: &mut Caller, theirs: &Filter) -> Result<Vec<ccda::Encounter>, Problem> {
-    let real = theirs.clone().is_one_of(
-        "status",
-        [
-            EncounterStatus::InProgress,
-            EncounterStatus::OnHold,
-            EncounterStatus::Completed,
-        ],
-    );
-    let rows: Vec<Encounter> = caller.all(&real, &[Order::Falling("startedAt")]).await?;
+fn took_place(theirs: &Filter) -> Filter {
+    let real = [
+        EncounterStatus::InProgress,
+        EncounterStatus::OnHold,
+        EncounterStatus::Completed,
+    ];
+    theirs.clone().is_one_of("status", real)
+}
+
+async fn visits(caller: &mut Caller, real: &Filter) -> Result<Vec<ccda::Encounter>, Problem> {
+    let rows: Vec<Encounter> = caller.all(real, &[Order::Falling("startedAt")]).await?;
     let visit = |row: Encounter| ccda::Encounter {
         id: unique(row.id),
         kind: CodedValue::named(row.reason_text.unwrap_or_else(|| {

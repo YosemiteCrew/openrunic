@@ -512,6 +512,49 @@ impl Caller {
         self.several(filter, order, 0..u32::MAX, Aim::Read).await
     }
 
+    /// Every row about money that matches, at whichever site it was written, for working out what a patient owes
+    /// altogether. What they owe does not depend on who is at the desk.
+    ///
+    /// Whoever is asking has to look after the patient all the same. None of these rows is for them to see, so nothing
+    /// is written down about any: only what comes out of them may go into an answer. It does not compile for a table
+    /// that says something about care.
+    ///
+    /// # Errors
+    ///
+    /// 404 when one is about a patient whom whoever is asking has nothing to do with.
+    pub async fn across_sites<T: Kept>(
+        &mut self,
+        filter: &Filter,
+        order: &[Order],
+    ) -> Result<Vec<T>, Problem> {
+        const { assert!(T::LIMITS.is_account, "these rows are about more than money") };
+        let filter = self.in_own_chart(&T::LIMITS, filter);
+        let practice = self.practice().await?;
+        let rows: Vec<T> = practice.list(&filter, order, 0..u32::MAX).await?;
+        let places = self.places(&rows).await?;
+        let charts = places.iter().filter_map(|place| place.chart);
+        if self.looks_after::<T>(charts).await? {
+            Ok(rows)
+        } else {
+            Err(no_patient())
+        }
+    }
+
+    /// Whether [`all`](Self::all) leaves out any that match, because they are at a site without a grant. This is for
+    /// something that would look complete without them, and it says nothing about them but that they are there.
+    ///
+    /// # Errors
+    ///
+    /// 404 when the question names a patient whom whoever is asking has nothing to do with.
+    pub async fn leaves_out<T: Kept>(&mut self, filter: &Filter) -> Result<bool, Problem> {
+        self.may_ask_about::<T>(filter).await?;
+        let everywhere = self.in_own_chart(&T::LIMITS, filter);
+        let within_reach = self.within_reach(&T::LIMITS, filter, Aim::Read);
+        let practice = self.practice().await?;
+        let all = practice.count::<T>(&everywhere).await?;
+        Ok(practice.count::<T>(&within_reach).await? < all)
+    }
+
     /// The first row that matches, in this order.
     ///
     /// # Errors
@@ -629,17 +672,7 @@ impl Caller {
     ) -> Result<Vec<T>, Problem> {
         let whole = columns(of)?;
         let id = identifier::<Whole>(&whole, "id")?.unwrap_or_default();
-        let told = |written: &&Written| {
-            written.entry.target_type == Whole::NAME
-                && written.entry.target_id == Some(id.to_string())
-                && !written.stays
-        };
-        let Some(told) = self
-            .written
-            .iter()
-            .find(told)
-            .map(|written| written.entry.clone())
-        else {
+        let Some(told) = self.told::<Whole>(id) else {
             let (part, whole) = (T::NAME, Whole::NAME);
             let problem = format!(
                 "{part} was to be added to a {whole} without an entry: add or change the {whole} first"
@@ -682,6 +715,54 @@ impl Caller {
             added.push(part);
         }
         Ok(added)
+    }
+
+    /// The row that one names which was added or changed just before, to change it along with that one: the
+    /// order that a report answers.
+    ///
+    /// Whoever could write the one does not have to look after the patient for this either. A laboratory
+    /// reports on people it has never seen. There is no such row when it is not in the same chart, because
+    /// that is a mistake, and those who look after the patient have to see it.
+    ///
+    /// # Errors
+    ///
+    /// When the database does not answer, and 500 when nothing was written about the row that names it.
+    pub async fn hold_named<By: Kept, T: Kept>(
+        &mut self,
+        by: &By,
+        column: &str,
+    ) -> Result<Option<Held<T>>, Problem> {
+        let row = columns(by)?;
+        let own = identifier::<By>(&row, "id")?.unwrap_or_default();
+        let Some(told) = self.told::<By>(own) else {
+            let (by, named) = (By::NAME, T::NAME);
+            let problem = format!(
+                "a {named} was to be changed along with a {by} without an entry: add or change the {by} first"
+            );
+            return Err(Problem::internal(problem));
+        };
+        let Some(id) = identifier::<By>(&row, column)? else {
+            return Ok(None);
+        };
+        let limits = T::LIMITS;
+        let filter = self.in_own_chart(&limits, &Filter::default().is("id", id));
+        let found: Vec<T> = self
+            .practice()
+            .await?
+            .hold(&filter)
+            .await?
+            .into_iter()
+            .collect();
+        let place = self.places(&found).await?.into_iter().next();
+        let is_within_reach = |place: Place| {
+            place.chart == told.patient_id
+                && self.closed_site(&limits, &place, Aim::Change).is_none()
+        };
+        let found = found
+            .into_iter()
+            .next()
+            .filter(|_| place.is_some_and(is_within_reach));
+        Ok(found.map(|row| self.held(row).filing()))
     }
 
     /// Changes a row, and answers with it as it is now.
@@ -743,6 +824,17 @@ impl Caller {
 
     // What follows is how the above is done.
 
+    /// The entry about a row that this request has added or changed.
+    fn told<T: Table>(&self, id: Uuid) -> Option<Entry> {
+        let is_about = |written: &&Written| {
+            written.entry.target_type == T::NAME
+                && written.entry.target_id == Some(id.to_string())
+                && !written.stays
+        };
+        let told = self.written.iter().find(is_about);
+        told.map(|written| written.entry.clone())
+    }
+
     /// A row that was just read for a change.
     fn held<T>(&self, row: T) -> Held<T> {
         Held {
@@ -766,9 +858,13 @@ impl Caller {
         Ok(self.open.insert(practice))
     }
 
-    /// The same question, limited to the one chart that somebody may be confined to.
+    /// The same question, limited to the one chart that somebody may be confined to, and for a patient to what of it is
+    /// meant for them.
     fn in_own_chart<T>(&self, limits: &Limits<T>, filter: &Filter) -> Filter {
-        let filter = filter.clone();
+        let mut filter = filter.clone();
+        if self.asked.principal.is_patient() {
+            filter = (limits.for_patients)(filter);
+        }
         let Some(own) = self.asked.principal.own_chart else {
             return filter;
         };
@@ -908,6 +1004,10 @@ impl Caller {
     ) -> Result<Page<T>, Problem> {
         let rows = self.several(filter, order, paging.rows(), aim).await?;
         let total = self.count::<T>(filter, aim).await?;
+        if rows.is_empty() && total > 0 {
+            // A page after the last one says how many there are as well, so it takes what the first one takes.
+            self.found::<T>(filter, order, 0..1, aim).await?;
+        }
         Ok(Page::new(rows, paging, total))
     }
 
@@ -923,18 +1023,48 @@ impl Caller {
         rows: Range<u32>,
         aim: Aim,
     ) -> Result<Vec<T>, Problem> {
-        let filter = self.narrowed::<T>(filter, aim)?;
-        let rows: Vec<T> = self.practice().await?.list(&filter, order, rows).await?;
-        let places = self.places(&rows).await?;
-        if aim != Aim::Everybody
-            && !self
-                .looks_after::<T>(places.iter().filter_map(|place| place.chart))
-                .await?
-        {
-            return Err(no_patient());
-        }
+        let (rows, places) = self.found(filter, order, rows, aim).await?;
         self.show::<T>(&places);
         Ok(rows)
+    }
+
+    /// Rows that match, and where they belong. Whoever is asking looks after everybody in them, and has not been
+    /// shown any yet.
+    async fn found<T: Kept>(
+        &mut self,
+        filter: &Filter,
+        order: &[Order],
+        rows: Range<u32>,
+        aim: Aim,
+    ) -> Result<(Vec<T>, Vec<Place>), Problem> {
+        let within_reach = self.narrowed::<T>(filter, aim)?;
+        let is_for_everybody = aim == Aim::Everybody;
+        if !is_for_everybody {
+            self.may_ask_about::<T>(filter).await?;
+        }
+        let practice = self.practice().await?;
+        let rows: Vec<T> = practice.list(&within_reach, order, rows).await?;
+        let places = self.places(&rows).await?;
+        let charts = places.iter().filter_map(|place| place.chart);
+        if !is_for_everybody && !self.looks_after::<T>(charts).await? {
+            return Err(no_patient());
+        }
+        Ok((rows, places))
+    }
+
+    /// Refuses a question that names a patient whom they do not look after. That there is nothing says something about
+    /// a patient too, so it is a question about their chart, whatever comes of it.
+    async fn may_ask_about<T: Kept>(&mut self, filter: &Filter) -> Result<(), Problem> {
+        let Chart::Of(column) = T::LIMITS.chart else {
+            return Ok(());
+        };
+        let named = filter.names(column).map(Uuid::try_parse);
+        let named: Vec<_> = named.filter_map(Result::ok).collect();
+        if self.looks_after::<T>(named).await? {
+            Ok(())
+        } else {
+            Err(no_patient())
+        }
     }
 
     /// Notes that these rows were handed out.

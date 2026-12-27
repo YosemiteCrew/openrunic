@@ -227,10 +227,6 @@ async fn what_another_practice_has_is_not_there() {
     for wish in &wishes {
         let at = format!("{} {}", wish.method, wish.address);
         let answer = wish.of(&biller).await;
-        if wish.address.contains('?') {
-            assert!(listed(&answer).is_empty(), "{at}");
-            continue;
-        }
         // There, a claim that a line names is out of reach. Here, there is not even the remittance.
         let lines = wish.address.starts_with(path::REMITTANCES);
         let refusal = if lines { NO_REMITTANCE } else { wish.refusal };

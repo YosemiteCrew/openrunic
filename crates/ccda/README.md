@@ -37,7 +37,8 @@ problem still on the list and a medicine still being taken have no end at all.
 
 **Nothing recorded is not the same as not included.** "No allergies recorded." and "Not included in
 this summary." send the next clinician in different directions. The caller names what was left out,
-and nothing that was left out is in the document in any other form.
+and nothing that was left out is in the document in any other form. A section with only a part of what is
+recorded says that there is more.
 
 **A name is not a code.** Most allergies on a real chart were typed in. One of those is written as
 the words somebody wrote, marked as having no code, and never in the place where a code goes.

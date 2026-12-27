@@ -27,7 +27,7 @@ pub use import::{
 };
 pub use oids::{CPT, CVX, CodeSystem, ICD_10_CM, LOINC, RXNORM, SNOMED_CT};
 pub use openrunic_hl7v2::Timestamp;
-pub use section::SectionName;
+pub use section::{Gap, SectionName};
 pub use xml::MAX_LENGTH;
 
 use crate::sections::{
@@ -39,21 +39,21 @@ use crate::xml::Element;
 impl Document {
     /// Writes the document.
     ///
-    /// `not_included` names the sections it leaves out on purpose, because the person asking may not see
-    /// them or because the chart has them somewhere else. Each says so where it would have been. Without
-    /// that it would read as if nothing were recorded.
+    /// `gaps` names the sections of which it leaves something out on purpose, because the person asking may not
+    /// see it or because the chart has it somewhere else. Each says so where that would have been. Without it
+    /// the section would read as if nothing were recorded, or no more than this.
     #[must_use]
-    pub fn write(&self, not_included: &[SectionName]) -> String {
+    pub fn write(&self, gaps: &[(SectionName, Gap)]) -> String {
         let body = Element::new("structuredBody").with([
-            section::write(&ALLERGIES, &self.allergies, not_included),
-            section::write(&MEDICATIONS, &self.medications, not_included),
-            section::write(&PROBLEMS, &self.problems, not_included),
-            section::write(&RESULTS, &self.results, not_included),
-            section::write(&VITALS, &self.vitals, not_included),
-            section::write(&IMMUNISATIONS, &self.immunisations, not_included),
-            section::write(&ENCOUNTERS, &self.encounters, not_included),
-            section::write(&PLAN, &self.plan, not_included),
-            section::write(&SOCIAL_HISTORY, &self.social_history, not_included),
+            section::write(&ALLERGIES, &self.allergies, gaps),
+            section::write(&MEDICATIONS, &self.medications, gaps),
+            section::write(&PROBLEMS, &self.problems, gaps),
+            section::write(&RESULTS, &self.results, gaps),
+            section::write(&VITALS, &self.vitals, gaps),
+            section::write(&IMMUNISATIONS, &self.immunisations, gaps),
+            section::write(&ENCOUNTERS, &self.encounters, gaps),
+            section::write(&PLAN, &self.plan, gaps),
+            section::write(&SOCIAL_HISTORY, &self.social_history, gaps),
         ]);
         xml::write(&header::write(self).with([Element::new("component").with([body])]))
     }

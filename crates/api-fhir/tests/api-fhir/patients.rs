@@ -198,16 +198,13 @@ async fn a_patient_has_their_own_chart_and_no_other() {
     let answer = portal.get(&format!("/fhir/Patient/{other}")).await;
     assert_eq!(answer.status, 404);
     assert_eq!(complaints(&answer), ["not-found: No such Patient."]);
-    for query in [
-        format!("Patient?_id={other}"),
-        format!("Observation?patient={other}"),
-    ] {
-        assert_eq!(
-            get(&portal, &format!("/fhir/{query}")).await["total"],
-            0,
-            "{query}"
-        );
-    }
+    let index = get(&portal, &format!("/fhir/Patient?_id={other}")).await;
+    assert_eq!(index["total"], 0);
+    let in_it = portal
+        .get(&format!("/fhir/Observation?patient={other}"))
+        .await;
+    assert_eq!(in_it.status, 404);
+    assert_eq!(complaints(&in_it), ["not-found: No such patient."]);
 }
 
 #[tokio::test]

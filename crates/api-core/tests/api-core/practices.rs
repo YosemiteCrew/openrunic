@@ -114,16 +114,14 @@ async fn nothing_of_another_practice_is_ever_seen_or_touched() {
             (all::<Facility>(), 2),
             (all::<CareTeam>(), 0),
             (format!("/fhir{}", all::<Facility>()), 2),
-            (
-                format!("{}?patientId={}", all::<Appointment>(), other.patient),
-                0,
-            ),
         ] {
             let answer = person.get(&path).await;
             assert_eq!(answer.status, 200, "{role}, {path}: {answer}");
             let total = answer.json::<Value>().unwrap()["page"]["total"].clone();
             assert_eq!(total, there_are, "{role}, {path}");
         }
+        let their_diary = format!("{}?patientId={}", all::<Appointment>(), other.patient);
+        assert_eq!(person.get(&their_diary).await.status, 404, "{role}");
     }
     let their_site = format!("{}?facilityId={}", all::<Appointment>(), other.there.here);
     assert_eq!(

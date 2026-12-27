@@ -5,7 +5,10 @@ use std::{
     error::Error,
     fmt,
     future::pending,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use axum::{
@@ -51,6 +54,7 @@ pub struct Demo {
     people: Vec<Principal>,
     doors: Vec<Door>,
     log: Arc<Mutex<Vec<String>>>,
+    is_quiet: Arc<AtomicBool>,
 }
 
 /// What a route says about who may use it and what it reads.
@@ -128,9 +132,13 @@ impl Demo {
         let doors = doors.collect();
         let log: Arc<Mutex<Vec<String>>> = Arc::default();
         let lines = Arc::clone(&log);
+        let is_quiet: Arc<AtomicBool> = Arc::default();
+        let says_nothing = Arc::clone(&is_quiet);
         let write = move |line: &str| {
             // A test that fails shows it, so nobody has to ask the log why an answer was 500.
-            eprintln!("{line}");
+            if !says_nothing.load(Ordering::Relaxed) {
+                eprintln!("{line}");
+            }
             let mut lines = lines.lock().unwrap_or_else(PoisonError::into_inner);
             lines.push(line.to_owned());
         };
@@ -145,7 +153,15 @@ impl Demo {
             people,
             doors,
             log,
+            is_quiet,
         })
+    }
+
+    /// Only keeps the [log](Self::log) from here on, for a program that prints something else to be read.
+    #[must_use]
+    pub fn quietly(self) -> Self {
+        self.is_quiet.store(true, Ordering::Relaxed);
+        self
     }
 
     /// Who has this role in the demo practice. Where nobody has it, it is given to the clinician. The patient's

@@ -10,38 +10,28 @@ cargo run -p openrunic-browser-tests -- phone     # what has this word in its na
 cargo test -p openrunic-browser-tests             # the harness itself
 ```
 
-It needs Chrome or Chromium, `curl` and `tar`, and the two apps built. It starts the apps, walks through them
-and stops them again. What it saw is in `target/browser-tests`: `report.json`, what the apps printed, and for
-each test that failed a picture, the words of the page and the steps up to there.
+It needs Chrome or Chromium, `curl` and `tar`, and in `DATABASE_URL` the Postgres that
+[`crates/database`](../database/README.md) is tested with. It serves both apps itself, walks through them and leaves
+nothing running. What it saw is in `target/browser-tests`: `report.json`, and for each test that failed a picture, the
+words of the page and the steps up to there.
 
-| Suite             | Where               | What                                                                        |
-| ----------------- | ------------------- | --------------------------------------------------------------------------- |
-| `required-routes` | desk                | Every screen the day is walked on is there.                                 |
-| `clinical-day`    | desk, tablet, phone | Eleven scenes, from booking to the audit trail, each screen with axe rules. |
-| `layout`          | desk, tablet, phone | The rail beside a screen, and the rows of the inbox.                        |
-| `portal`          | 1280 by 720         | Being signed in, dictation, and reading an answer aloud.                    |
-| `portal-layout`   | desk                | What may be broken over two lines and what may not.                         |
-| `portal-screens`  | desk, phone         | No screen is wider than the window, whatever the record holds.              |
-| `components`      | desk, phone         | Every example of the design system's gallery, with every axe rule.          |
+| Suite            | Where                                  | What                                                                       |
+| ---------------- | -------------------------------------- | -------------------------------------------------------------------------- |
+| `clinical-day`   | desk, tablet, phone                    | A scene for each act, from booking to the audit trail, with the axe rules. |
+| `layout`         | desk, tablet, phone                    | The rail beside a screen, and the rows of the inbox.                       |
+| `staff`          | desk, tablet, phone                    | Signing in on the page, and the assistant beside a chart.                  |
+| `portal`         | 1280 by 720                            | Being signed in, dictation, and reading an answer aloud.                   |
+| `portal-answer`  | phone, and a desk at 200 %             | An answer of the assistant arrives inside the window.                      |
+| `portal-layout`  | desk                                   | What may be broken over two lines and what may not.                        |
+| `portal-screens` | desk, phone, and 320 pixels in Spanish | No screen is wider than the window, whatever the record holds.             |
+| `components`     | desk, phone                            | Every example of the design system's gallery, with every axe rule.         |
 
-It ends with 0 if everything was well, with 1 if a page was wrong, and with 2 if nothing can be said, because an
-app or the gallery is not there, there is no browser, or the accessibility rules could not be fetched. Nothing is
-skipped in silence: what this computer cannot do, such as speaking when it has no voice, is named, and in the pipeline
-(`CI=true`) it fails.
+It ends with 0 if everything was well, with 1 if a page was wrong, and with 2 if nothing can be said, because there is
+no browser, no database or no gallery, or the accessibility rules could not be fetched. Nothing is skipped in silence:
+what this computer cannot do, such as speaking when it has no voice, is named, and in the pipeline (`CI=true`) it fails.
 
-## Settings
-
-| Setting                         | What it is for                                                                 |
-| ------------------------------- | ------------------------------------------------------------------------------ |
-| `OPENRUNIC_E2E_BROWSER`         | Another browser than the one that is installed in the usual place.             |
-| `OPENRUNIC_E2E_FOLDER`          | Another checkout to start the apps from.                                       |
-| `OPENRUNIC_E2E_PORT`            | Where the staff app is started, 3100 if nothing else is said.                  |
-| `OPENRUNIC_PORTAL_E2E_PORT`     | The same for the portal, 3300.                                                 |
-| `OPENRUNIC_E2E_BASE_URL`        | A staff app that runs already. None is started then.                           |
-| `OPENRUNIC_PORTAL_E2E_BASE_URL` | The same for the portal, which has to ask the API at the next one.             |
-| `OPENRUNIC_PORTAL_E2E_API_PORT` | Where the tests answer in the place of the portal's API. Any free port if not. |
-| `OPENRUNIC_E2E_SIGN_IN=page`    | Sign in on the page for it, instead of bringing a session that is sealed here. |
-| `OPENRUNIC_E2E_GALLERY_URL`     | The gallery of the design system. Without it no component is looked at.        |
+`OPENRUNIC_E2E_BROWSER` names another browser than the one that is installed in the usual place, and
+`OPENRUNIC_E2E_GALLERY_URL` the gallery of the design system. Without that no component is looked at.
 
 ## The gallery
 
@@ -82,9 +72,19 @@ page.sees(&dialog("Book appointment"))
 
 ## Decisions somebody would otherwise undo
 
-**The walks are a program and no part of `cargo test`.** They need two built apps and several minutes. As tests
-they would have to pass without having looked at an app whenever there is none, and a check that passes without
-looking is worse than none.
+**The walks are a program and no part of `cargo test`.** They take minutes, and whoever changes one crate should not
+wait for them. `cargo test` has the harness.
+
+**Each scene has a practice of its own**, with its own database, in the middle of the same morning. A scene that fails
+takes no other along, they can be run alone and in any order, and nobody has to undo what a test has done. The last
+one is played by several people in one practice, and then an administrator reads in the audit trail what each did.
+
+**The apps are served by the program that tests them**, not started. So the day is the one the practice was made for,
+whatever the date is, and a session is there without somebody signing in for each scene. One scene does sign in on the
+page. That the programs start is tested by the crates of the apps, and by the installation in the pipeline.
+
+**The portal has a stand-in behind it instead of the API.** These tests are about what a browser makes of a record with
+a word of 256 letters in every field, and of a voice service that refuses. No practice has that.
 
 **The browser is driven by a small client of our own.** Fewer than fifty commands go to it over a pipe. The crates
 that exist bring between 110 and 150 others, and what takes the work here would still be ours: finding by the
@@ -93,14 +93,8 @@ accessibility tree the way people are told of a page, and saying what was there 
 **The accessibility rules are fetched, not kept.** `src/accessibility.rs` names the version and its checksum. A
 run that cannot have exactly these rules ends with 2.
 
-**An app that runs already is not used by accident.** If something answers where an app is to be started, the
-run ends. Yesterday's app in the background would otherwise be tested in place of today's.
-
-**Nothing outlives a run**, whatever becomes of it: the browser and the apps belong to a small shell that ends
-them as soon as this program is gone.
-
-**Three screens may be too pale for now.** `TOO_PALE` in `tests/apps/support.rs` names them and says why. A
-fourth fails.
+**Nothing outlives a run**, whatever becomes of it: the browser belongs to a small shell that ends it as soon as this
+program is gone.
 
 ## How the harness is tested
 

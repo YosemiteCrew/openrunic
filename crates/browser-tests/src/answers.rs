@@ -89,16 +89,8 @@ struct Shared {
 impl StandIn {
     /// Starts one that answers like this, where there is room for it.
     pub fn start(reply: impl Fn(&Request) -> Answer + Send + 'static) -> Result<Self, Failure> {
-        Self::start_at(0, reply)
-    }
-
-    /// Starts one at this port, for an app that was told whom to ask before there was a test.
-    pub fn start_at(
-        port: u16,
-        reply: impl Fn(&Request) -> Answer + Send + 'static,
-    ) -> Result<Self, Failure> {
         let could_not = |error| Failure::CouldNotRun(format!("no server for the test: {error}"));
-        let listener = TcpListener::bind(("127.0.0.1", port)).map_err(could_not)?;
+        let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(could_not)?;
         let at = listener.local_addr().map_err(could_not)?;
         let shared = Arc::new(Shared {
             reply: Mutex::new(Box::new(reply)),

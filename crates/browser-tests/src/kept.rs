@@ -11,8 +11,8 @@ use std::thread;
 
 /// Stands between this program and the one it starts, in a process group of their own, and ends the
 /// whole group as soon as its own standard input closes. That happens when this program lets go of
-/// it, and just as well when this program crashes or is killed, so neither a browser nor a server is
-/// ever left behind. A browser that is only told to close is not enough: it can hang while it does.
+/// it, and just as well when this program crashes or is killed, so a browser is never left behind. One
+/// that is only told to close is not enough: it can hang while it does.
 ///
 /// The program reads on descriptor 3 what is written here and writes on descriptor 4 what is read
 /// here, which is where a browser expects its instructions.
@@ -23,15 +23,9 @@ use std::thread;
 ///
 /// Some shells say what became of what they started. Only the program is heard here, not the shell.
 const KEEPER: &str = r#"
-grace=$1; folder=$2; shift 2
+folder=$1; shift
 [ ! -w /proc/self/coredump_filter ] || echo 0 > /proc/self/coredump_filter
-stop() {
-  trap : TERM
-  [ "$grace" = 0 ] || { kill -TERM 0; sleep "$grace"; }
-  [ -z "$folder" ] || rm -rf -- "$folder"
-  kill -KILL 0
-}
-trap : TERM
+stop() { rm -rf -- "$folder"; kill -KILL 0; }
 exec 5>&2 2>/dev/null
 { cat; stop; } | { "$@" 3<&0 4>&1 </dev/null >&5 2>&5 5>&-; stop; }
 "#;
@@ -39,26 +33,18 @@ exec 5>&2 2>/dev/null
 /// A program that runs until this is dropped.
 pub(crate) struct Kept {
     keeper: Child,
-    folder: Option<PathBuf>,
+    folder: PathBuf,
     said: Arc<Mutex<Vec<String>>>,
 }
 
 impl Kept {
-    /// Starts a program. When it is ended it is asked first and has this many seconds to follow, and
-    /// the folder goes with it. `prepare` sets its surroundings, such as the folder it runs in.
-    pub(crate) fn start(
-        grace: u32,
-        folder: Option<&Path>,
-        program: &OsStr,
-        arguments: &[String],
-        prepare: impl FnOnce(&mut Command),
-    ) -> io::Result<Self> {
-        let mut command = Command::new("/bin/sh");
-        command.args(["-c", KEEPER, "keeper", &grace.to_string()]);
-        command.arg(folder.unwrap_or(Path::new("")));
-        command.arg(program).args(arguments);
-        prepare(&mut command);
-        let mut keeper = command
+    /// Starts a program with a folder that goes when the program does.
+    pub(crate) fn start(folder: &Path, program: &OsStr, arguments: &[String]) -> io::Result<Self> {
+        let mut keeper = Command::new("/bin/sh")
+            .args(["-c", KEEPER, "keeper"])
+            .arg(folder)
+            .arg(program)
+            .args(arguments)
             .process_group(0)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -76,10 +62,9 @@ impl Kept {
                 }
             });
         }
-        let folder = folder.map(Path::to_owned);
         Ok(Self {
             keeper,
-            folder,
+            folder: folder.to_owned(),
             said,
         })
     }
@@ -104,11 +89,6 @@ impl Kept {
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
-
-    /// Whether it ended by itself.
-    pub(crate) fn has_ended(&mut self) -> bool {
-        !matches!(self.keeper.try_wait(), Ok(None))
-    }
 }
 
 impl Drop for Kept {
@@ -118,9 +98,7 @@ impl Drop for Kept {
         let _ = self.keeper.wait();
         // It has removed the folder already, but for what the program was still writing meanwhile. What
         // cannot be removed is a few files for the system to tidy up.
-        if let Some(folder) = &self.folder {
-            let _ = fs::remove_dir_all(folder);
-        }
+        let _ = fs::remove_dir_all(&self.folder);
     }
 }
 

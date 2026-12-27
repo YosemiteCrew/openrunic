@@ -3,94 +3,109 @@
 //!
 //! This is the acceptance test of the product. If it passes, a practice gets through its day.
 //!
-//! The staff app shows an invented practice here and keeps nothing of what is done in it. So the day is
-//! not one long session but a scene for each act, and two chains where a screen remembers what was done
-//! on it: the flow board, and the charges up to the claim. For the same reason the last scene does not
-//! show that the acts before it were written down. It shows that the record of who did what is there and
-//! speaks of the acts a day is made of.
+//! There is a scene for each act, with the person who does it in a practice, and each has a practice of its
+//! own in the middle of the same morning. So one that fails takes no other along. The last scene is played by
+//! several people in one practice, and ends with the administrator who reads what each of them did.
 
-use crate::practice;
-use crate::support::{act, has_title, sees_message, tests, visit};
+use crate::Stage;
+use crate::practice::{
+    CLAIM, DIAGNOSIS_FOR_A_CHARGE, IN_A_LIST, PATIENT, REASON_OF_THE_VISIT, REMITTANCE, RESULT,
+};
+use crate::support::{check, has_title, open, sees_message, tests, visit};
 use openrunic_browser_tests::{
-    Failure, Page, Rules, Test, any, button, dialog, exactly, field, heading, link, matching, role,
+    Failure, Page, Test, any, button, dialog, exactly, field, heading, link, matching, role,
     selector, text,
 };
 
 /// Every scene, in the order of the day.
-pub fn tests(rules: &Rules) -> Vec<Test<'_>> {
+pub fn tests<'a>(stage: &'a Stage<'a>) -> Vec<Test<'a>> {
     tests![
-        rules;
+        stage;
         the_front_desk_books_an_appointment,
         the_front_desk_checks_the_patient_in,
-        an_assistant_takes_the_patient_to_a_room_and_the_day_ends_with_checking_out,
+        a_patient_is_taken_to_a_room_and_the_day_ends_with_checking_out,
         the_clinician_opens_the_chart,
         the_clinician_writes_and_signs_a_note,
         the_clinician_places_an_order,
         the_clinician_reviews_and_signs_a_result,
-        the_biller_captures_the_charges_and_submits_the_claim,
-        the_biller_works_a_remittance_and_takes_a_payment,
+        the_biller_captures_the_charges,
+        the_biller_submits_a_claim,
+        the_biller_works_a_remittance,
+        the_biller_takes_a_payment,
         the_record_of_who_did_what_carries_the_day,
         the_navigation_leads_to_the_clinical_screens,
     ]
 }
 
-fn the_front_desk_books_an_appointment(page: &mut Page<'_>, rules: &Rules) -> Result<(), Failure> {
-    act(page, "1. Book an appointment", |page| {
-        visit(page, "/schedule", "Schedule", rules)?;
+fn the_front_desk_books_an_appointment(
+    page: &mut Page<'_>,
+    stage: &Stage<'_>,
+) -> Result<(), Failure> {
+    let practice = stage.practice(page, "front-desk")?;
+    practice.act(page, "1. Book an appointment", |page| {
+        visit(page, "/schedule", "Schedule", stage.rules)?;
         page.press(&button("Find available"))?;
-        page.sees(&text("Next open 20-minute slots"))?;
-        // When the free times are depends on the clock, so any will do.
+        page.sees(&text(matching("^Next open")))?;
         page.press(&button(matching(r"^Book \d\d:\d\d with")).first())?;
 
         let booking = dialog("Book appointment");
         page.sees(&booking)?;
-        page.choose(
-            &field("Patient").inside(&booking),
-            exactly(practice::TO_BOOK_FOR),
-        )?;
-        let book = format!("Book {}", practice::GIVEN_NAME);
-        page.press(&button(book).inside(&booking))?;
+        page.choose(&field("Patient").inside(&booking), matching(IN_A_LIST))?;
+        page.press(&button("Book Tess").inside(&booking))?;
         sees_message(page, "Appointment booked")
     })
 }
 
-fn the_front_desk_checks_the_patient_in(page: &mut Page<'_>, rules: &Rules) -> Result<(), Failure> {
-    act(page, "2. Check the patient in", |page| {
-        visit(page, "/schedule", "Schedule (check-in)", rules)?;
-        // Whoever has an appointment that is only booked: nobody else can be checked in.
-        let booked = button(matching(", Booked$")).first();
-        // "HH:MM to HH:MM, Given Family, Reason, Clinician, Booked"
-        let appointment = page.name_of(&booked)?;
-        let given = appointment.split(", ").nth(1).unwrap_or_default();
-        let given = given.split(' ').next().unwrap_or_default().to_owned();
-        if given.is_empty() {
-            let why = format!("there is no patient in \"{appointment}\"");
-            return Err(Failure::Found(why));
-        }
-        page.press(&booked)?;
-
-        let check_in = button(format!("Check in {given}"));
-        let context = role("complementary", "Page context");
-        page.press(&check_in.clone().inside(&context))?;
-        // Before anything happens it says whose visit this is and what follows. The wording may
-        // change; without either of the two somebody confirms something they cannot know.
-        let confirmation = role("alertdialog", "Check in this patient");
-        page.says(&confirmation, matching(given.as_str()))?;
-        page.says(&confirmation, matching("Flow Board"))?;
-        page.press(&check_in.inside(&confirmation))?;
-        sees_message(page, "Checked in")
+fn the_front_desk_checks_the_patient_in(
+    page: &mut Page<'_>,
+    stage: &Stage<'_>,
+) -> Result<(), Failure> {
+    let practice = stage.practice(page, "front-desk")?;
+    practice.act(page, "2. Check the patient in", |page| {
+        visit(page, "/schedule", "Schedule (check-in)", stage.rules)?;
+        checks_somebody_in(page).map(drop)
     })
 }
 
-/// Both acts are one test because the board remembers where a patient is for as long as it is open, so
-/// this is a real chain: whoever was taken to a room is the one who leaves.
-fn an_assistant_takes_the_patient_to_a_room_and_the_day_ends_with_checking_out(
+/// Checks in whoever has an appointment that is only booked, since nobody else can be, and says who that is.
+fn checks_somebody_in(page: &mut Page<'_>) -> Result<String, Failure> {
+    let booked = button(matching(", Booked$")).first();
+    // "HH:MM to HH:MM, Given Family, Reason, Clinician, Booked"
+    let appointment = page.name_of(&booked)?;
+    let name = appointment
+        .split(", ")
+        .nth(1)
+        .unwrap_or_default()
+        .to_owned();
+    let given = name.split(' ').next().unwrap_or_default();
+    if given.is_empty() {
+        let why = format!("there is no patient in \"{appointment}\"");
+        return Err(Failure::Found(why));
+    }
+    page.press(&booked)?;
+
+    let check_in = button(format!("Check in {given}"));
+    let context = role("complementary", "Page context");
+    page.press(&check_in.clone().inside(&context))?;
+    // Before anything happens it says whose visit this is and what follows. The wording may
+    // change; without either of the two somebody confirms something they cannot know.
+    let confirmation = role("alertdialog", "Check in this patient");
+    page.says(&confirmation, matching(given))?;
+    page.says(&confirmation, matching("Flow Board"))?;
+    page.press(&check_in.inside(&confirmation))?;
+    sees_message(page, "Checked in")?;
+    Ok(name)
+}
+
+/// Whoever was taken to a room is the one who leaves.
+fn a_patient_is_taken_to_a_room_and_the_day_ends_with_checking_out(
     page: &mut Page<'_>,
-    rules: &Rules,
+    stage: &Stage<'_>,
 ) -> Result<(), Failure> {
+    let practice = stage.practice(page, "clinician")?;
     let mut given = String::new();
-    act(page, "3. Take the patient to a room", |page| {
-        visit(page, "/schedule/flow-board", "Flow board", rules)?;
+    practice.act(page, "3. Take the patient to a room", |page| {
+        visit(page, "/schedule/flow-board", "Flow board", stage.rules)?;
         // Whoever has arrived and is in no room yet: the board offers this for nobody else.
         let to_a_room = button(matching("^Move .+ to roomed$")).first();
         let name = page.name_of(&to_a_room)?;
@@ -99,22 +114,32 @@ fn an_assistant_takes_the_patient_to_a_room_and_the_day_ends_with_checking_out(
         page.press(&to_a_room)?;
         sees_message(page, "Roomed")?;
 
-        // The list of rooms carries the whole name.
-        let room = role("combobox", matching(format!(r"^Room for {given}\b")));
-        page.choose(&room, exactly("Room 1"))?;
+        // The field and the button carry the whole name.
+        let whole = matching(format!(r"^Room for {given}\b"));
+        page.fill(&role("combobox", whole), "Room 1")?;
+        let assign = matching(format!(r"^Assign the room for {given}\b"));
+        page.press(&button(assign))?;
         sees_message(page, "Room assigned")
     })?;
-    act(page, "12. Check the patient out", |page| {
+    practice.act(page, "12. Check the patient out", |page| {
         page.press(&button(format!("Move {given} to in progress")))?;
         page.press(&button(format!("Move {given} to checked out")))?;
         sees_message(page, "Checked out")
     })
 }
 
-fn the_clinician_opens_the_chart(page: &mut Page<'_>, rules: &Rules) -> Result<(), Failure> {
-    act(page, "4. Open the patient's chart", |page| {
-        visit(page, practice::CHART, "Patient chart", rules)?;
-        has_title(page, practice::PATIENT)?;
+/// Goes to the chart the way people do.
+fn opens_the_chart(page: &mut Page<'_>) -> Result<(), Failure> {
+    open(page, "/patients")?;
+    page.press(&link(matching(IN_A_LIST)).first())?;
+    has_title(page, PATIENT)
+}
+
+fn the_clinician_opens_the_chart(page: &mut Page<'_>, stage: &Stage<'_>) -> Result<(), Failure> {
+    let practice = stage.practice(page, "clinician")?;
+    practice.act(page, "4. Open the patient's chart", |page| {
+        opens_the_chart(page)?;
+        check(page, "Patient chart", stage.rules)?;
         page.sees(&role("tab", "Summary"))?;
         // A tab that counts shows that there is a chart, and not only an empty page with a name on it.
         let results = role("tab", matching("^Results"));
@@ -124,7 +149,7 @@ fn the_clinician_opens_the_chart(page: &mut Page<'_>, rules: &Rules) -> Result<(
             Ok(is_selected.as_deref() == Some("true"))
         })
     })?;
-    act(
+    practice.act(
         page,
         "4a. A row that is moved keeps the drug it is about",
         |page| {
@@ -166,32 +191,47 @@ fn the_clinician_opens_the_chart(page: &mut Page<'_>, rules: &Rules) -> Result<(
 
 fn the_clinician_writes_and_signs_a_note(
     page: &mut Page<'_>,
-    rules: &Rules,
+    stage: &Stage<'_>,
 ) -> Result<(), Failure> {
-    act(page, "5. Write and sign a note", |page| {
-        visit(page, practice::UNSIGNED_VISIT, "Encounter note", rules)?;
-        let subjective = role("textbox", "Subjective");
-        let story = "Patient reports the cough has settled. No fever since Friday.";
-        page.fill(&subjective, story)?;
-        let assessment = "Resolving viral upper respiratory infection.";
-        page.fill(&role("textbox", "Assessment"), assessment)?;
-
-        page.press(&button("Sign note"))?;
-        let confirmation = role("alertdialog", "Sign this note?");
-        page.press(&button("Sign note").inside(&confirmation))?;
-        // A signed note cannot be changed, so the fields are gone and not only grey.
-        page.sees(&text("Signed and locked"))?;
-        page.does_not_see(&subjective)?;
-        // The banner says it, and so does the signature.
-        page.sees(&text("Signed by").first())
+    let practice = stage.practice(page, "clinician")?;
+    practice.act(page, "5. Write and sign a note", |page| {
+        opens_the_note(page)?;
+        check(page, "Encounter note", stage.rules)?;
+        signs_the_note(page)
     })
 }
 
-fn the_clinician_places_an_order(page: &mut Page<'_>, rules: &Rules) -> Result<(), Failure> {
-    act(page, "6. Place an order", |page| {
-        visit(page, "/orders/new", "New order", rules)?;
-        // It starts with the first patient of the alphabet.
-        page.choose(&field(exactly("Ordering for")), practice::IN_A_LIST)?;
+/// Goes to the note of this morning's visit, from the chart.
+fn opens_the_note(page: &mut Page<'_>) -> Result<(), Failure> {
+    opens_the_chart(page)?;
+    page.press(&role("tab", matching("^Visits")))?;
+    let visit = any("row").saying(matching(REASON_OF_THE_VISIT)).first();
+    page.press(&link(matching("^Open note")).inside(&visit))?;
+    has_title(page, "Visit note")
+}
+
+fn signs_the_note(page: &mut Page<'_>) -> Result<(), Failure> {
+    let subjective = role("textbox", "Subjective");
+    let story = "Patient reports the cough has settled. No fever since Friday.";
+    page.fill(&subjective, story)?;
+    let assessment = "Resolving viral upper respiratory infection.";
+    page.fill(&role("textbox", "Assessment"), assessment)?;
+
+    page.press(&button("Sign note"))?;
+    let confirmation = role("alertdialog", "Sign this note?");
+    page.press(&button("Sign note").inside(&confirmation))?;
+    // A signed note cannot be changed, so the fields are gone and not only grey.
+    page.sees(&text("Signed and locked"))?;
+    page.does_not_see(&subjective)?;
+    // The words that were typed last are in it.
+    page.sees(&text(assessment))
+}
+
+fn the_clinician_places_an_order(page: &mut Page<'_>, stage: &Stage<'_>) -> Result<(), Failure> {
+    let practice = stage.practice(page, "clinician")?;
+    practice.act(page, "6. Place an order", |page| {
+        visit(page, "/orders/new", "New order", stage.rules)?;
+        page.choose(&field(exactly("Ordering for")), matching(IN_A_LIST))?;
         let favourites = role("group", "Favourite orders");
         page.press(&any("button").first().inside(&favourites))?;
 
@@ -203,10 +243,9 @@ fn the_clinician_places_an_order(page: &mut Page<'_>, rules: &Rules) -> Result<(
         if page.count(&keep)? > 0 {
             page.choose_at(&field("Reason for overriding"), 1)?;
             page.press(&keep.first())?;
+            page.sees(&text("Overridden"))?;
         }
 
-        page.press(&button("Review and sign"))?;
-        // The header of the page offers the same and comes first.
         page.press(&button(matching(r"^Sign \d+ order")).last())?;
         let signing = dialog("Sign these orders");
         page.press(&button("Sign and transmit").inside(&signing))?;
@@ -216,109 +255,154 @@ fn the_clinician_places_an_order(page: &mut Page<'_>, rules: &Rules) -> Result<(
 
 fn the_clinician_reviews_and_signs_a_result(
     page: &mut Page<'_>,
-    rules: &Rules,
+    stage: &Stage<'_>,
 ) -> Result<(), Failure> {
-    act(page, "7. Review and sign a result", |page| {
-        visit(page, "/results", "Results", rules)?;
+    let practice = stage.practice(page, "clinician")?;
+    practice.act(page, "7. Review and sign a result", |page| {
+        visit(page, "/results", "Results", stage.rules)?;
         let queue = role("list", "Results to review");
         page.sees(&queue)?;
         // Whatever cannot wait comes first.
-        page.says(&any("listitem").first().inside(&queue), "critical")?;
+        page.says(
+            &any("listitem").first().inside(&queue),
+            matching("(?i)critical"),
+        )?;
 
-        page.press(&button(format!("Sign {}", practice::RESULT)))?;
+        page.press(&link(format!("Sign {}", RESULT)))?;
         let signing = dialog("Sign this result");
         page.press(&button("Sign result").inside(&signing))?;
-        sees_message(page, format!("{} signed", practice::RESULT))
+        sees_message(page, format!("{} signed", RESULT))
     })
 }
 
-fn the_biller_captures_the_charges_and_submits_the_claim(
-    page: &mut Page<'_>,
-    rules: &Rules,
-) -> Result<(), Failure> {
-    act(page, "8. Capture the charges", |page| {
-        visit(page, "/billing/charges", "Charges", rules)?;
+fn the_biller_captures_the_charges(page: &mut Page<'_>, stage: &Stage<'_>) -> Result<(), Failure> {
+    let practice = stage.practice(page, "biller")?;
+    practice.act(page, "8. Capture the charges", |page| {
+        visit(page, "/billing/charges", "Charges", stage.rules)?;
         // One line has no diagnosis that justifies it, and until it has one the visit is not ready.
         let ready = button("Mark ready for billing");
         page.sees_disabled(&ready)?;
-        page.press(&button(practice::DIAGNOSIS_FOR_A_CHARGE))?;
+        page.press(&button(DIAGNOSIS_FOR_A_CHARGE))?;
         page.sees_enabled(&ready)?;
+        page.sees(&text("Nothing blocks this visit from billing."))?;
         page.press(&ready)?;
         let confirmation = role("alertdialog", "Mark ready for billing");
         page.press(&button(exactly("Mark ready")).inside(&confirmation))?;
-        sees_message(page, "Visit marked ready")?;
-        page.sees(&text("Nothing blocks this visit from billing."))
-    })?;
-    act(page, "9. Submit the claim", |page| {
-        visit(page, "/billing/claims", "Claims", rules)?;
-        // Claims are sent together only once a list shows claims in the same state.
-        page.press(&button(matching("^Scrubbed")))?;
-        // The box somebody sees is drawn around one nobody can point at, so this goes by keyboard.
-        page.focus(&role(
-            "checkbox",
-            format!("Select claim {}", practice::CLAIM),
-        ))?;
-        page.press_key("Space")?;
-        page.press(&button("Submit selected claims"))?;
-        sees_message(page, "claim submitted")
+        sees_message(page, "Visit marked ready")
     })
 }
 
-fn the_biller_works_a_remittance_and_takes_a_payment(
-    page: &mut Page<'_>,
-    rules: &Rules,
-) -> Result<(), Failure> {
-    act(page, "10. Work the posted remittance", |page| {
-        visit(page, "/billing/remittance", "Remittance", rules)?;
-        // Nobody posts a remittance by hand: it arrives from the clearinghouse. What is left to do is
-        // to decide about the lines that did not fit.
-        page.sees(&heading(practice::REMITTANCE))?;
-        page.press(&button(practice::LINE_THAT_DID_NOT_FIT))?;
-        sees_message(page, "The line left the exception queue.")
-    })?;
-    act(page, "11. Take a payment", |page| {
-        visit(page, "/billing/payments", "Payments", rules)?;
-        // The patient first, because choosing one clears the amount and what it pays for.
-        page.choose(&field(exactly("Patient")), practice::IN_A_LIST)?;
+fn the_biller_submits_a_claim(page: &mut Page<'_>, stage: &Stage<'_>) -> Result<(), Failure> {
+    let practice = stage.practice(page, "biller")?;
+    practice.act(page, "9. Submit the claim", |page| {
+        visit(page, "/billing/claims", "Claims", stage.rules)?;
+        submits_a_claim(page)
+    })
+}
+
+fn submits_a_claim(page: &mut Page<'_>) -> Result<(), Failure> {
+    // Claims are sent together only once a list shows claims in the same state.
+    page.press(&button(matching("^Scrubbed")))?;
+    let submit = button("Submit selected claims");
+    page.sees(&submit)?;
+    // The box somebody sees is drawn around one nobody can point at, so this goes by keyboard.
+    page.focus(&role("checkbox", format!("Select claim {}", CLAIM)))?;
+    page.press_key("Space")?;
+    page.press(&submit)?;
+    sees_message(page, "claim submitted")
+}
+
+fn the_biller_works_a_remittance(page: &mut Page<'_>, stage: &Stage<'_>) -> Result<(), Failure> {
+    let practice = stage.practice(page, "biller")?;
+    practice.act(page, "10. Work a remittance", |page| {
+        visit(page, "/billing/remittance", "Remittance", stage.rules)?;
+        page.sees(&heading(REMITTANCE))?;
+        // What does not fit is not posted, and somebody has to decide about it.
+        page.sees(&role("table", "Exception queue"))?;
+        page.press(&link("Post the payment"))?;
+        let confirmation = role("alertdialog", "Post this remittance");
+        page.press(&button("Post the payment").inside(&confirmation))?;
+        sees_message(page, "Remittance posted")
+    })
+}
+
+fn the_biller_takes_a_payment(page: &mut Page<'_>, stage: &Stage<'_>) -> Result<(), Failure> {
+    let practice = stage.practice(page, "biller")?;
+    practice.act(page, "11. Take a payment", |page| {
+        visit(page, "/billing/payments", "Payments", stage.rules)?;
+        // It opens on whoever owes the most.
         page.fill(&field(exactly("Amount")), "38.00")?;
         page.press(&button("Allocate oldest first"))?;
         page.press(&button("Take payment"))?;
-        sees_message(page, matching("taken"))?;
         page.sees(&dialog(matching("^Receipt RCP-")))
     })
 }
 
 fn the_record_of_who_did_what_carries_the_day(
     page: &mut Page<'_>,
-    rules: &Rules,
+    stage: &Stage<'_>,
 ) -> Result<(), Failure> {
-    act(page, "13. The record of who did what", |page| {
-        visit(page, "/admin/audit", "Audit", rules)?;
-        let events = role("table", "Audit events");
-        page.sees(&events)?;
-        for act in ["Note sign", "Order sign", "Claim submit", "Patient read"] {
-            page.says(&events, matching(act))?;
+    let practice = stage.practice(page, "front-desk")?;
+    let mut checked_in = String::new();
+    practice.act(page, "2. Check the patient in", |page| {
+        open(page, "/schedule")?;
+        checked_in = checks_somebody_in(page)?;
+        Ok(())
+    })?;
+    practice.act(page, "5. Write and sign a note", |page| {
+        practice.sits_down(page, "clinician")?;
+        opens_the_note(page)?;
+        signs_the_note(page)
+    })?;
+    practice.act(page, "9. Submit the claim", |page| {
+        practice.sits_down(page, "biller")?;
+        open(page, "/billing/claims")?;
+        submits_a_claim(page)
+    })?;
+    practice.act(page, "13. The record of who did what", |page| {
+        practice.sits_down(page, "admin")?;
+        // What was done just now has the date of this computer, and the practice lives on another day.
+        visit(page, "/admin/audit?to=2999-12-31", "Audit", stage.rules)?;
+        let events = role("table", matching("^Audit events"));
+        for (whose, act) in [
+            ("front-desk", "appointment.updated"),
+            ("clinician", "Note sign"),
+            ("biller", "Claim submit"),
+        ] {
+            // The list follows as soon as somebody is chosen.
+            let somebody = practice.api.principal(whose);
+            let who = somebody.name.unwrap_or_default();
+            // A list of the staff has no titles in it, such as "MD".
+            let who = who.split(',').next().unwrap_or_default();
+            page.choose(&field(exactly("Actor")), who)?;
+            page.arrives_at(matching(format!("actor={}", somebody.subject)))?;
+            page.says(&any("row").saying(act).inside(&events).first(), who)?;
         }
-        // Somebody who opened a record in an emergency is what is looked for first. With a number in
-        // front, because the list to filter by has the word as well.
-        page.sees(&text(matching(r"(?i)\d+ breakglass")).first())
+        Ok(())
     })
 }
 
 fn the_navigation_leads_to_the_clinical_screens(
     page: &mut Page<'_>,
-    rules: &Rules,
+    stage: &Stage<'_>,
 ) -> Result<(), Failure> {
-    act(page, "Navigation", |page| {
-        visit(page, "/schedule", "Schedule (navigation)", rules)?;
-        // Below 1024 pixels the navigation is folded away behind a button, and is a dialog while it is
-        // open. A test at one width would never get there.
-        let menu = button("Menu");
-        if page.count(&menu)? > 0 {
-            page.press(&menu)?;
-        }
-        for screen in ["Schedule", "Patients", "Orders", "Billing"] {
-            page.sees(&link(screen))?;
+    let practice = stage.practice(page, "clinician")?;
+    practice.act(page, "Navigation", |page| {
+        visit(page, "/schedule", "Schedule (navigation)", stage.rules)?;
+        for (screen, title) in [
+            ("Patients", "Patients"),
+            ("Orders", "Orders"),
+            ("Billing", "Billing"),
+            ("Schedule", "Schedule"),
+        ] {
+            // Below 1024 pixels the navigation is folded away behind a button, and is a dialog while it is
+            // open. A test at one width would never get there.
+            let menu = button("Menu");
+            if page.count(&menu)? > 0 {
+                page.press(&menu)?;
+            }
+            page.press(&link(exactly(screen)).first())?;
+            has_title(page, title)?;
         }
         Ok(())
     })

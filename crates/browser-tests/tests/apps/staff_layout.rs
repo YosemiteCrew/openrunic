@@ -1,12 +1,13 @@
 //! Two things a page of the staff app can only get wrong where it is really laid out.
 
+use crate::Stage;
 use crate::support::{open, tests};
 use openrunic_browser_tests::{Failure, Page, Test, any, role, selector};
 
 /// Each at every size, because both went wrong on wide screens and not on narrow ones.
-pub fn tests<'a>() -> Vec<Test<'a>> {
+pub fn tests<'a>(stage: &'a Stage<'a>) -> Vec<Test<'a>> {
     tests![
-        ();
+        stage;
         no_message_in_the_inbox_is_squeezed_by_what_stands_beside_it,
         a_screen_without_a_context_rail_gets_its_width,
     ]
@@ -22,8 +23,9 @@ const A_SENTENCE: f64 = 272.0;
 /// it has the row to itself.
 fn no_message_in_the_inbox_is_squeezed_by_what_stands_beside_it(
     page: &mut Page<'_>,
-    (): (),
+    stage: &Stage<'_>,
 ) -> Result<(), Failure> {
+    stage.practice(page, "clinician")?;
     open(page, "/inbox")?;
     let rows = any("listitem").inside(&role("list", "Inbox items"));
     page.sees(&rows.clone().first())?;
@@ -46,8 +48,9 @@ fn no_message_in_the_inbox_is_squeezed_by_what_stands_beside_it(
 /// free on all others as well, and the form builder was left with 203 pixels to build in.
 fn a_screen_without_a_context_rail_gets_its_width(
     page: &mut Page<'_>,
-    (): (),
+    stage: &Stage<'_>,
 ) -> Result<(), Failure> {
+    stage.practice(page, "admin")?;
     open(page, "/admin/forms")?;
     let main = selector("main");
     let content = page.area_of(&selector("main > .or-app__page"))?;

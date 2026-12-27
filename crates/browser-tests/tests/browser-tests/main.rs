@@ -24,6 +24,4 @@ mod reports;
 #[cfg(test)]
 mod runs;
 #[cfg(test)]
-mod sessions;
-#[cfg(test)]
 mod support;

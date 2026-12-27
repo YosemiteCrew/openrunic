@@ -33,6 +33,11 @@ pub fn tests(api: &StandIn) -> Vec<Test<'_>> {
     ]
 }
 
+/// What a window with little room can hide.
+pub fn answers(api: &StandIn) -> Vec<Test<'_>> {
+    tests![api; an_answer_arrives_where_somebody_sees_it]
+}
+
 /// The answer the assistant gives. It is a whole sentence and names where it comes from, because the
 /// portal reads nothing aloud that does not.
 const ANSWER: &str = "Your next appointment is on Tuesday the fourteenth at ten in the morning.";
@@ -60,14 +65,19 @@ pub fn capabilities() -> Value {
     })
 }
 
-/// What it says of a service for dictation, if the practice has one.
-pub fn dictation() -> Value {
-    json!({
+/// The same in a practice that has such a service.
+pub fn capabilities_with_dictation() -> Value {
+    let dictation = json!({
         "endpoint": "https://speech.drill.invalid/v1/realtime",
         "agreement": AGREEMENT,
         "languages": ["en-US", "es"],
         "turnDetection": "server",
-    })
+    });
+    let mut capabilities = capabilities();
+    if let Some(all) = capabilities.as_object_mut() {
+        all.insert("dictation".to_owned(), dictation);
+    }
+    capabilities
 }
 
 /// The answer in pieces, in which the API sends it while a model is still writing.
@@ -303,13 +313,14 @@ fn a_practice_with_its_own_service_says_where_the_voice_goes(
     page: &mut Page<'_>,
     api: &StandIn,
 ) -> Result<(), Failure> {
-    let mut capabilities = capabilities();
-    if let Some(all) = capabilities.as_object_mut() {
-        all.insert("dictation".to_owned(), dictation());
-    }
     let spent = json!({ "title": "daily-session-budget-exhausted", "status": 409 });
-    with_assistant(api, capabilities, Answer::json(409, &spent));
-    page.tolerates("/agent/realtime/sessions answered 409")?;
+    with_assistant(
+        api,
+        capabilities_with_dictation(),
+        Answer::json(409, &spent),
+    );
+    page.tolerates("/assistant/dictation answered 400")?;
+    page.tolerates("The answer was 400")?;
     page.prepare("https://speech.drill.invalid/", Answer::BreaksOff)?;
 
     open_assistant(page)?;
@@ -339,6 +350,29 @@ fn a_practice_with_its_own_service_says_where_the_voice_goes(
         [] => Ok(()),
         called => Err(Failure::Found(format!(
             "the service was called: {called:?}"
+        ))),
+    }
+}
+
+/// The answer grows above the field for the question. A browser likes to keep in its place what somebody looks at,
+/// which is the field, and the answer would arrive above the window.
+fn an_answer_arrives_where_somebody_sees_it(
+    page: &mut Page<'_>,
+    api: &StandIn,
+) -> Result<(), Failure> {
+    with_assistant(api, capabilities(), Answer::BreaksOff);
+    open_assistant(page)?;
+    page.fill(&field("Your question"), "When is my next appointment?")?;
+    page.press(&button("Ask"))?;
+    // The sources come after it, and then it moves no more.
+    page.sees(&text("Next appointment"))?;
+    let answer = page.area_of(&text(ANSWER))?;
+    let window = page.evaluate("innerHeight")?.as_f64().unwrap_or_default();
+    match answer.top >= 0.0 && answer.top + answer.height <= window {
+        true => Ok(()),
+        false => Err(Failure::Found(format!(
+            "the answer is {} high and begins at {} in a window of {window}",
+            answer.height, answer.top
         ))),
     }
 }

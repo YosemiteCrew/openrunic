@@ -2,7 +2,7 @@
 
 use crate::support::{hasty, on, on_server, on_with, page, site, why, with_browser};
 use openrunic_browser_tests::{
-    Answer, Failure, Situation, StandIn, button, exactly, link, matching, selector, text,
+    Answer, Failure, Request, Situation, StandIn, button, exactly, link, matching, selector, text,
 };
 use serde_json::json;
 use std::thread;
@@ -160,26 +160,6 @@ fn a_page_knows_who_looks_at_it_and_on_what() {
     });
 }
 
-/// So that one page can sign in and all others come in with the session it was given.
-#[test]
-fn what_a_page_was_given_to_keep_can_be_brought_to_the_next() {
-    let server = StandIn::start(|_| page("<p>A page</p>")).unwrap();
-    let brought = vec![("session".to_owned(), "a.{\"b\":\"c\"}".to_owned())];
-    let somebody = Situation {
-        cookies: brought.clone(),
-        ..Situation::default()
-    };
-    on_server(&server, somebody, |page| {
-        page.open("/").unwrap();
-        assert_eq!(page.cookies().unwrap(), brought);
-        page.evaluate("document.cookie='language=es'").unwrap();
-        let mut held = page.cookies().unwrap();
-        held.sort();
-        assert_eq!(held[0], ("language".to_owned(), "es".to_owned()));
-        assert_eq!(held[1..], brought);
-    });
-}
-
 #[test]
 fn a_page_can_be_asked_what_nothing_else_tells() {
     on("<script>one=1</script>", |page| {
@@ -226,5 +206,32 @@ fn a_page_that_crashes_fails_at_once() {
         let asked = Instant::now();
         assert_eq!(page.address(), Err(failure));
         assert!(asked.elapsed() < Duration::from_secs(10));
+    });
+}
+
+#[test]
+fn somebody_else_sits_down_with_a_session_of_their_own() {
+    let says_who = |request: &Request| {
+        let who = request.header("cookie").unwrap_or("nobody").to_owned();
+        page(&format!("<p>{who}</p>"))
+    };
+    let (one, other) = (
+        StandIn::start(says_who).unwrap(),
+        StandIn::start(says_who).unwrap(),
+    );
+    let session = |who: &str| vec![("session".to_owned(), who.to_owned())];
+    on_server(&one, Situation::default(), |page| {
+        page.open("/").unwrap();
+        assert_eq!(page.text_of(&selector("p")).unwrap(), "nobody");
+        page.belongs_to(&one.address(), session("Testina")).unwrap();
+        page.open("/").unwrap();
+        assert_eq!(page.text_of(&selector("p")).unwrap(), "session=Testina");
+        // Nothing of whoever sat there before is left, also when they had more in their pockets.
+        page.evaluate("document.cookie='left=behind'").unwrap();
+        page.belongs_to(&other.address(), session("Exampla"))
+            .unwrap();
+        page.open("/").unwrap();
+        assert_eq!(page.text_of(&selector("p")).unwrap(), "session=Exampla");
+        assert!(page.address().unwrap().starts_with(&other.address()));
     });
 }

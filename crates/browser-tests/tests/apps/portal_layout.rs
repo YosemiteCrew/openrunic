@@ -7,8 +7,9 @@
 //! next line is another number.
 
 use crate::patient_record::{self, record};
+use crate::portal::capabilities_with_dictation;
 use crate::support::{open, tests};
-use openrunic_browser_tests::{Failure, Page, StandIn, Test, matching, selector, text};
+use openrunic_browser_tests::{Answer, Failure, Page, StandIn, Test, matching, selector, text};
 use serde_json::Value;
 
 /// The letters a reason for an appointment may have, without a place where a line could end.
@@ -16,25 +17,34 @@ const LONGEST: usize = 256;
 /// So many of them that it is no word of the page's own.
 const RECOGNISED_BY: usize = 32;
 
-/// What keeps its words: the name in the header above the screens, which this is not about, and what is
-/// on a button, which is one of a few texts of the portal itself.
+/// What keeps its words: what is on a button, which is one of a few texts of the portal itself, and the address of
+/// the service for dictation, of which the page shows a part.
 const NO_TEXT_OF_A_RECORD: [&str; 3] = [
-    "/patient",
     "/home/actionItems/0/actionLabel",
     "/home/actionItems/1/actionLabel",
+    "/assistant/dictation/endpoint",
 ];
 
 /// The fields that say in which of a few states something is.
-const STATES: [&str; 6] = ["author", "kind", "mode", "range", "severity", "status"];
+const STATES: [&str; 7] = [
+    "author",
+    "kind",
+    "mode",
+    "range",
+    "severity",
+    "status",
+    "turnDetection",
+];
 
 /// The screens that show a record, and where they are.
-const SCREENS: [(&str, &str); 6] = [
+const SCREENS: [(&str, &str); 7] = [
     ("home", "/"),
     ("appointments", "/appointments"),
     ("messages", "/messages"),
     ("bills", "/bills"),
     ("forms", "/forms"),
     ("health record", "/health-record"),
+    ("assistant", "/assistant"),
 ];
 
 /// Every screen at the size of the page they are given.
@@ -58,6 +68,15 @@ pub fn tests(api: &StandIn) -> Vec<Test<'_>> {
         a_text_is_broken_where_it_does_not_fit,
         a_browser_refuses_a_currency_that_is_none,
     ]
+}
+
+/// Everything a screen of the portal can show: the record, and what the assistant says of itself.
+pub fn everything() -> Value {
+    let mut everything = record();
+    if let Some(all) = everything.as_object_mut() {
+        all.insert("assistant".to_owned(), capabilities_with_dictation());
+    }
+    everything
 }
 
 pub fn long_word() -> String {
@@ -106,7 +125,7 @@ fn a_screen_stays_within_the_window_whatever_the_record_holds(
     api: &StandIn,
     path: &str,
 ) -> Result<(), Failure> {
-    let record = record();
+    let record = everything();
     let (mut filled, _) = filled(&record);
     for kept in NO_TEXT_OF_A_RECORD {
         let (Some(place), Some(words)) = (filled.pointer_mut(kept), record.pointer(kept)) else {
@@ -114,7 +133,10 @@ fn a_screen_stays_within_the_window_whatever_the_record_holds(
         };
         *place = words.clone();
     }
-    api.answers(move |request| patient_record::answer(&filled, request));
+    api.answers(move |request| match request.address.as_str() {
+        "/bff/v0/agent/tools" => Answer::json(200, filled.get("assistant").unwrap_or(&Value::Null)),
+        _ => patient_record::answer(&filled, request),
+    });
     // The addresses in the record are long words as well, and lead nowhere.
     let word = "M".repeat(RECOGNISED_BY);
     page.tolerates(matching(format!("{word} answered 404$")))?;

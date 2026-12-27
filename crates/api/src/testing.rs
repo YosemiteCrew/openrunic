@@ -55,9 +55,12 @@ pub async fn start_with(source: impl Fn(&str) -> Option<String>) -> Result<Demo,
 ///
 /// # Errors
 ///
-/// Like [`start`].
-pub async fn start_on(today: Day) -> Result<Demo, Failed> {
-    Demo::on(today, routes().await?).await
+/// Like [`start_with`].
+pub async fn start_on(today: Day, source: impl Fn(&str) -> Option<String>) -> Result<Demo, Failed> {
+    let mut api = api(source).await?;
+    let demo = Demo::on(today, std::mem::take(&mut api.routes)).await?;
+    api.open(demo.router());
+    Ok(demo)
 }
 
 /// Only the routes, for a test that puts them on a practice by itself.

@@ -31,8 +31,6 @@ mod hearing;
 mod kept;
 mod page;
 mod run;
-mod server;
-mod session;
 mod snapshot;
 mod told;
 
@@ -45,8 +43,6 @@ pub use find::{
 };
 pub use page::{Page, Received};
 pub use run::{Run, Suite, Test, summary};
-pub use server::{Server, Start, answers};
-pub use session::sealed;
 pub use snapshot::Area;
 
 use std::time::Duration;

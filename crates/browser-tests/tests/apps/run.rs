@@ -5,8 +5,8 @@
 //! cargo run -p openrunic-browser-tests -- phone        what has this word in its name
 //! ```
 //!
-//! It starts what it needs and stops it again. The README says which settings point it at an app that
-//! runs already.
+//! It serves the apps itself, and every scene of the day has a practice of its own. The README says what it
+//! needs.
 
 mod apps;
 mod clinical_day;
@@ -17,20 +17,25 @@ mod patient_record;
 mod portal;
 mod portal_layout;
 mod practice;
-mod required_routes;
+mod staff;
 mod staff_layout;
 mod support;
 
+use apps::Practice;
 use openrunic_browser_tests::{
-    Answer, Browser, Failure, Rules, Run, Situation, StandIn, Suite, Test,
+    Answer, Browser, Failure, Page, Rules, Run, Situation, StandIn, Suite, Test,
 };
 use serde_json::Value;
 use std::env;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use tokio::runtime::Runtime;
 
 /// The top of the repository.
 const HERE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+
+/// The setting that names the database every practice is made in.
+const DATABASE: &str = "DATABASE_URL";
 
 /// What a page is looked at on: its name in the report, and the size of its window.
 type Device = (&'static str, (u32, u32));
@@ -38,6 +43,32 @@ type Device = (&'static str, (u32, u32));
 const DESK: Device = ("desktop-1440", (1440, 900));
 const TABLET: Device = ("tablet-768", (768, 1024));
 const PHONE: Device = ("phone-375", (375, 812));
+/// A small phone, and what is left of the window of somebody who has everything shown four times as large.
+const SMALL: Device = ("small-320", (320, 640));
+/// The window of the desk for somebody who has everything shown twice as large.
+const TWICE: Device = ("twice-720", (720, 450));
+
+/// What a test of the staff app needs besides a page.
+pub struct Stage<'a> {
+    /// The accessibility rules every screen is held against.
+    pub rules: &'a Rules,
+    /// Where the servers of its practice run.
+    runtime: &'a Runtime,
+}
+
+impl Stage<'_> {
+    /// Opens a practice for a test, in which somebody with this role sits down at the page.
+    pub fn practice(&self, page: &mut Page<'_>, role: &str) -> Result<Practice, Failure> {
+        let practice = self.practice_with(&[])?;
+        practice.sits_down(page, role)?;
+        Ok(practice)
+    }
+
+    /// Opens a practice with these settings.
+    pub fn practice_with(&self, settings: &[(&str, &str)]) -> Result<Practice, Failure> {
+        Practice::new(self.runtime, settings)
+    }
+}
 
 fn main() -> ExitCode {
     let words: Vec<String> = env::args().skip(1).collect();
@@ -52,15 +83,18 @@ fn main() -> ExitCode {
 }
 
 fn run(words: &[String]) -> Result<(), Failure> {
-    let here = PathBuf::from(HERE);
-    let from = env::var_os("OPENRUNIC_E2E_FOLDER").map_or(here.clone(), PathBuf::from);
-    let target = env::var_os("CARGO_TARGET_DIR").map_or(here.join("target"), PathBuf::from);
+    let target = env::var_os("CARGO_TARGET_DIR");
+    let target = target.map_or(PathBuf::from(HERE).join("target"), PathBuf::from);
     let is_in_the_pipeline = env::var("CI").as_deref() == Ok("true");
 
     let browser = Browser::installed()?;
     let rules = Rules::fetch(&target.join("accessibility-rules"))?;
-    let api = apps::port_named("OPENRUNIC_PORTAL_E2E_API_PORT", 0)?;
-    let api = StandIn::start_at(api, |_| Answer::json(404, &Value::Null))?;
+    let runtime = Runtime::new().map_err(|why| Failure::CouldNotRun(why.to_string()))?;
+    let stage = Stage {
+        rules: &rules,
+        runtime: &runtime,
+    };
+    let api = StandIn::start(|_| Answer::json(404, &Value::Null))?;
     let switches = [
         // Without this, a browser on Linux does not ask the computer for voices.
         "--enable-speech-dispatcher",
@@ -75,17 +109,24 @@ fn run(words: &[String]) -> Result<(), Failure> {
         Err(_) => Vec::new(),
     };
 
-    let mut of_staff = vec![suite("required-routes", DESK, required_routes::tests())];
+    let mut of_staff = Vec::new();
     for device in [DESK, TABLET, PHONE] {
-        of_staff.push(suite("clinical-day", device, clinical_day::tests(&rules)));
-        of_staff.push(suite("layout", device, staff_layout::tests()));
+        of_staff.push(suite("clinical-day", device, clinical_day::tests(&stage)));
+        of_staff.push(suite("layout", device, staff_layout::tests(&stage)));
+        of_staff.push(suite("staff", device, staff::tests(&stage)));
     }
     let at_home = ("portal", (1280, 720));
+    // Spanish has the longer words.
+    let mut in_spanish = suite("portal-screens", SMALL, portal_layout::screens(&api));
+    in_spanish.situation.language = "es".to_owned();
     let mut of_patients = vec![
         suite("portal", at_home, portal::tests(&api)),
+        suite("portal-answer", PHONE, portal::answers(&api)),
+        suite("portal-answer", TWICE, portal::answers(&api)),
         suite("portal-layout", DESK, portal_layout::tests(&api)),
         suite("portal-screens", DESK, portal_layout::screens(&api)),
         suite("portal-screens", PHONE, portal_layout::screens(&api)),
+        in_spanish,
     ];
     let look_at = |device| suite("components", device, components::tests(&rules, &examples));
     let mut of_components: Vec<_> = [DESK, PHONE].map(look_at).into();
@@ -95,36 +136,23 @@ fn run(words: &[String]) -> Result<(), Failure> {
     for suites in [&mut of_staff, &mut of_patients, &mut of_components] {
         select(suites, words);
     }
-
-    let mut started = Vec::new();
-    if !of_staff.is_empty() {
-        let app = apps::staff_app(&from)?;
-        for suite in &mut of_staff {
-            suite.situation = apps::clinician(&mut browser, &app, suite.situation.size)?;
-        }
-        started.push(("staff-app.log", app));
-    }
     if !of_patients.is_empty() {
-        let app = apps::portal(&from, &api.address())?;
-        let record = patient_record::record();
-        api.answers(move |request| patient_record::answer(&record, request));
+        let (address, cookies) = apps::portal(&runtime, &api.address())?;
         for suite in &mut of_patients {
-            suite.situation = apps::patient(&mut browser, &app, suite.situation.size)?;
+            suite.situation.address.clone_from(&address);
+            suite.situation.cookies.clone_from(&cookies);
         }
-        started.push(("portal.log", app));
     }
     let run = Run {
         results: target.join("browser-tests"),
         attempts: if is_in_the_pipeline { 2 } else { 1 },
         annotates: is_in_the_pipeline,
-        private: apps::private(),
+        // The address of a database can have a password in it.
+        private: Vec::from_iter(env::var(DATABASE).map(|address| (DATABASE.to_owned(), address))),
     };
     let suites = [of_staff, of_patients, of_components];
     let suites: Vec<_> = suites.into_iter().flatten().collect();
     let went = run.all(&mut browser, &suites);
-    for (name, app) in &started {
-        run.write(name, app.said().unwrap_or_default())?;
-    }
     run.keeps_what_is_private()?;
     went
 }
@@ -135,6 +163,9 @@ fn suite<'a>(name: &str, (device, size): Device, tests: Vec<Test<'a>>) -> Suite<
         project: device.to_owned(),
         situation: Situation {
             size,
+            // With this the design system shows every change at once, so nothing is looked at while it is
+            // still moving.
+            reduced_motion: true,
             ..Situation::default()
         },
         tests,

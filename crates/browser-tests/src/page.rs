@@ -6,7 +6,7 @@ use crate::connection::{ANSWERS_WITHIN, answer, silent};
 use crate::failure::Trouble;
 use crate::find::Words;
 use crate::hearing::{Hearing, exception};
-use crate::told::{at, list, word};
+use crate::told::{at, word};
 use crate::{Failure, Situation};
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
@@ -284,15 +284,18 @@ impl<'browser> Page<'browser> {
         &self.hearing.asked
     }
 
-    /// What the browser holds for this page, such as the session an app gave when somebody signed in:
-    /// names and values, the way [`Situation::cookies`](crate::Situation::cookies) takes them.
-    pub fn cookies(&mut self) -> Result<Vec<(String, String)>, Failure> {
-        let held = self.ask("Network.getCookies", json!({}))?;
-        let part = |one: &Value, name| word(one, name).to_owned();
-        let held = list(&held, "/cookies").iter();
-        Ok(held
-            .map(|one| (part(one, "/name"), part(one, "/value")))
-            .collect())
+    /// Somebody else sits down: from now on the page belongs to the app at this address, and the browser holds
+    /// these cookies and no others.
+    pub fn belongs_to(
+        &mut self,
+        address: &str,
+        cookies: Vec<(String, String)>,
+    ) -> Result<(), Failure> {
+        address.clone_into(&mut self.situation.address);
+        self.situation.cookies = cookies;
+        self.command("Network.clearBrowserCookies", json!({}))?;
+        let cookies = held(&self.situation);
+        self.command("Network.setCookies", cookies).map(drop)
     }
 
     /// Waits for an answer from an address with this in it. Each answer is given once, so asking
@@ -393,19 +396,6 @@ fn surroundings(situation: &Situation, name: &str) -> Vec<(&'static str, Value)>
     };
     let language = &situation.language;
     let first = language.split(',').next().unwrap_or_default();
-    let cookies: Vec<Value> = situation
-        .cookies
-        .iter()
-        .map(|(name, value)| {
-            json!({
-                "url": situation.address,
-                "name": name,
-                "value": value,
-                "httpOnly": true,
-                "sameSite": "Lax",
-            })
-        })
-        .collect();
     vec![
         ("Page.enable", json!({})),
         ("Page.setLifecycleEventsEnabled", json!({ "enabled": true })),
@@ -426,8 +416,22 @@ fn surroundings(situation: &Situation, name: &str) -> Vec<(&'static str, Value)>
             json!({ "userAgent": name, "acceptLanguage": language }),
         ),
         ("Emulation.setLocaleOverride", json!({ "locale": first })),
-        ("Network.setCookies", json!({ "cookies": cookies })),
+        ("Network.setCookies", held(situation)),
     ]
+}
+
+/// What the browser is to hold, the way it takes it.
+fn held(situation: &Situation) -> Value {
+    let cookies = situation.cookies.iter().map(|(name, value)| {
+        json!({
+            "url": situation.address,
+            "name": name,
+            "value": value,
+            "httpOnly": true,
+            "sameSite": "Lax",
+        })
+    });
+    json!({ "cookies": cookies.collect::<Vec<_>>() })
 }
 
 /// What a script gave, or how it failed.

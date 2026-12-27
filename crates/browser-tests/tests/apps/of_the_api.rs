@@ -3,10 +3,9 @@
 //! The portal reads an answer with the types the API writes it with. A page that is right for anything else
 //! is of no use to a patient, and one that cannot read its answer shows an error, which fits every window.
 
-use crate::patient_record::record;
-use crate::portal::{capabilities, dictation, pieces};
-use crate::portal_layout::{filled, long_word};
-use openrunic_api_assistant::tools::{DictationAnswer, ToolsAnswer};
+use crate::portal::{capabilities, pieces};
+use crate::portal_layout::{everything, filled, long_word};
+use openrunic_api_assistant::tools::ToolsAnswer;
 use openrunic_api_assistant::turns::Event;
 use openrunic_api_portal::appointments::AppointmentsAnswer;
 use openrunic_api_portal::forms::FormAnswer;
@@ -34,19 +33,20 @@ fn said_of_a_patient(record: &Value) -> Result<Value, String> {
         "appointments": said::<AppointmentsAnswer>(&record["appointments"])?,
         "forms": said::<Vec<FormAnswer>>(&record["forms"])?,
         "statements": said::<Vec<StatementAnswer>>(&record["statements"])?,
+        "assistant": said::<ToolsAnswer>(&record["assistant"])?,
     }))
 }
 
 #[test]
 fn the_record_is_one_the_api_can_give() {
-    assert_eq!(said_of_a_patient(&record()), Ok(record()));
+    assert_eq!(said_of_a_patient(&everything()), Ok(everything()));
 }
 
 /// The layout tests leave alone what cannot be a long word, and nothing else: that would be a text nobody
 /// looks at.
 #[test]
 fn a_long_word_is_wherever_the_api_can_say_one() {
-    let (filled, left_alone) = filled(&record());
+    let (filled, left_alone) = filled(&everything());
     assert_eq!(said_of_a_patient(&filled).as_ref(), Ok(&filled));
     for place in left_alone {
         let mut with_one_more = filled.clone();
@@ -64,7 +64,6 @@ fn a_long_word_is_wherever_the_api_can_say_one() {
 #[test]
 fn the_assistant_is_one_a_practice_can_have() {
     assert_eq!(said::<ToolsAnswer>(&capabilities()), Ok(capabilities()));
-    assert_eq!(said::<DictationAnswer>(&dictation()), Ok(dictation()));
     for piece in pieces() {
         assert_eq!(said::<Event>(&piece), Ok(piece));
     }

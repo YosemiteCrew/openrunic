@@ -1,7 +1,7 @@
 //! What several suites do.
 
 use openrunic_browser_tests::{
-    Failure, Page, Rules, Wanted, Words, any, exactly, heading, matching, selector,
+    Failure, Page, Rules, Wanted, Words, any, exactly, heading, selector,
 };
 
 /// The tests of a suite, each under the name of its function. Each gets a page and what is given.
@@ -15,26 +15,14 @@ macro_rules! tests {
 }
 pub(crate) use tests;
 
-/// Goes to a page of an app, whatever is there.
-pub fn go(page: &mut Page<'_>, path: &str) -> Result<(), Failure> {
+/// Opens a page of an app and waits until it shows what it is.
+pub fn open(page: &mut Page<'_>, path: &str) -> Result<(), Failure> {
     // Neither app has a picture for the tab, and a browser asks for one unprompted.
     page.tolerates("/favicon.ico answered 404")?;
-    // This is how the API says that a practice has no assistant, and the portal may ask on every page.
-    page.tolerates("/bff/v0/agent/tools answered 404")?;
-    page.open(path)
-}
-
-/// Opens a page of an app and waits until it has fetched what it shows.
-pub fn open(page: &mut Page<'_>, path: &str) -> Result<(), Failure> {
-    go(page, path)?;
+    page.open(path)?;
     // Every screen has a title. A page without one is not finished or not there, and nobody finds
     // fault with a page that is empty.
-    page.sees(&selector("h1"))?;
-    // While there is nothing to see yet, a message says so. A screen may take twice as long as
-    // anything else.
-    let loading = any("status").saying(matching("^Loading"));
-    page.does_not_see(&loading)
-        .or_else(|_| page.does_not_see(&loading))
+    page.sees(&selector("h1"))
 }
 
 /// Waits until a screen has this title, for whoever sees it and for whoever has it read out.
@@ -43,30 +31,21 @@ pub fn has_title(page: &mut Page<'_>, title: &str) -> Result<(), Failure> {
     page.sees(&heading(exactly(title)).first())
 }
 
-/// The screens with a text that is known to be too pale, and why that does not fail a test yet.
-///
-/// Three and not all of them, so that a fourth fails. Once the design system has a darker ground or a
-/// darker text there, this list goes.
-const TOO_PALE: [&str; 3] = ["Flow board", "New order", "Results"];
-const WHY_TOO_PALE: &str = "the quiet colour of a text reaches 4.46 to 1 on a card that is late and \
-     4.36 to 1 on a row that is selected, where 4.5 to 1 is asked for. That is for the design system \
-     to change, and not for one screen.";
-
-/// Opens a page and checks that everybody can use it before anything is done on it, so that what is
-/// wrong is said of the screen that has it, and not of the one a test had reached when it gave up.
-pub fn visit(page: &mut Page<'_>, path: &str, screen: &str, rules: &Rules) -> Result<(), Failure> {
-    open(page, path)?;
+/// Checks that everybody can use the screen that is open, before anything is done on it, so that what is wrong
+/// is said of the screen that has it, and not of the one a test had reached when it gave up.
+pub fn check(page: &mut Page<'_>, screen: &str, rules: &Rules) -> Result<(), Failure> {
     let sets = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
-    let tolerated = match TOO_PALE.contains(&screen) {
-        true => vec![("color-contrast".to_owned(), WHY_TOO_PALE.to_owned())],
-        false => Vec::new(),
-    };
     let wanted = Wanted {
         sets: sets.map(str::to_owned).into(),
-        tolerated,
         ..Wanted::default()
     };
     page.check_accessibility(screen, rules, &wanted)
+}
+
+/// Opens a page and [checks](check) it.
+pub fn visit(page: &mut Page<'_>, path: &str, screen: &str, rules: &Rules) -> Result<(), Failure> {
+    open(page, path)?;
+    check(page, screen, rules)
 }
 
 /// Waits for the message that says a step was done.
@@ -99,10 +78,40 @@ pub fn act(
 }
 
 #[cfg(test)]
-mod of_an_act {
-    use super::act;
-    use openrunic_browser_tests::{Browser, Failure, Situation};
+mod of_a_test {
+    use super::{act, visit};
+    use openrunic_browser_tests::{Answer, Browser, Failure, Rules, Situation, StandIn};
     use serde_json::json;
+    use std::env;
+    use std::path::PathBuf;
+
+    /// Nobody finds fault with a page that is still empty.
+    #[test]
+    fn a_screen_is_checked_once_it_is_there() {
+        let late = StandIn::start(|_| {
+            Answer::html(
+                "<!doctype html><html lang=en><title>A page</title><main></main><script>
+                 setTimeout(()=>document.querySelector('main').innerHTML=
+                 '<h1>Late</h1><img src=data:,>',1000)</script>",
+            )
+        })
+        .unwrap();
+        let situation = Situation {
+            address: late.address(),
+            ..Situation::default()
+        };
+        let target = env::var_os("CARGO_TARGET_DIR");
+        let target = target.map_or(PathBuf::from(crate::HERE).join("target"), PathBuf::from);
+        let rules = Rules::fetch(&target.join("accessibility-rules")).unwrap();
+        let browser = Browser::installed().unwrap();
+        let mut browser = Browser::start(&browser, &[]).unwrap();
+        let mut page = browser.open(&situation).unwrap();
+        visit(&mut page, "/", "Late", &rules).unwrap();
+        let Err(Failure::Found(why)) = page.is_well() else {
+            panic!("a picture without a text went unnoticed");
+        };
+        assert!(why.contains("rule image-alt (1 elements)"), "{why}");
+    }
 
     #[test]
     fn it_is_named_also_when_nothing_is_left_of_the_page() {

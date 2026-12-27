@@ -79,7 +79,7 @@ impl Browser {
         let mut arguments = vec![format!("--user-data-dir={}", profile.display())];
         arguments.extend(SWITCHES.iter().chain(switches).map(|&switch| switch.into()));
         arguments.push("about:blank".to_owned());
-        let browser = Kept::start(0, Some(&profile), program.as_os_str(), &arguments, |_| {})
+        let browser = Kept::start(&profile, program.as_os_str(), &arguments)
             .map_err(|error| Failure::CouldNotRun(format!("the browser did not start: {error}")))?;
         let mut browser = Self {
             connection: Connection::new(browser),

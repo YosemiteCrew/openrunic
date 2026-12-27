@@ -370,6 +370,21 @@ async fn a_period_cannot_end_before_it_starts_whichever_end_is_moved() {
     );
     let still = json!({ "periodEnd": "2026-07-30" });
     assert_eq!(biller.patch(&backwards, &still).await.status, 422);
+
+    // A period of which only one end is known is in order.
+    for one_end in ["periodStart", "periodEnd"] {
+        let open = statement(&demo, patient, json!({ one_end: "2026-07-01" })).await;
+        let later = json!({ one_end: "2026-08-01" });
+        let answer = biller.patch(&path::statement(open.id), &later).await;
+        assert_eq!(answer.status, 200, "{later}: {answer}");
+    }
+
+    // What makes no sense by itself is refused before anybody looks for the statement.
+    let nowhere = path::statement(Uuid::now_v7());
+    let both = json!({ "periodStart": "2026-08-31", "periodEnd": "2026-08-01" });
+    assert_eq!(biller.patch(&nowhere, &both).await.status, 422);
+    let one = json!({ "periodEnd": "2026-08-01" });
+    assert_eq!(biller.patch(&nowhere, &one).await.status, 404);
 }
 
 #[tokio::test]

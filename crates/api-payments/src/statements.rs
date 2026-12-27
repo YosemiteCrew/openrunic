@@ -138,7 +138,8 @@ const ENDS_AFTER_IT_STARTS: &str = "periodEnd must not precede periodStart";
 const LINK_EXPIRES: &str = "a pay link must expire";
 
 fn in_order(start: Option<Day>, end: Option<Day>) -> bool {
-    start.is_none() || end.is_none() || end >= start
+    // Every day comes after no day, so a period without a beginning needs no word of its own.
+    end.is_none() || end >= start
 }
 
 /// What to correct about a statement. What is not mentioned stays as it is.

@@ -500,7 +500,17 @@ async fn whoever_paid_too_much_has_nothing_open() {
     assert_eq!(sums(&found), [10_000, 0, 0, 10_000, 5_500, 4_500]);
     assert_eq!(found.open, [open_charge(first.unwrap(), 4_500)]);
 
-    let rest = json!({ "chargeItemId": first, "amountCents": 5_000 });
+    // The 800 that are too much are taken off once: 5,300 and 200 are the 5,500 that are owed.
+    let charge = charges_of(&demo, found.encounter_id).await.remove(0);
+    let third = json!({ "id": Uuid::now_v7(), "totalPriceCents": 1_000 });
+    let third = with(json!(charge), &third);
+    let third = demo.insert::<ChargeItem>(&third).await.unwrap().id;
+    let found = line(&demo, &bill).await;
+    assert_eq!(sums(&found), [11_000, 0, 0, 11_000, 5_500, 5_500]);
+    let open = [open_charge(first.unwrap(), 5_300), open_charge(third, 200)];
+    assert_eq!(found.open, open);
+
+    let rest = json!({ "chargeItemId": first, "amountCents": 6_000 });
     pay(&demo, bill.patient_id, json!({}), rest).await;
     let found = line(&demo, &bill).await;
     assert_eq!((found.outstanding_cents, found.open), (-500, vec![]));
@@ -586,7 +596,13 @@ async fn a_part_of_a_payment_says_which_visit_it_was_for() {
     let bill = owed(&demo, 3_800).await;
     let claim = claim_of(&demo, &bill).await;
     let whole = line(&demo, &bill).await;
-    let charge = charges_of(&demo, claim.encounter_id).await.remove(0);
+    let mut charges = charges_of(&demo, claim.encounter_id).await;
+    // What was voided was not done, whatever the claim says that was sent before.
+    let mut voided = json!(charges[0]);
+    voided["id"] = json!(Uuid::now_v7());
+    voided["status"] = json!("VOIDED");
+    demo.insert::<ChargeItem>(&voided).await.unwrap();
+    let charge = charges.remove(0);
     for (to, services) in [
         (json!({ "claimId": claim.id }), whole.services),
         (json!({ "chargeItemId": charge.id }), vec![charge.display]),

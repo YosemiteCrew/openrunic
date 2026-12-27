@@ -1,0 +1,63 @@
+# `openrunic-api-portal`
+
+What a patient sees of their own chart, and how they answer the practice.
+
+How a group of routes is written is in the README of [`openrunic-api-core`](../api-core/README.md); this one
+only says what is particular here.
+
+| Route                                       | What it does                                                    | Permission                                                         |
+| ------------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `GET /bff/v0/portal/patient`                | Says who has signed in                                          | `patient.read`                                                     |
+| `GET /bff/v0/portal/home`                   | What is next, what is owed and what is unread                   | `patient.read`, `appointment.read`, `message.read`, `payment.read` |
+| `GET /bff/v0/portal/health-record`          | Problems, medicines, allergies, vaccines, documents and results | `patient.read`, `encounter.read`, `document.read`, `result.read`   |
+| `GET /bff/v0/portal/messages`               | The conversations with the practice                             | `message.read`                                                     |
+| `POST /bff/v0/portal/messages/{id}/replies` | Answers one                                                     | `message.write`                                                    |
+| `GET /bff/v0/portal/appointments`           | Every appointment, those to come and those that were            | `appointment.read`                                                 |
+| `GET /bff/v0/portal/forms`                  | The forms somebody has filled in                                | `form.read`                                                        |
+| `GET /bff/v0/portal/statements`             | What the practice has told them they owe                        | `payment.read`                                                     |
+
+An app uses the types and the addresses, and nothing else: what the server answers at
+`path::HEALTH_RECORD` is a `HealthRecordAnswer`.
+
+## Decisions
+
+- **No address names a patient, and neither does a query or a body.** Whose chart it is follows from who
+  has signed in. There is nothing that somebody could send to get another one.
+- **Three things have to agree before anybody sees anything:** that this is a patient, that they came
+  through the portal, and that the chart the session is confined to is their own. Everybody else is
+  refused, an administrator too, and that is written down.
+- **A practice can turn the portal off for one patient,** and every request here looks whether it has. Somebody
+  who has signed in already is refused as well, and the entry about it names their chart.
+- **What nobody knows is `null` and never a guess.** An appointment that is not a video visit is not
+  therefore in a room, a dose without its unit is no dose, and an explanation in everyday words is there
+  when somebody has written one. Nobody has yet.
+- **What is not true is not shown.** A diagnosis that was ruled out, a medicine that nobody took, a
+  vaccine that was not given and whatever was entered in error look like facts to somebody who reads
+  them alone.
+- **The record has no judgement in it.** How dangerous an allergy may become and what a clinician noted
+  beside a diagnosis are for a conversation. Where a value is in relation to what the laboratory expects
+  is said, and what that means is not.
+- **A document is shown once it was filed,** and only one that is not guarded more closely. The inbox has
+  what nobody has looked at, and that can belong to somebody else.
+- **Statements are shown once they were sent.** One that was taken back or written off never existed for
+  the patient.
+- **Amounts in two currencies are not added up,** and a statement that was paid is not owed, although it
+  still says what was on it.
+- **A reply holds its conversation.** Nobody can close it between the question whether it is open and the
+  answer. Of two replies that arrive together, the later one says when somebody wrote last, whichever is
+  written down first.
+- **`requestsSupported` and its like are always `false`.** They say that this cannot be done here, so that an
+  app does not offer it.
+- **`editable` says that a patient can go on with a form.** It was drawn up for the portal, somebody has begun
+  it, and it asks for nothing but words, yes or no, and one of several. With a kind of question that the portal
+  has no control for the page would leave that out and look complete. The answers are saved, and the form is
+  finished, where everything is that was filled in: in [`openrunic-api-forms`](../api-forms/README.md).
+
+## Tests
+
+They need the Postgres that the README of [`openrunic-database`](../database/README.md) describes. Each
+one has a copy of the demo practice to itself.
+
+```sh
+cargo test -p openrunic-api-portal
+```

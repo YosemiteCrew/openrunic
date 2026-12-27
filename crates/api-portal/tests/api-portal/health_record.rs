@@ -1,0 +1,374 @@
+//! What a patient is shown of the facts in their chart.
+
+use jiff::SignedDuration;
+use openrunic_api_core::testing::Demo;
+use openrunic_api_portal::{
+    health_record::{
+        AllergyAnswer, AllergySeverity, DocumentAnswer, HealthRecordAnswer, ImmunisationAnswer,
+        MedicationAnswer, ProblemAnswer, ProblemStatus, RangeState, ResultAnswer,
+    },
+    path, routes,
+};
+use openrunic_database::tables::{
+    clinical::{AllergyIntolerance, Condition, Immunization, MedicationStatement, Observation},
+    registration::Document,
+};
+use openrunic_schema::Instant;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::support::{add, document, haemoglobin, moment, patient};
+
+fn at(text: &str) -> Instant {
+    text.parse().unwrap()
+}
+
+#[tokio::test]
+async fn the_record_has_the_facts_and_no_explanation_that_nobody_has_written() {
+    let demo = Demo::new(routes()).await.unwrap();
+    let (id, own) = patient(&demo).await;
+    let recorded = "2026-02-03T04:05:06.789Z";
+    let row = json!({
+        "code": "J45.909",
+        "display": "Unspecified asthma, uncomplicated",
+        "clinicalStatus": "REMISSION",
+        "note": "Worries more than it hurts.",
+        "recordedAt": recorded,
+    });
+    let problem: Condition = add(&demo, id, row).await;
+    let row = json!({
+        "display": "Metformin 500 mg oral tablet",
+        "sigText": "Take one tablet daily.",
+        "effectiveStart": "2026-01-02",
+        "reportedAt": recorded,
+    });
+    let medicine: MedicationStatement = add(&demo, id, row).await;
+    let row = json!({
+        "substanceDisplay": "Penicillin V",
+        "reactionText": "Rash",
+        "severity": "MODERATE",
+        "criticality": "HIGH",
+        "recordedAt": recorded,
+    });
+    let allergy: AllergyIntolerance = add(&demo, id, row).await;
+    let row = json!({
+        "cvxCode": "150",
+        "display": "Influenza vaccine, quadrivalent",
+        "doseQuantity": 0.5,
+        "doseUnit": "mL",
+        "administeredAt": recorded,
+    });
+    let vaccine: Immunization = add(&demo, id, row).await;
+    let document: Document = add(&demo, id, document()).await;
+    let result: Observation = add(&demo, id, haemoglobin()).await;
+
+    let answer: HealthRecordAnswer = own.get(path::HEALTH_RECORD).await.json().unwrap();
+    let text = |text: &str| text.to_owned();
+    assert_eq!(
+        answer,
+        HealthRecordAnswer {
+            problems: vec![ProblemAnswer {
+                id: problem.id,
+                plain: None,
+                term: text("Unspecified asthma, uncomplicated"),
+                code: text("J45.909"),
+                recorded_on: at(recorded),
+                status: ProblemStatus::Remission,
+            }],
+            medications: vec![MedicationAnswer {
+                id: medicine.id,
+                plain: None,
+                name: text("Metformin 500 mg oral tablet"),
+                strength: None,
+                unit: None,
+                instruction: Some(text("Take one tablet daily.")),
+                prescribed_by: None,
+                started_on: at("2026-01-02T00:00:00Z"),
+            }],
+            allergies: vec![AllergyAnswer {
+                id: allergy.id,
+                plain: None,
+                substance: text("Penicillin V"),
+                reaction: Some(text("Rash")),
+                severity: Some(AllergySeverity::Moderate),
+                recorded_on: at(recorded),
+            }],
+            immunisations: vec![ImmunisationAnswer {
+                id: vaccine.id,
+                plain: None,
+                vaccine: text("Influenza vaccine, quadrivalent"),
+                given_on: at(recorded),
+                dose_quantity: Some(0.5),
+                dose_unit: Some(text("mL")),
+            }],
+            documents: vec![DocumentAnswer {
+                id: document.id,
+                plain: None,
+                title: text("Consult note"),
+                added_on: at("2026-03-05T05:06:07Z"),
+                content_type: text("application/pdf"),
+                byte_size: 20_480,
+            }],
+            results: vec![ResultAnswer {
+                id: result.id,
+                plain: None,
+                name: text("Haemoglobin"),
+                value: 11.2,
+                unit: text("g/dL"),
+                reference_range: text("12 to 16"),
+                range: RangeState::OutOfRange,
+                taken_on: at("2026-03-04T05:06:07Z"),
+            }],
+        }
+    );
+}
+
+/// Adds rows that differ in one column, and says which of its values are shown and in which order.
+async fn shown<T: openrunic_database::tables::Table>(
+    demo: &Demo,
+    (column, values): (&str, &[&str]),
+    row: impl Fn() -> Value,
+    list: &str,
+) -> Vec<String> {
+    let (id, own) = patient(demo).await;
+    for value in values {
+        let mut row = row();
+        row[column] = json!(value);
+        // It is found again by its name.
+        for name in ["display", "title"] {
+            if row.get(name).is_some() {
+                row[name] = json!(value);
+            }
+        }
+        add::<T>(demo, id, row).await;
+    }
+    let answer = own.get(path::HEALTH_RECORD).await;
+    let answer: Value = serde_json::from_str(&answer.text()).unwrap();
+    let rows = answer[list].as_array().unwrap().iter();
+    let name = |row: &Value| {
+        let names = ["term", "name", "vaccine", "title"].iter();
+        let name = names.filter_map(|name| row[name].as_str()).next();
+        name.unwrap().to_owned()
+    };
+    let mut names: Vec<_> = rows.map(name).collect();
+    names.sort_unstable();
+    names
+}
+
+/// A patient reads each of these as something they have, take or were given.
+#[tokio::test]
+async fn what_is_not_true_is_not_shown() {
+    let demo = Demo::new(routes()).await.unwrap();
+    let states = [
+        "CONFIRMED",
+        "DIFFERENTIAL",
+        "ENTERED_IN_ERROR",
+        "PROVISIONAL",
+        "REFUTED",
+        "UNCONFIRMED",
+    ];
+    let row = || json!({ "code": "R05", "display": "" });
+    let problems = shown::<Condition>(&demo, ("verificationStatus", &states), row, "problems");
+    let real = ["CONFIRMED", "DIFFERENTIAL", "PROVISIONAL", "UNCONFIRMED"];
+    assert_eq!(problems.await, real);
+
+    let states = [
+        "ACTIVE",
+        "COMPLETED",
+        "ENTERED_IN_ERROR",
+        "INTENDED",
+        "NOT_TAKEN",
+        "ON_HOLD",
+        "STOPPED",
+        "UNKNOWN",
+    ];
+    let row = || json!({ "display": "" });
+    let medicines = shown::<MedicationStatement>(&demo, ("status", &states), row, "medications");
+    let real = ["ACTIVE", "COMPLETED", "ON_HOLD", "STOPPED", "UNKNOWN"];
+    assert_eq!(medicines.await, real);
+
+    let states = ["COMPLETED", "ENTERED_IN_ERROR", "NOT_DONE"];
+    let given = moment(SignedDuration::from_hours(-24));
+    let row = || json!({ "cvxCode": "150", "display": "", "administeredAt": given });
+    let vaccines = shown::<Immunization>(&demo, ("status", &states), row, "immunisations");
+    assert_eq!(vaccines.await, ["COMPLETED"]);
+
+    let states = ["CORRECTED", "ENTERED_IN_ERROR", "FINAL"];
+    let results = shown::<Observation>(&demo, ("status", &states), haemoglobin, "results");
+    assert_eq!(results.await, ["CORRECTED", "FINAL"]);
+}
+
+/// Somebody who reads that they are over a problem which they still have may stop looking after it.
+#[tokio::test]
+async fn whether_a_problem_is_over_and_how_bad_a_reaction_was_are_told_as_they_are() {
+    let demo = Demo::new(routes()).await.unwrap();
+    let (id, own) = patient(&demo).await;
+    let states = [
+        "ACTIVE",
+        "INACTIVE",
+        "RECURRENCE",
+        "RELAPSE",
+        "REMISSION",
+        "RESOLVED",
+    ];
+    for state in states {
+        let row = json!({ "code": "R05", "display": state, "clinicalStatus": state });
+        add::<Condition>(&demo, id, row).await;
+    }
+    for severity in ["MILD", "MODERATE", "SEVERE"] {
+        let row = json!({ "substanceDisplay": severity, "severity": severity });
+        add::<AllergyIntolerance>(&demo, id, row).await;
+    }
+    let answer = own.get(path::HEALTH_RECORD).await;
+    let answer: Value = serde_json::from_str(&answer.text()).unwrap();
+    for (list, count, name, told) in [
+        ("problems", 6, "term", "status"),
+        ("allergies", 3, "substance", "severity"),
+    ] {
+        let rows = answer[list].as_array().unwrap();
+        assert_eq!(rows.len(), count);
+        for row in rows {
+            let written = row[name].as_str().unwrap().to_lowercase();
+            assert_eq!(row[told], json!(written));
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_document_is_shown_when_it_was_filed_and_is_not_guarded() {
+    let demo = Demo::new(routes()).await.unwrap();
+    let states = ["ENTERED_IN_ERROR", "FILED", "INBOX", "SUPERSEDED"];
+    let filed = shown::<Document>(&demo, ("status", &states), document, "documents");
+    assert_eq!(filed.await, ["FILED"]);
+    let classes = ["NORMAL", "RESTRICTED", "VERY_RESTRICTED"];
+    let open = shown::<Document>(&demo, ("sensitivityClass", &classes), document, "documents");
+    assert_eq!(open.await, ["NORMAL"]);
+}
+
+#[tokio::test]
+async fn a_dose_is_a_number_with_its_unit_or_nothing() {
+    let demo = Demo::new(routes()).await.unwrap();
+    let (id, own) = patient(&demo).await;
+    let doses = [
+        (json!(0.5), json!("mL")),
+        (json!(5), Value::Null),
+        (Value::Null, json!("mL")),
+    ];
+    for (hour, (quantity, unit)) in (1..).zip(&doses) {
+        let row = json!({
+            "cvxCode": "150",
+            "display": "Influenza vaccine",
+            "doseQuantity": quantity,
+            "doseUnit": unit,
+            "administeredAt": moment(SignedDuration::from_hours(-hour)),
+        });
+        add::<Immunization>(&demo, id, row).await;
+    }
+    let answer: HealthRecordAnswer = own.get(path::HEALTH_RECORD).await.json().unwrap();
+    let vaccines = answer.immunisations.iter();
+    let doses: Vec<_> = vaccines
+        .map(|given| (given.dose_quantity, given.dose_unit.as_deref()))
+        .collect();
+    assert_eq!(doses, [(Some(0.5), Some("mL")), (None, None), (None, None)]);
+}
+
+/// What the laboratory said counts, whatever the number is. Only when it said nothing is the number compared.
+#[tokio::test]
+async fn a_result_says_where_it_is_and_not_what_that_means() {
+    use RangeState::{InRange, OutOfRange, Unknown};
+
+    let demo = Demo::new(routes()).await.unwrap();
+    let (id, own) = patient(&demo).await;
+    let (low, high) = (json!(12), json!(16));
+    let none = Value::Null;
+    let cases = [
+        (json!("N"), 11.2, &low, &high, "12 to 16", InRange),
+        (json!("H"), 13.0, &low, &high, "12 to 16", OutOfRange),
+        (json!("HH"), 13.0, &none, &none, "", OutOfRange),
+        (json!("L"), 13.0, &none, &none, "", OutOfRange),
+        (json!("LL"), 13.0, &none, &none, "", OutOfRange),
+        (json!("A"), 13.0, &none, &none, "", OutOfRange),
+        (json!("AA"), 13.0, &none, &none, "", OutOfRange),
+        (json!("S"), 13.0, &none, &none, "", Unknown),
+        (none.clone(), 11.99, &low, &high, "12 to 16", OutOfRange),
+        (none.clone(), 12.0, &low, &high, "12 to 16", InRange),
+        (none.clone(), 16.0, &low, &high, "12 to 16", InRange),
+        (none.clone(), 16.01, &low, &high, "12 to 16", OutOfRange),
+        (none.clone(), 13.0, &low, &none, "at least 12", InRange),
+        (none.clone(), 11.0, &low, &none, "at least 12", OutOfRange),
+        (none.clone(), 13.0, &none, &high, "up to 16", InRange),
+        (none.clone(), 17.0, &none, &high, "up to 16", OutOfRange),
+    ];
+    for (hour, (said, value, low, high, ..)) in (1..).zip(&cases) {
+        let mut row = haemoglobin();
+        row["interpretationCode"] = said.clone();
+        row["valueNumber"] = json!(value);
+        row["referenceLow"] = (*low).clone();
+        row["referenceHigh"] = (*high).clone();
+        row["effectiveAt"] = json!(moment(SignedDuration::from_hours(-hour)));
+        add::<Observation>(&demo, id, row).await;
+    }
+    let answer: HealthRecordAnswer = own.get(path::HEALTH_RECORD).await.json().unwrap();
+    let results = answer.results.iter();
+    let found: Vec<_> = results
+        .map(|result| (result.value, &*result.reference_range, result.range))
+        .collect();
+    let expected = cases.iter();
+    let expected: Vec<_> = expected
+        .map(|(_, value, _, _, reference, range)| (*value, *reference, *range))
+        .collect();
+    assert_eq!(found, expected);
+}
+
+#[tokio::test]
+async fn a_result_without_a_number_or_its_unit_is_not_shown() {
+    let demo = Demo::new(routes()).await.unwrap();
+    let (id, own) = patient(&demo).await;
+    for missing in ["valueNumber", "unit"] {
+        let mut row = haemoglobin();
+        row[missing] = Value::Null;
+        row["valueText"] = json!("a little low");
+        add::<Observation>(&demo, id, row).await;
+    }
+    let answer: HealthRecordAnswer = own.get(path::HEALTH_RECORD).await.json().unwrap();
+    assert_eq!(answer.results, []);
+}
+
+#[tokio::test]
+async fn the_latest_comes_first_and_a_day_that_is_not_known_is_when_it_was_told() {
+    let demo = Demo::new(routes()).await.unwrap();
+    let (id, own) = patient(&demo).await;
+    let told = |hours: i64| moment(SignedDuration::from_hours(-hours));
+    let (earlier, later) = (told(2), told(1));
+    let mut expected: Vec<Uuid> = Vec::new();
+    for when in [earlier, later] {
+        let row = json!({ "display": "Metformin 500 mg oral tablet", "reportedAt": when });
+        let row: MedicationStatement = add(&demo, id, row).await;
+        expected.insert(0, row.id);
+        let row = json!({ "code": "R05", "display": "Cough", "recordedAt": when });
+        add::<Condition>(&demo, id, row).await;
+        let row = json!({ "substanceDisplay": "Penicillin V", "recordedAt": when });
+        add::<AllergyIntolerance>(&demo, id, row).await;
+        let mut row = document();
+        row["receivedAt"] = json!(when);
+        row["filedAt"] = Value::Null;
+        add::<Document>(&demo, id, row).await;
+    }
+    let answer: HealthRecordAnswer = own.get(path::HEALTH_RECORD).await.json().unwrap();
+    let medicines: Vec<Uuid> = answer.medications.iter().map(|taken| taken.id).collect();
+    assert_eq!(medicines, expected);
+    let latest_first = [later, earlier];
+    let days: [Vec<Instant>; 4] = [
+        answer
+            .medications
+            .iter()
+            .map(|row| row.started_on)
+            .collect(),
+        answer.problems.iter().map(|row| row.recorded_on).collect(),
+        answer.allergies.iter().map(|row| row.recorded_on).collect(),
+        answer.documents.iter().map(|row| row.added_on).collect(),
+    ];
+    for days in days {
+        assert_eq!(days, latest_first);
+    }
+}

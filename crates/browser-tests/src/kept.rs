@@ -16,8 +16,13 @@ use std::thread;
 ///
 /// The program reads on descriptor 3 what is written here and writes on descriptor 4 what is read
 /// here, which is where a browser expects its instructions.
+///
+/// Linux can write down the memory of a program that crashes, and nobody learns of the crash until it
+/// has. For a page in a browser, which sets aside a great deal of memory, that is longer than a test
+/// waits. So nothing is written down of what is started here.
 const KEEPER: &str = r#"
 grace=$1; folder=$2; shift 2
+[ ! -w /proc/self/coredump_filter ] || echo 0 > /proc/self/coredump_filter
 stop() {
   trap : TERM
   [ "$grace" = 0 ] || { kill -TERM 0; sleep "$grace"; }

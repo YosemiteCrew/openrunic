@@ -5,13 +5,15 @@ use openrunic_browser_tests::{
 };
 use serde_json::json;
 use std::env;
+use std::hash::{BuildHasher, RandomState};
 use std::path::Path;
+use std::sync::LazyLock;
 use std::time::{Duration, UNIX_EPOCH};
 
-/// What the sessions of a test run are sealed with. No secret: the servers they are for belong to the
-/// run as well, and hold nothing but an invented practice.
-const STAFF_SEAL: &str = "openrunic-drill-cookie-seal-not-a-secret";
-const PORTAL_SEAL: &str = "openrunic-portal-drill-cookie-seal-not-a-secret";
+/// What the sessions of a test run are sealed with. It is made up for this run, and so is the practice of the
+/// servers that get it.
+static STAFF_SEAL: LazyLock<String> = LazyLock::new(made_up);
+static PORTAL_SEAL: LazyLock<String> = LazyLock::new(made_up);
 
 /// The setting that seals a session.
 const SEAL: &str = "SESSION_COOKIE_SECRET";
@@ -19,10 +21,16 @@ const SEAL: &str = "SESSION_COOKIE_SECRET";
 /// What the portal shows its API to say who asks.
 pub const PATIENT_TOKEN: &str = "portal-drill-patient";
 
+/// Letters that nobody has seen before, as many as the apps ask for.
+fn made_up() -> String {
+    let some = |_| format!("{:016x}", RandomState::new().hash_one(()));
+    (0..4).map(some).collect()
+}
+
 /// What nobody may find in what a run leaves behind: the names of settings and their values.
 pub fn private() -> Vec<(String, String)> {
-    [STAFF_SEAL, PORTAL_SEAL]
-        .map(|value| (SEAL.to_owned(), value.to_owned()))
+    [&STAFF_SEAL, &PORTAL_SEAL]
+        .map(|value| (SEAL.to_owned(), value.to_string()))
         .into()
 }
 
@@ -79,7 +87,7 @@ impl App {
 
 /// The app for the people who work in the practice.
 pub fn staff_app(from: &Path) -> Result<App, Failure> {
-    let start = |address, port| start(from, "web", address, port, "mock", STAFF_SEAL, None);
+    let start = |address, port| start(from, "web", address, port, "mock", &STAFF_SEAL, None);
     App::new("OPENRUNIC_E2E_BASE_URL", "OPENRUNIC_E2E_PORT", 3100, start)
 }
 
@@ -92,7 +100,7 @@ pub fn portal(from: &Path, api: &str) -> Result<App, Failure> {
             address,
             port,
             "live",
-            PORTAL_SEAL,
+            &PORTAL_SEAL,
             Some(api),
         )
     };
@@ -152,7 +160,7 @@ pub fn clinician(browser: &mut Browser, app: &App, size: (u32, u32)) -> Result<S
         "issuedAt": now,
         "lastSeenAt": now,
     });
-    let session = ("or_session".to_owned(), sealed(STAFF_SEAL, &session)?);
+    let session = ("or_session".to_owned(), sealed(&STAFF_SEAL, &session)?);
     Ok(signed_in(app, size, vec![session]))
 }
 
@@ -169,7 +177,7 @@ pub fn patient(browser: &mut Browser, app: &App, size: (u32, u32)) -> Result<Sit
     let session = json!({ "token": PATIENT_TOKEN, "issuedAt": now, "lastSeenAt": now });
     let session = (
         "or_portal_session".to_owned(),
-        sealed(PORTAL_SEAL, &session)?,
+        sealed(&PORTAL_SEAL, &session)?,
     );
     Ok(signed_in(app, size, vec![session]))
 }

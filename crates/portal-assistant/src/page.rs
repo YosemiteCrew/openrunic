@@ -1,7 +1,10 @@
 //! The page: what the assistant can and cannot do, which model answers, the conversation, and the field for a question.
 
 use maud::{Html, html};
-use openrunic_api_assistant::tools::{DictationAnswer, ModelAnswer, ToolAnswer};
+use openrunic_api_assistant::{
+    tools::{DictationAnswer, ModelAnswer, ToolAnswer},
+    turns::LONGEST_MESSAGE,
+};
 use openrunic_app_core::{Form, Page, PostForm, Visit, field};
 use openrunic_assistant_panel::{
     COMPOSER, Dictation, DictationWords, Question, ReadAloud, ReadAloudWords, TURNS, Turn, host,
@@ -14,9 +17,6 @@ use crate::{ASSISTANT, MESSAGES, PASS, Ready};
 
 /// The field for a question.
 const FIELD: &str = "assistant-composer-question";
-
-/// The API takes no longer question.
-const LONGEST: usize = 8000;
 
 /// The page, with the turn that was just answered. `question` stands in the field, and `next` is the number of the next
 /// one.
@@ -167,7 +167,7 @@ fn composer(t: Language, question: &str, dictation: &Html) -> Html {
         (Textarea {
             placeholder: say!(t, "portal.assistant.compose.placeholder"),
             hint: say!(t, "portal.assistant.notice.emergency"),
-            max_length: Some(LONGEST),
+            max_length: Some(LONGEST_MESSAGE),
             uncounted: true,
             ..field!(form.question).textarea(say!(t, "portal.assistant.compose.label"))
         })

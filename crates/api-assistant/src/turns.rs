@@ -23,12 +23,15 @@ use crate::{
     session::{Assisted, Entries, asker},
 };
 
+/// So many characters the assistant takes at once. The fields of both apps take no more.
+pub const LONGEST_MESSAGE: usize = 8000;
+
 /// What somebody says to the assistant.
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NewTurn {
     /// What they say.
-    #[schemars(length(min = 1, max = 8000))]
+    #[schemars(length(min = 1, max = LONGEST_MESSAGE))]
     pub message: String,
     /// Which turn of the conversation it is, from 0.
     #[serde(default)]

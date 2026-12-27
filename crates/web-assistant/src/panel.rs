@@ -2,7 +2,10 @@
 //! the browser.
 
 use maud::{Html, html};
-use openrunic_api_assistant::tools::{DictationAnswer, ModelAnswer, ToolsAnswer};
+use openrunic_api_assistant::{
+    tools::{DictationAnswer, ModelAnswer, ToolsAnswer},
+    turns::LONGEST_MESSAGE,
+};
 use openrunic_app_core::{Form, Page, PostForm, Visit, field};
 use openrunic_assistant_panel::{
     COMPOSER, Dictation, DictationWords, Question, ReadAloud, ReadAloudWords, Turn, host,
@@ -27,9 +30,6 @@ const PANEL: &str = "or-assistant-panel";
 
 /// The field for a question.
 const FIELD: &str = "assistant-composer-question";
-
-/// So many characters the API takes in a question. It is better to say so than to refuse what somebody has written.
-const LONGEST: usize = 8000;
 
 /// Something that stays as it is while the page around it changes, as long as somebody has the same screen open.
 ///
@@ -228,7 +228,7 @@ fn composer(t: Language, chart: Option<Uuid>, dictation: &Html, takes_focus: boo
                 placeholder: say!(t, "assistant.composer.placeholder"),
                 hint: say!(t, "assistant.composer.hint"),
                 rows: 2,
-                max_length: Some(LONGEST),
+                max_length: Some(LONGEST_MESSAGE),
                 grows: true,
                 enter_sends: true,
                 autofocus: takes_focus,

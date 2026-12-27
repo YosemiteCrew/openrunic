@@ -302,6 +302,15 @@ one named person carrying it rather than a building full of staff. That means th
 longer subsumed by `facility-activity` for stale rows, which is correct: the provider keeps access,
 the crowd does not.
 
+**An account outlives the year.**
+A bill can be paid years after the last visit, and an insurer can ask about a claim for as long as its
+contract says. Billing has no break-glass, so past the year nobody could take that payment. And because
+a list is refused as a whole when one chart on it is closed, one old statement closed the worklist, the
+desk and the claims for everybody. So for what is owed and who pays it (charges, claims, payments and
+their parts, statements, coverage) a visit or a booking at one of the reader's sites counts however long
+ago it was. That is the source `account`. It opens nothing else of the chart, and the permission for the
+route is still needed.
+
 **Break-glass has two bounds, not one.**
 The ceiling on concurrent grants was the only bound when this was first written, and it counts
 grants that have not expired while the caller chooses the expiry. Asking for a one-minute window
@@ -316,15 +325,16 @@ would both pass it.
 
 ### The evidence table, as implemented
 
-| Source              | Evidence                                                               |
-| ------------------- | ---------------------------------------------------------------------- |
-| `own-record`        | the token's own compartment                                            |
-| `break-glass`       | an unexpired grant this reader took                                    |
-| `care-team`         | membership in force, on an active team                                 |
-| `encounter`         | `Encounter.providerId`, excluding withdrawn visits                     |
-| `appointment`       | `Appointment.providerId`, excluding cancelled and withdrawn            |
-| `assigned-task`     | `Task.assigneeUserId`, assigned by somebody else                       |
-| `facility-activity` | any encounter or appointment within the last year at the reader's site |
+| Source              | Evidence                                                                   |
+| ------------------- | -------------------------------------------------------------------------- |
+| `own-record`        | the token's own compartment                                                |
+| `break-glass`       | an unexpired grant this reader took                                        |
+| `care-team`         | membership in force, on an active team                                     |
+| `encounter`         | `Encounter.providerId`, excluding withdrawn visits                         |
+| `appointment`       | `Appointment.providerId`, excluding cancelled and withdrawn                |
+| `assigned-task`     | `Task.assigneeUserId`, assigned by somebody else                           |
+| `facility-activity` | any encounter or appointment within the last year at the reader's site     |
+| `account`           | the same however long ago, for charges, claims, payments and coverage only |
 
 `Referral.referredById`, `ConsentGrant.recordedById` and `MessageThread` participation are in the
 ADR's table and are not implemented. Each is a real relationship and none is covered by another

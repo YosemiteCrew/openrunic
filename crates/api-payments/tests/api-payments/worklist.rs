@@ -9,15 +9,18 @@ use openrunic_api_payments::{
 };
 use openrunic_database::{
     Filter,
-    tables::financial::{Statement, StatementStatus},
+    tables::{
+        financial::{Statement, StatementStatus},
+        scheduling::Appointment,
+    },
 };
 use openrunic_schema::Instant;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::support::{
-    alter, bill, biller_at, book, days_ago, entries, in_the_portal, noted, patient, payment,
-    practice, refusal, sent, statement, stranger,
+    alter, bill, biller_at, book, days_ago, entries, fifty_dollars, in_the_portal, noted, patient,
+    payment, practice, refusal, sent, statement, stranger,
 };
 
 /// The demo practice on a day on which everybody has paid.
@@ -290,6 +293,29 @@ async fn one_closed_chart_closes_the_whole_list() {
 
     book(&demo, closed, "RIV").await;
     assert_eq!(ids(&worklist(&near, "").await).len(), 2);
+}
+
+/// Somebody who came once, years ago, and still owes something. One such bill used to close the list for everybody.
+#[tokio::test]
+async fn what_is_owed_from_years_ago_is_in_the_list_and_can_be_paid() {
+    let demo = paid_up().await;
+    let (near, far) = (biller_at(&demo, "SPR").await, biller_at(&demo, "RIV").await);
+    let who = patient(&demo).await;
+    let years_ago = json!({ "start": days_ago(800), "end": days_ago(799) });
+    let theirs = Filter::default().is("patientId", who);
+    alter::<Appointment>(&demo, &theirs, years_ago).await;
+    let bill = sent(&demo, who, 790, json!({})).await;
+    assert_eq!(ids(&worklist(&near, "").await), [bill.id]);
+    let payment = near
+        .post(path::PAYMENTS, &fifty_dollars(who, &json!({})))
+        .await;
+    assert_eq!(payment.status, 201, "{}", payment.text());
+
+    let answer = far.get(path::WORKLIST).await;
+    assert_eq!(
+        refusal(&answer),
+        (404, "No such patient.".to_owned(), vec![])
+    );
 }
 
 #[tokio::test]

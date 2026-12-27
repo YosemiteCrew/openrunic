@@ -58,6 +58,8 @@ Payments that patients make, statements and collections are in
   are written together or not at all.
 - **A line that pays nobody is left out and counted.** Nobody has found its claim, or the payer paid nothing
   for it. It is somebody's work and no reason to keep the rest of the money waiting.
+- **A payer can take back what it has paid.** The line for it has every amount below nothing. When a remittance takes
+  back more than it pays, nothing arrives: it is recorded with a total of 0.
 - **A payment is never smaller than what is handed out of it.** It is as much as the remittance says, or as its
   lines say when that is more. It is more when the payer takes something back on a line that nobody has matched.
 - **Recording and posting a remittance may take five minutes,** where every other route here has half a minute. Every

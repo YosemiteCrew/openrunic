@@ -84,6 +84,9 @@ pub struct Limits<T> {
     pub action: &'static str,
     /// Whose a row is.
     pub chart: Chart,
+    /// Whether it is about what a patient owes and who pays it. A visit is a reason to open a chart for a year. A bill can
+    /// still be paid after that, and an insurer can still ask, so it is a reason to open an account for good.
+    pub is_account: bool,
     /// Which site it belongs to.
     pub site: Site,
     /// What to say when there is one like it already. `{mrn}` stands for that field of the new row.
@@ -101,9 +104,19 @@ impl<T> Limits<T> {
             one,
             action,
             chart: Chart::Of("patientId"),
+            is_account: false,
             site: Site::None,
             taken: None,
             noted: |_, _| json!({}),
+        }
+    }
+
+    /// Rows about what the patient whom `patientId` names owes, and who pays it.
+    #[must_use]
+    pub const fn of_an_account(one: &'static str, action: &'static str) -> Self {
+        Self {
+            is_account: true,
+            ..Self::of_a_patient(one, action)
         }
     }
 
@@ -442,7 +455,7 @@ impl Kept for Coverage {
             let rank = json!({ "rank": row.rank });
             status(row.status, before.map(|before| before.status), rank)
         },
-        ..Limits::of_a_patient("coverage record", "coverage")
+        ..Limits::of_an_account("coverage record", "coverage")
     };
 }
 
@@ -457,7 +470,7 @@ impl Kept for ChargeItem {
             let price = json!({ "code": row.code, "totalPriceCents": row.total_price_cents });
             status(row.status, before.map(|before| before.status), price)
         },
-        ..Limits::of_a_patient("charge", "charge")
+        ..Limits::of_an_account("charge", "charge")
     };
 }
 
@@ -468,7 +481,7 @@ impl Kept for Claim {
                 json!({ "payerId": row.payer_id, "totalChargedCents": row.total_charged_cents });
             status(row.status, before.map(|before| before.status), charged)
         },
-        ..Limits::of_a_patient("claim", "claim")
+        ..Limits::of_an_account("claim", "claim")
     };
 }
 
@@ -487,14 +500,14 @@ impl Kept for Payment {
             let amount = json!({ "amountCents": row.amount_cents, "source": row.source });
             status(row.status, before.map(|before| before.status), amount)
         },
-        ..Limits::of_a_patient("payment", "payment")
+        ..Limits::of_an_account("payment", "payment")
     };
 }
 
 impl Kept for PaymentAllocation {
     const LIMITS: Limits<Self> = Limits {
         noted: |row, _| json!({ "paymentId": row.payment_id, "amountCents": row.amount_cents }),
-        ..Limits::of_a_patient("payment allocation", "paymentAllocation")
+        ..Limits::of_an_account("payment allocation", "paymentAllocation")
     };
 }
 
@@ -528,7 +541,7 @@ impl Kept for Statement {
             let balance = [hold, closed].into_iter().flatten().fold(balance, with);
             status(row.status, before.map(|before| before.status), balance)
         },
-        ..Limits::of_a_patient("statement", "statement")
+        ..Limits::of_an_account("statement", "statement")
     };
 }
 

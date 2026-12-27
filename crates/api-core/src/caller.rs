@@ -95,6 +95,8 @@ pub struct Caller {
     /// How many transactions are over.
     over: u32,
     looked_after: HashSet<Uuid>,
+    /// Those of whom only the account may be opened.
+    accounts: HashSet<Uuid>,
     written: Vec<Written>,
     shown: Vec<Shown>,
     /// They are over when the request is, after everything it did was kept.
@@ -196,6 +198,7 @@ impl Caller {
             open: None,
             over: 0,
             looked_after: HashSet::new(),
+            accounts: HashSet::new(),
             written: Vec::new(),
             shown: Vec::new(),
             turns: Vec::new(),
@@ -473,7 +476,7 @@ impl Caller {
         // Somebody can have moved one of them into another chart since it was found.
         let places = self.places(&rows).await?;
         if !self
-            .looks_after(places.iter().filter_map(|place| place.chart))
+            .looks_after::<T>(places.iter().filter_map(|place| place.chart))
             .await?
         {
             return Err(no_patient());
@@ -875,7 +878,7 @@ impl Caller {
             // Somebody who asks for a patient that is not there leaves the same trace as somebody who
             // asks for one they have nothing to do with.
             if looked_after && limits.chart == Chart::Itself {
-                self.looks_after([id]).await?;
+                self.looks_after::<T>([id]).await?;
             }
             return Ok(None);
         };
@@ -889,7 +892,7 @@ impl Caller {
                 Err(problem)
             };
         }
-        if looked_after && !self.looks_after(place.chart).await? {
+        if looked_after && !self.looks_after::<T>(place.chart).await? {
             return Ok(None);
         }
         self.show::<T>(&[place]);
@@ -925,7 +928,7 @@ impl Caller {
         let places = self.places(&rows).await?;
         if aim != Aim::Everybody
             && !self
-                .looks_after(places.iter().filter_map(|place| place.chart))
+                .looks_after::<T>(places.iter().filter_map(|place| place.chart))
                 .await?
         {
             return Err(no_patient());
@@ -986,15 +989,18 @@ impl Caller {
         self.refuse(event, problem)
     }
 
-    /// Whether they look after each of these patients. The first whom they do not ends it, and nothing is
-    /// said about those who come after.
-    async fn looks_after(
+    /// Whether they look after each of these patients, or may open the account of each when that is what the rows are
+    /// about. The first where it is not so ends it, and nothing is said about those who come after.
+    async fn looks_after<T: Kept>(
         &mut self,
         charts: impl IntoIterator<Item = Uuid>,
     ) -> Result<bool, Problem> {
+        let is_account = T::LIMITS.is_account;
         let mut open: Vec<Uuid> = Vec::new();
         for chart in charts {
-            if !self.looked_after.contains(&chart) && !open.contains(&chart) {
+            let is_open = self.looked_after.contains(&chart)
+                || (is_account && self.accounts.contains(&chart));
+            if !is_open && !open.contains(&chart) {
                 open.push(chart);
             }
         }
@@ -1003,7 +1009,7 @@ impl Caller {
         }
         let asked = Arc::clone(&self.asked);
         let practice = self.practice().await?;
-        let reasons = asked.reader().reasons(practice, &open).await?;
+        let reasons = asked.reader().reasons(practice, &open, is_account).await?;
         for chart in open {
             let event = |action, metadata| Event {
                 action,
@@ -1027,7 +1033,12 @@ impl Caller {
             let mut entry = asked.entry(event(action, metadata), Outcome::Success);
             entry.breakglass = emergency;
             self.written.push(Written { entry, stays: true });
-            self.looked_after.insert(chart);
+            let known = if *reason == Reason::Account {
+                &mut self.accounts
+            } else {
+                &mut self.looked_after
+            };
+            known.insert(chart);
         }
         Ok(true)
     }
@@ -1089,7 +1100,7 @@ impl Caller {
             return Err(no_patient());
         }
         // What was held is in a chart that was opened. A change can move it to another.
-        if looked_after && !self.looks_after(place.chart).await? {
+        if looked_after && !self.looks_after::<T>(place.chart).await? {
             return Err(no_patient());
         }
 

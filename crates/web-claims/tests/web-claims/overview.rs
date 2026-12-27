@@ -3,7 +3,8 @@
 use openrunic_api_claims::path::{CLAIMS, REMITTANCES};
 use openrunic_app_core::testing::Role;
 use openrunic_database::tables::financial::{Claim, ClaimStatus};
-use serde_json::json;
+use serde_json::{Value, json};
+use uuid::Uuid;
 
 use crate::support::{amounts, nothing, office, stand_in};
 
@@ -79,6 +80,38 @@ async fn a_day_with_nothing_open_says_so() {
     ] {
         visitor.sees(text);
     }
+}
+
+/// The API keeps a statement in its list when it is paid, and its age goes on growing.
+#[tokio::test]
+async fn what_is_paid_is_not_owed_however_old_it_is() {
+    let (api, mut visitor) = stand_in().await;
+    api.answers("GET", CLAIMS, &nothing());
+    api.answers("GET", REMITTANCES, &nothing());
+    let entry = |balance: i64, bucket: &str, action: &str| {
+        json!({
+            "statementId": Uuid::now_v7(), "patientId": Uuid::now_v7(), "status": "SENT",
+            "balanceCents": balance, "currency": "USD", "daysOverdue": 400, "bucket": bucket, "noticesSent": 1,
+            "lastNoticeAt": null, "action": action, "actionableAt": null, "lastPaymentAt": null, "lastPaymentCents": null,
+        })
+    };
+    let list = |entries: &[Value]| json!({ "items": entries, "total": entries.len() });
+    let paid = entry(0, "90+", "settled");
+    let worklist = openrunic_api_payments::path::WORKLIST;
+    api.answers("GET", worklist, &list(std::slice::from_ref(&paid)));
+    visitor.open(BILLING).await;
+    visitor.sees("0 accounts");
+    visitor.sees("is over 90 days old across 0 accounts.");
+    visitor.does_not_see("Some of it is over 90 days");
+
+    api.answers(
+        "GET",
+        worklist,
+        &list(&[paid, entry(4_000, "90+", "write-off")]),
+    );
+    visitor.open(BILLING).await;
+    visitor.sees("Some of it is over 90 days");
+    visitor.sees("is over 90 days old, on 1 account.");
 }
 
 #[tokio::test]

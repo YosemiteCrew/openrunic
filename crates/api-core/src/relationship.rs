@@ -39,6 +39,9 @@ pub(crate) enum Reason {
     AssignedTask,
     /// The patient has been to one of their sites within a year, or is booked there.
     FacilityActivity,
+    /// The patient has been to one of their sites, however long ago. It is a reason to open what is owed and paid, and
+    /// nothing else of the chart.
+    Account,
 }
 
 impl Reason {
@@ -52,6 +55,7 @@ impl Reason {
             Self::Appointment => "appointment",
             Self::AssignedTask => "assigned-task",
             Self::FacilityActivity => "facility-activity",
+            Self::Account => "account",
         }
     }
 }
@@ -72,7 +76,7 @@ pub(crate) struct Reader<'a> {
 }
 
 impl Reader<'_> {
-    /// The reason for each of these charts. One that is missing has none.
+    /// The reason for each of these charts, or for the account of each of these patients. One that is missing has none.
     ///
     /// Every question is asked once for all charts that nothing before it has answered for, so a page of
     /// a hundred charts takes no more questions than one.
@@ -80,6 +84,7 @@ impl Reader<'_> {
         &self,
         practice: &Practice,
         charts: &[Uuid],
+        is_account: bool,
     ) -> Result<HashMap<Uuid, Reason>, Error> {
         let mut reasons = HashMap::new();
         if let Some(own) = self.own_chart {
@@ -87,14 +92,18 @@ impl Reader<'_> {
             return Ok(reasons);
         }
         let mut open = charts.to_vec();
-        for reason in [
+        let for_a_chart = [
             Reason::BreakGlass,
             Reason::CareTeam,
             Reason::Encounter,
             Reason::Appointment,
             Reason::AssignedTask,
             Reason::FacilityActivity,
-        ] {
+        ];
+        for reason in for_a_chart
+            .into_iter()
+            .chain(is_account.then_some(Reason::Account))
+        {
             if open.is_empty() {
                 break;
             }
@@ -114,7 +123,11 @@ impl Reader<'_> {
     ) -> Result<Vec<Uuid>, Error> {
         let of_these = Filter::default().is_one_of("patientId", charts);
         if reason == Reason::FacilityActivity {
-            return self.at_their_sites(practice, of_these).await;
+            let since = Instant::from(*self.now - ACTIVITY);
+            return self.at_their_sites(practice, of_these, Some(since)).await;
+        }
+        if reason == Reason::Account {
+            return self.at_their_sites(practice, of_these, None).await;
         }
         let Some(user) = self.user else {
             return Ok(Vec::new());
@@ -155,17 +168,17 @@ impl Reader<'_> {
                     .is_none_of("assignedById", [user]);
                 practice.values::<Task, _>("patientId", &given).await
             }
-            Reason::OwnRecord | Reason::FacilityActivity => Ok(Vec::new()),
+            Reason::OwnRecord | Reason::FacilityActivity | Reason::Account => Ok(Vec::new()),
         }
     }
 
-    /// Those who have been to one of the reader's sites within a year, or are booked there.
+    /// Those who have been to one of the reader's sites since then, or are booked there.
     async fn at_their_sites(
         &self,
         practice: &Practice,
         of_these: Filter,
+        since: Option<Instant>,
     ) -> Result<Vec<Uuid>, Error> {
-        let since = Some(Instant::from(*self.now - ACTIVITY));
         let here = self.here(of_these);
         let seen = visits(here.clone()).within("startedAt", since, None::<Instant>);
         let mut found: Vec<Uuid> = practice.values::<Encounter, _>("patientId", &seen).await?;

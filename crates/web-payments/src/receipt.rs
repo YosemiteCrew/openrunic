@@ -137,6 +137,9 @@ pub(crate) async fn refund(Id(id): Id<Uuid>, change: Change<Why>) -> Answer<Repl
 /// How long the API lets the note of a payment be.
 const NOTE: usize = 256;
 
+/// The least room there is for a reason in it.
+const REASON: usize = 100;
+
 /// What is wrong with a reason: there is none, or it is longer than the room for it.
 pub(crate) fn wrong_with(t: Language, reason: &str, room: usize, missing: &str) -> Option<String> {
     if reason.is_empty() {
@@ -255,12 +258,20 @@ impl Receipt {
         self.people.full(t, payer)
     }
 
-    /// The reason beside whatever was noted before, because the API has room for one note.
+    /// The reason beside whatever was noted before, because the API has room for one note. A long note from before is cut.
+    /// It would leave no room for a reason, and nobody could take the payment back.
     fn noted(&self, why: &str) -> String {
         let before = self.payment.note.as_deref().unwrap_or_default();
-        match before.trim_end_matches(['.', ' ']) {
-            "" => why.to_owned(),
-            before => format!("{before}. {why}"),
+        let before = before.trim_end_matches(['.', ' ']);
+        // The end of it and the space behind it need two.
+        let room = NOTE - REASON - 2;
+        if before.is_empty() {
+            why.to_owned()
+        } else if before.chars().count() > room {
+            let cut: String = before.chars().take(room).collect();
+            format!("{cut}… {why}")
+        } else {
+            format!("{before}. {why}")
         }
     }
 

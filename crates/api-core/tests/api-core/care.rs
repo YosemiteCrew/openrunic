@@ -3,6 +3,7 @@
 use std::{sync::Arc, time::Duration};
 
 use jiff::SignedDuration;
+use openrunic_api_core::limits::Kept;
 use openrunic_api_core::{
     Actor, Caller, Id, Json, Method, Principal, Problem, Route, Shared, signed_in,
     testing::{Answered, Demo},
@@ -12,9 +13,10 @@ use openrunic_database::{
     tables::{
         care::{CareTeam, CareTeamParticipant},
         clinical::Encounter,
+        financial::{ChargeItem, Claim, Payment, PaymentAllocation, Statement},
         inbox::Task,
         records::{AuditEvent, BreakGlassGrant},
-        registration::{Document, Patient},
+        registration::{Coverage, Document, Patient, Payer},
         scheduling::Appointment,
     },
 };
@@ -418,6 +420,99 @@ async fn a_program_has_only_the_reasons_of_its_sites() {
         (last.actor_type.as_str(), last.actor_id.as_str()),
         ("service", "nightly-report")
     );
+}
+
+/// Opens the policy of somebody and then their chart, all in one request.
+async fn policy_and_chart(caller: &mut Caller, Id(policy): Id) -> Result<Json<[bool; 2]>, Problem> {
+    let Some(policy) = caller.find::<Coverage>(policy).await? else {
+        return Ok(Json([false; 2]));
+    };
+    let patient = caller.find::<Patient>(policy.patient_id).await?;
+    Ok(Json([true, patient.is_some()]))
+}
+
+/// A bill can be paid years after the last visit, and an insurer can ask about it. The chart is closed by then.
+#[tokio::test]
+async fn a_visit_opens_the_chart_for_a_year_and_the_account_for_good() {
+    let both = Route::unlisted(Method::GET, "/both/{id}", signed_in(policy_and_chart));
+    let demo = Demo::new(vec![both]).await.unwrap();
+    let there = Somewhere::of(&demo).await;
+    let payer = demo.id_of::<Payer>("x12PayerId", "PMH01").await.unwrap();
+    let years_ago = |hours: i64| json!(moment(SignedDuration::from_hours(hours - 24 * 4000)));
+    let visit = json!({ "startedAt": years_ago(0) });
+    let booking = json!({ "start": years_ago(0), "end": years_ago(1) });
+    let elsewhere = json!({ "facilityId": there.elsewhere });
+    let account = Some("account");
+    for (why, expected, tie) in [
+        ("a visit", account, Visit(visit.clone())),
+        ("a booking", account, Booking(booking.clone())),
+        (
+            "a visit at another site",
+            None,
+            Visit(with(visit.clone(), elsewhere.clone())),
+        ),
+        (
+            "a booking at another site",
+            None,
+            Booking(with(booking.clone(), elsewhere)),
+        ),
+        (
+            "a visit that never was",
+            None,
+            Visit(with(visit, json!({ "status": "ENTERED_IN_ERROR" }))),
+        ),
+        (
+            "a booking that was called off",
+            None,
+            Booking(with(booking, json!({ "status": "CANCELLED" }))),
+        ),
+        (
+            "a visit of today",
+            Some("facility-activity"),
+            Visit(json!({})),
+        ),
+    ] {
+        let practice = demo.open().await.unwrap();
+        let patient = newcomer(&practice).await;
+        tie.add(&practice, &there, patient).await;
+        let policy = json!({ "patientId": patient, "payerId": payer, "memberId": "MEM-1" });
+        let policy: Coverage = practice.insert(&policy).await.unwrap();
+        practice.commit().await.unwrap();
+
+        let before = demo.trail().await.unwrap().len();
+        let biller = Principal {
+            facilities: vec![there.here],
+            ..demo.principal("biller")
+        };
+        let answer = demo
+            .signed_in(biller)
+            .get(&format!("/both/{}", policy.id))
+            .await;
+        let has_chart = expected == Some("facility-activity");
+        assert_eq!(
+            answer.json::<Value>().unwrap(),
+            json!([expected.is_some(), has_chart]),
+            "{why}"
+        );
+        let entries = trail_since(&demo, before).await;
+        let opened = entries.iter().find(|entry| entry.action == "chart.access");
+        let reason = opened.map_or(&Value::Null, |entry| noted(entry, "relationship"));
+        assert_eq!(*reason, json!(expected), "{why}");
+        // Asking for the chart behind an account leaves the trace that it always does.
+        let denied = entries
+            .iter()
+            .any(|entry| entry.action == "chart.access.denied");
+        assert_eq!(denied, !has_chart, "{why}");
+    }
+
+    // This is all that an account is.
+    const {
+        assert!(Coverage::LIMITS.is_account && ChargeItem::LIMITS.is_account);
+        assert!(Claim::LIMITS.is_account && Statement::LIMITS.is_account);
+        assert!(Payment::LIMITS.is_account && PaymentAllocation::LIMITS.is_account);
+        assert!(!Patient::LIMITS.is_account && !Encounter::LIMITS.is_account);
+        assert!(!Document::LIMITS.is_account && !Appointment::LIMITS.is_account);
+    }
 }
 
 /// Lets a test write down rows that are exact to the moment at which a request arrived.

@@ -5,7 +5,8 @@ use openrunic_api_clinical::path::{PROBLEMS, problem};
 use openrunic_app_core::testing::{Role, Visitor};
 use openrunic_database::tables::clinical::{Condition, Encounter};
 use openrunic_database::tables::financial::{
-    ChargeItem, ChargeItemStatus, Claim, ClaimFrequency, ClaimLine, ClaimStatus,
+    ChargeItem, ChargeItemStatus, Claim, ClaimFrequency, ClaimLine, ClaimStatus, Payment,
+    PaymentAllocation,
 };
 use openrunic_database::tables::registration::Coverage;
 use serde_json::json;
@@ -132,6 +133,39 @@ async fn the_copay_is_taken_short_or_not_owed() {
         visitor.sees(badge);
         let is_said = visitor.text().contains("Copay of $20.50 is not collected.");
         assert_eq!(is_said, finding, "{cents}");
+    }
+}
+
+/// What they pay online comes through a partner. Nobody at the desk is to ask for it a second time.
+#[tokio::test]
+async fn a_copay_that_was_paid_online_is_collected() {
+    let office = office().await;
+    let patient = office.patient("Patientsson").await.id;
+    let coverages: Vec<Coverage> = office.rows("patientId", patient).await;
+    let first = coverages.iter().find(|one| one.member_id == "ZZ-4471-08");
+    let there = path::coverage(first.unwrap().id);
+    let biller = office.demo.signed_in_as("biller");
+    let copay = json!({ "copayCents": 5_050 });
+    assert_eq!(biller.patch(&there, &copay).await.status, 200);
+    let visit = visit_of(&office, "Patientsson").await;
+    let charge = charge(&office, &visit, "DEMO-ECG-1").await;
+    let mut visitor = office.biller(CHARGES).await;
+    visitor.sees("Copay outstanding $20.50");
+    for (source, badge) in [
+        ("PAYER_ERA", "Copay outstanding $20.50"),
+        ("ADAPTER", "Copay collected $50.50"),
+    ] {
+        let payment = json!({
+            "patientId": patient, "source": source, "method": "CARD", "status": "POSTED",
+            "amountCents": 2_050, "receivedAt": visit.started_at, "postedAt": visit.started_at,
+        });
+        let payment: Payment = office.demo.insert(&payment).await.unwrap();
+        let part = json!({
+            "paymentId": payment.id, "patientId": patient, "chargeItemId": charge.id, "amountCents": 2_050,
+        });
+        let _: PaymentAllocation = office.demo.insert(&part).await.unwrap();
+        visitor.reload().await;
+        visitor.sees(badge);
     }
 }
 

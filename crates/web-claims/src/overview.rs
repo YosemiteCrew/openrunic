@@ -7,7 +7,7 @@ use openrunic_api_claims::claims::{ClaimAnswer, ClaimQuery};
 use openrunic_api_claims::path::CLAIMS;
 use openrunic_api_claims::remittances::RemittanceAnswer;
 use openrunic_api_payments::path::WORKLIST;
-use openrunic_api_payments::worklist::{AgeingBucket, Worklist, WorklistEntry};
+use openrunic_api_payments::worklist::{AgeingBucket, NextAction, Worklist, WorklistEntry};
 use openrunic_app_core::format::Money;
 use openrunic_app_core::{Answer, Page, Visit};
 use openrunic_database::tables::financial::ClaimStatus;
@@ -80,9 +80,16 @@ impl Today {
             ready: claims(ClaimStatus::Scrubbed).await?,
             denied: claims(ClaimStatus::Denied).await?,
             unposted: known(remittances::unposted(visit).await)?,
-            owed: worklist.map(|worklist| worklist.items),
+            owed: worklist.map(|worklist| still_owed(worklist.items)),
         })
     }
+}
+
+/// Without the statements that are paid. They stay in the list of the API, and the older they are the more they look like
+/// something to chase.
+fn still_owed(mut entries: Vec<WorklistEntry>) -> Vec<WorklistEntry> {
+    entries.retain(|entry| entry.action != NextAction::Settled);
+    entries
 }
 
 pub(crate) async fn show(visit: Visit) -> Answer {

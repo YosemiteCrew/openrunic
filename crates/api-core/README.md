@@ -224,7 +224,8 @@ it. A table that is not in it cannot be read.
 - **The patient.** Whoever is asking has to look after everybody whose chart a row is in: be in the care
   team, have seen or be booked for them, have a task about them from somebody else, or work at a site
   they have been to within a year. Otherwise there is "No such patient.", and the attempt is written
-  down. A row that is in nobody's chart is not asked about.
+  down. A row that is in nobody's chart is not asked about. For what somebody owes and who pays it the
+  year does not count, because a bill can be paid long after the last visit: `Limits::of_an_account`.
 - **One's own chart.** A patient in the portal finds their own rows, at whichever site they were written,
   and what the practice shares, such as its sites. Of everything else there is none. To change something
   at a site they need a grant for it like everybody else.

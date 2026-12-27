@@ -333,7 +333,7 @@ async fn a_remittance_that_contradicts_itself_is_not_recorded() {
         ["lines: the lines pay more than one payment can hold"]
     );
     for line in [
-        cents(1, -1),
+        cents(1, i64::from(i32::MIN)),
         cents(1, i64::from(i32::MAX) + 1),
         cents(-1, 1),
         json!({ "sequence": 1, "adjustmentGroupCode": "ZZ" }),
@@ -442,6 +442,51 @@ async fn parsing_counts_the_lines_that_still_need_a_claim() {
         );
     }
     assert_eq!(count(&office).await, (4, 8));
+}
+
+/// The payer takes back what it had paid for one claim and pays for another, both in one payment. Its file has the first one
+/// with everything below nothing, and used to be refused for it.
+#[tokio::test]
+async fn a_payer_can_take_back_what_it_has_paid() {
+    let office = Office::open().await;
+    let biller = office.biller();
+    let (back, paid) = (
+        office.claim_in(ClaimStatus::Paid).await,
+        office.claim_in(ClaimStatus::Submitted).await,
+    );
+    let line = |sequence: i32, claim: Uuid, cents: i32| {
+        json!({
+            "sequence": sequence, "claimId": claim, "matched": true, "chargedCents": cents, "allowedCents": cents,
+            "paidCents": cents, "patientResponsibilityCents": cents.min(0),
+        })
+    };
+    let of = |lines: Vec<Value>| json!({ "payerId": office.payer, "lines": lines });
+    let post = async |new: Value| {
+        let recorded: RemittanceAnswer = told(&biller.post(path::REMITTANCES, &new).await, 201);
+        told::<ParsedRemittance>(
+            &just(&biller, &path::parse_remittance(recorded.id)).await,
+            200,
+        );
+        let answer = just(&biller, &path::post_remittance(recorded.id)).await;
+        (recorded, told::<PostedRemittance>(&answer, 200))
+    };
+
+    let both = of(vec![line(1, back.id, -4_000), line(2, paid.id, 10_000)]);
+    let (recorded, posted) = post(both).await;
+    assert_eq!(recorded.total_paid_cents, 6_000);
+    assert_eq!(posted.payment.amount_cents, 6_000);
+    assert_eq!(
+        (posted.allocation_count, posted.allocated_cents),
+        (2, 6_000)
+    );
+    let parts: Vec<PaymentAllocation> = office.rows("claimId", back.id).await;
+    assert_eq!(parts[0].amount_cents, -4_000);
+
+    // It takes back more than it pays. No money comes, and it keeps the rest from its next payment.
+    let (recorded, posted) = post(of(vec![line(1, back.id, -4_000)])).await;
+    assert_eq!(recorded.total_paid_cents, 0);
+    assert_eq!(posted.payment.amount_cents, 0);
+    assert_eq!(posted.allocated_cents, -4_000);
 }
 
 #[tokio::test]

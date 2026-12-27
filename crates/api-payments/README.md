@@ -82,7 +82,8 @@ let found: Page<StatementAnswer> = /* what the server answers to GET address */;
 - **Written off is not void.** Void says that the statement should never have been sent. The difference
   is the one between a debt that was given up and a mistake in the billing.
 - **The worklist has no pages and is worked out when it is read.** It is refused as a whole when one
-  chart on it is closed to the reader, because a list with a gap looks like a complete one.
+  chart on it is closed to the reader, because a list with a gap looks like a complete one. A visit at one
+  of their sites opens the account of a patient for good, so an old debt does not close it.
 
 ## Tests
 

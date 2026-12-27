@@ -139,21 +139,21 @@ pub struct NewRemittanceLine {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1, max = 64))]
     pub code: Option<String>,
-    /// How much was asked for.
+    /// How much was asked for. It is below nothing in a line that takes back an earlier one.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(range(min = 0))]
+    #[schemars(range(min = -2_147_483_647))]
     pub charged_cents: Option<i32>,
-    /// How much of that the contract with the payer allows.
+    /// How much of that the contract with the payer allows. It is below nothing in a line that takes back an earlier one.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(range(min = 0))]
+    #[schemars(range(min = -2_147_483_647))]
     pub allowed_cents: Option<i32>,
-    /// How much was paid.
+    /// How much was paid. It is below nothing in a line that takes back an earlier one.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(range(min = 0))]
+    #[schemars(range(min = -2_147_483_647))]
     pub paid_cents: Option<i32>,
-    /// How much is left for the patient to pay.
+    /// How much is left for the patient to pay. It is below nothing in a line that takes back an earlier one.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(range(min = 0))]
+    #[schemars(range(min = -2_147_483_647))]
     pub patient_responsibility_cents: Option<i32>,
     /// Whose doing it is that less was paid than was asked for.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -512,7 +512,9 @@ async fn record(
         lines,
     } = new;
     let lines = lines.unwrap_or_default();
-    remittance.total_paid_cents = remittance.total_paid_cents.or_else(|| paid(&lines));
+    // A payer that takes back more than it pays sends nothing. It keeps the rest from what it pays next.
+    let arrived = || paid(&lines).map(|paid| paid.max(0));
+    remittance.total_paid_cents = remittance.total_paid_cents.or_else(arrived);
     remittance.received_at.get_or_insert(caller.now());
     let remittance: Remittance = caller.insert(&remittance).await?;
     caller

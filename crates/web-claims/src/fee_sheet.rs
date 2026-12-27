@@ -274,12 +274,18 @@ fn first_covering(
 async fn collected(visit: &Visit, encounter: &EncounterAnswer) -> Answer<i64> {
     let payments = PaymentQuery {
         patient_id: Some(encounter.patient_id),
-        source: Some(PaymentSource::Patient),
         status: Some(PaymentStatus::Posted),
         from: Some(Instant::from(*encounter.started_at - AHEAD)),
         ..PaymentQuery::default()
     };
-    let payments: Vec<PaymentAnswer> = visit.all(PAYMENTS, &payments).await?;
+    let mut payments: Vec<PaymentAnswer> = visit.all(PAYMENTS, &payments).await?;
+    // What they pay online comes through a partner. Everything else is from an insurer.
+    payments.retain(|payment| {
+        matches!(
+            payment.source,
+            PaymentSource::Patient | PaymentSource::Adapter
+        )
+    });
     let mut collected = 0;
     for payment in payments {
         let parts: Rows<AllocationAnswer> = visit.get(&allocations(payment.id)).await?;

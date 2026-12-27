@@ -114,8 +114,9 @@ async fn anybody_can_read_what_there_is_to_ask() {
             "id": "order-sign-safety",
             "hook": "order-sign",
             "title": "Medication safety at signing",
-            "description": "The last screening before an order is committed: recorded allergies \
-                and duplicate therapy across every draft in the signing bundle.",
+            "description": "The last screening before an order is committed: each draft in the \
+                signing bundle against the recorded allergies and the current medication list. The \
+                drafts are not held against each other.",
             "prefetch": prefetch,
         },
     ]});
@@ -166,7 +167,7 @@ async fn opening_a_chart_says_something_only_about_a_dangerous_allergy() {
     .await;
     let shellfish = json!({
         "substanceCode": null, "substanceDisplay": "Iodine", "reactionText": null,
-        "recordedAt": "2026-01-01T00:00:00.000Z",
+        "recordedAt": "2026-01-01T00:00:00.000Z", "category": "BIOLOGIC",
     });
     allergic(&demo, patient, shellfish).await;
     let expected = json!({

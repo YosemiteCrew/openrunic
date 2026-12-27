@@ -77,7 +77,8 @@ second run of the same numbers reconciles against the first.
 
 Two clocks govern a lot, and the shorter wins: the manufacturer's expiry, and the beyond-use window
 that starts when a multi-dose vial is first pierced. The second usually runs out first and is the
-one a practice forgets, because it is not printed on anything.
+one a practice forgets, because it is not printed on anything. Whoever calls this has to know when the
+vial was opened. The API has no step that records it yet, so there only the printed expiry counts.
 
 ## Divisibility is the caller's call
 

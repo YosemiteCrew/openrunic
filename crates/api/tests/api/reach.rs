@@ -68,6 +68,16 @@ const NEEDS_A_REASON: [&str; 5] = [
     "POST /medications/screen",
 ];
 
+/// What is owed and paid. It stays open to whoever works where the patient has been, however long ago that was, because
+/// a bill can be paid after a year as well.
+const THE_ACCOUNT: [&str; 5] = [
+    "/charges",
+    "/claims",
+    "/coverage",
+    "/payments",
+    "/statements",
+];
+
 /// Asks for everything in the chart, and for every list as a whole, and says what this person got.
 async fn got(
     api: &Demo,
@@ -137,7 +147,27 @@ async fn a_chart_stays_closed_to_whoever_has_no_reason_to_open_it() {
     wrong.extend(got(&api, &chart, &about_somebody_else, |_| false).await);
     let is_open =
         |ask: &Ask| NEEDS_NO_REASON.contains(&ask.name().as_str()) || is_something_new(ask);
-    wrong.extend(got(&api, &chart, &colleague, is_open).await);
+    let is_the_account = |ask: &Ask| THE_ACCOUNT.iter().any(|list| ask.route.starts_with(list));
+    let is_open_there = |ask: &Ask| is_open(ask) || is_the_account(ask);
+    wrong.extend(got(&api, &chart, &colleague, is_open_there).await);
+    let is_not_read = |ask: &Ask| ask.method != "GET" || !is_the_account(ask);
+    let read = got(&api, &chart, &colleague, is_not_read).await;
+    for list in THE_ACCOUNT {
+        let list = format!("GET {list} ");
+        assert!(read.iter().any(|got| got.starts_with(&list)), "{list}");
+    }
+    // An administrator has every site. Everybody else has those they were given, and here the patient has never been to
+    // one of them.
+    let site = &chart.rows["/facilities"];
+    let other_sites = colleague.facilities.iter().copied();
+    let roles = colleague.roles.iter().filter(|role| *role != "admin");
+    let elsewhere = Principal {
+        facilities: other_sites.filter(|id| id.to_string() != *site).collect(),
+        roles: roles.cloned().collect(),
+        ..colleague.clone()
+    };
+    assert_eq!(elsewhere.facilities.len() + 1, colleague.facilities.len());
+    wrong.extend(got(&api, &chart, &elsewhere, is_open).await);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     assert!(books.read().await == before, "something was written down");
 

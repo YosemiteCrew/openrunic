@@ -93,7 +93,7 @@ pub struct LotBalance {
     pub status: StockLotStatus,
     /// The last day it may be used, as printed on it.
     pub expires_on: Option<Day>,
-    /// When it was opened.
+    /// When it was opened. It is always missing, because there is no way to say so yet.
     pub opened_on: Option<Day>,
     /// When it came.
     pub received_on: Day,

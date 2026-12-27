@@ -63,8 +63,9 @@ To release a carton takes `inventory.adjust` as well.
   keeps back what nobody has shown to be bad, and only a release can reach a patient.
 - **Wasting names the carton.** Everything else chooses one. Whoever throws away the rest of a vial has it in
   their hand, and a carton that was chosen here would be a sealed one.
-- **A controlled substance is destroyed before two people.** The witness has to be somebody in the practice and
-  not the person who posts it.
+- **A controlled substance is destroyed before two people.** The witness has to be somebody with an active account in
+  the practice, and not the person who posts it.
+- **That a carton was opened cannot be recorded yet.** So how long it may be used after that is kept and ends nothing.
 - **A count that agrees is kept, too.** To show that the shelf was right is most of what it is for. One that
   does not has both figures in its reason, because the line in the ledger only says by how much.
 - **The unit and the code of an item stay what they are.** The unit says what every quantity in the ledger

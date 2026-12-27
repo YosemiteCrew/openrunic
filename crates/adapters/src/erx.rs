@@ -71,6 +71,10 @@ pub struct TransmitPrescription {
     pub drug_code: String,
     #[schemars(length(min = 1, max = 128))]
     pub drug_code_system: String,
+    /// What the chart calls the drug. The pharmacy hands out what the code says, and with the name beside it somebody there can
+    /// see when the two are not the same.
+    #[schemars(length(min = 1, max = 512))]
+    pub display: String,
     /// The directions as a sentence. In parts they stay in the chart, because a network would make
     /// a sentence of them anyway.
     #[schemars(length(min = 1, max = 1000))]

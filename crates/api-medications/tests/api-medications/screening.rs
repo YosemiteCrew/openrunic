@@ -178,6 +178,50 @@ async fn a_medicine_that_is_on_the_list_already_is_found() {
     assert_eq!(answer.findings, []);
 }
 
+/// An antibody, an insulin or a vaccine is a medicine, and the form of the chart records it as a biologic.
+#[tokio::test]
+async fn an_allergy_to_a_biologic_counts_like_one_to_any_other_medicine() {
+    let demo = Demo::new(routes()).await.unwrap();
+    let clinician = demo.signed_in_as("clinician");
+    let patient = patient_of(&demo, &clinician).await;
+    let infliximab = allergy(patient, "Infliximab", json!({ "category": "BIOLOGIC" }));
+    demo.insert::<AllergyIntolerance>(&infliximab)
+        .await
+        .unwrap();
+    let medicine = json!({ "patientId": patient, "display": "Infliximab 100 mg" });
+    let answer = screened(&clinician, medicine).await;
+    assert!(answer.requires_acknowledgement);
+    assert_eq!(answer.findings.len(), 1);
+    assert_eq!(answer.findings[0].kind, FindingKind::Name);
+}
+
+/// Whoever puts a name right is not to learn that the warning can be pressed away unread.
+#[tokio::test]
+async fn an_entry_of_the_list_is_no_duplicate_of_itself() {
+    let demo = Demo::new(routes()).await.unwrap();
+    let clinician = demo.signed_in_as("clinician");
+    let patient = patient_of(&demo, &clinician).await;
+    let known = json!({ "rxnormCode": null, "display": "Lisinopril" });
+    let entry = takes(&demo, patient, known.clone()).await;
+    let renamed = json!({
+        "patientId": patient, "display": "Lisinopril 10 mg", "statementId": entry.id,
+    });
+    assert_eq!(screened(&clinician, renamed.clone()).await.findings, []);
+    let unnamed = json!({ "patientId": patient, "display": "Lisinopril 10 mg" });
+    assert_eq!(screened(&clinician, unnamed).await.findings.len(), 1);
+    // An entry of somebody else would hide nothing of this patient, so whoever sends one has mixed something up.
+    let somebody_else = patient_of(&demo, &clinician).await;
+    let theirs = takes(&demo, somebody_else, known.clone()).await;
+    for (entry, status) in [(theirs.id, 422), (Uuid::now_v7(), 404)] {
+        let mixed_up = with(renamed.clone(), json!({ "statementId": entry }));
+        let answer = clinician.post(path::SCREEN, &mixed_up).await;
+        assert_eq!(answer.status, status, "{answer}");
+    }
+    // There is another one now, and that is worth a warning.
+    takes(&demo, patient, known).await;
+    assert_eq!(screened(&clinician, renamed).await.findings.len(), 1);
+}
+
 #[tokio::test]
 async fn every_allergy_counts_however_many_there_are() {
     let demo = Demo::new(routes()).await.unwrap();

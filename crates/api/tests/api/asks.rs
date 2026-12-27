@@ -23,7 +23,7 @@ use uuid::Uuid;
 const ROOT: &str = "/bff/v0";
 
 /// Which list has the rows that a field names. Every other identifier is somebody who works there.
-const NAMES: [(&str, &str); 25] = [
+const NAMES: [(&str, &str); 26] = [
     ("appointmentId", "/appointments"),
     ("chargeItemId", "/charges"),
     ("claimId", "/claims"),
@@ -47,6 +47,7 @@ const NAMES: [(&str, &str); 25] = [
     ("roleId", "/roles"),
     ("serviceRequestId", "/orders"),
     ("specimenId", "/specimens"),
+    ("statementId", "/medications/statements"),
     ("supersededById", ANOTHER_DOCUMENT),
     ("witnessedById", ANOTHER_PERSON),
 ];
@@ -94,6 +95,10 @@ fn besides(ask: &str) -> Value {
             "pharmacyName": "Testville Pharmacy",
             "pharmacyNcpdpId": "1234567",
         }),
+        // Its code stays, and so does the name beside it.
+        "PATCH /medications/prescriptions/{id}" => {
+            json!({ "display": "Amoxicillin 500 mg oral capsule" })
+        }
         "POST /immunisations/registry/acknowledge" => {
             let answer = r"MSH|^~\&|IIS|OR|OPENRUNIC|SPR|20241018120000||ACK^V04^ACK|A1|T|2.5.1";
             json!({ "acknowledgement": format!("{answer}\rMSA|AA|M1\r") })

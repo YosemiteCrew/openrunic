@@ -58,8 +58,12 @@ knows, and nothing is recorded.
 **What was typed outlives the session.** `sheet::form` is the one place where a form of a chart is drawn, and it keeps
 what was typed until whoever typed it has signed in again.
 
-**A code belongs to the name that was taken with it.** The check of a medicine goes by the code. So a name that is typed
-over that of the code list is refused until the code is looked up again or taken away.
+**A code belongs to the name that was taken with it.** The check of a medicine, a bill and the registry of vaccines all go
+by the code. So a name that is typed over that of the code list is refused as long as its code stands beside it.
+
+**A medicine is checked again when they begin to take it.** One that was only planned was checked on the day it was
+planned, and an allergy may have been found since. An entry is not held against itself, so putting its name right is not
+a duplicate.
 
 **A change is held against the row as it is at that moment.** The form carries the moment at which its row was changed
 last. When that has moved the page comes back with what is on the chart now above what was typed. What somebody leaves

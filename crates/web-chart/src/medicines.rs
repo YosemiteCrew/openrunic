@@ -329,9 +329,9 @@ impl Draft {
                 .at(name!(self.display), say!(t, "chart.form.mistake.same"));
         }
         // The check goes by the code, so the code has to be that of the medicine whose name stands beside it.
-        let taken = codes::taken(&self.taken);
-        let taken = taken.filter(|(taken, name)| code.as_ref() == Some(taken) && *name != display);
-        if let Some((_, name)) = taken {
+        let means = code.as_deref();
+        let means = means.and_then(|code| codes::meaning(&self.taken, code, &display));
+        if let Some(name) = means {
             read.mistakes.at(
                 name!(self.rxnorm_code),
                 say!(t, "chart.medications.mistake.code", name = name),
@@ -433,6 +433,7 @@ pub(crate) async fn record(Id(patient): Id, change: Change<Draft>) -> Answer<Rep
                     patient_id: patient,
                     rxnorm_code: new.rxnorm_code.clone(),
                     display: new.display.clone(),
+                    statement_id: None,
                 };
                 check = Check::of(&change, &medicine).await?;
             }
@@ -473,14 +474,17 @@ pub(crate) async fn save(
     let mut check = Check::None;
     let answer = match draft.to_change(&change, &record, &known) {
         Ok(new) => {
-            // They take it from now on, or it is another medicine than the one that was checked.
-            let begins = new.status.is_some_and(is_taken) && !is_taken(known.status);
+            // They take it from now on, or it is another medicine than the one that was checked. What they were going to take
+            // was checked when it was written down. Since then somebody may have found an allergy.
+            let begins = new.status == Some(MedicationStatementStatus::Active)
+                || new.status.is_some_and(is_taken) && !is_taken(known.status);
             let is_another = new.display.is_some() && is_taken(new.status.unwrap_or(known.status));
             if begins || is_another {
                 let medicine = MedicationToScreen {
                     patient_id: patient,
                     rxnorm_code: known.rxnorm_code.clone(),
                     display: new.display.clone().unwrap_or_else(|| known.display.clone()),
+                    statement_id: Some(id),
                 };
                 check = Check::of(&change, &medicine).await?;
             }
@@ -528,12 +532,11 @@ fn new_page(
     let title = say!(t, "chart.medications.add");
     let display = field!(form.display);
     let name = display.input(say!(t, "chart.medications.column.drug"));
-    let name = codes::field(visit, form, name, lookup)?;
+    let name = codes::field(visit, form, name, &form.values.taken, lookup)?;
     let body = html! {
         (Card {
             body: html! {
                 (name)
-                input type="hidden" name="taken" value=(form.values.taken);
                 div class="or-chart-form" {
                     (Input {
                         mono: true,

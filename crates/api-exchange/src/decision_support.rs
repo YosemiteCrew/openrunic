@@ -115,8 +115,8 @@ fn services() -> [Service; 3] {
             "order-sign-safety",
             "order-sign",
             "Medication safety at signing",
-            "The last screening before an order is committed: recorded allergies and duplicate therapy \
-             across every draft in the signing bundle.",
+            "The last screening before an order is committed: each draft in the signing bundle against the \
+             recorded allergies and the current medication list. The drafts are not held against each other.",
             Advice::DraftOrders,
         ),
     ]
@@ -278,7 +278,7 @@ async fn screened(
         return Ok(Vec::new());
     }
     let allergies = medicine_allergies(caller, patient).await?;
-    let current = current_medicines(caller, patient).await?;
+    let current = current_medicines(caller, patient, None).await?;
 
     let mut cards = Vec::new();
     for medicine in medicines {

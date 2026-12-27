@@ -473,6 +473,18 @@ async fn a_controlled_substance_is_not_destroyed_without_a_second_person() {
     );
     let answer = told(&keeper.post(path::WASTAGES, &waste(json!(NOBODY))).await);
     assert_eq!(answer, json!([404, "No such witness.", {}]));
+    // They have left, or have never been there. The ledger would say for good that they watched.
+    for status in ["INVITED", "SUSPENDED", "DEACTIVATED"] {
+        let person = json!({
+            "email": format!("{}@example.org", status.to_lowercase()), "givenName": "Exampla",
+            "familyName": "Formerly", "status": status,
+        });
+        let person: User = stock.demo.insert(&person).await.unwrap();
+        let answer = told(&keeper.post(path::WASTAGES, &waste(json!(person.id))).await);
+        let why = json!({ "witnessedById": "names an account that is not active" });
+        let detail = "The witness has to be somebody who works here.";
+        assert_eq!(answer, json!([422, detail, why]), "{status}");
+    }
     assert_eq!(stock.written().await, before);
 
     let somebody = stock.demo.id_of::<User>("email", NURSE).await.unwrap();

@@ -122,6 +122,46 @@ async fn a_vaccine_is_recorded_with_its_lot() {
     );
 }
 
+/// The chart would say one vaccine, and the registry and every other program go by the code of another.
+#[tokio::test]
+async fn a_vaccine_is_not_recorded_under_the_code_of_another_one() {
+    let practice = practice().await;
+    let patient = practice.newcomer(json!({})).await;
+    // The names of a list are as somebody has written them, here with a blank behind it.
+    let found = json!({
+        "data": [{
+            "id": Uuid::now_v7(), "system": "http://hl7.org/fhir/sid/cvx", "version": "2026-01", "code": "141",
+            "display": "Influenza, seasonal, injectable ", "isActive": true, "effectiveFrom": null,
+            "effectiveTo": null, "createdAt": "2026-01-01T00:00:00.000Z", "updatedAt": "2026-01-01T00:00:00.000Z",
+        }],
+        "page": { "page": 1, "pageSize": 20, "total": 1, "totalPages": 1 },
+    });
+    let codes = openrunic_api_platform::path::TERMINOLOGY;
+    practice.api.answers("GET", codes, &found);
+    let mut visitor = practice.clinician(&at(patient, "/immunisations/new")).await;
+    visitor.fill(Role::TextBox.named(VACCINE), "influenza");
+    visitor.press_enter(Role::TextBox.named(VACCINE)).await;
+    let take = Role::Button.named("Take Influenza, seasonal, injectable , 141");
+    visitor.press(take).await;
+    visitor.fill(Role::TextBox.named(VACCINE), "COVID-19, mRNA");
+    visitor.press(Role::Button.named("Record")).await;
+    assert_eq!(visitor.status(), 422);
+    let mistake = visitor.find(Role::TextBox.named(CODE)).mistake();
+    let mistake = mistake.unwrap();
+    assert!(
+        mistake.starts_with("This is the code of Influenza, seasonal, injectable"),
+        "{mistake}"
+    );
+    assert!(kept(&practice, patient).await.is_empty());
+    visitor.fill(
+        Role::TextBox.named(VACCINE),
+        "Influenza, seasonal, injectable",
+    );
+    visitor.press(Role::Button.named("Record")).await;
+    visitor.sees("Immunisation recorded");
+    assert_eq!(kept(&practice, patient).await[0].cvx_code, "141");
+}
+
 #[tokio::test]
 async fn a_vaccine_needs_a_name_a_code_a_day_and_a_dose_with_its_unit() {
     let practice = practice().await;

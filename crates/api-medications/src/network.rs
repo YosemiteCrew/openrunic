@@ -163,6 +163,7 @@ impl Network {
             pharmacy_ref,
             drug_code,
             drug_code_system: drug_code_system.to_owned(),
+            display: prescription.display.clone(),
             sig_text: prescription.sig_text.clone(),
             quantity: prescription.quantity,
             quantity_unit: prescription.quantity_unit.clone(),

@@ -70,6 +70,13 @@ let server = Server::new(database, sign_in, routes()).with(Arc::new(Network::fro
 - **A medicine is held against everything on the chart,** and not against a first page of it. Allergies that are
   over, and those to something else than a medicine, are left out: a warning that is wrong too often is not read
   any more.
+- **A biologic counts as a medicine.** An antibody, an insulin or a vaccine is given like one, and the chart records an
+  allergy to it as one to a biologic.
+- **A medicine with a code is not called something else.** The code stays as it is, and the pharmacy, the check and every
+  other program go by it. So another name beside it is refused, and another medicine is another entry. The network is
+  told the name as well, so that somebody at the pharmacy can see when the two are not the same.
+- **Nobody signs what they have not read.** Whoever sends the `updatedAt` that they have read as `unchangedSince` is
+  refused when somebody has changed the prescription since.
 - **Writing something down does not take a reason to open the chart.** The first prescription of a new patient
   comes before anybody looks after them. Reading or changing it takes one, and so does every step to the
   pharmacy.

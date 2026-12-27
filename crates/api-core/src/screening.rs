@@ -36,8 +36,14 @@ pub async fn medicine_allergies(
         .is("clinicalStatus", AllergyClinicalStatus::Active);
     let mut allergies: Vec<AllergyIntolerance> =
         caller.all(&active, &[Order::Falling("recordedAt")]).await?;
-    // An allergy to latex or to nuts is real, and no reason to warn of an antibiotic.
-    allergies.retain(|allergy| allergy.category == AllergyCategory::Medication);
+    // An allergy to latex or to nuts is real, and no reason to warn of an antibiotic. An antibody, an insulin or a vaccine
+    // is a medicine that is recorded as a biologic.
+    allergies.retain(|allergy| {
+        matches!(
+            allergy.category,
+            AllergyCategory::Medication | AllergyCategory::Biologic
+        )
+    });
     let recorded = |allergy: AllergyIntolerance| RecordedAllergy {
         id: allergy.id.to_string(),
         substance_code: allergy.substance_code,
@@ -52,7 +58,8 @@ pub async fn medicine_allergies(
     Ok(allergies.into_iter().map(recorded).collect())
 }
 
-/// The medicines that the patient takes now, the latest first.
+/// The medicines that the patient takes now, the latest first, without the entry that the question is about. It would be a
+/// duplicate of itself.
 ///
 /// # Errors
 ///
@@ -60,12 +67,14 @@ pub async fn medicine_allergies(
 pub async fn current_medicines(
     caller: &mut Caller,
     patient: Uuid,
+    but: Option<Uuid>,
 ) -> Result<Vec<ProposedMedication>, Problem> {
     let active = Filter::default()
         .is("patientId", patient)
         .is("status", MedicationStatementStatus::Active);
-    let taken: Vec<MedicationStatement> =
+    let mut taken: Vec<MedicationStatement> =
         caller.all(&active, &[Order::Falling("reportedAt")]).await?;
+    taken.retain(|taken| Some(taken.id) != but);
     let medicine = |taken: MedicationStatement| ProposedMedication {
         rxnorm_code: taken.rxnorm_code,
         display: taken.display,

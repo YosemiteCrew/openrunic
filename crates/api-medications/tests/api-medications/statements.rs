@@ -91,7 +91,8 @@ async fn what_is_said_about_a_medicine_is_corrected_field_by_field() {
     for change in [
         json!({ "status": "ON_HOLD" }),
         json!({ "source": "REPORTED" }),
-        json!({ "display": "Metformin" }),
+        // The name that it has already is no other one.
+        json!({ "display": statement.display }),
         json!({ "sigText": "Take 1 tablet in the evening" }),
         json!({ "effectiveEnd": "2026-03-04" }),
         json!({ "note": "It made them unwell." }),
@@ -109,6 +110,21 @@ async fn what_is_said_about_a_medicine_is_corrected_field_by_field() {
     }
     let read: Value = clinician.get(&address).await.json().unwrap();
     assert_eq!(read, so_far);
+
+    // Its code stays, and every check goes by that. So it is not called something else either.
+    let name = json!({ "display": "Metformin" });
+    let answer = clinician.patch(&address, &name).await;
+    assert_eq!(answer.status, 422, "{answer}");
+    let read: Value = clinician.get(&address).await.json().unwrap();
+    assert_eq!(read, so_far);
+    let little = json!({ "patientId": patient, "display": "Something for the heart" });
+    let without: Answer = clinician
+        .post(path::STATEMENTS, &little)
+        .await
+        .json()
+        .unwrap();
+    let renamed = clinician.patch(&path::statement(without.id), &name).await;
+    assert_eq!(renamed.json::<Answer>().unwrap().display, "Metformin");
 }
 
 #[tokio::test]

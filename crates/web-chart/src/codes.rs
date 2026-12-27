@@ -64,11 +64,22 @@ pub(crate) fn taken(pick: &str) -> Option<(String, String)> {
     Some((code.to_owned(), name.to_owned()))
 }
 
-/// The field for the name with the button that looks it up, and what was found.
+/// What this code means, when somebody took it from the list and then typed the name of something else. The chart would show
+/// the one, while everybody who gets the entry goes by the other.
+pub(crate) fn meaning(pick: &str, code: &str, name: &str) -> Option<String> {
+    let (taken, means) = taken(pick)?;
+    // A list has the names as somebody wrote them, and a form has them without the blanks around them.
+    let is_other = means.trim().to_lowercase() != name.to_lowercase();
+    (taken == code && is_other).then_some(means)
+}
+
+/// The field for the name with the button that looks it up, and what was found. The form remembers what somebody has `taken`
+/// from the list, for [`meaning`].
 pub(crate) fn field<V>(
     visit: &Visit,
     form: &Form<'_, V>,
     name: Input<'_>,
+    taken: &str,
     lookup: Lookup,
 ) -> Answer<Html> {
     let t = visit.t;
@@ -89,6 +100,7 @@ pub(crate) fn field<V>(
         Lookup::Closed | Lookup::Taken => Default::default(),
     };
     Ok(html! {
+        input type="hidden" name="taken" value=(taken);
         div class="or-chart-lookup" {
             (name)
             (Button {

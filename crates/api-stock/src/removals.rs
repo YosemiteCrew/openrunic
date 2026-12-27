@@ -3,7 +3,7 @@
 use openrunic_api_core::{About, Body, Caller, Created, Method, Permission, Problem, Route, needs};
 use openrunic_database::tables::{
     clinical::{Encounter, Immunization, MedicationRequest},
-    practice::User,
+    practice::{User, UserStatus},
     stock::{StockItem, StockPostingKind},
 };
 use openrunic_inventory::{
@@ -569,6 +569,14 @@ async fn watched(
         ));
     }
     let known = caller.find::<User>(witness).await?;
-    let nobody = || Problem::not_found("No such witness.");
-    known.map(|_| ()).ok_or_else(nobody)
+    let known = known.ok_or_else(|| Problem::not_found("No such witness."))?;
+    // Somebody who has left was not there, and somebody who was only invited has never been.
+    if known.status == UserStatus::Active {
+        return Ok(());
+    }
+    Err(refused(
+        "The witness has to be somebody who works here.",
+        "witnessedById",
+        "names an account that is not active",
+    ))
 }

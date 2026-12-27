@@ -8,7 +8,10 @@ use openrunic_clinical_safety::{
     BuiltInSafety, Criticality, MatchKind, MedicationSafetyPort, ProposedMedication, SafetyAction,
     SafetyCapability, SafetyFinding, ScreenRequest,
 };
-use openrunic_database::tables::{clinical::AllergyCriticality, registration::Patient};
+use openrunic_database::tables::{
+    clinical::{AllergyCriticality, MedicationStatement},
+    registration::Patient,
+};
 use openrunic_schema::Rules;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -29,6 +32,10 @@ pub struct MedicationToScreen {
     /// What it is called.
     #[schemars(length(min = 1, max = 300))]
     pub display: String,
+    /// Which medication statement of the patient this is, when it is one of them already. It is not reported as a
+    /// duplicate of itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub statement_id: Option<Uuid>,
 }
 
 impl Rules for MedicationToScreen {}
@@ -131,7 +138,10 @@ pub(crate) fn route() -> Route {
         },
     )
     .says(400, "The request body is not valid.")
-    .says(404, "No such patient in this organisation.")
+    .says(
+        404,
+        "No such patient, or medication statement, in this organisation.",
+    )
 }
 
 async fn screen(
@@ -141,10 +151,19 @@ async fn screen(
     // That nothing was found says something about the patient as well. So whoever asks has to look after
     // them, also when there is nothing in the chart to show.
     let patient = caller.read::<Patient>(medicine.patient_id).await?;
+    if let Some(entry) = medicine.statement_id {
+        let entry = caller.read::<MedicationStatement>(entry).await?;
+        if entry.patient_id != patient.id {
+            return Err(Problem::invalid(
+                "statementId",
+                "belongs to another patient",
+            ));
+        }
+    }
     let allergies = medicine_allergies(caller, patient.id).await?;
     // The list is read here and not sent along. Otherwise the answer would say that this was checked,
     // whether or not there had been anything to check it against.
-    let taken = current_medicines(caller, patient.id).await?;
+    let taken = current_medicines(caller, patient.id, medicine.statement_id).await?;
 
     let medicine = ProposedMedication {
         rxnorm_code: medicine.rxnorm_code,

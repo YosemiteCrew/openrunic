@@ -18,7 +18,7 @@ use crate::tables::Somewhere;
 async fn found(caller: &mut Caller, Id(patient): Id) -> Result<Json<Value>, Problem> {
     let allergies = medicine_allergies(caller, patient).await?.into_iter();
     let allergies: Vec<_> = allergies.map(|found| format!("{found:?}")).collect();
-    let medicines = current_medicines(caller, patient).await?.into_iter();
+    let medicines = current_medicines(caller, patient, None).await?.into_iter();
     let medicines: Vec<_> = medicines.map(|found| format!("{found:?}")).collect();
     Ok(Json(
         json!({ "allergies": allergies, "medicines": medicines }),
@@ -62,7 +62,21 @@ async fn a_medicine_is_checked_against_what_is_so_now() {
             "UNABLE_TO_ASSESS",
             "2026-01-02T00:00:00.000Z",
         ),
+        (
+            "Infliximab",
+            "BIOLOGIC",
+            "ACTIVE",
+            "HIGH",
+            "2026-01-04T00:00:00.000Z",
+        ),
         ("Nuts", "FOOD", "ACTIVE", "HIGH", "2026-01-04T00:00:00.000Z"),
+        (
+            "Latex",
+            "ENVIRONMENT",
+            "ACTIVE",
+            "HIGH",
+            "2026-01-04T00:00:00.000Z",
+        ),
         (
             "Over",
             "MEDICATION",
@@ -121,6 +135,8 @@ async fn a_medicine_is_checked_against_what_is_so_now() {
     };
     let expected = json!({
         "allergies": [
+            // An antibody is a medicine that is recorded as a biologic.
+            allergy(ids[3], "Infliximab", "High"),
             allergy(ids[1], "Newer", "High"),
             allergy(ids[2], "Between", "UnableToAssess"),
             allergy(ids[0], "Older", "Low"),

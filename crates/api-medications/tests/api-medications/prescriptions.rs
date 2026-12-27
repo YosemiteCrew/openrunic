@@ -131,7 +131,8 @@ async fn a_prescription_is_changed_field_by_field() {
 
     let mut so_far = serde_json::to_value(&prescription).unwrap();
     for change in [
-        json!({ "display": "Amoxicillin 500 mg oral capsule" }),
+        // The name that it has already is no other one.
+        json!({ "display": prescription.display }),
         json!({ "sigText": "Take 1 capsule three times daily" }),
         json!({ "quantity": 0.001 }),
         json!({ "quantity": 999_999_999.999 }),
@@ -155,6 +156,75 @@ async fn a_prescription_is_changed_field_by_field() {
     }
     let read: Value = clinician.get(&address).await.json().unwrap();
     assert_eq!(read, so_far);
+}
+
+/// The pharmacy gets the code. With another name beside it the chart would say 500 mg while they hand out 250.
+#[tokio::test]
+async fn a_medicine_with_a_code_is_not_called_something_else() {
+    let demo = Demo::new(routes()).await.unwrap();
+    let clinician = demo.signed_in_as("clinician");
+    let patient = testina(&demo).await;
+    let name = json!({ "display": "Amoxicillin 875 mg oral tablet" });
+    for (rxnorm, ndc, status) in [
+        (Some("308189"), None, 422),
+        (None, Some("0093-4155-73"), 422),
+        (None, None, 200),
+    ] {
+        let codes = json!({ "status": "DRAFT", "rxnormCode": rxnorm, "ndcCode": ndc });
+        let before = prescribed(&demo, patient, codes).await;
+        let answer = clinician.patch(&path::prescription(before.id), &name).await;
+        assert_eq!(answer.status, status, "{rxnorm:?} {ndc:?}: {answer}");
+        let after = as_kept(&demo, before.id).await;
+        if status == 200 {
+            assert_eq!(after.display, "Amoxicillin 875 mg oral tablet");
+        } else {
+            assert_eq!(after, before);
+            let said: Value = answer.json().unwrap();
+            assert_eq!(said["errors"][0]["path"], "display", "{said}");
+        }
+    }
+}
+
+/// A prescriber has the draft open while somebody else writes other directions into it.
+#[tokio::test]
+async fn nobody_signs_or_changes_what_they_have_not_read() {
+    let demo = Demo::new(routes()).await.unwrap();
+    let clinician = demo.signed_in_as("clinician");
+    let patient = testina(&demo).await;
+    let read = prescribed(&demo, patient, json!({ "status": "DRAFT" })).await;
+    let address = path::prescription(read.id);
+    let other = json!({ "sigText": "Take 1 capsule once a day" });
+    let changed: Answer = clinician.patch(&address, &other).await.json().unwrap();
+    assert_ne!(changed.updated_at, read.updated_at);
+    let since = |at: Instant| format!("?unchangedSince={at}");
+
+    let sign = path::sign(read.id);
+    let sentence = "Somebody has changed this prescription since it was read. Read it again first.";
+    let late = [
+        clinician
+            .post(&format!("{sign}{}", since(read.updated_at)), &())
+            .await,
+        clinician
+            .patch(
+                &format!("{address}{}", since(read.updated_at)),
+                &json!({ "refills": 3 }),
+            )
+            .await,
+    ];
+    for answer in late {
+        assert_eq!(answer.status, 409, "{answer}");
+        assert_eq!(detail(&answer), sentence);
+    }
+    assert_eq!(Answer::from(as_kept(&demo, read.id).await), changed);
+
+    let refills = json!({ "refills": 3 });
+    let now = format!("{address}{}", since(changed.updated_at));
+    let changed: Answer = clinician.patch(&now, &refills).await.json().unwrap();
+    assert_eq!(changed.refills, 3);
+    let answer = clinician
+        .post(&format!("{sign}{}", since(changed.updated_at)), &())
+        .await;
+    assert_eq!(answer.status, 200, "{answer}");
 }
 
 #[tokio::test]

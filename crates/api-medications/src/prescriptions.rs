@@ -153,7 +153,8 @@ pub enum ControlledSchedule {
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PrescriptionChange {
-    /// What the medicine is called.
+    /// What the medicine is called. Only one without a code can be called something else, because the code stays as it is and
+    /// the pharmacy goes by that. Another medicine is another prescription.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1, max = 512))]
     pub display: Option<String>,
@@ -193,6 +194,29 @@ pub struct PrescriptionChange {
 impl Rules for PrescriptionChange {
     fn check(&self, broken: &mut Broken<'_>) {
         broken.unless(self.quantity.is_none_or(can_be_kept), "quantity", QUANTITY);
+    }
+}
+
+/// Which version of a prescription somebody has read before they change or sign it.
+///
+/// Several people work on the prescriptions of a practice. Without this, one of them puts their name to directions that
+/// another has written a moment ago, and has never seen them.
+#[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Seen {
+    /// The `updatedAt` of the prescription as it was read. When somebody has changed it since then, nothing is done.
+    pub unchanged_since: Option<Instant>,
+}
+
+impl Seen {
+    fn is_current(self, prescription: &MedicationRequest) -> Result<(), Problem> {
+        match self.unchanged_since {
+            Some(at) if at != prescription.updated_at => {
+                let why = "Somebody has changed this prescription since it was read. Read it again first.";
+                Err(Problem::conflict(why))
+            }
+            _ => Ok(()),
+        }
     }
 }
 
@@ -412,8 +436,13 @@ pub(crate) fn routes() -> Vec<Route> {
         ),
         PRESCRIPTIONS.create(prescribe),
         PRESCRIPTIONS.read(read),
-        PRESCRIPTIONS.update(amend),
-        sign.id_is(id).says(409, "The prescription is not in a state that can be signed."),
+        PRESCRIPTIONS
+            .update(amend)
+            .says(409, "The prescription was changed after `unchangedSince`."),
+        sign.id_is(id).says(
+            409,
+            "The prescription is not in a state that can be signed, or was changed after `unchangedSince`.",
+        ),
         transmit
             .id_is(id)
             .says(
@@ -479,10 +508,28 @@ async fn prescribe(
 async fn amend(
     caller: &mut Caller,
     Id(id): Id,
+    Query(seen): Query<Seen>,
     Change(change): Change<PrescriptionChange>,
 ) -> Result<Json<PrescriptionAnswer>, Problem> {
     let prescription = caller.hold::<MedicationRequest>(id).await?;
+    seen.is_current(&prescription)?;
+    let is_coded = prescription.rxnorm_code.is_some() || prescription.ndc_code.is_some();
+    keeps_its_name(is_coded, &prescription.display, change.display.as_deref())?;
     Ok(Json(caller.update(prescription, &change).await?.into()))
+}
+
+/// Refuses another name for a medicine with a code. The chart would say the one and everybody who goes by the code the other:
+/// the pharmacy, which gets the code, and whatever checks it against the allergies.
+pub(crate) fn keeps_its_name(
+    is_coded: bool,
+    known: &str,
+    new: Option<&str>,
+) -> Result<(), Problem> {
+    if is_coded && new.is_some_and(|new| new != known) {
+        let why = "stays as it is beside a code; another medicine is an entry of its own";
+        return Err(Problem::invalid("display", why));
+    }
+    Ok(())
 }
 
 async fn refills_remaining(
@@ -539,8 +586,13 @@ fn can_become(
     )
 }
 
-async fn sign(caller: &mut Caller, Id(id): Id) -> Result<Json<PrescriptionAnswer>, Problem> {
+async fn sign(
+    caller: &mut Caller,
+    Id(id): Id,
+    Query(seen): Query<Seen>,
+) -> Result<Json<PrescriptionAnswer>, Problem> {
     let prescription = caller.hold::<MedicationRequest>(id).await?;
+    seen.is_current(&prescription)?;
     let to = MedicationRequestStatus::Signed;
     can_become(&prescription, to)?;
     Ok(Json(

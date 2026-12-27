@@ -112,6 +112,31 @@ async fn a_problem_is_found_in_the_code_list_and_recorded() {
     assert_eq!(kept[0].clinical_status, ConditionClinicalStatus::Active);
 }
 
+/// The chart would say pneumonia, and every bill, report and other program asthma.
+#[tokio::test]
+async fn a_name_that_is_typed_over_that_of_a_code_is_not_recorded_with_the_code() {
+    let practice = practice().await;
+    let patient = practice.newcomer(json!({})).await;
+    let mut visitor = practice.clinician(&at(patient, "/problems/new")).await;
+    visitor.fill(Role::TextBox.named(PROBLEM), "asthma");
+    visitor.press_enter(Role::TextBox.named(PROBLEM)).await;
+    visitor
+        .press(Role::Button.named("Take Unspecified asthma, uncomplicated, J45.909"))
+        .await;
+    visitor.fill(Role::TextBox.named(PROBLEM), "Pneumonia");
+    visitor.press(Role::Button.named("Record")).await;
+    assert_eq!(visitor.status(), 422);
+    let mistake = visitor.find(Role::TextBox.named(CODE)).mistake();
+    let said = "This is the code of Unspecified asthma, uncomplicated. Look the problem up again, or put your own words \
+                into the note.";
+    assert_eq!(mistake.as_deref(), Some(said));
+    assert!(kept(&practice, patient).await.is_empty());
+    // With a code that somebody typed themselves it is their own word.
+    visitor.fill(Role::TextBox.named(CODE), "J18.9");
+    visitor.press(Role::Button.named("Record")).await;
+    visitor.sees("Pneumonia, J18.9.");
+}
+
 #[tokio::test]
 async fn the_code_list_says_when_it_has_nothing_and_when_it_did_not_answer() {
     let practice = practice().await;

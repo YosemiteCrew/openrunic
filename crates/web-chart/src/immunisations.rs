@@ -233,8 +233,9 @@ pub(crate) struct Draft {
     lot_number: String,
     expiration_date: String,
     refusal_reason_code: String,
-    /// The match of the code list that somebody took.
+    /// The match of the code list that somebody takes, and the one that they took before.
     pick: String,
+    taken: String,
     step: Step,
     /// When the row that is on the page was changed last.
     seen: Option<Instant>,
@@ -279,6 +280,10 @@ impl Draft {
         let display = read.text(name!(self.display), &self.display, display);
         let code = say!(t, "chart.immunisations.mistake.code");
         let code = read.text(name!(self.cvx_code), &self.cvx_code, code);
+        if let Some(name) = codes::meaning(&self.taken, &code, &display) {
+            let mistake = say!(t, "chart.immunisations.mistake.codeOf", name = name);
+            read.mistakes.at(name!(self.cvx_code), mistake);
+        }
         let day = say!(t, "chart.immunisations.mistake.day");
         read.text(name!(self.administered_at), &self.administered_at, day);
         let day = read.day(name!(self.administered_at), &self.administered_at);
@@ -392,6 +397,7 @@ pub(crate) async fn record(Id(patient): Id, change: Change<Draft>) -> Answer<Rep
         let draft = Draft {
             cvx_code,
             display,
+            taken: draft.pick.clone(),
             ..draft.clone()
         };
         let form = Form::new(&draft).named(FORM);
@@ -445,7 +451,7 @@ fn new_page(visit: &Visit, record: &Record, form: &Form<'_, Draft>, lookup: Look
     let title = say!(t, "chart.immunisations.add");
     let display = field!(form.display);
     let name = display.input(say!(t, "chart.immunisations.column.vaccine"));
-    let name = codes::field(visit, form, name, lookup)?;
+    let name = codes::field(visit, form, name, &form.values.taken, lookup)?;
     let body = html! {
         (Card {
             body: html! {

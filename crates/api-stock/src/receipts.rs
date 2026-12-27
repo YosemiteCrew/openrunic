@@ -87,7 +87,8 @@ pub struct Carton {
     /// not the same as a day that is far away.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expires_on: Option<Day>,
-    /// How many days it may be used once it is open.
+    /// How many days it may be used once it is open. It is kept with the carton and ends nothing yet, because there is no way
+    /// to say that a carton was opened.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1, max = 3650))]
     pub beyond_use_days: Option<i32>,

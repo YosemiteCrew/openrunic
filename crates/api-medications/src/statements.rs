@@ -14,7 +14,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::path;
+use crate::{path, prescriptions::keeps_its_name};
 
 /// Which medication statements to list.
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema, PartialEq, Serialize)]
@@ -101,7 +101,7 @@ pub struct MedicationStatementChange {
     /// How it was learned.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<MedicationSource>,
-    /// What the medicine is called.
+    /// What the medicine is called. Only one without a code can be called something else, because the code stays as it is.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1, max = 512))]
     pub display: Option<String>,
@@ -243,5 +243,7 @@ async fn amend(
     Change(change): Change<MedicationStatementChange>,
 ) -> Result<Json<MedicationStatementAnswer>, Problem> {
     let statement = caller.hold::<MedicationStatement>(id).await?;
+    let is_coded = statement.rxnorm_code.is_some();
+    keeps_its_name(is_coded, &statement.display, change.display.as_deref())?;
     Ok(Json(caller.update(statement, &change).await?.into()))
 }

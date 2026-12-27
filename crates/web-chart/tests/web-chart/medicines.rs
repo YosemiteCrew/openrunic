@@ -319,6 +319,53 @@ async fn a_medicine_is_checked_when_they_begin_to_take_it_again() {
     );
 }
 
+/// It was checked when it was planned, and nobody knew of the allergy then.
+#[tokio::test]
+async fn a_planned_medicine_is_checked_once_more_when_they_begin_to_take_it() {
+    let practice = practice().await;
+    for (mrn, name, found) in [
+        ("OR-900001", "Penicillin V 500 mg oral tablet", "Penicillin"),
+        (
+            "OR-900002",
+            "Sertraline 50 mg oral tablet",
+            "already taking",
+        ),
+    ] {
+        let patient = practice.newcomer(json!({ "mrn": mrn })).await;
+        let planned = json!({ "status": "INTENDED" });
+        let planned = practice.medicine(patient, name, planned).await;
+        let high = json!({ "criticality": "HIGH" });
+        practice.allergy(patient, "Penicillin", high).await;
+        practice
+            .medicine(patient, "Sertraline 50 mg oral tablet", json!({}))
+            .await;
+        let address = at(patient, &format!("/medications/{planned}"));
+        let mut visitor = practice.clinician(&address).await;
+        visitor.choose(Role::Combobox.named("Status"), "Active");
+        visitor.press(Role::Button.named("Save")).await;
+        visitor
+            .find(Role::AlertDialog.named("Record it all the same?"))
+            .says(found);
+        let still = kept(&practice, patient).await;
+        let still = still.iter().find(|one| one.id == planned).unwrap();
+        assert_eq!(still.status, MedicationStatementStatus::Intended, "{name}");
+    }
+}
+
+/// Whoever puts a name right is not to learn that the warning can be pressed away unread.
+#[tokio::test]
+async fn an_active_medicine_is_not_held_against_itself() {
+    let practice = practice().await;
+    let patient = practice.newcomer(json!({})).await;
+    let entry = practice.medicine(patient, "Lisinopril", json!({})).await;
+    let address = at(patient, &format!("/medications/{entry}"));
+    let mut visitor = practice.clinician(&address).await;
+    visitor.fill(Role::TextBox.named(NAME), "Lisinopril 10 mg");
+    visitor.press(Role::Button.named("Save")).await;
+    visitor.sees("Lisinopril 10 mg: Active.");
+    visitor.sees("The check found nothing against it.");
+}
+
 #[tokio::test]
 async fn a_medicine_with_a_code_keeps_its_name() {
     let practice = practice().await;

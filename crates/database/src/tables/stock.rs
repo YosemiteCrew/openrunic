@@ -112,8 +112,9 @@ pub struct StockLot {
     pub lot_number: String,
     pub status: StockLotStatus,
     pub expires_on: Option<Day>,
-    /// When the vial was first pierced. Stamped by the server on the open
-    /// transition and refused a second time, because opening twice would restart
+    /// When the vial was first pierced. Nothing writes it yet, so no such window
+    /// has ever begun and only the printed expiry ends a carton. The step that will
+    /// write it has to refuse a second time, because opening twice would restart
     /// the clock this column exists to run down.
     pub opened_on: Option<Day>,
     /// Days the contents remain usable after opening. Meaningless without

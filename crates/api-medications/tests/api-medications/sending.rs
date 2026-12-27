@@ -90,6 +90,7 @@ async fn the_network_is_told_everything_that_is_on_the_prescription() {
         "pharmacyRef": "1234567",
         "drugCode": "308189",
         "drugCodeSystem": "http://www.nlm.nih.gov/research/umls/rxnorm",
+        "display": prescription.display,
         "sigText": "Take 1 capsule by mouth three times daily for 7 days",
         "quantity": 21.0,
         "quantityUnit": "capsule",

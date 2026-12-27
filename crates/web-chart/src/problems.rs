@@ -200,8 +200,9 @@ pub(crate) struct Draft {
     onset_date: String,
     abatement_date: String,
     note: String,
-    /// The match of the code list that somebody took.
+    /// The match of the code list that somebody takes, and the one that they took before.
     pick: String,
+    taken: String,
     step: Step,
     /// When the row that is on the page was changed last.
     seen: Option<Instant>,
@@ -243,6 +244,10 @@ impl Draft {
             &self.code,
             say!(t, "chart.problems.mistake.code"),
         );
+        if let Some(name) = codes::meaning(&self.taken, &code, &display) {
+            let mistake = say!(t, "chart.problems.mistake.codeOf", name = name);
+            read.mistakes.at(name!(self.code), mistake);
+        }
         let known = read.known(&record.problems, say!(t, "chart.subject.problems"));
         let onset = read.day(name!(self.onset_date), &self.onset_date);
         let abatement = read.day(name!(self.abatement_date), &self.abatement_date);
@@ -337,6 +342,7 @@ pub(crate) async fn record(Id(patient): Id, change: Change<Draft>) -> Answer<Rep
         let draft = Draft {
             code,
             display,
+            taken: draft.pick.clone(),
             ..draft.clone()
         };
         let form = Form::new(&draft).named(FORM);
@@ -378,7 +384,7 @@ fn new_page(visit: &Visit, record: &Record, form: &Form<'_, Draft>, lookup: Look
     let title = say!(t, "chart.problems.add");
     let display = field!(form.display);
     let name = display.input(say!(t, "chart.problems.column.problem"));
-    let name = codes::field(visit, form, name, lookup)?;
+    let name = codes::field(visit, form, name, &form.values.taken, lookup)?;
     let body = html! {
         (Card {
             body: html! {

@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::{
     ApprovalError, AuditSink, Capabilities, Misconfigured, ModelClient, ModelSettings, Outcome,
-    Rate, Settings, SigningKey, Turn, TurnEvents,
+    Settings, SigningKey, Turn, TurnEvents,
     approval::Approvals,
     audit::{Called, Decision, Via},
     budget::Budget,
@@ -37,8 +37,6 @@ pub struct Parts {
     pub client: Arc<dyn ModelClient>,
     /// What the model's endpoint can be relied on for.
     pub capabilities: Capabilities,
-    /// What the model costs.
-    pub rate: Rate,
     /// What time it is.
     pub now: Box<dyn Fn() -> Instant + Send + Sync>,
     /// A name for a turn or a change that nobody can guess.
@@ -66,7 +64,6 @@ impl Parts {
             api,
             client: provider::connect(&settings.model)?,
             capabilities: Capabilities::default(),
-            rate: Rate::default(),
             now: Box::new(Instant::now),
             new_id: Box::new(Uuid::new_v4),
             settings,

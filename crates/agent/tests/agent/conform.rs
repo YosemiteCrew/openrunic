@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use tokio::task::spawn_blocking;
 
 use super::support::{
-    Asked, CAPABLE, LOCAL, Listening, events, now, refusal, source, stream as sent,
+    AGREED, Asked, CAPABLE, LOCAL, Listening, PRICES, events, now, refusal, source, stream as sent,
 };
 
 /// An endpoint that acts in a certain way, and remembers what it was asked.
@@ -507,16 +507,8 @@ async fn it_asks_an_endpoint_over_the_network_and_nobody_else() {
 async fn an_endpoint_the_assistant_cannot_run_on_is_an_error() {
     let endpoint = Listening::with(|_, _| refusal("401 Unauthorized", "", "")).await;
     // Somebody may say of their own endpoint that it sends things on.
-    let settings = [
-        ("OPENRUNIC_AGENT_BASE_URL", endpoint.address.as_str()),
-        LOCAL[1],
-        ("OPENRUNIC_AGENT_PHI_EGRESS", "configured-baa"),
-        ("OPENRUNIC_AGENT_PHI_EGRESS_AGREEMENT", "BAA-2026-01"),
-        (
-            "OPENRUNIC_AGENT_PHI_EGRESS_RESPONSIBLE_PARTY",
-            "Privacy officer",
-        ),
-    ];
+    let address = ("OPENRUNIC_AGENT_BASE_URL", endpoint.address.as_str());
+    let settings = [&[address, LOCAL[1]][..], &AGREED, &PRICES].concat();
     let (written, code) = command(&settings).await;
     assert_eq!(code, 1);
     assert!(written.contains("\nThis endpoint is remote. The probes contain no patient data.\n"));

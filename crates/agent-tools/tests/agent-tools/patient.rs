@@ -226,12 +226,12 @@ async fn every_row_is_shown_with_its_chart_and_where_it_was_read() {
         (
             "Medicine/display",
             "Levothyroxine 50 microgram tablets",
-            &["Status: Being treated", "Started on: 2024-11-02"],
+            &["Status: Being taken", "Started on: 2024-11-02"],
         ),
         (
             "Allergy/substanceDisplay",
             "Penicillin",
-            &["Status: Resolved", "Written down on: 2019-06-01"],
+            &["Status: No longer current", "Written down on: 2019-06-01"],
         ),
         (
             "Vaccination/display",
@@ -399,18 +399,20 @@ async fn the_api_is_asked_for_unpaid_bills_and_not_only_for_the_latest() {
 
 #[tokio::test]
 async fn an_amount_is_written_with_its_currency() {
-    for (cents, currency, amount) in [
-        (4250, "EUR", "42.50 EUR"),
-        (100, "USD", "1.00 USD"),
-        (5, "USD", "0.05 USD"),
-        (0, "USD", "0.00 USD"),
+    for (status, cents, currency, line) in [
+        ("SENT", 4250, "EUR", "Still to pay: 42.50 EUR"),
+        ("SENT", 100, "USD", "Still to pay: 1.00 USD"),
+        ("SENT", 5, "USD", "Still to pay: 0.05 USD"),
+        ("SENT", 0, "USD", "Still to pay: 0.00 USD"),
+        // The amount stays on a bill that was paid.
+        ("PAID", 4250, "EUR", "Still to pay: 0.00 EUR"),
         // What the practice owes the reader.
-        (-1205, "GBP", "-12.05 GBP"),
-        (-7, "GBP", "-0.07 GBP"),
+        ("SENT", -1205, "GBP", "Credit: 12.05 GBP"),
+        ("PAID", -7, "GBP", "Credit: 0.07 GBP"),
     ] {
         let bill = with(
             bill(),
-            json!({ "balanceCents": cents, "currency": currency }),
+            json!({ "status": status, "balanceCents": cents, "currency": currency }),
         );
         let api = api([("/bff/v0/statements", page([bill]))]);
         let shown = run(
@@ -420,8 +422,66 @@ async fn an_amount_is_written_with_its_currency() {
             json!({ "which": "all" }),
         )
         .await;
-        let lines = fields(&shown.unwrap()["rows"][0]);
-        assert_eq!(lines[0], format!("Still to pay: {amount}"));
+        assert_eq!(fields(&shown.unwrap()["rows"][0])[0], line);
+    }
+}
+
+#[tokio::test]
+async fn medicines_and_allergies_have_words_of_their_own() {
+    let medicines = ("medicines", "/bff/v0/medications/statements");
+    let allergies = ("allergies", "/bff/v0/allergies");
+    for ((part, path), row, words) in [
+        (
+            medicines,
+            with(medicine(), json!({ "status": "ACTIVE" })),
+            "Being taken",
+        ),
+        (
+            medicines,
+            with(medicine(), json!({ "status": "STOPPED" })),
+            "Stopped",
+        ),
+        (
+            medicines,
+            with(medicine(), json!({ "status": "ON_HOLD" })),
+            "Paused",
+        ),
+        (
+            medicines,
+            with(medicine(), json!({ "status": "COMPLETED" })),
+            "Finished",
+        ),
+        (
+            allergies,
+            with(allergy(), json!({ "clinicalStatus": "ACTIVE" })),
+            "Current",
+        ),
+        (
+            allergies,
+            with(allergy(), json!({ "clinicalStatus": "INACTIVE" })),
+            "No longer current",
+        ),
+        (
+            allergies,
+            with(allergy(), json!({ "clinicalStatus": "RESOLVED" })),
+            "No longer current",
+        ),
+        (
+            allergies,
+            with(allergy(), json!({ "clinicalStatus": "NEW" })),
+            "Recorded",
+        ),
+    ] {
+        let api = api([(path, page([row]))]);
+        let shown = run(
+            &tools::record_list(),
+            patient(),
+            &api,
+            json!({ "part": part }),
+        )
+        .await;
+        let status = &fields(&shown.unwrap()["rows"][0])[0];
+        assert_eq!(*status, format!("Status: {words}"));
     }
 }
 

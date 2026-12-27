@@ -524,20 +524,28 @@ An address counts as one in the building when it is a private one, such as
 
 **A model that somebody else runs for you receives health records.** So its
 address and its key are not enough. The assistant starts only when you have also
-said which agreement covers it and who in your practice answers for it:
+said which agreement covers it, who in your practice answers for it and what it
+charges:
 
-| Setting                                                                                                                                          | What it is                                                                           |
-| ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------ |
-| `OPENRUNIC_AGENT_API_KEY`                                                                                                                        | The key of the endpoint, if it wants one                                             |
-| `OPENRUNIC_AGENT_PROVIDER`                                                                                                                       | `openai-compatible`, which is the default, or `anthropic`                            |
-| `OPENRUNIC_AGENT_PHI_EGRESS`                                                                                                                     | `configured-baa` for a remote endpoint. `none` says that nothing leaves              |
-| `OPENRUNIC_AGENT_PHI_EGRESS_AGREEMENT`                                                                                                           | The agreement you have signed with whoever runs it                                   |
-| `OPENRUNIC_AGENT_PHI_EGRESS_RESPONSIBLE_PARTY`                                                                                                   | Who answers for it                                                                   |
-| `OPENRUNIC_AGENT_DAILY_BUDGET_CENTS`, `OPENRUNIC_AGENT_MONTHLY_BUDGET_CENTS`                                                                     | Where the practice stops for the day (2000) and for the month (40000)                |
-| `OPENRUNIC_AGENT_FALLBACK_BASE_URL`, `OPENRUNIC_AGENT_FALLBACK_MODEL`, `OPENRUNIC_AGENT_FALLBACK_API_KEY`, `OPENRUNIC_AGENT_FALLBACK_PHI_EGRESS` | A spare endpoint. It is refused unless records leave for it as they do for the first |
+| Setting                                                                                                                                          | What it is                                                                                                |
+| ------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| `OPENRUNIC_AGENT_API_KEY`                                                                                                                        | The key of the endpoint, if it wants one                                                                  |
+| `OPENRUNIC_AGENT_PROVIDER`                                                                                                                       | `openai-compatible`, which is the default, or `anthropic`                                                 |
+| `OPENRUNIC_AGENT_PHI_EGRESS`                                                                                                                     | `configured-baa` for a remote endpoint. `none` says that nothing leaves                                   |
+| `OPENRUNIC_AGENT_PHI_EGRESS_AGREEMENT`                                                                                                           | The agreement you have signed with whoever runs it                                                        |
+| `OPENRUNIC_AGENT_PHI_EGRESS_RESPONSIBLE_PARTY`                                                                                                   | Who answers for it                                                                                        |
+| `OPENRUNIC_AGENT_INPUT_PRICE_CENTS`, `OPENRUNIC_AGENT_OUTPUT_PRICE_CENTS`                                                                        | What it charges for a million tokens that the model reads, and for as many that it writes, in whole cents |
+| `OPENRUNIC_AGENT_DAILY_BUDGET_CENTS`, `OPENRUNIC_AGENT_MONTHLY_BUDGET_CENTS`                                                                     | Where the practice stops for the day (2000) and for the month (40000)                                     |
+| `OPENRUNIC_AGENT_FALLBACK_BASE_URL`, `OPENRUNIC_AGENT_FALLBACK_MODEL`, `OPENRUNIC_AGENT_FALLBACK_API_KEY`, `OPENRUNIC_AGENT_FALLBACK_PHI_EGRESS` | A spare endpoint. It is refused unless records leave for it as they do for the first                      |
 
 When something is missing, the log of the API says what, and everything but the
 assistant works as before.
+
+The two budgets are for the whole practice. Its patients share one half of each,
+so that they cannot use up what the staff needs. What was spent is counted by the
+API while it runs: a restart begins again at nothing, so set a limit with the
+provider as well. A model on a server of your own costs nothing here unless you
+name a price for it.
 
 The answers can be read aloud. Where a device has no voice of its own, a voice
 service of yours can do it: see "Hosted Voice" in `.env.example`. Dictation uses

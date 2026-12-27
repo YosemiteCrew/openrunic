@@ -1404,6 +1404,7 @@ version = "0.5.0"
 dependencies = [
  "jiff",
  "openrunic-adapters",
+ "openrunic-agent-tools",
  "openrunic-api",
  "openrunic-api-assistant",
  "openrunic-api-claims",
@@ -1926,6 +1927,7 @@ dependencies = [
  "maud",
  "openrunic-api-assistant",
  "openrunic-api-core",
+ "openrunic-api-inbox",
  "openrunic-api-portal",
  "openrunic-app-core",
  "openrunic-database",

@@ -52,6 +52,9 @@ struct Brief {
     #[schemars(length(max = 256))]
     encounter_reason: Nullable<String>,
     started_at: String,
+    /// The encounter itself. For a patient who is there for the first time nothing else is on record, and an
+    /// answer that names no record is not shown.
+    encounter: Card,
     sections: [Section; 6],
 }
 
@@ -179,6 +182,8 @@ async fn prepare(asked: EncounterReference, context: Context) -> Result<Brief, E
         ));
     }
 
+    let reason = encounter.reason_text.0.as_ref();
+    let reason = reason.or(encounter.reason_code.0.as_ref());
     let others = encounters
         .into_iter()
         .filter(|other: &Encounter| other.id != encounter.id);
@@ -195,16 +200,17 @@ async fn prepare(asked: EncounterReference, context: Context) -> Result<Brief, E
                 "recent-observations",
                 observations.into_iter().map(observation),
             ),
-            section("recent-encounters", others.map(past_encounter)),
+            section("recent-encounters", others.map(card)),
         ],
         query_ran: format!("encounter brief for {}", encounter.id),
-        encounter_id: encounter.id,
+        encounter_id: encounter.id.clone(),
         patient_id: patient,
-        source_version: encounter.updated_at,
-        encounter_status: encounter.status,
-        encounter_class: encounter.class,
-        encounter_reason: Nullable(encounter.reason_text.0.or(encounter.reason_code.0)),
-        started_at: encounter.started_at,
+        source_version: encounter.updated_at.clone(),
+        encounter_status: encounter.status.clone(),
+        encounter_class: encounter.class.clone(),
+        encounter_reason: Nullable(reason.cloned()),
+        started_at: encounter.started_at.clone(),
+        encounter: card(encounter),
     })
 }
 
@@ -328,7 +334,7 @@ fn observation(row: Observation) -> Card {
 }
 
 /// An encounter goes by its reason, and by its class when nobody wrote one down.
-fn past_encounter(row: Encounter) -> Card {
+fn card(row: Encounter) -> Card {
     let (field, label) = match (&row.reason_text.0, &row.reason_code.0) {
         (Some(text), _) => ("reasonText", text),
         (None, Some(code)) => ("reasonCode", code),

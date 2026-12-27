@@ -52,8 +52,9 @@ pub(crate) fn draw(t: Language, turn: &Turn) -> Html {
             }
         }
         @if is_left_open(turn) { (care_team(t)) }
+        // The words come all at once in the end, and until then nothing else says that somebody is at work.
         @if !turn.is_over() {
-            span class="or-visually-hidden" { (say!(t, "portal.assistant.turn.stillLooking")) }
+            p class="portal-assistant__waiting" { (say!(t, "portal.assistant.turn.stillLooking")) }
         }
     }
 }

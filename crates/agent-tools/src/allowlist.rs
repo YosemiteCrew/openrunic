@@ -18,19 +18,18 @@ pub struct Grant {
 /// Writing a tool gives it to no one. Somebody has to add it here, to a role that has a reason to
 /// have it. An administrator is not a clinician and holds nothing clinical: a role that reaches
 /// everything would make this list a decoration.
+///
+/// Ten tools of the catalogue wait, because the API has no address for what they read or prepare.
+/// Whoever was offered one of them would be promised something that fails every time. `tools.rs` in the
+/// tests of `openrunic-api` runs everything that is granted here against the real routes.
 pub const ALLOWLIST: &[Grant] = &[
     Grant {
         surface: Surface::Staff,
         role: "clinician",
         tools: &[
             "chart.search",
-            "priorauth.assemblePacket",
-            "authorisation.reviewEvidence",
-            "inbox.classify",
             "appointments.findSlots",
             "appointments.propose",
-            "documents.extractCandidates",
-            "messages.draftReply",
             "referrals.reviewPreparation",
             "encounters.prepareBrief",
         ],
@@ -38,31 +37,17 @@ pub const ALLOWLIST: &[Grant] = &[
     Grant {
         surface: Surface::Staff,
         role: "biller",
-        tools: &[
-            "chart.search",
-            "denial.triage",
-            "denial.draftAppeal",
-            "denial.prepareAppealFromCase",
-            "authorisation.reviewEvidence",
-            "priorauth.assemblePacket",
-            "priorauth.prepareFromCase",
-            "coding.suggest",
-        ],
+        tools: &["chart.search", "denial.triage"],
     },
     Grant {
         surface: Surface::Staff,
         role: "front-desk",
-        tools: &[
-            "inbox.classify",
-            "appointments.findSlots",
-            "appointments.propose",
-            "documents.extractCandidates",
-        ],
+        tools: &["appointments.findSlots", "appointments.propose"],
     },
     Grant {
         surface: Surface::Staff,
         role: "admin",
-        tools: &["forms.draftDefinition", "audit.query"],
+        tools: &["audit.query"],
     },
     // No practice starts with this role. One that makes it gets the audit query and nothing else,
     // so that question has an owner who is not the administrator.

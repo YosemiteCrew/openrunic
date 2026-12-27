@@ -26,4 +26,6 @@ mod starting;
 #[cfg(test)]
 mod support;
 #[cfg(test)]
+mod tools;
+#[cfg(test)]
 mod written;

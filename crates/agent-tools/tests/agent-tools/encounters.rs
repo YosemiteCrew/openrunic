@@ -203,6 +203,14 @@ async fn a_brief_holds_what_is_on_record_and_where_each_of_it_is() {
             "encounterClass": "AMBULATORY",
             "encounterReason": "Annual wellness visit",
             "startedAt": "2026-09-15T10:00:00.000Z",
+            "encounter": card(
+                "Encounter", RECORD, "Annual wellness visit", "reasonText",
+                &[
+                    ("status", "PLANNED"),
+                    ("class", "AMBULATORY"),
+                    ("startedAt", "2026-09-15T10:00:00.000Z"),
+                ],
+            ),
             "sections": [
                 section("active-problems", card(
                     "Problem", "problem-1", "Essential (primary) hypertension", "display",
@@ -375,7 +383,7 @@ async fn a_visit_goes_by_its_reason_and_by_its_class_when_it_has_none() {
 
 #[tokio::test]
 async fn a_part_with_nothing_in_it_says_so() {
-    // The visit itself is all there is among the latest ones.
+    // Somebody is here for the first time, and the visit itself is all there is.
     let nothing = json!({
         "problems": [],
         "medications/statements": [],
@@ -403,6 +411,9 @@ async fn a_part_with_nothing_in_it_says_so() {
         "recent-encounters",
     ];
     assert_eq!(brief["sections"], json!(names.map(empty)));
+    // An answer that names no record is not shown, so there is one to name.
+    let itself = format!("Encounter/{RECORD}/reasonText");
+    assert_eq!(source(&brief["encounter"]), itself);
 }
 
 #[tokio::test]

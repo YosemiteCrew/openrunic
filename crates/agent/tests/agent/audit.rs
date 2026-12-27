@@ -90,8 +90,8 @@ async fn a_turn_is_one_entry_with_everything_that_can_be_proved_later() {
 
 // Worked out apart from this code. They are what makes an old entry and a text somebody kept fit
 // together, so they stay what they are.
-const SYSTEM: &str = "c6b86d83aac1ca34f84e18fe43a51774b3f1b813759e4a635c4d904f63f7e46c";
-const TOOLS: &str = "27d46c914b5df008";
+const SYSTEM: &str = "e34a90110c9c503cd8e32c2b22f3c8a69e422dda4aa8b767fa67f0ee391248c3";
+const TOOLS: &str = "5b52a4419667e52d";
 const TRANSCRIPT: &str = "d229c96321e3c0ee11cac1c107fe9db37a006f8a2b625ec787a89fc58e08bdd5";
 const ARGUMENTS: &str = "30287c70e652a2b3702ad5a1d6b0edfdf332895b24cd262e207a3c0eed66b655";
 

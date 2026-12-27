@@ -27,21 +27,19 @@ async fn a_denied_claim_comes_with_its_kind_and_with_what_to_look_at() {
     let claim = json!({
         "id": RECORD,
         "status": "DENIED",
-        "denialReasonCode": "CO-16",
+        "statusReason": "CO-16: The member id is missing.",
         "serviceDate": "2026-07-01"
     });
     let api = api([("/bff/v0/claims", page([claim]))]);
     let (from, to) = ("2026-01-01T00:00:00.000Z", "2026-02-01T00:00:00.000Z");
-    let sent = json!({ "reasonCode": "CO-16", "from": from, "to": to });
+    let sent = json!({ "from": from, "to": to });
     let found = run(&tools::denial_triage(), testing::principal(), &api, sent).await;
-    let request = format!(
-        "GET /bff/v0/claims pageSize=20 status=DENIED denialReasonCode=CO-16 from={from} to={to}"
-    );
+    let request = format!("GET /bff/v0/claims pageSize=20 status=DENIED from={from} to={to}");
     assert_eq!(asked(&api), [request]);
     assert_eq!(
         found.unwrap(),
         json!({
-            "queryRan": format!("claim status=denied reason=CO-16 from={from} to={to}"),
+            "queryRan": format!("claim status=denied from={from} to={to}"),
             "total": 1,
             "shown": 1,
             "rows": [{
@@ -57,7 +55,7 @@ async fn a_denied_claim_comes_with_its_kind_and_with_what_to_look_at() {
                     "source": {
                         "resourceType": "Claim",
                         "resourceId": RECORD,
-                        "field": "denialReasonCode"
+                        "field": "statusReason"
                     }
                 },
                 "category": "missing-information",
@@ -97,7 +95,9 @@ async fn a_published_reason_has_a_kind_and_any_other_has_none() {
         ("16", "uncategorised", lines),
         ("", "uncategorised", lines),
     ] {
-        let claim = json!({ "id": RECORD, "status": "DENIED", "denialReasonCode": code });
+        let claim = json!({
+            "id": RECORD, "status": "DENIED", "statusReason": code, "serviceDate": null,
+        });
         let denial = triaged(claim).await;
         assert_eq!(denial["category"], category, "{code}");
         let rows = denial["evidence"].as_array().unwrap().iter();
@@ -110,19 +110,36 @@ async fn a_published_reason_has_a_kind_and_any_other_has_none() {
 }
 
 #[tokio::test]
-async fn a_claim_that_says_no_reason_is_shown_without_one() {
-    let claim = json!({ "id": RECORD, "status": "DENIED" });
-    let day = json!({ "denialReasonCode": null, "serviceDate": "2026-07-01" });
-    for (claim, date) in [
-        (claim.clone(), "Service date: not recorded"),
-        (with(claim, day), "Service date: 2026-07-01"),
+async fn only_the_code_of_a_reason_is_shown_and_none_of_its_words() {
+    let claim = json!({
+        "id": RECORD, "status": "DENIED", "statusReason": null, "serviceDate": null,
+    });
+    for (reason, code) in [
+        (
+            json!("CO-97: Bundled into the visit of that day."),
+            Some("CO-97"),
+        ),
+        (json!("PR-2"), Some("PR-2")),
+        (json!("OA-B7 See the letter."), Some("OA-B7")),
+        (Value::Null, None),
+        (json!(""), None),
+        (json!("Lost in the post"), None),
+        (json!("co-16: in small letters"), None),
+        (json!("CO-"), None),
+        (json!("CO-CONTRACT ended"), None),
+        (json!("Follow-up needed"), None),
     ] {
+        let claim = with(claim.clone(), json!({ "statusReason": reason }));
         let denial = triaged(claim).await;
-        assert_eq!(denial["category"], "uncategorised");
-        assert_eq!(denial["claim"]["label"], "denied");
-        let shown = ["Status: DENIED", "Reason code: not recorded", date];
+        assert_eq!(denial["claim"]["label"], code.unwrap_or("denied"));
+        let code = format!("Reason code: {}", code.unwrap_or("not recorded"));
+        let shown = ["Status: DENIED", &code, "Service date: not recorded"];
         assert_eq!(fields(&denial["claim"]), shown);
     }
+    let day = with(claim, json!({ "serviceDate": "2026-07-01" }));
+    let denial = triaged(day).await;
+    assert_eq!(denial["category"], "uncategorised");
+    assert_eq!(fields(&denial["claim"])[2], "Service date: 2026-07-01");
 }
 
 #[tokio::test]

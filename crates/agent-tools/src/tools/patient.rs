@@ -183,19 +183,30 @@ fn condition(row: Condition) -> Card {
 }
 
 fn medicine(row: Medicine) -> Card {
+    // What is treated is the illness.
+    let status = match row.status.as_str() {
+        "ACTIVE" => "Being taken",
+        other => in_plain_words(other),
+    };
     Card::new("Medicine", row.id, "display", &row.display)
-        .with("Status", in_plain_words(&row.status))
+        .with("Status", status)
         .with_known("Started on", row.effective_start.0.as_deref().map(day_of))
 }
 
 fn allergy(row: Allergy) -> Card {
+    // Nobody treats an allergy that is on record. It is one to look out for, or it is not any more.
+    let status = match row.clinical_status.as_str() {
+        "ACTIVE" => "Current",
+        "INACTIVE" | "RESOLVED" => "No longer current",
+        other => in_plain_words(other),
+    };
     Card::new(
         "Allergy",
         row.id,
         "substanceDisplay",
         &row.substance_display,
     )
-    .with("Status", in_plain_words(&row.clinical_status))
+    .with("Status", status)
     .with("Written down on", day_of(&row.recorded_at))
 }
 
@@ -362,18 +373,24 @@ async fn bills(asked: WhichBills, context: Context) -> Result<Retrieval<Owned<Ca
 
 fn bill(row: Statement) -> Card {
     let label = format!("Bill dated {}", day_of(&row.generated_at));
+    // As on the page of the portal: what is on a bill that was paid is what it came to once, and what is
+    // less than nothing is the reader's.
+    let (line, cents) = match row.balance_cents {
+        credit @ ..0 => ("Credit", credit),
+        _ if row.status == "PAID" => ("Still to pay", 0),
+        owed => ("Still to pay", owed),
+    };
     Card::new("Bill", row.id, "balanceCents", &label)
-        .with("Still to pay", amount(row.balance_cents, &row.currency))
+        .with(line, amount(cents, &row.currency))
         .with("Status", in_plain_words(&row.status))
         .with_known("Paid on", row.paid_at.0.as_deref().map(day_of))
 }
 
 /// An amount with the code of its currency and no symbol, which somebody could repeat without the
-/// code.
+/// code. It has no sign, because the line it is on says whose it is.
 fn amount(cents: i64, currency: &str) -> String {
-    let sign = if cents < 0 { "-" } else { "" };
     let cents = cents.unsigned_abs();
-    format!("{sign}{}.{:02} {currency}", cents / 100, cents % 100)
+    format!("{}.{:02} {currency}", cents / 100, cents % 100)
 }
 
 /// The day of a stored moment. The time of day would be when somebody saved a row, and a reader

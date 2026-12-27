@@ -1,8 +1,8 @@
 //! What the assistant may cost and how often it may be asked, decided before the model is.
 //!
 //! Whoever has an account can have a script ask the assistant a few hundred times, and that is a small
-//! practice's month. On a model of the practice's own it costs no money, and then everybody else is
-//! waiting for it. So it is counted either way.
+//! practice's month. What a provider charges is only known with its prices, so nothing runs on a model of
+//! somebody else without them.
 //!
 //! What runs out here is the assistant and nothing else. This is on no path a clinician needs.
 
@@ -13,14 +13,14 @@ use std::{
 };
 
 use jiff::civil::Date;
-use openrunic_agent_tools::Principal;
+use openrunic_agent_tools::{Principal, Surface};
 use openrunic_schema::Instant;
 use uuid::Uuid;
 
 use crate::{Limits, Usage};
 
-/// What a model costs, in cents for a million tokens. Zero, as it starts out, is right for a model of
-/// the practice's own.
+/// What a model costs, in cents for a million tokens. A model of the practice's own costs nothing, unless
+/// an operator names a price for it because the budgets are to count there as well.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Rate {
     /// For what it reads.
@@ -46,14 +46,21 @@ pub(crate) struct Budget(Arc<Mutex<Counted>>);
 
 #[derive(Default)]
 struct Counted {
-    spent: HashMap<Uuid, Spent>,
+    accounts: HashMap<Uuid, Account>,
     waiting: HashSet<(Uuid, Uuid)>,
 }
 
-/// What a practice has spent up to a day, on that day and in its month.
+/// What a practice has spent up to a day, and how much of that its patients have.
+#[derive(Default)]
+struct Account {
+    day: Date,
+    all: Spent,
+    patients: Spent,
+}
+
+/// What was spent on a day and in its month, in cents.
 #[derive(Default)]
 struct Spent {
-    day: Date,
     daily: u64,
     monthly: u64,
 }
@@ -62,7 +69,8 @@ impl Budget {
     /// Lets a turn begin, or says why not. Nobody is kept waiting without knowing it.
     ///
     /// A person has one turn at a time. Many at once is how one person turns a limit on turns into a
-    /// bill.
+    /// bill. The patients of a practice share one half of each budget, so that they cannot use up what the
+    /// staff needs.
     pub fn admit(
         &self,
         principal: &Principal,
@@ -82,11 +90,16 @@ impl Budget {
         if counted.waiting.contains(&who) {
             return Err(Refusal::TurnAlreadyInFlight);
         }
-        let spent = counted.spent(principal.practice, now);
-        if spent.daily >= limits.daily_cents {
+        let account = counted.account(principal.practice, now);
+        let is_spent = |spent: fn(&Spent) -> u64, most: u64| {
+            let is_patient = principal.surface == Surface::Patient;
+            spent(&account.all) >= most
+                || is_patient && spent(&account.patients) >= most.div_ceil(2)
+        };
+        if is_spent(|spent| spent.daily, limits.daily_cents) {
             return Err(Refusal::DailyBudgetExhausted);
         }
-        if spent.monthly >= limits.monthly_cents {
+        if is_spent(|spent| spent.monthly, limits.monthly_cents) {
             return Err(Refusal::MonthlyBudgetExhausted);
         }
         counted.waiting.insert(who);
@@ -96,28 +109,39 @@ impl Budget {
         })
     }
 
-    /// Counts what a turn has cost.
-    pub fn charge(&self, practice: Uuid, cents: u64, now: Instant) {
+    /// Counts what a turn of somebody has cost.
+    pub fn charge(&self, principal: &Principal, cents: u64, now: Instant) {
         let mut counted = lock(&self.0);
-        let spent = counted.spent(practice, now);
-        spent.daily = spent.daily.saturating_add(cents);
-        spent.monthly = spent.monthly.saturating_add(cents);
+        let account = counted.account(principal.practice, now);
+        account.all.add(cents);
+        if principal.surface == Surface::Patient {
+            account.patients.add(cents);
+        }
+    }
+}
+
+impl Spent {
+    fn add(&mut self, cents: u64) {
+        self.daily = self.daily.saturating_add(cents);
+        self.monthly = self.monthly.saturating_add(cents);
     }
 }
 
 impl Counted {
     /// What a practice has spent, as of now. Days and months begin at midnight UTC.
-    fn spent(&mut self, practice: Uuid, now: Instant) -> &mut Spent {
-        let spent = self.spent.entry(practice).or_default();
-        let today = *now.day();
-        if spent.day != today {
-            spent.daily = 0;
+    fn account(&mut self, practice: Uuid, now: Instant) -> &mut Account {
+        let account = self.accounts.entry(practice).or_default();
+        let (before, today) = (account.day, *now.day());
+        for spent in [&mut account.all, &mut account.patients] {
+            if before != today {
+                spent.daily = 0;
+            }
+            if (before.year(), before.month()) != (today.year(), today.month()) {
+                spent.monthly = 0;
+            }
         }
-        if (spent.day.year(), spent.day.month()) != (today.year(), today.month()) {
-            spent.monthly = 0;
-        }
-        spent.day = today;
-        spent
+        account.day = today;
+        account
     }
 }
 

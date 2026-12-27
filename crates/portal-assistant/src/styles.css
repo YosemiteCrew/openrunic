@@ -80,6 +80,12 @@
   color: var(--text-secondary);
 }
 
+.portal-assistant__waiting {
+  margin: 0;
+  font-size: var(--text-small);
+  color: var(--text-secondary);
+}
+
 .portal-assistant__step {
   display: flex;
   align-items: center;

@@ -77,6 +77,32 @@ async fn an_answer_without_its_records_is_not_shown() {
     visitor.does_not_see("Answer ready");
 }
 
+/// Whoever has read an answer remembers it, also when the page takes it away.
+#[tokio::test]
+async fn not_a_word_of_an_answer_is_sent_before_its_records() {
+    let (api, server) = practice().await;
+    let mut visitor = server.signed_in("patient-portal");
+    let [begins, done, said, records, end] = answered();
+    let first = words("You can take both. ");
+    says(&api, &[begins.clone(), first.clone(), end.clone()]);
+    let stream = sent(&mut visitor, "/assistant", Some("question=Both")).await;
+    assert!(!stream.contains("You can take both."), "{stream}");
+    assert!(stream.contains("so it is not shown"), "{stream}");
+
+    says(
+        &api,
+        &[begins, first, done, said, records, words(" It"), end],
+    );
+    let stream = sent(&mut visitor, "/assistant", Some("question=When")).await;
+    let begins = stream.find("You can take both. Your next appointment is a follow-up.");
+    let begins = begins.expect("the whole of it is there in the end");
+    let piece = stream[begins..].split("</template>").next().unwrap();
+    assert!(piece.contains("Where this came from"), "{piece}");
+    // Until then the page says that somebody is at work.
+    let (before, _) = stream.split_at(begins);
+    assert!(before.contains("Still looking."), "{before}");
+}
+
 /// It has arrived, and perhaps it is right. What stands there with "that did not work" below it would still be read.
 #[tokio::test]
 async fn nothing_is_left_of_an_answer_that_has_failed() {
@@ -347,18 +373,15 @@ async fn whoever_stops_an_answer_keeps_its_whole_sentences() {
     visitor.does_not_see("on Monday");
     visitor.does_not_see("Still looking.");
 
-    // Before the first word, and before the records, which come last. The second is no answer that has come without them.
-    for place in [
-        "Reading your appointments, done",
-        "Your next appointment is a follow-up.",
-    ] {
-        let mut visitor = testina(&server).await;
-        visitor.stops_at(place);
-        asks(&api, &mut visitor, "When is it?", &answered()).await;
-        visitor.sees("You stopped this before it was complete, so there is nothing to show. Ask your care team.");
-        visitor.sees("No answer is shown.");
-        visitor.does_not_see("came back without");
-    }
+    // Before the records, which come last. That is no answer that has come without them.
+    let mut visitor = testina(&server).await;
+    visitor.stops_at("Reading your appointments, done");
+    asks(&api, &mut visitor, "When is it?", &answered()).await;
+    visitor.sees(
+        "You stopped this before it was complete, so there is nothing to show. Ask your care team.",
+    );
+    visitor.sees("No answer is shown.");
+    visitor.does_not_see("came back without");
 }
 
 /// What a screen reader is told, one after the other.

@@ -59,6 +59,21 @@ fn every_paragraph_is_text_and_only_the_last_one_grows() {
 }
 
 #[test]
+fn a_patient_reads_an_answer_from_the_moment_its_records_are_there() {
+    let shows = |turn: &Turn| turn.paragraphs("said").into_string();
+    let cold = "It was a cold.";
+    let mut turn = patient(&[]);
+    assert_eq!(turn.hear(event(words(cold))), Heard::Nothing);
+    assert_eq!(shows(&turn), "");
+    assert_eq!(turn.hear(event(sources(&["Visit"]))), Heard::More);
+    assert!(shows(&turn).contains(cold));
+    let more = turn.hear(event(words(" You")));
+    assert_eq!(more, Heard::Words(" You".to_owned()));
+    // The staff reads along from the first word.
+    assert!(shows(&staff(&[words(cold)])).contains(cold));
+}
+
+#[test]
 fn a_step_that_is_over_does_not_begin_again() {
     let steps = [
         step("chart.read", "Reading the chart", "active"),

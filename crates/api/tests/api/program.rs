@@ -306,8 +306,8 @@ async fn it_does_without_an_assistant_that_is_set_up_wrongly_and_says_why() {
     running.stop();
     let (code, said, _) = running.ended();
     assert_eq!(code, Some(0));
-    let why =
-        "openrunic agent subsystem disabled: The budget values must be whole numbers of cents.\n";
+    let why = "openrunic agent subsystem disabled: OPENRUNIC_AGENT_DAILY_BUDGET_CENTS must be a whole number of \
+        cents.\n";
     assert!(said.contains(why), "{said}");
     assert!(!said.contains("plenty"), "{said}");
 }

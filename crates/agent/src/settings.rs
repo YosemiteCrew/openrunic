@@ -12,6 +12,8 @@ use std::{error, fmt, time::Duration};
 
 use url::{Host, Position, Url};
 
+use crate::Rate;
+
 /// Where the model is.
 pub(crate) const ADDRESS: &str = "OPENRUNIC_AGENT_BASE_URL";
 /// The key its endpoint wants.
@@ -21,6 +23,8 @@ pub(crate) const SECRET: &str = "OPENRUNIC_AGENT_APPROVAL_SECRET";
 
 const AGREEMENT: &str = "OPENRUNIC_AGENT_PHI_EGRESS_AGREEMENT";
 const PARTY: &str = "OPENRUNIC_AGENT_PHI_EGRESS_RESPONSIBLE_PARTY";
+const READING: &str = "OPENRUNIC_AGENT_INPUT_PRICE_CENTS";
+const WRITING: &str = "OPENRUNIC_AGENT_OUTPUT_PRICE_CENTS";
 const DAILY: &str = "OPENRUNIC_AGENT_DAILY_BUDGET_CENTS";
 const MONTHLY: &str = "OPENRUNIC_AGENT_MONTHLY_BUDGET_CENTS";
 
@@ -55,6 +59,8 @@ const SPARE: Names = Names {
 pub struct Settings {
     /// The model that answers.
     pub model: ModelSettings,
+    /// What it costs.
+    pub rate: Rate,
     /// How much of everything it may take.
     pub limits: Limits,
 }
@@ -111,9 +117,8 @@ pub struct Limits {
     pub daily_cents: u64,
     /// What it may spend in a month, in cents.
     pub monthly_cents: u64,
-    /// How often the model is asked in each half of a turn.
-    pub steps: u32,
-    /// How many tools it may call in each half of a turn.
+    /// How many tools the model may call in each half of a turn. After the last one it is asked once more, for its
+    /// answer.
     pub tool_calls: usize,
     /// How many tools it is offered. A small model does badly with more than about ten.
     pub tools: usize,
@@ -133,7 +138,6 @@ impl Default for Limits {
         Self {
             daily_cents: 2_000,
             monthly_cents: 40_000,
-            steps: 5,
             tool_calls: 5,
             tools: 10,
             output_tokens: 2_048,
@@ -171,20 +175,38 @@ impl Settings {
             ));
         }
 
-        let mut limits = Limits::default();
-        for (name, limit) in [
-            (DAILY, &mut limits.daily_cents),
-            (MONTHLY, &mut limits.monthly_cents),
-        ] {
-            if let Some(text) = get(name) {
-                let cents = text.parse().ok();
-                let cents = cents.filter(|cents: &u64| cents.to_string() == text);
-                *limit = cents.ok_or_else(|| {
-                    Misconfigured::new("The budget values must be whole numbers of cents.")
-                })?;
+        let cents = |name: &str| -> Result<Option<u64>, Misconfigured> {
+            let Some(text) = get(name) else {
+                return Ok(None);
+            };
+            let cents = text.parse().ok();
+            let cents = cents.filter(|cents: &u64| cents.to_string() == text);
+            cents
+                .map(Some)
+                .ok_or_else(|| Misconfigured(format!("{name} must be a whole number of cents.")))
+        };
+        let rate = match (cents(READING)?, cents(WRITING)?) {
+            (Some(input), Some(output)) => Rate { input, output },
+            (None, None) if !model.leaves_deployment => Rate::default(),
+            _ => {
+                return Err(Misconfigured(format!(
+                    "Both {READING} and {WRITING} are required with {}: what a million tokens cost, in \
+                     whole cents. Without them no budget would ever be used up.",
+                    model.address
+                )));
             }
-        }
-        Ok(Some(Self { model, limits }))
+        };
+        let limits = Limits::default();
+        let limits = Limits {
+            daily_cents: cents(DAILY)?.unwrap_or(limits.daily_cents),
+            monthly_cents: cents(MONTHLY)?.unwrap_or(limits.monthly_cents),
+            ..limits
+        };
+        Ok(Some(Self {
+            model,
+            rate,
+            limits,
+        }))
     }
 }
 

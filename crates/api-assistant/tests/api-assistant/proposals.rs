@@ -43,19 +43,12 @@ impl Waiting {
         let patient = testina(&demo).await;
         let mut input = follow_up(&demo).await;
         change(&mut input);
-        Self::prepared(demo, &model, patient, input).await
+        Self::prepared(demo, &model, "front-desk", patient, input).await
     }
 
-    /// The model asks for this while the front desk has this chart open.
-    async fn prepared(demo: Demo, model: &Later, patient: Uuid, input: Value) -> Self {
-        model.does(prepares(&input));
-        let new = NewTurn {
-            message: "Book a follow up for this patient next month.".to_owned(),
-            mode: Mode::Propose,
-            chart_patient_id: Some(patient),
-            ..question()
-        };
-        let events = ask(&demo.signed_in_as("front-desk"), &new).await;
+    /// The model asks for this while somebody with this role has this chart open.
+    async fn prepared(demo: Demo, model: &Later, role: &str, patient: Uuid, input: Value) -> Self {
+        let events = asks(&demo, model, role, patient, &input).await;
         let proposed = events.iter().find_map(|event| match event {
             Event::Proposal {
                 proposal_id,
@@ -101,6 +94,32 @@ impl Waiting {
         let these = Filter::default().is("typeCode", "FOLLOWUP");
         self.demo.rows(&these).await.unwrap()
     }
+}
+
+/// What comes of a question for which the model asks the tool for this.
+async fn asks(demo: &Demo, model: &Later, role: &str, patient: Uuid, input: &Value) -> Vec<Event> {
+    model.does(prepares(input));
+    let new = NewTurn {
+        message: "Book a follow up for this patient next month.".to_owned(),
+        mode: Mode::Propose,
+        chart_patient_id: Some(patient),
+        ..question()
+    };
+    ask(&demo.signed_in_as(role), &new).await
+}
+
+/// An appointment two years ago of somebody who was never there since, and what the model asks for to move it.
+async fn moves_an_old_one(demo: &Demo) -> (Appointment, Value) {
+    let days = |days: i64| SignedDuration::from_hours(24 * days);
+    let patient = newcomer(demo, "SPR").await;
+    let long_ago = booked(demo, patient, days(-730)).await;
+    let input = json!({
+        "mode": "reschedule",
+        "appointmentId": long_ago.id,
+        "start": moment(days(30)),
+        "durationMinutes": 20,
+    });
+    (long_ago, input)
 }
 
 /// The status and the word for a program.
@@ -256,20 +275,12 @@ async fn a_change_that_the_api_refuses_is_not_reported_as_made() {
 /// is one for whoever it was with, and not for the desk.
 #[tokio::test]
 async fn a_change_in_a_chart_that_somebody_has_no_reason_to_open_is_not_made() {
-    let days = |days: i64| SignedDuration::from_hours(24 * days);
     for (role, may_open_it) in [("front-desk", false), ("clinician", true)] {
         let model = Arc::<Later>::default();
         let demo = with(model.clone(), None).await;
-        let patient = newcomer(&demo, "SPR").await;
-        let long_ago = booked(&demo, patient, days(-730)).await;
-        let input = json!({
-            "mode": "reschedule",
-            "appointmentId": long_ago.id,
-            "currentStatus": "BOOKED",
-            "start": moment(days(30)),
-            "durationMinutes": 20,
-        });
-        let waiting = Waiting::prepared(demo, &model, patient, input).await;
+        let (long_ago, input) = moves_an_old_one(&demo).await;
+        let patient = long_ago.patient_id.unwrap();
+        let waiting = Waiting::prepared(demo, &model, "clinician", patient, input).await;
         let who = waiting.demo.principal(role);
         let answer = waiting.confirm(who, &waiting.input).await;
         let this = Filter::default().is("id", long_ago.id);
@@ -284,6 +295,20 @@ async fn a_change_in_a_chart_that_somebody_has_no_reason_to_open_is_not_made() {
             assert_eq!(*now, long_ago);
         }
     }
+}
+
+/// To prepare a move takes a look at the appointment, so the desk cannot have that done either.
+#[tokio::test]
+async fn a_change_in_such_a_chart_is_not_even_prepared() {
+    let model = Arc::<Later>::default();
+    let demo = with(model.clone(), None).await;
+    let (long_ago, input) = moves_an_old_one(&demo).await;
+    let patient = long_ago.patient_id.unwrap();
+    let events = asks(&demo, &model, "front-desk", patient, &input).await;
+    let tried = |event: &Event| matches!(event, Event::Step { tool_id, .. } if tool_id == "appointments.propose");
+    assert!(events.iter().any(tried), "{events:?}");
+    let is_a_change = |event: &Event| matches!(event, Event::Proposal { .. });
+    assert!(!events.iter().any(is_a_change), "{events:?}");
 }
 
 #[tokio::test]

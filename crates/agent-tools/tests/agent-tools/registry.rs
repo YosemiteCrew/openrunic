@@ -298,39 +298,21 @@ fn visible(grants: &'static [Grant], who: &Principal) -> Vec<&'static str> {
 
 #[test]
 fn every_role_sees_what_it_was_granted_in_the_order_it_is_offered() {
-    let billing = [
-        "chart.search",
-        "denial.triage",
-        "denial.draftAppeal",
-        "denial.prepareAppealFromCase",
-        "authorisation.reviewEvidence",
-        "priorauth.assemblePacket",
-        "priorauth.prepareFromCase",
-        "coding.suggest",
-    ];
     let clinical = [
         "chart.search",
-        "authorisation.reviewEvidence",
-        "priorauth.assemblePacket",
-        "inbox.classify",
         "appointments.findSlots",
         "appointments.propose",
-        "documents.extractCandidates",
-        "messages.draftReply",
         "referrals.reviewPreparation",
         "encounters.prepareBrief",
     ];
-    let desk = [
-        "inbox.classify",
-        "appointments.findSlots",
-        "appointments.propose",
-        "documents.extractCandidates",
-    ];
     for (role, tools) in [
         ("clinician", clinical.as_slice()),
-        ("biller", &billing),
-        ("front-desk", &desk),
-        ("admin", &["forms.draftDefinition", "audit.query"]),
+        ("biller", &["chart.search", "denial.triage"]),
+        (
+            "front-desk",
+            &["appointments.findSlots", "appointments.propose"],
+        ),
+        ("admin", &["audit.query"]),
         ("compliance", &["audit.query"]),
         // Nobody wrote a line for this one.
         ("locum-cover", &[]),
@@ -344,7 +326,7 @@ fn every_role_sees_what_it_was_granted_in_the_order_it_is_offered() {
 #[test]
 fn somebody_with_two_roles_sees_the_tools_of_both() {
     let both = visible(ALLOWLIST, &staff(&["front-desk", "biller"], &ALL));
-    assert_eq!(both.len(), 12);
+    assert_eq!(both.len(), 4);
     assert!(both.contains(&"denial.triage"));
     assert!(both.contains(&"appointments.findSlots"));
 }
@@ -354,15 +336,17 @@ fn a_grant_is_worth_nothing_without_the_permission() {
     let search_only = staff(&["biller"], &["patient.read"]);
     assert_eq!(visible(ALLOWLIST, &search_only), ["chart.search"]);
     // One of the two permissions a tool names is not enough.
-    let half = staff(&["biller"], &["claim.read"]);
-    assert_eq!(visible(ALLOWLIST, &half), ["denial.triage"]);
+    let half = staff(&["front-desk"], &["appointment.read"]);
+    assert_eq!(visible(ALLOWLIST, &half), ["appointments.findSlots"]);
+    let half = staff(&["front-desk"], &["appointment.write"]);
+    assert_eq!(visible(ALLOWLIST, &half), [""; 0]);
     // Everything an administrator may do today, and still no audit query.
     let but_one: Vec<_> = ALL
         .into_iter()
         .filter(|scope| *scope != "audit.query")
         .collect();
     let admin = staff(&["admin"], &but_one);
-    assert_eq!(visible(ALLOWLIST, &admin), ["forms.draftDefinition"]);
+    assert_eq!(visible(ALLOWLIST, &admin), [""; 0]);
 }
 
 #[test]
@@ -423,22 +407,12 @@ fn a_tool_that_reads_can_be_told_from_one_that_drafts() {
         of(Tier::Read),
         [
             "chart.search",
-            "authorisation.reviewEvidence",
             "appointments.findSlots",
             "referrals.reviewPreparation",
             "encounters.prepareBrief",
         ]
     );
-    assert_eq!(
-        of(Tier::Draft),
-        [
-            "priorauth.assemblePacket",
-            "inbox.classify",
-            "appointments.propose",
-            "documents.extractCandidates",
-            "messages.draftReply",
-        ]
-    );
+    assert_eq!(of(Tier::Draft), ["appointments.propose"]);
 }
 
 #[test]
@@ -450,12 +424,12 @@ fn what_somebody_may_not_use_looks_like_what_does_not_exist() {
             .visible(&desk)
             .find(|tool| tool.definition.id == id)
     };
-    assert!(find("inbox.classify").is_some());
-    assert!(find("coding.suggest").is_none());
+    assert!(find("appointments.propose").is_some());
+    assert!(find("denial.triage").is_none());
     assert!(find("nothing.here").is_none());
     // That it exists is another question.
     let by_id = |id: &str| registry.by_id(id).map(|tool| tool.definition.id);
-    assert_eq!(by_id("coding.suggest"), Some("coding.suggest"));
+    assert_eq!(by_id("denial.triage"), Some("denial.triage"));
     assert_eq!(by_id("nothing.here"), None);
 }
 

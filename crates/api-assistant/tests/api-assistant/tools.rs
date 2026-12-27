@@ -54,15 +54,17 @@ async fn everybody_has_the_tools_of_their_work_and_no_others() {
     let booking = ToolAnswer {
         id: "appointments.propose".to_owned(),
         tier: "DRAFT".to_owned(),
-        required_scopes: vec!["appointment.write".to_owned()],
+        required_scopes: ["appointment.read", "appointment.write"]
+            .map(str::to_owned)
+            .to_vec(),
         approval: "always".to_owned(),
         summary: named("appointments.propose").unwrap().summary.clone(),
     };
     assert_eq!(named("appointments.propose"), Some(&booking));
-    assert_eq!(named("coding.suggest"), None);
+    assert_eq!(named("denial.triage"), None);
 
     let biller = names(&demo.signed_in_as("biller")).await;
-    assert!(biller.contains(&"coding.suggest".to_owned()));
+    assert!(biller.contains(&"denial.triage".to_owned()));
     assert!(!biller.contains(&"appointments.propose".to_owned()));
     let patient = names(&demo.signed_in_as("patient-portal")).await;
     assert_eq!(patient, ["bills.list", "record.list", "visits.list"]);
@@ -187,6 +189,8 @@ async fn a_model_of_somebody_else_is_named_as_that() {
         "OPENRUNIC_AGENT_PHI_EGRESS" => Some("configured-baa".to_owned()),
         "OPENRUNIC_AGENT_PHI_EGRESS_AGREEMENT" => Some("BAA-2026-01".to_owned()),
         "OPENRUNIC_AGENT_PHI_EGRESS_RESPONSIBLE_PARTY" => Some("Example Org".to_owned()),
+        "OPENRUNIC_AGENT_INPUT_PRICE_CENTS" => Some("300".to_owned()),
+        "OPENRUNIC_AGENT_OUTPUT_PRICE_CENTS" => Some("1500".to_owned()),
         _ => local(name),
     };
     let parts = openrunic_agent::Parts::read(hosted, ThisApi::new()).unwrap();

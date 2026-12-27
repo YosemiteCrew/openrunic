@@ -34,6 +34,28 @@ pub const LOCAL: [(&str, &str); 2] = [
     ("OPENRUNIC_AGENT_MODEL", "a-local-model"),
 ];
 
+/// A model that somebody else runs.
+pub const REMOTE: [(&str, &str); 2] = [
+    ("OPENRUNIC_AGENT_BASE_URL", "https://models.example.com/v1"),
+    ("OPENRUNIC_AGENT_MODEL", "a-hosted-model"),
+];
+
+/// What has to be agreed before anything is sent there.
+pub const AGREED: [(&str, &str); 3] = [
+    ("OPENRUNIC_AGENT_PHI_EGRESS", "configured-baa"),
+    ("OPENRUNIC_AGENT_PHI_EGRESS_AGREEMENT", "BAA-2026-01"),
+    (
+        "OPENRUNIC_AGENT_PHI_EGRESS_RESPONSIBLE_PARTY",
+        "Privacy officer",
+    ),
+];
+
+/// What it costs: three dollars for a million tokens it reads, and fifteen for as many it writes.
+pub const PRICES: [(&str, &str); 2] = [
+    ("OPENRUNIC_AGENT_INPUT_PRICE_CENTS", "300"),
+    ("OPENRUNIC_AGENT_OUTPUT_PRICE_CENTS", "1500"),
+];
+
 /// An endpoint that does everything a format says.
 pub const CAPABLE: Capabilities = Capabilities {
     tool_choice: true,

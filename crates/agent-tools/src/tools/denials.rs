@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use super::{
     cases::{self, Case},
-    shared::{Card, Coded, Moment, Page, Retrieval, Source, given, written},
+    shared::{Card, Coded, Moment, Nullable, Page, Retrieval, Source, given, written},
 };
 use crate::{
     Affected, Commit, Context, Definition, Draft, Effect, Error, Method, Proposal, Request,
@@ -59,10 +59,8 @@ pub fn denial_triage() -> Tool {
 }
 
 #[derive(Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 struct Denials {
-    #[schemars(length(min = 1, max = 32))]
-    reason_code: Option<String>,
     from: Option<Moment>,
     to: Option<Moment>,
 }
@@ -72,9 +70,8 @@ struct Denials {
 struct Claim {
     id: String,
     status: String,
-    #[schemars(extend("x-null" = true))]
-    denial_reason_code: Option<String>,
-    service_date: Option<String>,
+    status_reason: Nullable<String>,
+    service_date: Nullable<String>,
 }
 
 #[derive(Deserialize, JsonSchema, Serialize)]
@@ -96,7 +93,6 @@ struct Evidence {
 
 async fn triage(asked: Denials, context: Context) -> Result<Retrieval<Denial>, Error> {
     let terms = given([
-        ("reason", asked.reason_code),
         ("from", asked.from.map(|from| from.to_string())),
         ("to", asked.to.map(|to| to.to_string())),
     ]);
@@ -105,10 +101,7 @@ async fn triage(asked: Denials, context: Context) -> Result<Retrieval<Denial>, E
         ("pageSize", MOST_ROWS.to_string()),
         ("status", "DENIED".to_owned()),
     ];
-    query.extend(terms.into_iter().map(|(name, value)| match name {
-        "reason" => ("denialReasonCode", value),
-        _ => (name, value),
-    }));
+    query.extend(terms);
     let request = Request::get("/bff/v0/claims", query);
     let page: Page<Claim> = context.read(TRIAGE, "a claim list", request).await?;
     let denials = page.data.into_iter().map(denial).collect();
@@ -116,8 +109,8 @@ async fn triage(asked: Denials, context: Context) -> Result<Retrieval<Denial>, E
 }
 
 fn denial(claim: Claim) -> Denial {
-    let code = claim.denial_reason_code;
-    let category = categorise(code.as_deref().unwrap_or_default());
+    let code = claim.status_reason.0.as_deref().and_then(reason_code);
+    let category = categorise(code.unwrap_or_default());
     let evidence = match category {
         "coding-modifier" | "coding-diagnosis" => {
             [("Encounter", "documentation"), ("Claim", "lines")].as_slice()
@@ -126,14 +119,12 @@ fn denial(claim: Claim) -> Denial {
         "timely-filing" => &[("Claim", "submittedAt")],
         _ => &[("Claim", "lines")],
     };
-    let or_not_recorded =
-        |known: Option<String>| known.unwrap_or_else(|| "not recorded".to_owned());
-    let label = code.as_deref().unwrap_or("denied");
+    let day = claim.service_date.0.as_deref();
     Denial {
-        claim: Card::new("Claim", claim.id, "denialReasonCode", label)
+        claim: Card::new("Claim", claim.id, "statusReason", code.unwrap_or("denied"))
             .with("Status", claim.status)
-            .with("Reason code", or_not_recorded(code.clone()))
-            .with("Service date", or_not_recorded(claim.service_date)),
+            .with("Reason code", code.unwrap_or("not recorded"))
+            .with("Service date", day.unwrap_or("not recorded")),
         category: category.to_owned(),
         evidence: evidence
             .iter()
@@ -145,8 +136,18 @@ fn denial(claim: Claim) -> Denial {
     }
 }
 
+/// The published code that the reason of a denial begins with, as in `CO-16: The member id is missing.` What
+/// comes after it somebody wrote, and that stays on the screen of the claim.
+fn reason_code(reason: &str) -> Option<&str> {
+    let ends = |letter: char| letter != '-' && !letter.is_ascii_alphanumeric();
+    let code = reason.split(ends).next()?;
+    let (group, number) = code.split_once('-')?;
+    let is_group = group.len() == 2 && group.bytes().all(|letter| letter.is_ascii_uppercase());
+    (is_group && (1..=4).contains(&number.len())).then_some(code)
+}
+
 /// The kind of denial a reason code stands for. The code may go on after what the list has, as in
-/// `CO-16 N290`, but `CO-45` is a code of its own and no kind of `CO-4`.
+/// `CO-4A`, but `CO-45` is a code of its own and no kind of `CO-4`.
 fn categorise(reason_code: &str) -> &'static str {
     let is = |code: &str| {
         let rest = reason_code.strip_prefix(code);

@@ -202,9 +202,9 @@ pub(crate) async fn run(
     }
 
     let usage = running.usage;
-    let cost = parts.rate.cost(usage);
+    let cost = parts.settings.rate.cost(usage);
     let now = (parts.now)();
-    budget.charge(principal.practice, cost, now);
+    budget.charge(&principal, cost, now);
     let (half, tools) = match mode {
         Mode::Read => (Tier::Read, &readers),
         Mode::Propose => (Tier::Draft, &drafters),
@@ -361,7 +361,9 @@ impl<'a> Running<'a> {
         let mut repaired = false;
         let mut reminded = false;
 
-        for step in 0..limits.steps {
+        // It ends when the model asks for nothing more, and that is soon: it may ask for so many tools, and is reminded
+        // once.
+        loop {
             self.somebody_waits()?;
             if *(self.parts.now)() > self.until {
                 let late = "The assistant ran past the time a turn is allowed and was stopped.";
@@ -369,7 +371,7 @@ impl<'a> Running<'a> {
                 return Err(Halt::Blocked);
             }
             // Only asked of an endpoint that is known to do it. Another one ignores it silently.
-            request.must_call = capabilities.tool_choice && half == Tier::Draft && step == 0;
+            request.must_call = capabilities.tool_choice && half == Tier::Draft && wanted == 0;
             let answer = self.ask(&request, half == Tier::Read).await?;
             if !answer.text.is_empty() {
                 came.text.clone_from(&answer.text);
@@ -378,7 +380,7 @@ impl<'a> Running<'a> {
             if answer.calls.is_empty() {
                 let done = half == Tier::Read || capabilities.tool_choice || !came.ran.is_empty();
                 if done || reminded {
-                    break;
+                    return Ok(());
                 }
                 reminded = true;
                 if !answer.text.trim().is_empty() {
@@ -408,7 +410,6 @@ impl<'a> Running<'a> {
                     .push(Message::ToolResult { call: id, output });
             }
         }
-        Ok(())
     }
 
     /// Asks the model once. What it says is passed on while it says it, when it says it to a person.

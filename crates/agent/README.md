@@ -25,23 +25,26 @@ screen keeps a place for it, and the product is complete. There is no default en
 model and no key to try it with. Two set-ups need no paper: an endpoint on the practice's own
 network, and none.
 
-| Setting                                        | Meaning                                                                   |
-| ---------------------------------------------- | ------------------------------------------------------------------------- |
-| `OPENRUNIC_AGENT_BASE_URL`                     | The endpoint. Without one there is no assistant.                          |
-| `OPENRUNIC_AGENT_MODEL`                        | What the endpoint calls the model. Needed as soon as there is an address. |
-| `OPENRUNIC_AGENT_API_KEY`                      | The key of the endpoint, if it wants one.                                 |
-| `OPENRUNIC_AGENT_PROVIDER`                     | `openai-compatible`, which is the default, or `anthropic`.                |
-| `OPENRUNIC_AGENT_PHI_EGRESS`                   | `none` or `configured-baa`. Only a local endpoint may leave it out.       |
-| `OPENRUNIC_AGENT_PHI_EGRESS_AGREEMENT`         | The agreement that was signed for a remote endpoint.                      |
-| `OPENRUNIC_AGENT_PHI_EGRESS_RESPONSIBLE_PARTY` | Who answers for it.                                                       |
-| `OPENRUNIC_AGENT_APPROVAL_SECRET`              | What confirmations are signed with. At least 32 characters, always.       |
-| `OPENRUNIC_AGENT_DAILY_BUDGET_CENTS`           | Where a practice stops for the day. 2000 unless it says otherwise.        |
-| `OPENRUNIC_AGENT_MONTHLY_BUDGET_CENTS`         | Where it stops for the month. 40000 unless it says otherwise.             |
-| `OPENRUNIC_AGENT_FALLBACK_*`                   | A spare endpoint. Refused unless it is where the first one is.            |
+| Setting                                        | Meaning                                                                                 |
+| ---------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `OPENRUNIC_AGENT_BASE_URL`                     | The endpoint. Without one there is no assistant.                                        |
+| `OPENRUNIC_AGENT_MODEL`                        | What the endpoint calls the model. Needed as soon as there is an address.               |
+| `OPENRUNIC_AGENT_API_KEY`                      | The key of the endpoint, if it wants one.                                               |
+| `OPENRUNIC_AGENT_PROVIDER`                     | `openai-compatible`, which is the default, or `anthropic`.                              |
+| `OPENRUNIC_AGENT_PHI_EGRESS`                   | `none` or `configured-baa`. Only a local endpoint may leave it out.                     |
+| `OPENRUNIC_AGENT_PHI_EGRESS_AGREEMENT`         | The agreement that was signed for a remote endpoint.                                    |
+| `OPENRUNIC_AGENT_PHI_EGRESS_RESPONSIBLE_PARTY` | Who answers for it.                                                                     |
+| `OPENRUNIC_AGENT_APPROVAL_SECRET`              | What confirmations are signed with. At least 32 characters, always.                     |
+| `OPENRUNIC_AGENT_INPUT_PRICE_CENTS`            | What a million tokens cost that the model reads, in whole cents.                        |
+| `OPENRUNIC_AGENT_OUTPUT_PRICE_CENTS`           | What a million tokens cost that it writes. Only a local endpoint may leave the two out. |
+| `OPENRUNIC_AGENT_DAILY_BUDGET_CENTS`           | Where a practice stops for the day. 2000 unless it says otherwise.                      |
+| `OPENRUNIC_AGENT_MONTHLY_BUDGET_CENTS`         | Where it stops for the month. 40000 unless it says otherwise.                           |
+| `OPENRUNIC_AGENT_FALLBACK_*`                   | A spare endpoint. Refused unless it is where the first one is.                          |
 
 **A remote endpoint takes two decisions**: its address with the key, and the agreement with somebody
 who answers for it. One setting must not be able to start health records flowing. If the second is
-missing, the assistant does not start and says why, and nothing else is affected.
+missing, the assistant does not start and says why, and nothing else is affected. The same happens
+without the price of its tokens, because no budget would ever be used up.
 
 > openrunic never phones home. The software transmits nothing to the project, its maintainers, or
 > any third party we choose. A deployer may configure an external inference endpoint; if they do,
@@ -71,10 +74,12 @@ nobody here knows. So no rule is a sentence in a prompt.
 - **It says where it has it from.** What was read goes to the screen beside the answer, with the way to
   each record, so that somebody can look.
 - **It ranks nobody.** No tool answers who is sicker or what is more urgent, and none may be added.
-- **It stops.** A person has one turn at a time. Each half of it asks the model five times at most and
-  runs five tools at most, and after a minute the model is not asked again. A practice has a budget
-  for the day and one for the month. When one of them is spent there is no assistant until the next
-  day or month, and nothing else changes.
+- **It stops.** A person has one turn at a time. Each half of it runs five tools at most, and then the
+  model is asked once more, for its answer. After a minute it is not asked again. A practice has a
+  budget for the day and one for the month, and its patients share one half of each, so that they
+  cannot use up what the staff needs. When one of them is spent there is no assistant until the next
+  day or month, and nothing else changes. What was spent is only in the memory of the program, so a
+  restart begins again at nothing.
 - **It is written down.** One entry for each turn, for each call that ran and for each that was
   refused. The person stays the one who acted, and the assistant stands beside them. The entries hold
   ids, codes, numbers and hashes and no text, because nothing can be taken out of the trail again.

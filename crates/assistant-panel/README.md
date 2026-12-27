@@ -39,7 +39,9 @@ answer and must not change how they stand.
 ## What somebody would otherwise undo
 
 **An answer without its records is not shown.** Not even in part, and not with a warning. The words would read the same
-as an answer that somebody can check. The page says that there was one and why it is not there.
+as an answer that somebody can check. The page says that there was one and why it is not there. The staff can read along
+while it is being written. A patient reads the first word when the records have come, which is when all of it is there,
+because what somebody has read cannot be taken back.
 
 **An answer that is stopped ends with a whole sentence.** Half of one can say the opposite of what it would have said. If
 no sentence is complete, nothing is left.

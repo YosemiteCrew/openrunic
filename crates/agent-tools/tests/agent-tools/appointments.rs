@@ -7,7 +7,9 @@ use openrunic_agent_tools::{
 };
 use serde_json::{Value, json};
 
-use super::support::{OTHER_RECORD, RECORD, api, asked, clinician, now, page, run, with, words};
+use super::support::{
+    OTHER_PATIENT, OTHER_RECORD, RECORD, api, asked, clinician, now, page, run, with, words,
+};
 
 const SCHEDULE: &str = "/bff/v0/appointments";
 
@@ -221,10 +223,33 @@ fn new_time() -> Value {
     json!({
         "mode": "reschedule",
         "appointmentId": RECORD,
-        "currentStatus": "BOOKED",
         "start": "2026-03-03T09:00:00Z",
         "durationMinutes": 45
     })
+}
+
+/// The one that is to be moved.
+fn booked() -> Value {
+    json!({
+        "id": RECORD,
+        "patientId": PATIENT,
+        "type": { "code": "FOLLOWUP", "display": "Follow up" },
+        "status": "BOOKED",
+        "start": "2026-03-02T15:00:00.000Z",
+    })
+}
+
+/// What comes of it when the appointment that is to be moved is this one.
+async fn moves(tool: &Tool, booked: Value, sent: Value) -> Result<Value, Error> {
+    let api = RecordedApi::new(move |_| Ok(booked.clone()));
+    let draft = run(tool, clinician(), &api, sent).await;
+    // It looks at the one appointment, if at anything, and changes nothing.
+    let looked = asked(&api);
+    assert!(
+        looked.is_empty() || looked == [format!("GET {SCHEDULE}/{RECORD}")],
+        "{looked:?}"
+    );
+    draft
 }
 
 async fn propose(tool: &Tool, who: Principal, sent: Value) -> Result<Value, Error> {
@@ -322,17 +347,21 @@ async fn nothing_is_booked_while_no_chart_is_open() {
 #[tokio::test]
 async fn a_new_time_changes_the_appointment_there_is() {
     assert_eq!(
-        propose(&tool(), clinician(), new_time()).await.unwrap(),
+        moves(&tool(), booked(), new_time()).await.unwrap(),
         json!({
             "status": "pending",
             "proposal": {
                 "kind": "appointment.reschedule",
                 "effect": [
-                    { "label": "Appointment", "value": RECORD },
+                    { "label": "Type", "value": "Follow up" },
+                    { "label": "Starts now", "value": "2026-03-02T15:00:00.000Z" },
                     { "label": "New start", "value": "2026-03-03T09:00:00Z" },
                     { "label": "Minutes", "value": "45" }
                 ],
-                "affects": [{ "type": "Appointment", "id": RECORD }],
+                "affects": [
+                    { "type": "Patient", "id": PATIENT },
+                    { "type": "Appointment", "id": RECORD }
+                ],
                 "commit": {
                     "method": "PATCH",
                     "path": format!("/bff/v0/appointments/{RECORD}"),
@@ -348,13 +377,60 @@ async fn a_new_time_changes_the_appointment_there_is() {
     );
 }
 
+/// Whoever confirms it sees one chart and has to be able to rely on that.
+#[tokio::test]
+async fn only_an_appointment_of_the_open_chart_is_moved() {
+    for whose in [json!(OTHER_PATIENT), Value::Null] {
+        let theirs = with(booked(), json!({ "patientId": whose }));
+        let error = moves(&tool(), theirs, new_time()).await.unwrap_err();
+        assert!(matches!(error, Error::OtherChart("appointments.propose")));
+        assert!(error.ends_turn());
+    }
+    // One that is not there is moved nowhere.
+    let api = api([]);
+    let error = run(&tool(), clinician(), &api, new_time())
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "AGENT_TOOL_FAILED");
+}
+
+#[tokio::test]
+async fn an_appointment_that_has_begun_or_is_over_is_moved_by_a_person() {
+    let person =
+        |status| format!("An appointment that is {status} is changed by a person, not here.");
+    for (status, reason) in [
+        ("PROPOSED", None),
+        ("PENDING", None),
+        ("BOOKED", None),
+        ("ARRIVED", Some("arrived")),
+        ("CHECKED_IN", Some("checked in")),
+        ("IN_PROGRESS", Some("in progress")),
+        ("CHECKED_OUT", Some("checked out")),
+        ("FULFILLED", Some("fulfilled")),
+        ("CANCELLED", Some("cancelled")),
+        ("NOSHOW", Some("noshow")),
+        ("ENTERED_IN_ERROR", Some("entered in error")),
+        ("A_STATUS_NOBODY_KNOWS", Some("a status nobody knows")),
+    ] {
+        let there = with(booked(), json!({ "status": status }));
+        let draft = moves(&tool(), there, new_time()).await.unwrap();
+        match reason {
+            Some(reason) => {
+                assert_eq!(
+                    draft,
+                    json!({ "status": "deferred", "reason": person(reason) })
+                );
+            }
+            None => assert_eq!(draft["status"], "pending", "{status}"),
+        }
+    }
+}
+
 #[tokio::test]
 async fn what_the_assistant_may_not_book_goes_to_the_desk() {
     let soon = "Inside the 60 minute lead time. Book this at the desk.";
     let long = "Longer than the 120 minute maximum. Book this at the desk.";
     let surgery = "SURGERY is not a type the assistant may book. Book this at the desk.";
-    let person =
-        |status| format!("An appointment that is {status} is changed by a person, not here.");
     for (sent, change, reason) in [
         (booking(), json!({ "start": "2026-03-02T10:00:00Z" }), None),
         (
@@ -391,27 +467,6 @@ async fn what_the_assistant_may_not_book_goes_to_the_desk() {
         (booking(), json!({ "typeCode": "ROUTINE" }), None),
         (booking(), json!({ "typeCode": "ANNUAL" }), None),
         (booking(), json!({ "typeCode": "TELEHEALTH" }), None),
-        (
-            new_time(),
-            json!({ "currentStatus": "arrived" }),
-            Some(person("arrived")),
-        ),
-        (
-            new_time(),
-            json!({ "currentStatus": "ARRIVED" }),
-            Some(person("ARRIVED")),
-        ),
-        (
-            new_time(),
-            json!({ "currentStatus": "Fulfilled" }),
-            Some(person("Fulfilled")),
-        ),
-        (
-            new_time(),
-            json!({ "currentStatus": "CANCELLED" }),
-            Some(person("CANCELLED")),
-        ),
-        (new_time(), json!({ "currentStatus": "PROPOSED" }), None),
     ] {
         let draft = propose(&tool(), clinician(), with(sent, change.clone()))
             .await
@@ -431,7 +486,7 @@ async fn a_practice_can_let_the_assistant_book_less() {
         types: words(&["ROUTINE"]),
         least_notice: 24 * 60,
         longest: 15,
-        settled: words(&["booked"]),
+        movable: words(&["PROPOSED"]),
     };
     let tool = tools::appointments_propose(rules, now);
     let tomorrow = json!({ "typeCode": "ROUTINE", "durationMinutes": 15 });
@@ -454,10 +509,10 @@ async fn a_practice_can_let_the_assistant_book_less() {
         ),
         (
             with(new_time(), json!({ "durationMinutes": 15 })),
-            Some("An appointment that is BOOKED is changed by a person, not here."),
+            Some("An appointment that is booked is changed by a person, not here."),
         ),
     ] {
-        let draft = propose(&tool, clinician(), sent).await.unwrap();
+        let draft = moves(&tool, booked(), sent).await.unwrap();
         assert_eq!(draft["reason"].as_str(), reason);
     }
 }

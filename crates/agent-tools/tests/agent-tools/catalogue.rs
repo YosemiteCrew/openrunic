@@ -25,6 +25,9 @@ type Row = (
     &'static [&'static str],
 );
 
+/// Nobody is granted these, because the API has no address for what they read or prepare.
+const WAITS: &[&str] = &[];
+
 /// In the order the model is offered them: the most useful for the least harm first.
 const STAFF: [Row; 17] = {
     use Tier::{Draft, Read};
@@ -51,7 +54,7 @@ const STAFF: [Row; 17] = {
             1,
             false,
             &["claim.write"],
-            &["biller"],
+            WAITS,
         ),
         (
             "denial.prepareAppealFromCase",
@@ -59,7 +62,7 @@ const STAFF: [Row; 17] = {
             1,
             false,
             &["claim.read", "claim.write"],
-            &["biller"],
+            WAITS,
         ),
         (
             "authorisation.reviewEvidence",
@@ -67,7 +70,7 @@ const STAFF: [Row; 17] = {
             10,
             false,
             &["claim.read", "form.read"],
-            &["clinician", "biller"],
+            WAITS,
         ),
         (
             "priorauth.assemblePacket",
@@ -75,7 +78,7 @@ const STAFF: [Row; 17] = {
             1,
             false,
             &["form.write"],
-            &["clinician", "biller"],
+            WAITS,
         ),
         (
             "priorauth.prepareFromCase",
@@ -83,7 +86,7 @@ const STAFF: [Row; 17] = {
             1,
             false,
             &["form.read", "form.write"],
-            &["biller"],
+            WAITS,
         ),
         (
             "forms.draftDefinition",
@@ -91,16 +94,9 @@ const STAFF: [Row; 17] = {
             1,
             false,
             &["form.write"],
-            &["admin"],
+            WAITS,
         ),
-        (
-            "inbox.classify",
-            Draft,
-            1,
-            false,
-            &["task.write"],
-            &["clinician", "front-desk"],
-        ),
+        ("inbox.classify", Draft, 1, false, &["task.write"], WAITS),
         (
             "audit.query",
             Read,
@@ -122,7 +118,7 @@ const STAFF: [Row; 17] = {
             Draft,
             1,
             true,
-            &["appointment.write"],
+            &["appointment.read", "appointment.write"],
             &["clinician", "front-desk"],
         ),
         (
@@ -131,7 +127,7 @@ const STAFF: [Row; 17] = {
             1,
             true,
             &["encounter.write"],
-            &["clinician", "front-desk"],
+            WAITS,
         ),
         (
             "messages.draftReply",
@@ -139,7 +135,7 @@ const STAFF: [Row; 17] = {
             1,
             true,
             &["task.write"],
-            &["clinician"],
+            WAITS,
         ),
         (
             "referrals.reviewPreparation",
@@ -157,14 +153,7 @@ const STAFF: [Row; 17] = {
             &["encounter.read"],
             &["clinician"],
         ),
-        (
-            "coding.suggest",
-            Draft,
-            1,
-            false,
-            &["claim.write"],
-            &["biller"],
-        ),
+        ("coding.suggest", Draft, 1, false, &["claim.write"], WAITS),
     ]
 };
 
@@ -386,10 +375,7 @@ fn a_tool_takes_what_the_model_was_told_it_takes() {
              or {resource: \"encounter\", from?: moment, to?: moment}"
                 .to_owned(),
         ),
-        (
-            "denial.triage",
-            "{reasonCode?: text 1..32, from?: moment, to?: moment}".to_owned(),
-        ),
+        ("denial.triage", "{from?: moment, to?: moment}".to_owned()),
         (
             "denial.draftAppeal",
             format!(
@@ -450,8 +436,8 @@ fn a_tool_takes_what_the_model_was_told_it_takes() {
             "appointments.propose",
             "{mode: \"book\", facilityId: uuid, providerId: uuid, typeCode: text 1..32, \
              typeDisplay: text 1..120, start: moment, durationMinutes: whole 5..480} \
-             or {mode: \"reschedule\", appointmentId: uuid, currentStatus: text 1..32, \
-             start: moment, durationMinutes: whole 5..480}"
+             or {mode: \"reschedule\", appointmentId: uuid, start: moment, \
+             durationMinutes: whole 5..480}"
                 .to_owned(),
         ),
         (

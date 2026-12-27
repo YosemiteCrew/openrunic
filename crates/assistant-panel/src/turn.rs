@@ -244,13 +244,26 @@ impl Turn {
             && !self.answer.is_empty()
     }
 
-    /// The paragraphs of the answer, each with this class.
+    /// Whether the answer may be read while it is being written.
+    ///
+    /// The staff can judge what they read. A patient cannot, and would remember an answer that is taken away again
+    /// because it came without its records. So for them there is not a word of it before those have come.
+    fn may_be_followed(&self) -> bool {
+        self.reader == Reader::Staff || !self.sources.is_empty()
+    }
+
+    /// The paragraphs of the answer, each with this class. There are none as long as it may not be read.
     ///
     /// While the answer goes on, the last one has an id, so that more can be added to it. When it is complete and may be
     /// read aloud, it is marked for that.
     #[must_use]
     pub fn paragraphs(&self, class: &str) -> Html {
-        let all = paragraphs(&self.answer);
+        // Of an answer that is over this hides nothing: without records there is none left.
+        let all = paragraphs(if self.may_be_followed() {
+            &self.answer
+        } else {
+            ""
+        });
         let last = all.len().saturating_sub(1);
         let id = |place: usize| (!self.is_over() && place == last).then(|| self.growing());
         let drawn = html! {
@@ -280,7 +293,7 @@ impl Turn {
         self.answer.push_str(text);
         let after = place(&self.answer);
         match (before, after) {
-            _ if before == after => Heard::Nothing,
+            _ if before == after || !self.may_be_followed() => Heard::Nothing,
             (Some((count, length)), Some((now, _))) if count == now => {
                 let more = paragraphs(&self.answer)
                     .last()

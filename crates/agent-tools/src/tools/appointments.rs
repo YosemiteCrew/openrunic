@@ -178,8 +178,8 @@ pub struct AppointmentRules {
     pub least_notice: u32,
     /// How many minutes an appointment may last.
     pub longest: u16,
-    /// The statuses in which only a person changes an appointment. Capitals make no difference.
-    pub settled: Vec<String>,
+    /// The statuses in which it may move an appointment. In every other one only a person does.
+    pub movable: Vec<String>,
 }
 
 impl Default for AppointmentRules {
@@ -189,22 +189,23 @@ impl Default for AppointmentRules {
             types: words(&["FOLLOWUP", "ROUTINE", "ANNUAL", "TELEHEALTH"]),
             least_notice: 60,
             longest: 120,
-            settled: words(&["arrived", "fulfilled", "cancelled"]),
+            movable: words(&["PROPOSED", "PENDING", "BOOKED"]),
         }
     }
 }
 
 /// Prepares a booking, or a new time for one, within `rules`. A person confirms it.
 ///
-/// The patient is the one whose chart is open. The model cannot name another, because there is
-/// nowhere to name one.
+/// The patient is the one whose chart is open. For a booking the model cannot name another, because
+/// there is nowhere to name one. An appointment that is to be moved is read first, and one of another
+/// chart ends the turn.
 #[must_use]
 pub fn appointments_propose(rules: AppointmentRules, now: fn() -> Instant) -> Tool {
     let definition = Definition {
         id: PROPOSE,
         tier: Tier::Draft,
         surface: Surface::Staff,
-        scopes: &["appointment.write"],
+        scopes: &["appointment.read", "appointment.write"],
         summary: "Proposes booking or rescheduling an appointment for the open chart. A person confirms it.",
         activity: "Preparing an appointment change",
         most_rows: 1,
@@ -238,12 +239,27 @@ enum Change {
     },
     Reschedule {
         appointment_id: Uuid,
-        #[schemars(length(min = 1, max = 32))]
-        current_status: String,
         start: Moment,
         #[schemars(range(min = 5, max = 480))]
         duration_minutes: u16,
     },
+}
+
+/// An appointment that is there already.
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+struct Booked {
+    #[schemars(extend("x-null" = true))]
+    patient_id: Option<Uuid>,
+    #[serde(rename = "type")]
+    kind: Kind,
+    status: String,
+    start: Instant,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct Kind {
+    display: String,
 }
 
 async fn propose(
@@ -328,27 +344,36 @@ async fn propose(
         }
         Change::Reschedule {
             appointment_id,
-            current_status,
             start,
             duration_minutes,
         } => {
-            let is = |status: &String| status.eq_ignore_ascii_case(&current_status);
-            if rules.settled.iter().any(is) {
+            let path = format!("/bff/v0/appointments/{appointment_id}");
+            let request = Request::get(&*path, Vec::new());
+            let booked: Booked = context.read(PROPOSE, "an appointment", request).await?;
+            if booked.patient_id != Some(patient) {
+                return Err(Error::OtherChart(PROPOSE));
+            }
+            if !rules.movable.contains(&booked.status) {
+                let status = booked.status.to_lowercase().replace('_', " ");
                 return to_the_desk(format!(
-                    "An appointment that is {current_status} is changed by a person, not here."
+                    "An appointment that is {status} is changed by a person, not here."
                 ));
             }
             Proposal {
                 kind: "appointment.reschedule".to_owned(),
                 effect: vec![
-                    Effect::new("Appointment", appointment_id),
+                    Effect::new("Type", booked.kind.display),
+                    Effect::new("Starts now", booked.start),
                     Effect::new("New start", &start),
                     Effect::new("Minutes", duration_minutes),
                 ],
-                affects: vec![Affected::new("Appointment", appointment_id)],
+                affects: vec![
+                    Affected::new("Patient", patient),
+                    Affected::new("Appointment", appointment_id),
+                ],
                 commit: Commit {
                     method: Method::Patch,
-                    path: format!("/bff/v0/appointments/{appointment_id}"),
+                    path,
                     body: json!({
                         "start": start.to_string(),
                         "end": end,

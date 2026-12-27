@@ -4,23 +4,26 @@ use std::sync::Arc;
 
 use futures_util::{StreamExt, stream};
 use openrunic_agent::{
-    Assistant, Mode, ModelClient, ModelError, ModelRequest, Parts, Pieces, Rate, Turn, TurnEvent,
-    Usage,
+    Assistant, Limits, Mode, ModelClient, ModelError, ModelRequest, Parts, Pieces, Rate, Turn,
+    TurnEvent, Usage,
     testing::{RecordedAudit, ScriptedModel, Step},
 };
 use openrunic_agent_tools::{
-    Principal,
+    Principal, Surface,
     testing::{OTHER_PRACTICE, PATIENT, RecordedApi},
 };
 use serde_json::{Value, json};
+use uuid::Uuid;
 
-use super::support::{Clock, asks, failures, parts, run, turn};
+use super::support::{
+    AGREED, Clock, PRICES, REMOTE, asks, failures, parts, run, secret, source, turn,
+};
 
 /// An assistant that says the same thing every time, for two cents.
 fn costly(change: impl FnOnce(&mut Parts)) -> (Assistant, Clock) {
     let model = ScriptedModel::stubborn(Step::says("Nothing new."));
     let mut parts = parts(model, RecordedApi::empty());
-    parts.rate = Rate {
+    parts.settings.rate = Rate {
         input: 10_000,
         output: 50_000,
     };
@@ -138,7 +141,7 @@ async fn a_person_has_one_turn_at_a_time() {
 #[tokio::test]
 async fn nothing_is_spent_on_a_model_that_costs_nothing() {
     let (assistant, _) = costly(|parts| {
-        parts.rate = Rate::default();
+        parts.settings.rate = Rate::default();
         parts.settings.limits.daily_cents = 1;
     });
     for _ in 0..5 {
@@ -162,7 +165,7 @@ async fn what_an_answer_costs_is_rounded_up() {
         (u64::MAX, u64::MAX, 2_213_609_288_845_147_u64),
     ] {
         let rate = Rate { input, output };
-        let (assistant, _) = costly(|parts| parts.rate = rate);
+        let (assistant, _) = costly(|parts| parts.settings.rate = rate);
         assert_eq!(cost(&asks(&assistant, asked()).await), cents, "{rate:?}");
     }
 }
@@ -196,7 +199,7 @@ async fn no_number_a_model_says_it_used_is_too_large_to_count() {
     };
     let (assistant, _) = costly(|parts| {
         parts.client = ScriptedModel::stubborn(boundless);
-        parts.rate = Rate {
+        parts.settings.rate = Rate {
             input: 1_000_000,
             output: 1_000_000,
         };
@@ -232,6 +235,73 @@ async fn when_the_day_is_spent_the_assistant_stops_until_the_next() {
     assert_eq!(refused(&assistant, asked()).await, spent);
     clock.show("2026-03-03T00:00:00Z");
     assert_eq!(refused(&assistant, asked()).await, None);
+}
+
+/// A budget is only worth something when what an operator writes down leads to it.
+#[tokio::test]
+async fn a_price_and_a_budget_in_the_settings_stop_the_assistant() {
+    let settings = [
+        &REMOTE[..],
+        &AGREED,
+        &PRICES,
+        &[("OPENRUNIC_AGENT_DAILY_BUDGET_CENTS", "500")],
+    ];
+    let mut settings = settings.concat();
+    let secret = secret();
+    settings.push(("OPENRUNIC_AGENT_APPROVAL_SECRET", &secret));
+    let parts = Parts::read(source(&settings), RecordedApi::empty()).unwrap();
+    let mut parts = parts.unwrap();
+    // A million tokens are read and a million written, for three and for fifteen dollars.
+    let million = Usage {
+        input_tokens: 1_000_000,
+        output_tokens: 1_000_000,
+    };
+    parts.client = ScriptedModel::stubborn(Step {
+        usage: million,
+        ..Step::says("Nothing new.")
+    });
+    let assistant = Assistant::new(parts);
+    assert_eq!(cost(&asks(&assistant, asked()).await), 1_800);
+    assert_eq!(
+        refused(&assistant, asked()).await.unwrap().0,
+        "AGENT_QUOTA_EXCEEDED"
+    );
+}
+
+#[tokio::test]
+async fn patients_cannot_use_up_what_the_staff_needs() {
+    const ANOTHER: Uuid = OTHER_PRACTICE;
+    let patient = |user: Uuid| {
+        let mut turn = asked();
+        turn.principal.user = user;
+        turn.principal.surface = Surface::Patient;
+        turn
+    };
+    // Two cents for each answer, and half of what may be spent is three.
+    for limit in [
+        (|limits| limits.daily_cents = 5) as fn(&mut Limits),
+        |limits| limits.monthly_cents = 5,
+    ] {
+        let (assistant, _) = costly(|parts| limit(&mut parts.settings.limits));
+        let is_refused = async |turn| refused(&assistant, turn).await.is_some();
+        assert!(!is_refused(patient(PATIENT)).await);
+        // It is one half for all of them together.
+        assert!(!is_refused(patient(ANOTHER)).await);
+        assert!(is_refused(patient(PATIENT)).await);
+        assert!(is_refused(patient(ANOTHER)).await);
+        assert!(!is_refused(asked()).await);
+        assert!(is_refused(asked()).await);
+    }
+    // What the staff has used up is not there for the patients either.
+    let (assistant, _) = costly(|parts| parts.settings.limits.daily_cents = 2);
+    assert_eq!(refused(&assistant, asked()).await, None);
+    assert!(refused(&assistant, patient(PATIENT)).await.is_some());
+    // And as long as something is left, their half does not get smaller by what the staff uses.
+    let (assistant, _) = costly(|parts| parts.settings.limits.daily_cents = 5);
+    assert_eq!(refused(&assistant, asked()).await, None);
+    for _ in 0..2 {
+        assert_eq!(refused(&assistant, patient(PATIENT)).await, None);
+    }
 }
 
 #[tokio::test]

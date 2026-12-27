@@ -47,7 +47,8 @@ questions that have to be answered here, so that it does not swallow those.
 **Nobody says whose record it is.** The server takes it from the session and sends it with the question. The form has no
 field for it, and whatever a browser sends there is written over.
 
-**An answer without its records is not shown,** and neither is anything of an answer that has failed. Whoever has no
+**An answer without its records is not shown,** and neither is anything of an answer that has failed. So nothing is sent
+while it is being written: it comes in one piece with its records, and until then the page says "Still looking." Whoever has no
 clinician beside them cannot tell a sentence that is drawn from their record from one that only sounds like it. The page
 says why there is nothing, once for each reason, in words of its own: a code or a sentence for whoever runs the API is no use
 to a patient. Several limits have one code, so the words for it have to be true for each of them. When the assistant cannot be

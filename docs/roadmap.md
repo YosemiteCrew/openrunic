@@ -104,7 +104,7 @@ These cannot be started inside this repository. Each needs an external body, and
 
 ## Languages
 
-**es**: 2110 of 3248 messages (65%).
+**es**: 2109 of 3251 messages (65%).
 
 | Area      |  en |  es |                      |
 | --------- | --: | --: | -------------------- |
@@ -116,14 +116,14 @@ These cannot be started inside this repository. Each needs an external body, and
 | clinical  |  10 |   0 | `░░░░░░░░░░░░░░░░░░` |
 | common    |  38 |  38 | `██████████████████` |
 | downtime  |  21 |  21 | `██████████████████` |
-| encounter |  97 |   0 | `░░░░░░░░░░░░░░░░░░` |
+| encounter |  98 |   0 | `░░░░░░░░░░░░░░░░░░` |
 | inbox     |  79 |  79 | `██████████████████` |
 | insurance |  54 |   0 | `░░░░░░░░░░░░░░░░░░` |
 | marketing | 162 | 162 | `██████████████████` |
 | nav       |  44 |  44 | `██████████████████` |
-| orders    | 205 |   0 | `░░░░░░░░░░░░░░░░░░` |
+| orders    | 208 |   0 | `░░░░░░░░░░░░░░░░░░` |
 | patients  | 132 |   0 | `░░░░░░░░░░░░░░░░░░` |
-| portal    | 357 | 357 | `██████████████████` |
+| portal    | 356 | 356 | `██████████████████` |
 | reports   | 107 | 107 | `██████████████████` |
 | results   | 108 |   0 | `░░░░░░░░░░░░░░░░░░` |
 | schedule  | 190 | 190 | `██████████████████` |

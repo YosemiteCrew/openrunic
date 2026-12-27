@@ -1,22 +1,8 @@
 //! What an operator can set, and what it takes before anything leaves the practice.
 
-use openrunic_agent::{Limits, Provider, Settings};
+use openrunic_agent::{Limits, Provider, Rate, Settings};
 
-use super::support::{LOCAL, source};
-
-const REMOTE: [(&str, &str); 2] = [
-    ("OPENRUNIC_AGENT_BASE_URL", "https://models.example.com/v1"),
-    ("OPENRUNIC_AGENT_MODEL", "a-hosted-model"),
-];
-
-const AGREED: [(&str, &str); 3] = [
-    ("OPENRUNIC_AGENT_PHI_EGRESS", "configured-baa"),
-    ("OPENRUNIC_AGENT_PHI_EGRESS_AGREEMENT", "BAA-2026-01"),
-    (
-        "OPENRUNIC_AGENT_PHI_EGRESS_RESPONSIBLE_PARTY",
-        "Privacy officer",
-    ),
-];
+use super::support::{AGREED, LOCAL, PRICES, REMOTE, source};
 
 fn read(settings: &[&[(&str, &str)]]) -> Result<Option<Settings>, String> {
     Settings::read(source(&settings.concat())).map_err(|reason| reason.to_string())
@@ -60,13 +46,18 @@ fn half_of_it_is_refused_and_not_completed() {
 
 #[test]
 fn a_model_on_the_practices_own_network_needs_nothing_else() {
-    let Settings { model, limits } = enabled(&[&LOCAL]);
+    let Settings {
+        model,
+        rate,
+        limits,
+    } = enabled(&[&LOCAL]);
     assert_eq!(model.provider, Provider::OpenAiCompatible);
     assert_eq!(model.address, "http://model:8000/v1");
     assert_eq!(model.host, "model:8000");
     assert_eq!(model.model, "a-local-model");
     assert!(model.key.is_none());
     assert!(!model.leaves_deployment);
+    assert_eq!(rate, Rate::default());
     assert_eq!((limits.daily_cents, limits.monthly_cents), (2_000, 40_000));
 }
 
@@ -162,7 +153,7 @@ fn a_model_outside_the_practice_needs_an_agreement_and_somebody_who_answers_for_
     assert_eq!(refused(&[&REMOTE, &AGREED[..1], &AGREED[2..]]), names);
     assert_ne!(refused(&[&REMOTE, &AGREED[1..]]), names);
 
-    let model = enabled(&[&REMOTE, &AGREED]).model;
+    let model = enabled(&[&REMOTE, &AGREED, &PRICES]).model;
     assert!(model.leaves_deployment);
     assert_eq!(model.host, "models.example.com");
 }
@@ -180,7 +171,8 @@ fn nobody_can_say_that_a_public_address_is_their_own() {
     );
     // Somebody may say that even their own endpoint sends things on. Then they need the agreement too.
     assert!(refused(&[&LOCAL, &AGREED[..1]]).starts_with("Sending health data to"));
-    assert!(enabled(&[&LOCAL, &AGREED]).model.leaves_deployment);
+    let model = enabled(&[&LOCAL, &AGREED, &PRICES]).model;
+    assert!(model.leaves_deployment);
     // And somebody may leave it open. Then nobody has decided, wherever the endpoint is.
     let open = [("OPENRUNIC_AGENT_PHI_EGRESS", "unreviewed")];
     assert_eq!(
@@ -260,7 +252,7 @@ fn a_spare_has_to_be_where_the_first_one_is() {
     assert_eq!(refused(&[&LOCAL, &AGREED[1..], &hosted]), differs);
     assert_eq!(refused(&[&REMOTE, &AGREED, &spare]), differs);
     assert!(
-        enabled(&[&REMOTE, &AGREED, &hosted])
+        enabled(&[&REMOTE, &AGREED, &PRICES, &hosted])
             .model
             .leaves_deployment
     );
@@ -282,7 +274,34 @@ fn a_spare_has_to_be_where_the_first_one_is() {
 }
 
 #[test]
-fn a_budget_is_a_whole_number_of_cents() {
+fn a_model_of_somebody_else_does_not_run_without_its_price() {
+    let reason = |address: &str| {
+        format!(
+            "Both OPENRUNIC_AGENT_INPUT_PRICE_CENTS and OPENRUNIC_AGENT_OUTPUT_PRICE_CENTS are \
+             required with {address}: what a million tokens cost, in whole cents. Without them no \
+             budget would ever be used up."
+        )
+    };
+    let [input, output] = PRICES;
+    for prices in [&[][..], &[input], &[output]] {
+        let remote = refused(&[&REMOTE, &AGREED, prices]);
+        assert_eq!(remote, reason("https://models.example.com/v1"));
+    }
+    let rate = Rate {
+        input: 300,
+        output: 1_500,
+    };
+    assert_eq!(enabled(&[&REMOTE, &AGREED, &PRICES]).rate, rate);
+    // One of the practice's own can have a price too, but not half of one.
+    assert_eq!(enabled(&[&LOCAL, &PRICES]).rate, rate);
+    for price in PRICES {
+        let local = refused(&[&LOCAL, &[price]]);
+        assert_eq!(local, reason("http://model:8000/v1"));
+    }
+}
+
+#[test]
+fn a_price_and_a_budget_are_whole_numbers_of_cents() {
     let settings = [
         ("OPENRUNIC_AGENT_DAILY_BUDGET_CENTS", "150"),
         ("OPENRUNIC_AGENT_MONTHLY_BUDGET_CENTS", "0"),
@@ -290,7 +309,6 @@ fn a_budget_is_a_whole_number_of_cents() {
     let Limits {
         daily_cents,
         monthly_cents,
-        steps,
         tool_calls,
         tools,
         output_tokens,
@@ -299,17 +317,14 @@ fn a_budget_is_a_whole_number_of_cents() {
         wall_clock,
     } = enabled(&[&LOCAL, &settings]).limits;
     assert_eq!((daily_cents, monthly_cents), (150, 0));
-    assert_eq!((steps, tool_calls, tools), (5, 5, 10));
+    assert_eq!((tool_calls, tools), (5, 10));
     assert_eq!((output_tokens, input_characters, turns), (2048, 8000, 40));
     assert_eq!(wall_clock.as_secs(), 60);
 
     for budget in ["1.5", "-1", "+5", "1e3", "0x10", "ten", "007", "5 000"] {
-        for name in [settings[0].0, settings[1].0] {
-            assert_eq!(
-                refused(&[&LOCAL, &[(name, budget)]]),
-                "The budget values must be whole numbers of cents.",
-                "{budget}"
-            );
+        for name in [settings[0].0, settings[1].0, PRICES[0].0, PRICES[1].0] {
+            let reason = refused(&[&LOCAL, &[(name, budget)]]);
+            assert_eq!(reason, format!("{name} must be a whole number of cents."));
         }
     }
 }

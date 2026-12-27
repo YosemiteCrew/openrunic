@@ -31,6 +31,9 @@ assistant is not a second door with a lock of its own.
   tool, so whoever runs the tools answers a name nobody was granted and a name that does not exist
   alike. What the model is told of comes from `visible`, and a tool it names is looked for in there
   and nowhere else. The first saves words. The second is the control.
+- **A tool is granted once the API can answer it.** Ten more are written and wait in the catalogue without a grant,
+  because an assistant that offers them could only fail. A test of `openrunic-api` runs every granted tool with the API
+  there is and carries out what it prepares, so a tool and its address cannot drift apart unnoticed.
 - **Nothing is repaired and nothing is cut short.** What the model sent and what a tool gives back
   are both checked. Too many rows are an error and not a shorter list, because the reader could not
   tell the two apart. A result that names another practice ends the turn, and so does one that names
@@ -39,6 +42,9 @@ assistant is not a second door with a lock of its own.
 - **A draft changes nothing.** A tool that is not a read gives back a `Draft`: what a person will
   see, which records it is about, and the request that would make the change. Nobody has made that
   request yet.
+- **A draft says what it changes, as the record has it now.** The appointment that is to be moved is read first. The
+  person who approves the draft sees the kind of visit and its present time, and one that is in another chart, or has
+  begun or ended, is not moved here.
 - **Nothing here sends anything to anybody.** The assistant sees private records and reads what
   outsiders wrote. If it could also send, an instruction hidden in a message could carry a record
   out. A tool that is named like one that sends is not accepted, and a program holding it does not

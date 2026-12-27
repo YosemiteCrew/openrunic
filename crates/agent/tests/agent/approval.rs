@@ -339,13 +339,14 @@ async fn what_is_over_is_forgotten_after_a_day() {
         assert!(events.iter().any(|event| event.name() == "proposal"));
     };
     let steps = || {
-        let step = Step::calls("probe.draft", sent());
-        ScriptedModel::stubborn(step)
+        let turn = [
+            Step::says("Read."),
+            Step::calls("probe.draft", sent()),
+            Step::says("Prepared."),
+        ];
+        ScriptedModel::new(vec![turn; 3].concat())
     };
-    let used = waiting(|parts| {
-        parts.client = steps();
-        parts.settings.limits.steps = 1;
-    });
+    let used = waiting(|parts| parts.client = steps());
     let used = used.await;
     assert_eq!(used.refused(|_| {}).await, "accepted");
     used.clock.show("2026-03-03T09:14:59.999Z");
@@ -355,10 +356,7 @@ async fn what_is_over_is_forgotten_after_a_day() {
     another(&used).await;
     assert_eq!(used.refused(|_| {}).await, "unknown-proposal");
 
-    let late = waiting(|parts| {
-        parts.client = steps();
-        parts.settings.limits.steps = 1;
-    });
+    let late = waiting(|parts| parts.client = steps());
     let late = late.await;
     late.clock.show("2026-03-03T09:14:59.999Z");
     another(&late).await;

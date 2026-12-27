@@ -27,7 +27,6 @@ fn person(name: &str) -> Person {
     Person {
         subject: "u-1".to_owned(),
         display_name: name.to_owned(),
-        roles: vec!["clinician".to_owned()],
     }
 }
 

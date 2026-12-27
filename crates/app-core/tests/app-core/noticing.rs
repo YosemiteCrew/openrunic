@@ -187,7 +187,6 @@ async fn a_server_that_cannot_do_what_a_test_needs_ends_it() {
     let person = Person {
         subject: "u-1".to_owned(),
         display_name: "Alex Example".to_owned(),
-        roles: Vec::new(),
     };
     let said = complaint(|| _ = server.signed_in_as(person, &"x".repeat(100_000)));
     assert!(

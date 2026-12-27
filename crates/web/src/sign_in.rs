@@ -28,7 +28,6 @@ const ME: &str = "/bff/v0/me";
 struct Me {
     /// The API has none for a patient. Without one nobody comes in here, because two people would be the same to us.
     user_id: String,
-    roles: Vec<String>,
 }
 
 pub(crate) fn pages() -> Router {
@@ -68,7 +67,6 @@ async fn enter(entry: Entry<WithToken>) -> Answer<Reply> {
             let person_there = Person {
                 subject: me.user_id,
                 display_name: person.name.to_owned(),
-                roles: me.roles,
             };
             entry.enter(person.token.to_owned(), person_there, next.as_deref())
         });

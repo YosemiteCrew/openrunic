@@ -53,7 +53,6 @@ async fn enter(entry: Entry<WithToken>) -> Answer<Reply> {
         let person = Person {
             subject: patient.id.to_string(),
             display_name: patient.name,
-            roles: Vec::new(),
         };
         let entered = entry.enter(token.clone(), person, next.as_deref());
         entered.map_err(|failure| failure.kind)

@@ -1,10 +1,11 @@
 //! The page for signing in.
 
+use axum::http::Request;
 use openrunic_api_core::{DEMO_PATIENT, DEMO_STAFF};
 use openrunic_app_core::testing::Role;
 use serde_json::json;
 
-use crate::support::{ME, app};
+use crate::support::{ME, USER, app};
 
 const DEVELOPMENT: (&str, &str) = ("OPENRUNIC_ENV", "development");
 const DEMONSTRATION: (&str, &str) = ("OPENRUNIC_DEMO_MODE", "true");
@@ -35,6 +36,12 @@ async fn somebody_signs_in_as_one_of_the_people_with_one_press() {
         .find(|person| person.role == "biller")
         .unwrap();
     assert_eq!(api.took("GET", ME).token.as_deref(), Some(biller.token));
+
+    // Whatever is sent from a page says who it belongs to, and that is whom the API knows by this token.
+    let page = Request::get("/schedule").body(String::new()).unwrap();
+    let page = String::from_utf8(visitor.send(page).await.into_body()).unwrap();
+    let belongs = format!(r#"name="signed-in-as" value="{USER}""#);
+    assert!(page.contains(&belongs), "{page}");
 }
 
 #[tokio::test]

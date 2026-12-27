@@ -8,6 +8,8 @@ use serde_json::{Value, json};
 
 /// Where the API says who somebody is.
 pub const ME: &str = "/bff/v0/me";
+/// Whoever has signed in, as the API knows them.
+pub const USER: &str = "00000000-0000-4000-8000-000000000001";
 
 /// Where the API has the patients.
 pub const PATIENTS: &str = "/bff/v0/patients";
@@ -33,11 +35,10 @@ pub async fn with_page(page: fn() -> Page) -> Server {
 
 async fn behind(app: App, settings: &[(&str, &str)]) -> (Server, StandIn) {
     let api = StandIn::start().await;
-    let user = "00000000-0000-4000-8000-000000000001";
     api.answers(
         "GET",
         ME,
-        &json!({ "roles": ["clinician"], "permissions": [], "userId": user }),
+        &json!({ "roles": ["clinician"], "permissions": [], "userId": USER }),
     );
     api.answers("GET", PATIENTS, &list(&[]));
     let mut all = vec![("OPENRUNIC_API_INTERNAL_URL", api.address())];

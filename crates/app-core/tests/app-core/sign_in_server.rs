@@ -107,7 +107,6 @@ impl Practice {
             "exp": self.server.now().as_second() + 300,
             "sub": "u-7",
             "name": "Dr. Alex Example",
-            "roles": ["clinician"],
         })
     }
 
@@ -196,7 +195,6 @@ async fn somebody_signs_in_at_the_sign_in_server_and_goes_on_where_they_wanted_t
     assert_eq!(practice.comes_back_as(&claims).await, "/people?view=all");
     practice.visitor.open("/people").await;
     practice.visitor.sees("Signed in as Dr. Alex Example");
-    practice.visitor.sees("Roles: clinician");
     // The API is asked with the token that the sign-in server gave, which it can check by itself.
     assert_eq!(
         practice.api.took("GET", PEOPLE).token.as_deref(),
@@ -691,49 +689,22 @@ async fn a_sign_in_server_that_does_not_describe_itself_is_not_used() {
 }
 
 #[tokio::test]
-async fn the_name_and_the_roles_are_those_that_the_sign_in_server_gives() {
+async fn the_name_is_the_one_that_the_sign_in_server_gives() {
     let mut practice = Practice::new().await;
-    for (claims, name, roles) in [
+    for (claims, name) in [
         (
             json!({ "preferred_username": "alex", "email": "alex@example.org" }),
             "Dr. Alex Example",
-            "clinician",
         ),
         (
             json!({ "name": "", "preferred_username": "alex", "email": "alex@example.org" }),
             "alex",
-            "clinician",
         ),
         (
             json!({ "name": null, "email": "alex@example.org" }),
             "alex@example.org",
-            "clinician",
         ),
-        (json!({ "name": null }), "u-7", "clinician"),
-        (
-            json!({ "roles": null, "groups": ["front-desk", "biller"] }),
-            "Dr. Alex Example",
-            "front-desk, biller",
-        ),
-        (
-            json!({ "roles": [], "groups": ["biller"] }),
-            "Dr. Alex Example",
-            "biller",
-        ),
-        (
-            json!({ "groups": ["front-desk"] }),
-            "Dr. Alex Example",
-            "clinician",
-        ),
-        // Half a list would look like all of it.
-        (json!({ "roles": "clinician" }), "Dr. Alex Example", ""),
-        (json!({ "roles": ["clinician", 7] }), "Dr. Alex Example", ""),
-        (
-            json!({ "roles": ["clinician", ""] }),
-            "Dr. Alex Example",
-            "",
-        ),
-        (json!({ "roles": [] }), "Dr. Alex Example", ""),
+        (json!({ "name": null }), "u-7"),
     ] {
         practice.visitor = practice.server.visitor();
         practice.begins("/auth/start").await;
@@ -743,10 +714,9 @@ async fn the_name_and_the_roles_are_those_that_the_sign_in_server_gives() {
         }
         assert_eq!(practice.comes_back_as(&all).await, "/people", "{claims}");
         practice.visitor.open("/people").await;
-        practice.visitor.sees(&format!("Signed in as {name}"));
         let said = practice.visitor.text();
         assert!(
-            said.ends_with(format!("Roles: {roles}").trim()),
+            said.ends_with(&format!("Signed in as {name}")),
             "{claims}: {said}"
         );
     }

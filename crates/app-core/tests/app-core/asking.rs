@@ -244,7 +244,6 @@ async fn the_api_is_asked_in_the_name_of_whoever_is_there() {
         let person = Person {
             subject: name.to_owned(),
             display_name: name.to_owned(),
-            roles: Vec::new(),
         };
         let token = format!("token-of-{name}");
         server.signed_in_as(person, &token).open("/some").await;

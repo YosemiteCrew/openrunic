@@ -308,22 +308,6 @@ fn person(claims: &Map<String, Value>) -> Option<Person> {
         let text = claims.get(name)?.as_str()?;
         (!text.is_empty()).then(|| text.to_owned())
     };
-    // Servers do not agree on where the roles are. What is not a list of words counts as none, because
-    // half a list would look like all of it.
-    let word = |role: &Value| {
-        role.as_str()
-            .filter(|role| !role.is_empty())
-            .map(str::to_owned)
-    };
-    let roles = ["roles", "groups"].into_iter().find_map(|name| {
-        let roles: Vec<_> = claims
-            .get(name)?
-            .as_array()?
-            .iter()
-            .map(word)
-            .collect::<Option<_>>()?;
-        (!roles.is_empty()).then_some(roles)
-    });
     let subject = text("sub")?;
     let display_name = ["name", "preferred_username", "email"]
         .into_iter()
@@ -332,6 +316,5 @@ fn person(claims: &Map<String, Value>) -> Option<Person> {
     Some(Person {
         subject,
         display_name,
-        roles: roles.unwrap_or_default(),
     })
 }

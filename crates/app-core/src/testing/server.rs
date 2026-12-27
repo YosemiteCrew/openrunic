@@ -103,7 +103,6 @@ impl Server {
         let person = Person {
             subject: format!("subject-of-{role}"),
             display_name: "Alex Example".to_owned(),
-            roles: vec![role.to_owned()],
         };
         self.signed_in_as(person, &format!("token-of-{role}"))
     }

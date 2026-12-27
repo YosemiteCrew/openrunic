@@ -110,7 +110,6 @@ fn list(visit: &Visit, people: &[String], form: &Form<NewPerson>) -> Page {
             (Button { label: "Add", ..Button::default() })
         }))
         p { "Signed in as " (visit.person.display_name) }
-        p { "Roles: " (visit.person.roles.join(", ")) }
     };
     Page::new("People", body)
 }
@@ -189,7 +188,6 @@ async fn entered(entry: Entry<Token>) -> Answer<Reply> {
             let person = Person {
                 subject: who["subject"].as_str().unwrap_or_default().to_owned(),
                 display_name: who["name"].as_str().unwrap_or_default().to_owned(),
-                roles: vec!["clinician".to_owned()],
             };
             entry.enter(token.clone(), person, next.as_deref())
         }

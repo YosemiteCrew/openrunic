@@ -22,8 +22,6 @@ pub struct Person {
     pub subject: String,
     /// What the page calls them.
     pub display_name: String,
-    /// What they are in the practice, such as `clinician`.
-    pub roles: Vec<String>,
 }
 
 /// What the cookie holds.

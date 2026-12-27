@@ -850,3 +850,49 @@ fn a_form_that_comes_back_with_its_answer_is_the_same_one_whatever_it_carries_by
         holds(page, "document.getElementById('name').value === 'Anab'")
     });
 }
+
+/// A sheet about one record, which carries the state of the record it was drawn from.
+fn sheet(version: usize, reason: &str) -> Answer {
+    Answer::page(
+        "Sheet",
+        &format!(
+            r#"<h1>Version {version}</h1><form id="sheet" method="post" action="/sheets/7">
+               <input type="hidden" name="seen" value="{version}" data-version>
+               <label for="reason">Reason</label><input id="reason" name="reason" value="{reason}">
+               <button>Save</button></form>"#
+        ),
+    )
+}
+
+#[test]
+fn what_somebody_types_while_a_record_is_saved_stays_although_its_version_is_another_then() {
+    let (gate, saved) = (Gate::default(), AtomicUsize::new(0));
+    let answer = {
+        let gate = gate.clone();
+        move |request: &Request| match request.path() {
+            "/sheets/7" => {
+                saved.fetch_add(1, Ordering::SeqCst);
+                Answer::leads_to("/").held_back(&gate)
+            }
+            _ => match saved.load(Ordering::SeqCst) {
+                0 => sheet(0, ""),
+                version => sheet(version, "Cough"),
+            },
+        }
+    };
+    on(answer, |page, server| {
+        type_into(page, "Reason", "Cough")?;
+        page.press_key("Enter")?;
+        page.wait_until("it is sent", |_| Ok(!server.asked("/sheets/7").is_empty()))?;
+        page.type_text(" at")?;
+        gate.open();
+        page.sees(&heading("Version 1"))?;
+        page.type_text(" night")?;
+        page.press_key("Enter")?;
+        page.sees(&heading("Version 2"))?;
+        let sent = server.asked("/sheets/7");
+        assert_eq!(sent[0].body, "seen=0&reason=Cough");
+        assert_eq!(sent[1].body, "seen=1&reason=Cough+at+night");
+        Ok(())
+    });
+}

@@ -208,8 +208,11 @@ pub fn reset(whole: &Node) -> Vec<HtmlFormElement> {
 /// What a change of the page is the answer to.
 #[derive(Default)]
 pub struct Change<'a> {
-    /// The form that it answers, if that is still the same form.
+    /// The form that it answers.
     pub form: Option<&'a HtmlFormElement>,
+    /// Whether that was accepted, and this is the page after it. The same form may be there for the next
+    /// record then.
+    pub is_done: bool,
     /// What was sent.
     pub sent: &'a [(Field, String)],
     /// Whether what comes back counts as the server's own. After a refusal, and after a form was only
@@ -225,7 +228,7 @@ pub struct Change<'a> {
 impl Change<'_> {
     /// What tells a form for one record from the same form for another: where it is sent, and what is
     /// sent with it that nobody sees. The form that is answered is the same one whatever goes with it
-    /// by now, if its `id` says so.
+    /// by now, if its `id` says so. Once it was accepted, only the version of the record may be another.
     ///
     /// Read from the attributes, because a field that is called `action` or `id` hides the form's own.
     pub fn purpose(&self, form: &HtmlElement) -> String {
@@ -234,10 +237,12 @@ impl Change<'_> {
             let id = says(answered, "id");
             !id.is_empty() && id == says(form, "id") && says(answered, "action") == action
         };
-        if self.form.as_ref().is_some_and(is_it) {
-            return action;
-        }
-        let hidden = all(form, "input[type=hidden]").into_iter();
+        let hidden = match self.form.as_ref().is_some_and(is_it) {
+            true if !self.is_done => return action,
+            true => "input[type=hidden]:not([data-version])",
+            false => "input[type=hidden]",
+        };
+        let hidden = all(form, hidden).into_iter();
         let hidden: Vec<String> = hidden
             .map(|field| format!("{}={}", says(&field, "name"), says(&field, "value")))
             .collect();

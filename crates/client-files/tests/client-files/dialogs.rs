@@ -54,6 +54,38 @@ fn a_dialog_takes_the_focus_and_gives_it_back() {
     });
 }
 
+/// A note, with a question that is fetched as a part of the page.
+fn note(request: &Request) -> Answer {
+    let question = match request.path() {
+        "/question" => {
+            r##"<dialog id="dialog" data-modal open tabindex="-1" aria-label="Sign">
+               <button id="yes" autofocus>Sign it</button>
+               <a id="close" href="/" data-into="#question" data-close>Cancel</a></dialog>"##
+        }
+        _ => "",
+    };
+    Answer::page(
+        "Note",
+        &format!(
+            r##"<main id="main" tabindex="-1"><h1>Note</h1>
+               <a id="sign" href="/question" data-into="#question">Sign note</a></main>
+               <div id="question">{question}</div>"##
+        ),
+    )
+}
+
+#[test]
+fn a_dialog_that_comes_with_a_part_of_the_page_gives_the_focus_back_too() {
+    on(note, |page, _| {
+        page.press(&link("Sign note"))?;
+        has_focus(page, "yes")?;
+        page.press_key("Escape")?;
+        page.does_not_see(&selector("#dialog"))?;
+        has_focus(page, "sign")?;
+        holds(page, IS_FREE)
+    });
+}
+
 #[test]
 fn a_dialog_that_was_there_from_the_start_works_the_same() {
     on(app, |page, _| {

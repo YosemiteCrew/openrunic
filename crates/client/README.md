@@ -97,6 +97,17 @@ field that changes while the page stands makes another form of it. Only the answ
 and its `action` alone, whatever it carries by then. A redirect is no answer to it, but the way to the next page. A
 field in no form keeps its text only on the same page.
 
+**`data-version`** on a hidden field says that it is the state in which the page has seen the record, and not which
+record it is. After a change was accepted the form is still the same one with another state, so what somebody has
+typed meanwhile stays. It counts like any other hidden field when nobody has sent the form: the record was changed
+by somebody else then, and whoever is typing has not seen how.
+
+```html
+<form id="problem" method="post" action="/problems/7">
+  <input type="hidden" name="seen" value="2026-08-12T09:30:00.000Z" data-version />
+</form>
+```
+
 The answer to a form carries what was sent, as it does for a browser alone. A file and a password are never sent
 back, so those stay in a form the server has refused.
 
@@ -108,8 +119,9 @@ back, so those stay in a form the server has refused.
 ```
 
 **`data-plain`** leaves a link or a form, or everything inside an element, to the browser. It belongs on
-whatever leads to another site or ends the session, and on a form whose answer is a file. A link to a
-file only needs `download`.
+whatever leads to another site or ends the session, on a form whose answer is a file, and on a link to a page
+whose `<head>` says more than its title, because only the title is taken over. A link to a file only needs
+`download`.
 
 ```html
 <form method="post" action="/sign-out" data-plain><button>Sign out</button></form>

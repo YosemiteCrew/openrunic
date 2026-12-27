@@ -603,12 +603,9 @@ pub fn show(visit: &Visit, arrived: &Arrived) {
         _ => arrived.status < 400,
     };
     let change = Change {
-        // When a change was accepted, the server leads to another page, and the same form may be there
-        // for the next record. Whatever else comes back is about the one that was sent.
-        form: visit
-            .form
-            .as_ref()
-            .filter(|_| !arrived.is_redirected || !is_kept || !is_awaited),
+        form: visit.form.as_ref(),
+        // After that the server leads to another page. Whatever else comes back is about what was sent.
+        is_done: arrived.is_redirected && is_kept && is_awaited,
         sent: &visit.sent,
         is_kept,
         is_awaited,
@@ -619,7 +616,7 @@ pub fn show(visit: &Visit, arrived: &Arrived) {
     }
     if !visit.into.is_empty() && has_part(&visit.into, page) {
         super::prepare(page);
-        show_part(&visit.into, page, &change);
+        show_part(&visit.into, page, &change, visit.pressed.as_ref());
         return;
     }
     if is_awaited {
@@ -671,7 +668,7 @@ pub fn has_part(reference: &str, page: &Document) -> bool {
 }
 
 /// Brings one element up to date with the page that has arrived.
-fn show_part(reference: &str, page: &Document, why: &Change<'_>) {
+fn show_part(reference: &str, page: &Document, why: &Change<'_>, pressed: Option<&HtmlElement>) {
     let (Some(old), Some(new)) = (named(&document(), reference), named(page, reference)) else {
         return;
     };
@@ -683,6 +680,12 @@ fn show_part(reference: &str, page: &Document, why: &Change<'_>) {
         return;
     };
     let place = Place::note();
+    let opener = focused().or_else(|| pressed.cloned());
+    let arrival = Arrival {
+        // What comes while somebody types was not opened by anybody.
+        opener: opener.filter(|_| why.is_awaited),
+        ..Arrival::default()
+    };
     super::as_a_whole(|| {
         let fields = Fields::note(&old, why);
         dialogs::open_up();
@@ -690,7 +693,7 @@ fn show_part(reference: &str, page: &Document, why: &Change<'_>) {
         live::fall_behind(fields.settle(why));
         lists::forget_order(&old);
     });
-    super::settle(&Arrival::default(), place);
+    super::settle(&arrival, place);
 }
 
 /// Whether bringing a part of the page up to date would take away what somebody is writing there.
@@ -717,7 +720,7 @@ pub async fn renew(parts: &[String]) {
             super::prepare(&arrived.page);
             for part in parts {
                 if !takes_away(part, &arrived.page) {
-                    show_part(part, &arrived.page, &Change::default());
+                    show_part(part, &arrived.page, &Change::default(), None);
                 }
             }
         } else {

@@ -41,6 +41,10 @@ report are listed in `openrunic-api-inbox`.
   that has no interface sends its orders on paper, and `crates/adapters` is where one would be connected.
 - **The state of something is no field of a correction.** An order is signed, sent and called off, and a
   specimen is received and turned down, each at an address of its own that refuses what cannot follow.
+- **An order follows the reports that name it.** A final one closes it, one from before that says that the work has
+  begun, and nobody has to do it by hand. An order that stays open after its result is asked for in vain, and whoever
+  orders the same again is held up. When the only report is taken back, its order waits again: an order that looks
+  answered and is not is one that nobody asks for. What a laboratory sends after the result opens nothing.
 - **A mistake is a state and not a deletion.** Nothing here can be deleted. Whoever checks later has to find
   the order that should not have been there.
 - **A specimen that was turned down stays turned down.** It cannot be made good again, and somebody has to take
@@ -75,7 +79,8 @@ report are listed in `openrunic-api-inbox`.
 - **Whoever records something does not have to look after the patient.** A laboratory and an archive send what they
   have about anybody in the practice. Reading or changing it afterwards takes more.
 - **Building a message for the registry records nothing.** Nobody here can tell a message that was sent from one that
-  was thrown away. A dose counts as reported when the registry has said so with `AA`. After any other answer it
+  was thrown away. A dose counts as reported when the registry has said so with `AA`, or when somebody who reports in
+  another way has written that moment into it. After any other answer it
   stays on the list, where somebody sees it.
 - **A message is about one patient and about every dose that was named.** If one of them is missing there is no
   message. Otherwise the answer for five doses would be recorded although four were sent.

@@ -7,7 +7,10 @@ use openrunic_api_orders::{
 };
 use openrunic_database::tables::{
     inbox::{Task, TaskStatus},
-    orders::{DiagnosticReport, ResultObservation, ServiceRequest, Specimen},
+    orders::{
+        DiagnosticReport, DiagnosticReportStatus, ResultObservation, ServiceRequest,
+        ServiceRequestStatus, Specimen,
+    },
 };
 use openrunic_schema::Instant;
 use serde_json::{Value, json};
@@ -197,6 +200,167 @@ async fn a_correction_of_a_report_changes_what_it_names_and_nothing_else() {
     ] {
         changes_only(&doctor, &address, &change).await;
     }
+}
+
+/// Every state a report can be in, and where it leaves an order that was sent.
+const NEWS: [(DiagnosticReportStatus, Option<ServiceRequestStatus>); 9] = [
+    (
+        DiagnosticReportStatus::Registered,
+        Some(ServiceRequestStatus::InProgress),
+    ),
+    (
+        DiagnosticReportStatus::Partial,
+        Some(ServiceRequestStatus::InProgress),
+    ),
+    (
+        DiagnosticReportStatus::Preliminary,
+        Some(ServiceRequestStatus::InProgress),
+    ),
+    (
+        DiagnosticReportStatus::Final,
+        Some(ServiceRequestStatus::Resulted),
+    ),
+    (
+        DiagnosticReportStatus::Amended,
+        Some(ServiceRequestStatus::Resulted),
+    ),
+    (
+        DiagnosticReportStatus::Corrected,
+        Some(ServiceRequestStatus::Resulted),
+    ),
+    (
+        DiagnosticReportStatus::Appended,
+        Some(ServiceRequestStatus::Resulted),
+    ),
+    (DiagnosticReportStatus::Cancelled, None),
+    (DiagnosticReportStatus::EnteredInError, None),
+];
+
+/// An order for Testina in this state, which was sent.
+async fn sent(clinic: &Clinic, status: ServiceRequestStatus) -> Uuid {
+    let sent = json!({ "status": status, "transmittedAt": "2026-08-10T09:00:00.000Z" });
+    let order: ServiceRequest = clinic.add(clinic.testina.new_order(), sent).await;
+    order.id
+}
+
+#[tokio::test]
+async fn a_report_says_at_its_order_how_far_that_has_got() {
+    use ServiceRequestStatus::{InProgress, Resulted, Signed, Transmitted};
+    let clinic = Clinic::open().await;
+    // A laboratory has never seen anybody it reports on.
+    let laboratory = clinic.colleague_at("RIV").await;
+    let doctor = clinic.doctor();
+    let state = async |order| clinic.row::<ServiceRequest>(order).await.status;
+    for (status, expected) in NEWS {
+        for before in [Signed, Transmitted, InProgress, Resulted] {
+            let order = sent(&clinic, before).await;
+            let there: ServiceRequest = clinic.row(order).await;
+            let named = json!({ "serviceRequestId": order, "status": status });
+            let new = with(clinic.testina.new_report(), named);
+            let answer = laboratory.post(path::RESULTS, &new).await;
+            told::<ReportAnswer>(&answer, 201);
+            let what = format!("{status:?} for one that was {before:?}");
+            let now: ServiceRequest = clinic.row(order).await;
+            // What comes after the result does not take it back.
+            let expected = expected.filter(|_| before != Resulted);
+            assert_eq!(now.status, expected.unwrap_or(before), "{what}");
+            if now.status == before {
+                assert_eq!(now, there, "{what}: there is nothing to write down");
+            }
+        }
+        // The same when it was there and has changed.
+        let (order, other) = match expected {
+            Some(InProgress) => (Resulted, DiagnosticReportStatus::Final),
+            _ => (InProgress, DiagnosticReportStatus::Partial),
+        };
+        let order = sent(&clinic, order).await;
+        let there = json!({ "serviceRequestId": order, "status": other });
+        let address = path::result(report(&clinic, there).await.id);
+        let change = json!({ "status": status });
+        told::<ReportAnswer>(&doctor.patch(&address, &change).await, 200);
+        let expected = expected.unwrap_or(Transmitted);
+        assert_eq!(state(order).await, expected, "changed to {status:?}");
+    }
+}
+
+#[tokio::test]
+async fn an_order_whose_report_was_taken_back_waits_for_its_result_again() {
+    use ServiceRequestStatus::{InProgress, Resulted, Signed, Transmitted};
+    let clinic = Clinic::open().await;
+    let doctor = clinic.doctor();
+    for how in ["CANCELLED", "ENTERED_IN_ERROR", "PRELIMINARY"] {
+        // What else there is about the order, and where that leaves it.
+        for (others, expected) in [
+            (&[][..], Transmitted),
+            (&["CANCELLED"], Transmitted),
+            (&["PRELIMINARY"], InProgress),
+            (&["PRELIMINARY", "AMENDED"], Resulted),
+            (&["CORRECTED", "REGISTERED"], Resulted),
+        ] {
+            let order = sent(&clinic, Resulted).await;
+            for status in others {
+                let other = json!({ "serviceRequestId": order, "status": status });
+                report(&clinic, other).await;
+            }
+            // One in the chart of somebody else is a mistake and says nothing about this order.
+            let elsewhere = json!({ "serviceRequestId": order });
+            let elsewhere = with(clinic.dummonde.new_report(), elsewhere);
+            clinic.add::<DiagnosticReport>(elsewhere, json!({})).await;
+
+            let wrong = report(&clinic, json!({ "serviceRequestId": order })).await;
+            let change = json!({ "status": how });
+            let answer = doctor.patch(&path::result(wrong.id), &change).await;
+            told::<ReportAnswer>(&answer, 200);
+            let now: ServiceRequest = clinic.row(order).await;
+            let expected = match expected {
+                // It is still there, and says that somebody is working on it.
+                Transmitted if how == "PRELIMINARY" => InProgress,
+                expected => expected,
+            };
+            assert_eq!(now.status, expected, "{how}, and there is {others:?}");
+        }
+    }
+    // It was signed, and handed to the patient on paper.
+    let order = json!({ "status": Resulted });
+    let order: ServiceRequest = clinic.add(clinic.testina.new_order(), order).await;
+    let wrong = report(&clinic, json!({ "serviceRequestId": order.id })).await;
+    let change = json!({ "status": "ENTERED_IN_ERROR" });
+    let answer = doctor.patch(&path::result(wrong.id), &change).await;
+    told::<ReportAnswer>(&answer, 200);
+    let now: ServiceRequest = clinic.row(order.id).await;
+    assert_eq!(now.status, Signed);
+}
+
+#[tokio::test]
+async fn a_report_leaves_an_order_alone_that_does_not_wait_for_it() {
+    use ServiceRequestStatus::{Cancelled, Completed, Draft, EnteredInError, Pended, Resulted};
+    let clinic = Clinic::open().await;
+    let doctor = clinic.doctor();
+    let record = async |chart: Value, order: Uuid| {
+        let new = with(chart, json!({ "serviceRequestId": order }));
+        told::<ReportAnswer>(&doctor.post(path::RESULTS, &new).await, 201).id
+    };
+    let unchanged = async |order: &ServiceRequest| {
+        let now: ServiceRequest = clinic.row(order.id).await;
+        assert_eq!(&now, order);
+    };
+    // Nobody has signed it, or it is over.
+    for status in [Draft, Pended, Completed, Cancelled, EnteredInError] {
+        let status = json!({ "status": status });
+        let order: ServiceRequest = clinic.add(clinic.testina.new_order(), status).await;
+        record(clinic.testina.new_report(), order.id).await;
+        unchanged(&order).await;
+    }
+    // It is for somebody else.
+    let order: ServiceRequest = clinic.row(sent(&clinic, Resulted).await).await;
+    record(clinic.dummonde.new_report(), order.id).await;
+    unchanged(&order).await;
+    // The report says what it said before about how certain it is. A preliminary one has come since.
+    let there = json!({ "serviceRequestId": order.id, "status": "PRELIMINARY" });
+    let there = path::result(report(&clinic, there).await.id);
+    let change = json!({ "status": "PRELIMINARY", "performingLabName": "Testville Reference Lab" });
+    told::<ReportAnswer>(&doctor.patch(&there, &change).await, 200);
+    unchanged(&order).await;
 }
 
 #[tokio::test]

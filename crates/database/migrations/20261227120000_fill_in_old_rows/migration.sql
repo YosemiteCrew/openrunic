@@ -1,10 +1,14 @@
--- Fills in what four earlier migrations left out.
+-- Brings old rows to where the ones of today are.
 --
--- Each of them changed rows that were there already, for all practices at once. That works for an owner
--- who is a superuser, as in docker-compose.yml. The owner of a managed Postgres is held to the policies
--- like everybody else, so there they saw no row and reported success. Whoever upgraded such a database
--- from 0.1.0 or 0.2.0 has these gaps: what was handed out for a prescription before counts for nothing,
--- and a patient does not find the messages from before.
+-- Orders: until now nothing told an order that its result had come. It stayed open for good, and whoever
+-- ordered the same again was held up. From this release on a report moves the order that it answers, and
+-- here the same is done for the reports that are there.
+--
+-- The rest is what four earlier migrations left out. Each of them changed rows that were there already, for
+-- all practices at once. That works for an owner who is a superuser, as in docker-compose.yml. The owner of
+-- a managed Postgres is held to the policies like everybody else, so there they saw no row and reported
+-- success. Whoever upgraded such a database from 0.1.0 or 0.2.0 has these gaps: what was handed out for a
+-- prescription before counts for nothing, and a patient does not find the messages from before.
 --
 -- Where nothing is missing, this changes nothing.
 
@@ -24,6 +28,26 @@ DECLARE
 BEGIN
   FOR practice IN SELECT "id" FROM "Organisation" LOOP
     PERFORM set_config('openrunic.tenant_id', practice::TEXT, true);
+
+    -- The same as `follow` in crates/api-orders/src/orders.rs does for a report of today.
+    UPDATE "ServiceRequest" AS asked
+    SET "status" = answer."status", "updatedAt" = now() AT TIME ZONE 'UTC'
+    FROM (
+      SELECT
+        "serviceRequestId", "patientId",
+        CASE
+          WHEN bool_or("status" IN ('FINAL', 'AMENDED', 'CORRECTED', 'APPENDED')) THEN 'RESULTED'
+          ELSE 'IN_PROGRESS'
+        END::"ServiceRequestStatus" AS "status"
+      FROM "DiagnosticReport"
+      WHERE "tenantId" = practice AND "status" NOT IN ('CANCELLED', 'ENTERED_IN_ERROR')
+      GROUP BY "serviceRequestId", "patientId"
+    ) AS answer
+    WHERE asked."id" = answer."serviceRequestId"
+      AND asked."tenantId" = practice
+      AND asked."patientId" = answer."patientId"
+      AND asked."status" IN ('SIGNED', 'TRANSMITTED', 'IN_PROGRESS')
+      AND asked."status" <> answer."status";
 
     -- As in 20260918000000_message_patient_compartment: a message belongs to the patient of its thread.
     UPDATE "Message" AS message

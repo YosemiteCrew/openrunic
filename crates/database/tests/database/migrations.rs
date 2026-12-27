@@ -226,7 +226,33 @@ INSERT INTO "Statement" ("id", "tenantId", "patientId", "balanceCents", "status"
     ('{p}51', '{p}00', '{p}03', 1500, 'SENT', '2026-08-05 10:00', now()),
     ('{p}52', '{p}00', '{p}03', 1600, 'GENERATED', NULL, now()),
     ('{p}53', '{p}00', '{p}03', 1700, 'GENERATED', NULL, now()),
-    ('{p}55', '{p}00', '{p}03', 1900, 'GENERATED', NULL, now())"#;
+    ('{p}55', '{p}00', '{p}03', 1900, 'GENERATED', NULL, now());
+-- One order in each state that has its result, and what else there can be for one.
+INSERT INTO "ServiceRequest"
+    ("id", "tenantId", "patientId", "orderedById", "status", "code", "codeSystem", "display", "updatedAt")
+    SELECT id::uuid, '{p}00', '{p}03', '{p}02', status::"ServiceRequestStatus", '24323-8', 'http://loinc.org', 'Panel',
+        '2026-08-02 10:00'
+    FROM (VALUES
+        ('{p}60', 'SIGNED'), ('{p}61', 'TRANSMITTED'), ('{p}62', 'IN_PROGRESS'), ('{p}63', 'RESULTED'),
+        ('{p}64', 'DRAFT'), ('{p}65', 'PENDED'), ('{p}66', 'COMPLETED'), ('{p}67', 'CANCELLED'),
+        ('{p}68', 'ENTERED_IN_ERROR'), ('{p}70', 'SIGNED'), ('{p}71', 'SIGNED'), ('{p}72', 'SIGNED'),
+        ('{p}73', 'SIGNED'), ('{p}74', 'SIGNED'), ('{p}75', 'IN_PROGRESS'), ('{p}76', 'RESULTED'), ('{p}77', 'SIGNED')
+    ) AS orders (id, status);
+INSERT INTO "DiagnosticReport"
+    ("id", "tenantId", "patientId", "serviceRequestId", "status", "code", "display", "updatedAt")
+    SELECT gen_random_uuid(), '{p}00', patient::uuid, id::uuid, status::"DiagnosticReportStatus", '24323-8', 'Panel', now()
+    FROM (VALUES
+        ('{p}03', '{p}60', 'FINAL'), ('{p}03', '{p}61', 'AMENDED'), ('{p}03', '{p}62', 'CORRECTED'),
+        ('{p}03', '{p}63', 'FINAL'), ('{p}03', '{p}64', 'FINAL'), ('{p}03', '{p}65', 'FINAL'),
+        ('{p}03', '{p}66', 'FINAL'), ('{p}03', '{p}67', 'FINAL'), ('{p}03', '{p}68', 'FINAL'),
+        -- The final one is not the only one.
+        ('{p}03', '{p}70', 'PRELIMINARY'), ('{p}03', '{p}70', 'APPENDED'), ('{p}03', '{p}70', 'REGISTERED'),
+        ('{p}03', '{p}71', 'PARTIAL'),
+        -- They were taken back, and this one is about somebody else.
+        ('{p}03', '{p}72', 'CANCELLED'), ('{p}03', '{p}73', 'ENTERED_IN_ERROR'), ('{p}04', '{p}74', 'FINAL'),
+        -- There is nothing new for these, and nothing at all for the last order.
+        ('{p}03', '{p}75', 'REGISTERED'), ('{p}03', '{p}76', 'PRELIMINARY'), ('{p}03', NULL, 'FINAL')
+    ) AS reports (patient, id, status)"#;
 
 /// What it wrote with the releases after that. These knew of the new columns and tables.
 const SINCE: &str = r#"
@@ -268,10 +294,12 @@ SELECT line FROM (
         FROM "Message"
     UNION ALL SELECT concat_ws(' ', 'statement', right("id"::text, 2), "dunningCycle",
         coalesce("lastNoticeAt"::text, 'never')) FROM "Statement"
+    UNION ALL SELECT concat_ws(' ', 'order', right("id"::text, 2), "status",
+        CASE WHEN "updatedAt" > '2026-08-03' THEN 'just now' END) FROM "ServiceRequest"
 ) AS lines ORDER BY line COLLATE "C""#;
 
 #[tokio::test]
-async fn what_earlier_migrations_did_not_see_is_filled_in() {
+async fn old_rows_are_brought_to_where_the_ones_of_today_are() {
     let address = testing::empty().await.unwrap();
     let (database, client) = (Database::at(&address).unwrap(), connect_to(&address).await);
     // The owner here is no superuser. That is how it is on a managed Postgres.
@@ -319,6 +347,23 @@ async fn what_earlier_migrations_did_not_see_is_filled_in() {
             "message 40 nobody",
             "message 41 nobody",
             "message 42 nobody",
+            "order 60 SIGNED",
+            "order 61 TRANSMITTED",
+            "order 62 IN_PROGRESS",
+            "order 63 RESULTED",
+            "order 64 DRAFT",
+            "order 65 PENDED",
+            "order 66 COMPLETED",
+            "order 67 CANCELLED",
+            "order 68 ENTERED_IN_ERROR",
+            "order 70 SIGNED",
+            "order 71 SIGNED",
+            "order 72 SIGNED",
+            "order 73 SIGNED",
+            "order 74 SIGNED",
+            "order 75 IN_PROGRESS",
+            "order 76 RESULTED",
+            "order 77 SIGNED",
             "statement 50 1 never",
             "statement 51 1 never",
             "statement 52 1 never",
@@ -345,6 +390,23 @@ async fn what_earlier_migrations_did_not_see_is_filled_in() {
         "message 40 03",
         "message 41 03",
         "message 42 nobody",
+        "order 60 RESULTED just now",
+        "order 61 RESULTED just now",
+        "order 62 RESULTED just now",
+        "order 63 RESULTED",
+        "order 64 DRAFT",
+        "order 65 PENDED",
+        "order 66 COMPLETED",
+        "order 67 CANCELLED",
+        "order 68 ENTERED_IN_ERROR",
+        "order 70 RESULTED just now",
+        "order 71 IN_PROGRESS just now",
+        "order 72 SIGNED",
+        "order 73 SIGNED",
+        "order 74 SIGNED",
+        "order 75 IN_PROGRESS",
+        "order 76 RESULTED",
+        "order 77 SIGNED",
         "statement 50 0 never",
         "statement 51 1 2026-08-05 10:00:00",
         "statement 52 0 never",

@@ -196,7 +196,8 @@ $$;
 ALTER TABLE "Organisation" FORCE ROW LEVEL SECURITY;
 ```
 
-Four of the older migrations did not do this, and `20261227120000_fill_in_old_rows` makes up for it. The
+Four of the older migrations did not do this, and `20261227120000_fill_in_old_rows` makes up for it. It also moves
+the orders whose report has come, because that happened to none before 0.6.0. The
 tests fail for a new one that changes rows without setting the practice.
 
 Each migration runs in one transaction with the line that records it, so one that fails leaves

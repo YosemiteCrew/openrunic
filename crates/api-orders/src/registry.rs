@@ -235,7 +235,8 @@ pub(crate) fn routes() -> Vec<Route> {
                 operation: "acknowledgeRegistrySubmission",
                 tag,
                 summary: "Record that the registry accepted the doses.",
-                description: "The only thing that sets `reportedToRegistryAt`. The acknowledgement is \
+                description: "Sets `reportedToRegistryAt`, as only somebody does who writes that \
+                    moment into a dose because it was reported in another way. The acknowledgement is \
                     parsed rather than taken on trust: `AA` is accepted, and `AE` or `AR` leaves \
                     every dose on the pending list where somebody will see it. Stamping on a \
                     rejection would produce exactly the silent gap this three-step shape exists to \

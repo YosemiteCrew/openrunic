@@ -1,14 +1,14 @@
 //! Orders: what a practice asks somebody else to do for a patient, and how far that has got.
 
 use openrunic_api_core::{
-    About, Body, Caller, Change, Created, Direction, Handler, Id, Json, MaybeBody, Method, Nothing,
-    Page, Paging, Permission, Problem, Query, Resource, Route, needs, transition,
+    About, Body, Caller, Change, Created, Direction, Handler, Held, Id, Json, MaybeBody, Method,
+    Nothing, Page, Paging, Permission, Problem, Query, Resource, Route, needs, transition,
 };
 use openrunic_database::{
     Filter,
     tables::orders::{
-        OrderPriority, ServiceRequest, ServiceRequestCategory, ServiceRequestIntent,
-        ServiceRequestStatus,
+        DiagnosticReport, DiagnosticReportStatus, OrderPriority, ServiceRequest,
+        ServiceRequestCategory, ServiceRequestIntent, ServiceRequestStatus,
     },
 };
 use openrunic_schema::{Instant, Rules};
@@ -390,4 +390,68 @@ async fn move_on(
     let sent = to == ServiceRequestStatus::Transmitted;
     let moved = json!({ "status": to, "transmittedAt": sent.then(|| caller.now()) });
     Ok(Json(caller.update(order, &moved).await?.into()))
+}
+
+/// How far an order has got by a report in this state. One that was taken back says nothing.
+const fn answered_by(report: DiagnosticReportStatus) -> Option<ServiceRequestStatus> {
+    use DiagnosticReportStatus::{
+        Amended, Appended, Cancelled, Corrected, EnteredInError, Final, Partial, Preliminary,
+        Registered,
+    };
+    match report {
+        Final | Amended | Corrected | Appended => Some(ServiceRequestStatus::Resulted),
+        Registered | Partial | Preliminary => Some(ServiceRequestStatus::InProgress),
+        Cancelled | EnteredInError => None,
+    }
+}
+
+/// Moves the order that a report names to where the report says it is. `before` is the state the report was in, if it
+/// is not a new one.
+///
+/// An order that stays open after its result is asked for in vain, and whoever orders the same again is held up. An
+/// order without a result that does not say so is worse, because nobody asks for it at all. So when a report is taken
+/// back and there is no other, its order waits again.
+pub(crate) async fn follow(
+    caller: &mut Caller,
+    report: &DiagnosticReport,
+    before: Option<DiagnosticReportStatus>,
+) -> Result<(), Problem> {
+    use ServiceRequestStatus::{InProgress, Resulted, Signed, Transmitted};
+    let (says, said) = (answered_by(report.status), before.and_then(answered_by));
+    if says == said {
+        return Ok(());
+    }
+    let named = caller.hold_named(report, "serviceRequestId").await?;
+    let Some(order): Option<Held<ServiceRequest>> = named else {
+        return Ok(());
+    };
+    // Nobody has signed the others yet, or they are over.
+    if !matches!(order.status, Signed | Transmitted | InProgress | Resulted) {
+        return Ok(());
+    }
+    let to = match says {
+        Some(Resulted) => Resulted,
+        // Laboratories send another part after the result, and that is no reason to wait for it again.
+        Some(InProgress) if said != Some(Resulted) => match order.status {
+            Resulted => Resulted,
+            _ => InProgress,
+        },
+        // It says less than before. What counts then is everything that there is about the order.
+        _ => {
+            let of_the_order = Filter::default()
+                .is("serviceRequestId", order.id)
+                .is("patientId", order.patient_id);
+            let reports: Vec<DiagnosticReport> = caller.all(&of_the_order, &[]).await?;
+            let standing = reports.iter().filter_map(|one| answered_by(one.status));
+            match standing.max_by_key(|status| *status == Resulted) {
+                Some(status) => status,
+                None if order.transmitted_at.is_some() => Transmitted,
+                None => Signed,
+            }
+        }
+    };
+    if order.status != to {
+        caller.update(order, &json!({ "status": to })).await?;
+    }
+    Ok(())
 }

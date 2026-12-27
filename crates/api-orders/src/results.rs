@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::path;
+use crate::{orders, path};
 
 /// Which result reports to list.
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema, PartialEq, Serialize)]
@@ -591,7 +591,9 @@ pub(crate) fn routes() -> Vec<Route> {
         RESULTS.list(list).describe(
             "The sign-off queue is `reviewed=false`, usually with `abnormalFlag=CRITICAL` first. A \
              create may carry its discrete analytes in `results`; they are written in the same \
-             transaction and read back from `/results/{id}/observations`.",
+             transaction and read back from `/results/{id}/observations`. A report that names an order \
+             in `serviceRequestId` moves it to `RESULTED` when it is final and to `IN_PROGRESS` before \
+             that, and an order whose only report is taken back waits for its result again.",
         ),
         RESULTS.create(record),
         RESULTS.read(read),
@@ -698,6 +700,7 @@ async fn record(
     let report: DiagnosticReport = caller.insert(&new).await?;
     let mut analytes: Vec<ResultObservation> = caller.insert_parts(&report, results).await?;
     analytes.sort_unstable_by_key(|analyte| analyte.sequence);
+    orders::follow(caller, &report, None).await?;
     let address = path::result(report.id);
     let analytes: Vec<_> = analytes.iter().collect();
     Ok(Created::at(address, ReportAnswer::of(report, &analytes)))
@@ -709,7 +712,9 @@ async fn correct(
     Change(change): Change<ReportChange>,
 ) -> Result<Json<ReportAnswer>, Problem> {
     let report = caller.hold::<DiagnosticReport>(id).await?;
+    let before = report.status;
     let report = caller.update(report, &change).await?;
+    orders::follow(caller, &report, Some(before)).await?;
     Ok(Json(answer(caller, report).await?))
 }
 

@@ -1,0 +1,136 @@
+/* The first page of the administration, the cards of the facilities and the table of what each role allows. */
+
+.or-hub {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Without this a long word makes a card wider than its column. */
+.or-hub__card,
+.or-facility,
+.or-hub__card > *,
+.or-facility > * {
+  min-width: 0;
+}
+
+.or-hub__card,
+.or-facility {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  height: 100%;
+}
+
+.or-hub__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-md);
+  background: var(--surface-wash);
+  color: var(--terracotta-deep);
+}
+
+.or-hub__title {
+  margin: 0;
+}
+
+.or-hub__link {
+  color: var(--text-link);
+  text-decoration: none;
+}
+
+.or-hub__link:hover {
+  color: var(--text-link-hover);
+  text-decoration: underline;
+}
+
+.or-hub__link:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.or-hub__description {
+  color: var(--text-secondary);
+  max-width: 48ch;
+}
+
+.or-facility__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.or-facility__head h2 {
+  margin: 0;
+}
+
+.or-formgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-4);
+  /* A field with a hint below it is higher than the one beside it, and both begin at the same height. */
+  align-items: start;
+}
+
+/* A row of filters is several forms, because some of what is asked for must not stand in an address. The fields stand
+   beside each other as if there were one. */
+.or-filterbar__form {
+  display: contents;
+}
+
+/* The table is wider than a phone, and it is what scrolls, not the page. */
+.or-matrix {
+  overflow-x: auto;
+}
+
+.or-matrix__grid {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--surface-data);
+  border-radius: var(--radius-md);
+}
+
+.or-matrix__grid th,
+.or-matrix__grid td {
+  padding: var(--space-3);
+  border-bottom: var(--hairline) solid var(--border-hairline);
+  text-align: left;
+  vertical-align: top;
+}
+
+.or-matrix__role {
+  font-family: var(--font-text);
+  font-size: var(--text-caption);
+  font-weight: var(--wght-semibold);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.or-matrix__capability {
+  display: table-cell;
+  min-width: 220px;
+  font-weight: var(--wght-regular);
+}
+
+.or-matrix__capability .or-body {
+  display: block;
+}
+
+.or-matrix__description {
+  display: block;
+  color: var(--text-secondary);
+  max-width: 40ch;
+}
+
+.or-matrix__cell {
+  text-align: center;
+}

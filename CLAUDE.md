@@ -47,6 +47,7 @@ crates/x12            X12 eligibility, claims, remittance and prior-authorisatio
 crates/api-core       What every route of the API shares: who is asking, which charts they may open, what is
                       written down, and how an answer looks. Its README says how to add a route (Rust)
 crates/api-*          The routes themselves, a crate for each area (Rust)
+crates/api            The API program: every route, the partners and the settings in one server (Rust)
 crates/{ui,i18n}      The design system and the texts of both apps (Rust)
 crates/client         The program in the browser, compiled to WebAssembly. Its README has every attribute a
                       page can ask it with; there is no script to write (Rust)

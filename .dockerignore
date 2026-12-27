@@ -52,6 +52,11 @@ backups
 # not build inputs.
 **/worktrees
 
+# The tests of the crates, and what measuring them leaves behind. No image is
+# built from them.
+crates/*/tests
+**/*.profraw
+
 # Test, docs and tooling output that no runtime stage reads.
 coverage
 **/coverage
@@ -61,6 +66,7 @@ test-results
 **/test-results
 docs
 *.md
+!THIRD-PARTY-NOTICES.md
 !apps/*/README.md
 !packages/*/README.md
 

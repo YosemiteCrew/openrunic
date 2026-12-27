@@ -437,7 +437,7 @@ fn what(t: Language, order: &OrderAnswer) -> Html {
         span class="or-stack-tight" {
             span { (order.display) } " "
             span class="or-mono or-muted" { (order.code) } " "
-            span class="or-small or-muted" {
+            span class="or-small or-muted or-order__typed" {
                 @if let Some(why) = why {
                     (why)
                 } @else if order.reason_codes.is_empty() {

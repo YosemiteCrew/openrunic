@@ -115,7 +115,12 @@ impl StandIn {
     /// Answers with this the next time, and after that with what was said before: somebody else changes a record
     /// between two looks at it.
     pub fn answers_once(&self, method: &str, address: &str, answer: &impl Serialize) {
-        self.answers(method, address, answer);
+        self.says_once(method, address, 200, answer);
+    }
+
+    /// Answers with this status and this the next time, and after that with what was said before.
+    pub fn says_once(&self, method: &str, address: &str, status: u16, answer: &impl Serialize) {
+        self.says(method, address, status, answer);
         if let Some(told) = self.said().answers.last_mut() {
             told.once = true;
         }

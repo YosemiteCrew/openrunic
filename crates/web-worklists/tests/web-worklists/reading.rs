@@ -93,8 +93,14 @@ async fn every_value_stands_beside_what_is_normal_and_what_it_was() {
         "Critical value Collected 12 Aug, 07:05, reported 12 Aug, 09:40 by Cedar Reference Lab",
     );
     pane.says("Ordered by Adaeze Okafor, MD. Today is 12 Aug 2026.");
+    // The next page would ask again whom it is for, and somebody else is one line away in that list.
     let follow_up = visitor.find(Role::Link.named("Order follow-up"));
-    assert_eq!(follow_up.attribute("href"), Some("/orders/new"));
+    let patient = clinic
+        .report("Comprehensive metabolic panel")
+        .await
+        .patient_id;
+    let composer = format!("/orders/new?patient={patient}");
+    assert_eq!(follow_up.attribute("href"), Some(&*composer));
 }
 
 #[tokio::test]

@@ -492,3 +492,17 @@ button.or-slash__option:focus-visible {
   align-self: end;
   color: var(--text-secondary);
 }
+
+/* What somebody has typed about an order keeps its lines. */
+.or-order__typed {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+/* In a table a long text takes several lines. It stands in the column that stays in place, and in one line it would
+   lie over all the others. */
+.or-table__td .or-order__typed {
+  display: block;
+  width: max-content;
+  max-width: min(20rem, 45cqi);
+}

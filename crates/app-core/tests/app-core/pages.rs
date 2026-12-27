@@ -221,6 +221,11 @@ async fn the_program_is_told_when_the_session_is_over() {
         begun.contains(r#"data-idle="900" "#) && begun.contains(r#"data-ends="43200""#),
         "{begun}"
     );
+    // Somebody else in another tab does not keep this session open.
+    assert!(
+        begun.contains(r#"data-who="subject-of-clinician""#),
+        "{begun}"
+    );
     server.passes(SignedDuration::from_mins(10));
     let later = clocks(&mut visitor).await;
     assert!(

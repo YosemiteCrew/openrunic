@@ -1,12 +1,14 @@
 //! What the ledger has to say about an order before it goes out: that the same is still open, or was just done.
 
+use openrunic_api_orders::path;
 use openrunic_app_core::testing::{Role, Visitor};
 use openrunic_database::tables::orders::ServiceRequestStatus as Status;
 use openrunic_database::tables::registration::Patient;
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use crate::composer::add;
-use crate::support::{Practice, button, practice};
+use crate::support::{Practice, button, practice, types};
 
 impl Practice {
     /// The composer for Tess with a creatinine on the list, after she had one that is different in this.
@@ -85,6 +87,116 @@ async fn an_order_that_is_still_open_holds_the_signature_until_somebody_says_why
     assert_eq!(
         orders[0].note.as_deref(),
         Some("Ordered again: Clinical change since the first order.")
+    );
+}
+
+#[tokio::test]
+async fn why_something_is_ordered_again_goes_below_what_is_noted_already() {
+    let practice = practice().await;
+    let noted = "Fasting since midnight.\nTakes warfarin.";
+    let mut pended =
+        json!({ "code": "LAB-CREAT", "display": "Creatinine", "reasonCodes": ["I10"] });
+    practice.order(pended.clone()).await;
+    pended["note"] = json!(noted);
+    let pended = practice.order(pended).await;
+    let mut visitor = practice
+        .clinician(&format!("/orders/new?order={pended}"))
+        .await;
+    // Whoever signs it signs that as well, so it can be read in both steps.
+    let table = visitor.find(Role::Table.named("Orders drafted for Tess Patientsson"));
+    assert_eq!(
+        table.rows()[0][0],
+        format!("Creatinine Note: {}", noted.replace('\n', " "))
+    );
+    visitor.press(button("Back to building")).await;
+    visitor.sees("Note: Fasting since midnight.");
+    visitor.choose("Reason for overriding", "The result is needed sooner");
+    visitor.press(button("Override and keep this order")).await;
+    // The first attempt gets as far as the note.
+    let nothing = json!({});
+    let signature = format!("/bff/v0/orders/{pended}/sign");
+    practice.api.answers_once("POST", &signature, &nothing);
+    for status in [422, 200] {
+        visitor.press(SIGN).await;
+        visitor.press(button("Sign and transmit")).await;
+        assert_eq!(visitor.status(), status);
+        let orders = practice.ordered(practice.tess, "LAB-CREAT").await;
+        let order = orders.iter().find(|order| order.id == pended).unwrap();
+        let expected = format!("{noted}\nOrdered again: The result is needed sooner.");
+        assert_eq!(order.note.as_deref(), Some(&*expected));
+        if status == 422 {
+            // The page says it as it is written down by now.
+            let table = visitor.find(Role::Table.named("Orders drafted for Tess Patientsson"));
+            assert_eq!(
+                table.rows()[0][0],
+                format!("Creatinine Note: {}", expected.replace('\n', " "))
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_reason_stays_when_the_order_has_to_be_looked_at_again() {
+    let practice = practice().await;
+    let row = json!({ "code": "LAB-CREAT", "display": "Creatinine", "reasonCodes": ["I10"] });
+    practice.order(row.clone()).await;
+    let pended = practice.order(row).await;
+    let mut visitor = practice
+        .clinician(&format!("/orders/new?order={pended}"))
+        .await;
+    visitor.press(button("Back to building")).await;
+    visitor.choose("Reason for overriding", "The result is needed sooner");
+    visitor.press(button("Override and keep this order")).await;
+    visitor.press(SIGN).await;
+    let colleague = practice.demo.signed_in_as("clinician");
+    let sooner = json!({ "priority": "STAT" });
+    let changed = colleague.patch(&path::order(pended), &sooner).await;
+    assert_eq!(changed.status, 200);
+    visitor.press(button("Sign and transmit")).await;
+    assert_eq!(visitor.status(), 422);
+    visitor.sees("Somebody has changed Creatinine since you opened it.");
+    // The warning is about the other order, and what was answered to it is still so.
+    visitor.press(SIGN).await;
+    visitor.press(button("Sign and transmit")).await;
+    visitor.sees("1 order signed");
+    let orders = practice.ordered(practice.tess, "LAB-CREAT").await;
+    let order = orders.iter().find(|order| order.id == pended).unwrap();
+    assert_eq!(
+        order.note.as_deref(),
+        Some("Ordered again: The result is needed sooner.")
+    );
+}
+
+#[tokio::test]
+async fn whoever_sends_a_reason_twice_is_not_told_that_somebody_else_wrote_it() {
+    let practice = practice().await;
+    let mut pended =
+        json!({ "code": "LAB-CREAT", "display": "Creatinine", "reasonCodes": ["I10"] });
+    practice.order(pended.clone()).await;
+    pended["note"] = json!("Fasting since midnight.");
+    let pended = practice.order(pended).await;
+    let orders = practice.ordered(practice.tess, "LAB-CREAT").await;
+    let order = orders.iter().find(|order| order.id == pended).unwrap();
+    // The list as a browser sends it, and as it sends it again because it has heard no answer.
+    let form = json!({
+        "stage": "review", "step": "confirm", "lines.0.number": Uuid::now_v7(), "lines.0.order": pended,
+        "lines.0.seen": order.updated_at, "lines.0.noted": order.note, "lines.0.code": order.code,
+        "lines.0.system": order.code_system, "lines.0.name": order.display, "lines.0.category": "LAB",
+        "lines.0.destination": "", "lines.0.turnaround": "", "lines.0.priority": "ROUTINE",
+        "lines.0.specimen": "", "lines.0.diagnosis": "I10", "lines.0.cleared": "true",
+        "lines.0.reason": "sooner",
+    });
+    let there = format!("/orders/new?patient={}", practice.tess);
+    let mut visitor = practice.clinician(&there).await;
+    for _ in 0..2 {
+        assert_eq!(types(&mut visitor, &there, &form).await.status(), 303);
+    }
+    let orders = practice.ordered(practice.tess, "LAB-CREAT").await;
+    let order = orders.iter().find(|order| order.id == pended).unwrap();
+    let noted = "Fasting since midnight.\nOrdered again: The result is needed sooner.";
+    assert_eq!(
+        (order.status, order.note.as_deref()),
+        (Status::Transmitted, Some(noted))
     );
 }
 

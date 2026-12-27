@@ -57,9 +57,9 @@ pub(crate) enum Open {
 pub(crate) struct Addition {
     pub text: String,
     pub step: Step,
-    /// How many addenda the note had when this one was begun. The same words among those were written on another day, and
-    /// this is not one of them that is sent a second time.
-    pub there: usize,
+    /// How many addenda the note had when this one was begun, if the page could say it. The same words among those were
+    /// written on another day, and this is not one of them that is sent a second time.
+    pub there: Option<usize>,
 }
 
 /// Which button of the addendum was pressed.
@@ -131,18 +131,16 @@ pub(crate) async fn instead(
     change.again(&Mistakes::default(), sheet.page(Some(notice), doing)?)
 }
 
-pub(crate) async fn add(Id(id): Id, change: Change<Addition>) -> Answer<Reply> {
+pub(crate) async fn add(Id(id): Id, mut change: Change<Addition>) -> Answer<Reply> {
     let t = change.t;
-    let addition = &change.values;
-    let text = addition.text.trim();
     let mut mistakes = Mistakes::default();
-    if text.is_empty() {
+    if change.values.text.trim().is_empty() {
         mistakes.at(
             name!(change.values.text),
             say!(t, "encounter.addendum.missing"),
         );
-    } else if addition.step == Step::Confirm {
-        match record(&change, id, text).await {
+    } else if change.values.step == Step::Confirm {
+        match record(&mut change, id).await {
             Ok(()) => {
                 let message = Message::done(
                     say!(t, "encounter.toast.addendumSigned"),
@@ -155,7 +153,7 @@ pub(crate) async fn add(Id(id): Id, change: Change<Addition>) -> Answer<Reply> {
     }
     let note: Option<NoteAnswer> = change.get(&path::note(id)).await.ok();
     let sheet = Sheet::of(&change, id, note.as_ref()).await;
-    let asks = addition.step != Step::Back && !mistakes.are_in_fields();
+    let asks = change.values.step != Step::Back && !mistakes.are_in_fields();
     let form = change.form(&mistakes).named(ADDENDUM);
     let doing = Doing::Adding {
         form: &form,
@@ -171,14 +169,23 @@ pub(crate) async fn add(Id(id): Id, change: Change<Addition>) -> Answer<Reply> {
 }
 
 /// Adds a text to the note. When whoever is here has added the same one since they began, only the answer to that got
-/// lost, and the record must not say it twice.
-async fn record(change: &Change<Addition>, note: Uuid, text: &str) -> Result<(), Mistakes> {
+/// lost, and the record must not say it twice. When the page could not say what was there at the beginning, nobody but
+/// them knows whether the same words are from now or from another day, so they are asked.
+async fn record(change: &mut Change<Addition>, note: Uuid) -> Result<(), Mistakes> {
     let path = path::addenda(note);
     let there = everything_added(change, note).await?;
     let here = Around::who(change).await;
+    let text = change.values.text.trim();
     let is_there = |added: &AddendumAnswer| Some(added.author_id) == here && says(added) == text;
-    if there.iter().skip(change.values.there).any(is_there) {
-        return Ok(());
+    let begun = change.values.there;
+    if there.iter().skip(begun.unwrap_or_default()).any(is_there) {
+        if begun.is_some() {
+            return Ok(());
+        }
+        change.values.there = Some(there.len());
+        let mut mistakes = Mistakes::default();
+        mistakes.at("", say!(change.t, "encounter.addendum.same"));
+        return Err(mistakes);
     }
     let block: Block = [("type", "paragraph"), ("key", "addendum"), ("text", text)]
         .into_iter()
@@ -274,7 +281,7 @@ impl<'a> Sheet<'a> {
     fn begun(&self, text: String) -> Addition {
         Addition {
             text,
-            there: self.addenda.as_ref().map_or(0, Vec::len),
+            there: self.addenda.as_ref().ok().map(Vec::len),
             ..Addition::default()
         }
     }

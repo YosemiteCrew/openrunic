@@ -528,6 +528,17 @@ async fn what_is_sent_is_what_was_shown_in_the_words_of_the_api() {
     );
 }
 
+#[test]
+fn what_is_wrong_with_all_of_a_form_is_not_in_one_of_its_fields() {
+    let mut mistakes = Mistakes::default();
+    assert!(!mistakes.are_in_fields());
+    // A question that was confirmed stays open for this one, because there is no field behind it to put right.
+    mistakes.at("", "Somebody has changed it.");
+    assert!(!mistakes.are_in_fields() && !mistakes.is_empty());
+    mistakes.at("reason", "Say why.");
+    assert!(mistakes.are_in_fields());
+}
+
 #[tokio::test]
 async fn what_the_api_refuses_stands_at_the_field_that_it_names() {
     let (api, mut visitor) = desk().await;

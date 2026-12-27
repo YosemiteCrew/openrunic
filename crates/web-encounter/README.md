@@ -60,7 +60,8 @@ record, and whoever signs has to have read what the record will say.
 
 **An answer that got lost is not a failure.** When the note turns out to be signed by whoever just pressed the
 button, or the same author has added the same words since this addendum was begun, it is done. The record must not say
-it twice. The same words on another day are another addendum: "Called, no answer." can be true twice.
+it twice. The same words on another day are another addendum: "Called, no answer." can be true twice. When the page
+could not show what had been added before, nobody but the author knows which of the two it is, and it asks.
 
 **The fingerprint proves nothing,** and is called what it is. Notes that were printed carry it, so how it is worked
 out stays as it is.
@@ -81,6 +82,13 @@ signed the second time. What went through leaves the list, and the rest stays.
 that is still open stops a signature until somebody says why it is needed again, and the reason goes into the order.
 No reason is chosen for anybody. Whoever wants the same thing twice can put it on the list twice, and the catalogue
 says that it is there already.
+
+**Nobody signs what they have not seen.** When a colleague has changed an order since it was opened, the page shows
+what it says now and waits for another press. One that a colleague has signed or cancelled leaves the list, and the
+page says so, because what stood there is not what was recorded. When it was signed just as it stood there, only the
+answer to the first press got lost, and it goes on.
+
+**What is noted about an order stays in it.** The page shows it, and the reason why it is needed again goes below.
 
 **Nothing is signed on half of the facts.** When the ledger does not answer nobody can say whether it was ordered
 before, and when the record of the patient does not come nobody can see for whom it is. The page says which of the two

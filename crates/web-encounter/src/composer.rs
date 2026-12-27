@@ -174,6 +174,11 @@ struct Line {
     number: Uuid,
     /// The order in the ledger, where somebody has opened it from there.
     order: Option<Uuid>,
+    /// When it was changed last before it was shown here, as far as it stands in the ledger.
+    seen: Option<Instant>,
+    /// What is noted there about it. The page shows it and does not change it.
+    #[serde(default)]
+    noted: String,
     code: String,
     system: String,
     name: String,
@@ -195,6 +200,8 @@ impl Line {
         Self {
             number: Uuid::now_v7(),
             order: None,
+            seen: None,
+            noted: String::new(),
             code: entry.code.to_owned(),
             system: CODES.to_owned(),
             name: entry.name.to_owned(),
@@ -216,6 +223,8 @@ impl Line {
         Self {
             number: Uuid::now_v7(),
             order: Some(order.id),
+            seen: Some(order.updated_at),
+            noted: order.note.clone().unwrap_or_default(),
             code: order.code.clone(),
             system: order.code_system.clone(),
             name: order.display.clone(),
@@ -242,6 +251,49 @@ impl Line {
     fn is(&self, order: &OrderAnswer) -> bool {
         self.order == Some(order.id)
             || order.requisition_number.as_deref() == Some(&*self.requisition())
+    }
+
+    /// Whether the page says the same about it as the ledger. Why it is ordered again does not count: that is noted
+    /// when it is recorded, and stands on the page as the answer to a warning.
+    fn agrees_with(&self, t: Language, order: &OrderAnswer) -> bool {
+        let there = Self::recorded(order);
+        let of = |line: &Self| {
+            (
+                (
+                    line.code.clone(),
+                    line.name.clone(),
+                    line.destination.clone(),
+                ),
+                (line.priority, line.specimen.clone(), line.diagnosis.clone()),
+            )
+        };
+        let reason = self.note(t);
+        let is_noted = |line: &&str| Some(*line) != reason.as_deref();
+        // Line by line, because a form sends a note back with other line breaks.
+        let (here, noted) = (self.noted.lines(), there.noted.lines());
+        of(self) == of(&there) && here.filter(is_noted).eq(noted.filter(is_noted))
+    }
+
+    /// Whether there is nothing left to decide about it here, because somebody has signed it already or called it
+    /// off. When it was signed as it stands here, only the answer to a first attempt got lost, and that is no news.
+    fn is_overtaken_by(&self, t: Language, order: &OrderAnswer, signs: bool) -> bool {
+        let is_over = matches!(order.status, Status::Cancelled | Status::EnteredInError);
+        !is_unsigned(order.status) && (!signs || is_over || !self.agrees_with(t, order))
+    }
+
+    /// Whether somebody else has changed it since it was shown, so that nobody has seen what would be signed.
+    fn is_outdated_by(&self, t: Language, order: &OrderAnswer) -> bool {
+        self.seen.is_some_and(|seen| seen != order.updated_at) && !self.agrees_with(t, order)
+    }
+
+    /// The same order with what the ledger says now. The answer to a warning stays: it is about another order.
+    fn read_again(&self, order: &OrderAnswer) -> Self {
+        Self {
+            number: self.number,
+            reason: self.reason,
+            cleared: self.cleared,
+            ..Self::recorded(order)
+        }
     }
 
     /// What the ledger has to say about it that makes it worth a second look.
@@ -326,9 +378,14 @@ impl Line {
             let first = (!self.diagnosis.is_empty()).then(|| self.diagnosis.clone());
             change.reason_codes = Some(first.into_iter().chain(others).collect());
         }
-        change.note = self
-            .note(t)
-            .filter(|note| there.note.as_ref() != Some(note));
+        // Why it is ordered again goes below what somebody has noted before, and only once.
+        let noted = there.note.as_deref().unwrap_or_default();
+        let reason = self.note(t);
+        let reason = reason.filter(|reason| !noted.lines().any(|line| line == reason));
+        change.note = reason.map(|reason| match noted {
+            "" => reason,
+            noted => format!("{noted}\n{reason}"),
+        });
         (change != OrderChange::default()).then_some(change)
     }
 }
@@ -551,13 +608,37 @@ async fn record(
         Ok(known) => known,
         Err(failure) => return (done, failure.into()),
     };
+    let t = change.t;
     while !draft.lines.is_empty() {
-        let line = draft.lines.remove(0);
-        if let Err(mistakes) = place(change, &line, &known, patient, by, signs).await {
-            draft.lines.insert(0, line);
-            return (done, mistakes);
+        let mut line = draft.lines.remove(0);
+        let there = known.iter().find(|order| line.is(order));
+        if let Some(order) = there.filter(|order| line.is_overtaken_by(t, order, signs)) {
+            let status = t.text(state(order.status)).to_lowercase();
+            let order = line.name.as_str();
+            let text = say!(
+                t,
+                "orders.new.blocker.overtaken",
+                order = order,
+                status = status
+            );
+            return (done, mistake("", text));
         }
-        done.push(line);
+        let mistakes = match there.filter(|order| line.is_outdated_by(t, order)) {
+            Some(order) => {
+                line = line.read_again(order);
+                let order = line.name.as_str();
+                mistake("", say!(t, "orders.new.blocker.changed", order = order))
+            }
+            None => match place(change, &mut line, there, patient, by, signs).await {
+                Ok(()) => {
+                    done.push(line);
+                    continue;
+                }
+                Err(mistakes) => mistakes,
+            },
+        };
+        draft.lines.insert(0, line);
+        return (done, mistakes);
     }
     (done, Mistakes::default())
 }
@@ -566,14 +647,14 @@ async fn record(
 /// the ledger, and not in whether somebody has heard an answer.
 async fn place(
     change: &Change<Draft>,
-    line: &Line,
-    known: &[OrderAnswer],
+    line: &mut Line,
+    there: Option<&OrderAnswer>,
     patient: Uuid,
     by: Uuid,
     signs: bool,
 ) -> Result<(), Mistakes> {
     let t = change.t;
-    let mut order = match known.iter().find(|order| line.is(order)) {
+    let mut order = match there {
         None => {
             let new = line.new_order(t, patient, by);
             change.post::<OrderAnswer>(path::ORDERS, &new).await?
@@ -584,6 +665,9 @@ async fn place(
             None => there.clone(),
         },
     };
+    // Whoever has to press again after this has seen it like that.
+    line.seen = Some(order.updated_at);
+    line.noted = order.note.clone().unwrap_or_default();
     if !signs
         || matches!(
             order.status,
@@ -1187,6 +1271,8 @@ fn carried(line: &Form<'_, Line>) -> Html {
     html! {
         (field!(line.number).hidden())
         (field!(line.order).hidden())
+        (field!(line.seen).hidden())
+        (field!(line.noted).hidden())
         (field!(line.code).hidden())
         (field!(line.system).hidden())
         (field!(line.name).hidden())
@@ -1290,6 +1376,7 @@ fn draft(t: Language, number: usize, line: &Form<'_, Line>, problems: &[ProblemA
                     }
                     @if order.diagnosis.is_empty() { (needs_diagnosis(t)) }
                 }
+                (noted(t, order))
                 div class="or-draft__fields" {
                     (urgency.select(say!(t, "orders.draft.priority"), priorities))
                     @if order.category == Category::Lab {
@@ -1318,6 +1405,15 @@ fn draft(t: Language, number: usize, line: &Form<'_, Line>, problems: &[ProblemA
             },
             ..Card::default()
         })
+    }
+}
+
+/// What somebody has noted about an order. Whoever signs it signs that as well.
+fn noted(t: Language, line: &Line) -> Html {
+    html! {
+        @if !line.noted.is_empty() {
+            p class="or-small or-draft__note or-order__typed" { (say!(t, "orders.draft.note", note = line.noted.as_str())) }
+        }
     }
 }
 
@@ -1501,7 +1597,7 @@ fn table(t: Language, lines: &[Line], patient: &str) -> Html {
             columns: &[
                 Column {
                     header: say!(t, "orders.new.review.column.order"),
-                    cell: &|line: &Line| html! { (line.name) },
+                    cell: &|line: &Line| html! { (line.name) (noted(t, line)) },
                     ..Column::default()
                 },
                 Column {

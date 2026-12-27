@@ -228,12 +228,49 @@ async fn the_same_words_on_another_day_are_another_addendum() {
 }
 
 #[tokio::test]
+async fn whoever_adds_something_without_seeing_what_is_there_is_not_told_that_it_was_added() {
+    let practice = practice().await;
+    let note = practice.signed_note(json!({})).await;
+    let there = format!("{}/addenda", note_at(note));
+    let sign = button("Sign addendum").within(Role::AlertDialog, "Sign this addendum?");
+    let mut visitor = practice.clinician(&there).await;
+    visitor.fill("Addendum text", "Called, no answer.");
+    visitor.press(button("Sign addendum")).await;
+    visitor.press(sign).await;
+    visitor.sees("Addendum signed");
+    // The next day it is the same, and the page comes without what was added before.
+    let refusal = json!({ "type": "about:blank", "title": "Unavailable", "status": 503 });
+    let added = format!("/bff/v0/notes/{note}/addenda");
+    practice.api.says_once("GET", &added, 503, &refusal);
+    visitor.open(&there).await;
+    visitor.sees("the addenda of this note");
+    for text in ["Called, no answer.", "Reached at last."] {
+        visitor.fill("Addendum text", text);
+        visitor.press(button("Sign addendum")).await;
+        visitor.press(sign).await;
+        if text == "Called, no answer." {
+            assert_eq!(visitor.status(), 422);
+            visitor.does_not_see("Addendum signed");
+            let question = visitor.find(Role::AlertDialog.named("Sign this addendum?"));
+            question.says("You have added the same words to this note before.");
+            assert_eq!(practice.added(note).await.len(), 1);
+            // Now it is seen, and signed on purpose.
+            visitor.press(sign).await;
+        }
+        visitor.sees("Addendum signed");
+        practice.api.says_once("GET", &added, 503, &refusal);
+        visitor.open(&there).await;
+    }
+    assert_eq!(practice.added(note).await.len(), 3);
+}
+
+#[tokio::test]
 async fn an_addendum_that_is_sent_twice_is_there_once() {
     let practice = practice().await;
     let note = practice.signed_note(json!({})).await;
     let there = format!("{}/addenda", note_at(note));
     let mut visitor = practice.clinician(&there).await;
-    let form = json!({ "text": "The dose is 20 mg.", "step": "confirm" });
+    let form = json!({ "text": "The dose is 20 mg.", "step": "confirm", "there": 0 });
     for _ in 0..2 {
         // The answer to the first one got lost on the way.
         let answer = types(&mut visitor, &there, &form).await;

@@ -19,8 +19,10 @@ use crate::people::{self, Patients};
 use crate::queue::{badges, flag_badge, signed_badge, status_badge, was_taken_back};
 use crate::results::{self, Ask, Shown};
 
-/// Where a next order is written. It belongs to another area.
-const NEW_ORDER: &str = "/orders/new";
+/// Where a next order for the same patient is written. The page belongs to another area.
+fn next_order(patient: Uuid) -> String {
+    format!("/orders/new?patient={patient}")
+}
 
 /// A report, its values, and who has to do with it.
 pub(crate) struct Reading {
@@ -439,7 +441,7 @@ fn steps(t: Language, reading: &Reading, shown: Shown) -> Html {
             label: say!(t, "results.reading.followUp"),
             variant: ButtonVariant::Ghost,
             icon: Some(Icon::CirclePlus),
-            press: Press::Open(NEW_ORDER),
+            press: Press::Open(&next_order(reading.report.patient_id)),
             ..Button::default()
         })
     }

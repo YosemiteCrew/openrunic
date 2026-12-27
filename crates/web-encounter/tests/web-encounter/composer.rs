@@ -3,7 +3,9 @@
 
 use openrunic_api_orders::path;
 use openrunic_app_core::testing::{self, Named, Role, Server, StandIn, Visitor};
-use openrunic_database::tables::orders::{OrderPriority, ServiceRequestStatus as Status};
+use openrunic_database::tables::orders::{
+    OrderPriority, ServiceRequest, ServiceRequestStatus as Status,
+};
 use openrunic_database::tables::registration::Patient;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -453,6 +455,7 @@ async fn an_order_that_only_got_recorded_goes_on_from_there_the_second_time() {
         // The API went away after this much of the first attempt.
         let first = json!({
             "code": "PRC-ECG", "display": ECG, "status": status, "requisitionNumber": requisition,
+            "category": "PROCEDURE", "performingLabName": "Cedar Clinic, in-house", "reasonCodes": ["I10"],
         });
         let first = practice.order(first).await;
         assert_eq!(
@@ -525,24 +528,178 @@ async fn a_pended_order_is_signed_and_not_ordered_again() {
     assert_eq!(changed, json!({ "priority": "URGENT" }));
 }
 
+impl Practice {
+    /// An order that waits for its signature, and the page where somebody has just opened it to sign it.
+    async fn opened(&self, different: Value) -> (Uuid, Visitor) {
+        let mut row = json!({ "reasonCodes": ["D50.9"], "specimenTypeCode": "Blood, serum" });
+        let different = different.as_object().unwrap().clone();
+        row.as_object_mut().unwrap().extend(different);
+        let pended = self.order(row).await;
+        let mut visitor = self.clinician("/orders?status=PENDED").await;
+        visitor.press("Sign Ferritin").await;
+        (pended, visitor)
+    }
+
+    /// What a colleague does with an order meanwhile.
+    async fn colleague(&self, step: &str) {
+        let colleague = self.demo.signed_in_as("clinician");
+        assert_eq!(colleague.post(step, &json!({})).await.status, 200);
+    }
+
+    /// The only ferritin there is, as it is in the ledger.
+    async fn ferritin(&self) -> ServiceRequest {
+        let mut orders = self.ordered(self.tess, "LAB-FERRITIN").await;
+        assert_eq!(orders.len(), 1);
+        orders.remove(0)
+    }
+}
+
 #[tokio::test]
-async fn an_order_that_was_signed_while_somebody_changes_it_goes_out_as_it_was_signed() {
+async fn an_order_that_somebody_else_has_decided_about_is_not_said_to_be_as_it_is_here() {
+    // What a colleague does, what is pressed then, and what the ledger says.
+    type Step = fn(Uuid) -> String;
+    for (step, changes, press, word, status) in [
+        (
+            path::sign_order as Step,
+            true,
+            "Sign and transmit",
+            "signed",
+            Status::Signed,
+        ),
+        (path::sign_order, false, PEND, "signed", Status::Signed),
+        (
+            path::cancel_order,
+            false,
+            "Sign and transmit",
+            "cancelled",
+            Status::Cancelled,
+        ),
+        (
+            path::cancel_order,
+            true,
+            PEND,
+            "cancelled",
+            Status::Cancelled,
+        ),
+    ] {
+        let practice = practice().await;
+        let (pended, mut visitor) = practice.opened(json!({})).await;
+        if changes {
+            visitor.press(button("Back to building")).await;
+            visitor.choose("Priority", "Urgent");
+        }
+        if press == "Sign and transmit" {
+            visitor.press(SIGN).await;
+        }
+        practice.colleague(&step(pended)).await;
+        match press {
+            PEND => visitor.press(PEND).await,
+            press => visitor.press(button(press)).await,
+        };
+        assert_eq!(visitor.status(), 422);
+        let refusal = visitor.find(Role::Alert);
+        refusal.says(&format!(
+            "Ferritin is {word} by now, so it was taken off this list."
+        ));
+        refusal.says("Nothing was recorded for it just now.");
+        visitor.does_not_see("order pended");
+        visitor.does_not_see("order signed");
+        assert!(drafted(&visitor).is_empty());
+        let there = practice.ferritin().await;
+        assert_eq!(
+            (there.status, there.priority),
+            (status, OrderPriority::Routine)
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_order_that_got_signed_but_not_sent_is_sent_the_second_time() {
+    // Nobody knows whether it was a colleague or the first attempt, and it says the same.
     let practice = practice().await;
-    let diagnosed = json!({ "reasonCodes": ["D50.9"], "specimenTypeCode": "Blood, serum" });
-    let pended = practice.order(diagnosed).await;
-    let mut visitor = practice.clinician("/orders?status=PENDED").await;
-    visitor.press("Sign Ferritin").await;
+    let (pended, mut visitor) = practice.opened(json!({})).await;
+    visitor.press(SIGN).await;
+    practice.colleague(&path::sign_order(pended)).await;
+    visitor.press(button("Sign and transmit")).await;
+    visitor.sees("1 order signed");
+    assert_eq!(practice.ferritin().await.status, Status::Transmitted);
+}
+
+#[tokio::test]
+async fn an_order_that_somebody_has_changed_is_looked_at_again_before_it_is_signed() {
+    let changed = "Somebody has changed Ferritin since you opened it.";
+    for (change, priority) in [
+        (json!({ "priority": "STAT" }), "Stat"),
+        (json!({ "note": "Fasting since midnight" }), "Routine"),
+        (
+            json!({ "performingLabName": "Testville Reference Lab" }),
+            "Routine",
+        ),
+        (json!({ "reasonCodes": ["E03.9"] }), "Routine"),
+        (json!({ "specimenTypeCode": "Blood, EDTA" }), "Routine"),
+    ] {
+        let practice = practice().await;
+        let (pended, mut visitor) = practice.opened(json!({})).await;
+        visitor.press(SIGN).await;
+        let colleague = practice.demo.signed_in_as("clinician");
+        let address = path::order(pended);
+        assert_eq!(colleague.patch(&address, &change).await.status, 200);
+        visitor.press(button("Sign and transmit")).await;
+        assert_eq!(visitor.status(), 422, "{change}");
+        visitor.find(Role::Alert).says(changed);
+        assert_eq!(practice.ferritin().await.status, Status::Pended);
+        // It says what it says now, and that is what is signed.
+        let table = visitor.find(Role::Table.named("Orders drafted for Tess Patientsson"));
+        let row = table.rows().remove(0);
+        assert_eq!(row[2], priority, "{row:?}");
+        let (_, value) = change.as_object().unwrap().iter().next().unwrap();
+        let value = value.get(0).unwrap_or(value).as_str().unwrap();
+        assert!(value == "STAT" || row.concat().contains(value), "{row:?}");
+        visitor.press(SIGN).await;
+        visitor.press(button("Sign and transmit")).await;
+        visitor.sees("1 order signed");
+        assert_eq!(practice.ferritin().await.status, Status::Transmitted);
+    }
+    // A change of something that is not on the page is nothing to look at again.
+    let practice = practice().await;
+    let (pended, mut visitor) = practice.opened(json!({})).await;
+    visitor.press(SIGN).await;
+    let colleague = practice.demo.signed_in_as("clinician");
+    let elsewhere = json!({ "scheduledFor": "2026-08-14T08:00:00.000Z" });
+    let answer = colleague.patch(&path::order(pended), &elsewhere).await;
+    assert_eq!(answer.status, 200);
+    visitor.press(button("Sign and transmit")).await;
+    visitor.sees("1 order signed");
+}
+
+#[tokio::test]
+async fn whoever_changed_an_order_here_is_not_told_that_somebody_else_did() {
+    let practice = practice().await;
+    let (pended, mut visitor) = practice.opened(json!({})).await;
     visitor.press(button("Back to building")).await;
     visitor.choose("Priority", "Urgent");
-    visitor.press(button("Sign 1 order")).await;
-    let colleague = practice.demo.signed_in_as("clinician");
-    let signature = path::sign_order(pended);
-    assert_eq!(colleague.post(&signature, &json!({})).await.status, 200);
+    visitor.press(SIGN).await;
+    // The change arrives, and the signature does not.
+    let nothing = json!({});
+    practice
+        .api
+        .answers_once("POST", &path::sign_order(pended), &nothing);
     visitor.press(button("Sign and transmit")).await;
-    let orders = practice.ordered(practice.tess, "LAB-FERRITIN").await;
-    assert_eq!((orders.len(), orders[0].id), (1, pended));
+    assert_eq!(visitor.status(), 422);
+    let there = practice.ferritin().await;
     assert_eq!(
-        (orders[0].status, orders[0].priority),
+        (there.status, there.priority),
+        (Status::Pended, OrderPriority::Urgent)
+    );
+    visitor.press(button("Back to building")).await;
+    visitor.choose("Priority", "Routine");
+    visitor.press(SIGN).await;
+    visitor.press(button("Sign and transmit")).await;
+    visitor.does_not_see("Somebody has changed");
+    visitor.sees("1 order signed");
+    let there = practice.ferritin().await;
+    assert_eq!(
+        (there.status, there.priority),
         (Status::Transmitted, OrderPriority::Routine)
     );
 }

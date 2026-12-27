@@ -239,6 +239,43 @@ async fn a_text_that_arrives_late_does_not_take_the_place_of_a_newer_one() {
     assert_eq!(practice.says(note).await[3], "Review in May.");
 }
 
+/// The page looks at the note a moment before a colleague saves it, and writes a moment after.
+#[tokio::test]
+async fn whoever_is_a_moment_too_late_sees_what_the_note_says_now() {
+    let practice = practice().await;
+    let note = practice.note(json!({})).await;
+    let mut visitor = practice.clinician(&note_at(note)).await;
+    let mut colleague = practice.clinician(&note_at(note)).await;
+    let as_it_was = serde_json::to_value(practice.kept(note).await).unwrap();
+    colleague.fill("Plan", "Refer to cardiology.");
+    colleague.press(button(SAVE)).await;
+    let path = format!("/bff/v0/notes/{note}");
+    practice.api.answers_once("GET", &path, &as_it_was);
+    visitor.fill("Plan", "Review in May.");
+    visitor.press(button(SAVE)).await;
+    visitor.sees("This note was changed somewhere else");
+    visitor.sees("Saved in the meantime Refer to cardiology.");
+    assert_eq!(field(&visitor, "Plan"), "Review in May.");
+    assert_eq!(practice.says(note).await[3], "Refer to cardiology.");
+}
+
+/// Another program can write a note without the blocks that this page has.
+#[tokio::test]
+async fn a_note_without_some_of_the_blocks_shows_everything_it_has() {
+    let practice = practice().await;
+    let all = json!([
+        { "type": "paragraph", "key": "plan", "text": "Review in May." },
+        { "type": "table", "key": "vitals", "text": "Pulse 72 per minute." },
+        { "type": "paragraph", "key": "plan", "text": "Dictated by the resident." },
+    ]);
+    let note = practice.note(json!({ "blocks": all })).await;
+    let visitor = practice.clinician(&note_at(note)).await;
+    assert_eq!(field(&visitor, "Plan"), "Review in May.");
+    visitor.find(Role::Heading.named("More in this note"));
+    visitor.sees("Pulse 72 per minute.");
+    visitor.sees("Dictated by the resident.");
+}
+
 #[tokio::test]
 async fn what_a_note_has_besides_its_blocks_stays_in_it_and_on_the_page() {
     let practice = practice().await;
@@ -420,8 +457,13 @@ async fn it_is_saved_as_soon_as_the_api_answers_again() {
         &json!({ "title": "The database is away." }),
     );
     visitor.fill("Plan", "Review in May.");
+    let before = practice.api.asked().len();
     visitor.press(button(SAVE)).await;
     visitor.sees("What you typed may not be saved yet.");
+    // Nobody has changed the note, so to ask for the same once more would be of no use.
+    let writes = practice.asked_since(before);
+    let writes = writes.iter().filter(|asked| asked.starts_with("PATCH"));
+    assert_eq!(writes.count(), 1);
     let kept = serde_json::to_value(practice.kept(note).await).unwrap();
     practice.api.answers("PATCH", &path, &kept);
     visitor.press(button(SAVE)).await;

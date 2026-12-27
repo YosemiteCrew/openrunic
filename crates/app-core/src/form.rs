@@ -66,7 +66,7 @@ impl Mistakes {
     /// then, because the field is behind it.
     #[must_use]
     pub fn are_in_fields(&self) -> bool {
-        !self.found.is_empty()
+        self.found.iter().any(|issue| !issue.path.is_empty())
     }
 
     /// What is wrong with the field of this name.

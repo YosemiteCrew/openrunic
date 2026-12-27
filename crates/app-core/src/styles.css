@@ -34,12 +34,13 @@ html[data-loading] {
   font-family: var(--font-text);
   font-size: var(--text-small);
   text-decoration: none;
-  box-shadow: var(--shadow-overlay);
   transform: translateY(calc(-100% - var(--space-4)));
   transition: transform var(--dur-fast) var(--ease-out);
 }
 
+/* Its shadow comes with it: that of a link above the window would lie over the corner of every page. */
 .or-skip-link:focus-visible {
+  box-shadow: var(--shadow-overlay);
   transform: translateY(0);
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;

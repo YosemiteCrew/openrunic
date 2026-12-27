@@ -42,30 +42,31 @@ fn a_feature_stands_in_the_table_of_its_area_with_every_pillar_it_is_for() {
     assert_eq!(
         below(&page, "### Clinical core"),
         "\
-| Feature              | State           | Hospitals | Patients | Developers | Medicines | Described in                                        |
-| -------------------- | --------------- | --------- | -------- | ---------- | --------- | --------------------------------------------------- |
-| Patient registration | ● Available now | ✓         |          |            |           | [capability map](emr-capabilities.md#clinical-core) |
-| Immunisations        | ● Available now | ✓         | ✓        |            |           | [capability map](emr-capabilities.md#clinical-core) |
-| Pictures             | ◐ Next          | ✓         |          |            |           | [capability map](emr-capabilities.md#clinical-core) |
-| Allergies            | ● Available now | ✓         | ✓        | ✓          |           | [capability map](emr-capabilities.md#clinical-core) |
-| Goals in the `chart` | ◇ Planned       | ✓         | ✓        |            |           | [#7](https://example.org/7)                         |
-| Guided \"workflows\"   | ◇ Planned       | ✓         | ✓        | ✓          |           | [#8](https://example.org/8)                         |"
+| Feature              | State           | Hospitals | Patients | Developers | Pharma | Described in                                        |
+| -------------------- | --------------- | --------- | -------- | ---------- | ------ | --------------------------------------------------- |
+| Patient registration | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#clinical-core) |
+| Immunisations        | ● Available now | ✓         | ✓        |            |        | [capability map](emr-capabilities.md#clinical-core) |
+| Pictures             | ◐ Next          | ✓         |          |            |        | [capability map](emr-capabilities.md#clinical-core) |
+| Allergies            | ● Available now | ✓         | ✓        | ✓          |        | [capability map](emr-capabilities.md#clinical-core) |
+| Goals in the `chart` | ◇ Planned       | ✓         | ✓        |            |        | [#7](https://example.org/7)                         |
+| Guided \"workflows\"   | ◇ Planned       | ✓         | ✓        | ✓          |        | [#8](https://example.org/8)                         |"
     );
     assert_eq!(
         below(&page, "### Prescribing"),
         "\
-| Feature          | State           | Hospitals | Patients | Developers | Medicines | Described in                                      |
-| ---------------- | --------------- | --------- | -------- | ---------- | --------- | ------------------------------------------------- |
-| Refills: library | ● Available now | ✓         |          |            |           | [capability map](emr-capabilities.md#prescribing) |
-| EPCS             | ○ Later         | ✓         |          |            |           | [capability map](emr-capabilities.md#prescribing) |
-| A second viewer  | ◐ Next          |           |          | ✓          |           | [capability map](emr-capabilities.md#prescribing) |"
+| Feature          | State           | Hospitals | Patients | Developers | Pharma | Described in                                      |
+| ---------------- | --------------- | --------- | -------- | ---------- | ------ | ------------------------------------------------- |
+| Refills: library | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#prescribing) |
+| EPCS             | ○ Later         | ✓         |          |            |        | [capability map](emr-capabilities.md#prescribing) |
+| A second viewer  | ◐ Next          |           |          | ✓          |        | [capability map](emr-capabilities.md#prescribing) |"
     );
     assert_eq!(
         below(&page, "### Studies at sites"),
         "\
-| Feature | State     | Hospitals | Patients | Developers | Medicines | Described in                |
-| ------- | --------- | --------- | -------- | ---------- | --------- | --------------------------- |
-| Consent | ◇ Planned |           | ✓        |            | ✓         | [#9](https://example.org/9) |"
+| Feature          | State     | Hospitals | Patients | Developers | Pharma | Described in                                                               |
+| ---------------- | --------- | --------- | -------- | ---------- | ------ | -------------------------------------------------------------------------- |
+| Consent          | ◇ Planned |           | ✓        |            | ✓      | [#9](https://example.org/9), [2 parts](planned-features.md#consent)        |
+| Drugs, \"batches\" | ◇ Planned |           |          |            | ✓      | [#10](https://example.org/10), [1 part](planned-features.md#drugs-batches) |"
     );
 }
 
@@ -99,12 +100,12 @@ fn the_picture_of_a_pillar_has_its_features_by_area_and_by_how_far_they_are() {
         ]
     );
     assert_eq!(
-        picture(&of("## Medicines")),
+        picture(&of("## Pharma")),
         [
             "flowchart LR",
-            "  pillar([\"Medicines\"]):::pillar",
+            "  pillar([\"Pharma\"]):::pillar",
             "  pillar --- a0[\"Studies at sites\"]:::area",
-            "  a0 -.- a0planned[\"◇ Consent\"]:::planned",
+            "  a0 -.- a0planned[\"◇ Consent (+2)<br/>◇ Drugs, #quot;batches#quot; (+1)\"]:::planned",
         ]
     );
     // What is for all of them would otherwise be drawn three times.
@@ -138,7 +139,7 @@ fn the_figures_count_a_feature_in_each_pillar_it_is_for() {
             ("● Available now", "4"),
             ("◐ Next", "2"),
             ("○ Later", "1"),
-            ("◇ Planned", "3"),
+            ("◇ Planned", "4"),
         ]
     );
     let glance = below(page, "## At a glance");
@@ -156,8 +157,8 @@ fn the_figures_count_a_feature_in_each_pillar_it_is_for() {
             "    Developers",
             "      Clinical core, 1 of 2",
             "      Prescribing, 0 of 1",
-            "    Medicines",
-            "      Studies at sites, 0 of 1",
+            "    Pharma",
+            "      Studies at sites, 0 of 2",
         ]
     );
     let figures = |pillar: &str| {
@@ -171,7 +172,8 @@ fn the_figures_count_a_feature_in_each_pillar_it_is_for() {
     assert_eq!(figures("Hospitals"), "4 1 1 2");
     assert_eq!(figures("Patients"), "2 0 0 3");
     assert_eq!(figures("Developers"), "1 1 0 1");
-    assert_eq!(figures("Medicines"), "0 0 0 1");
+    assert_eq!(figures("Pharma"), "0 0 0 2");
+    assert!(page.contains("\n\nWhat is planned has 3 parts besides, "));
 }
 
 /// Everything here would leave a feature off the map, or show it as something that it is not.
@@ -179,7 +181,7 @@ fn the_figures_count_a_feature_in_each_pillar_it_is_for() {
 fn a_row_that_the_map_cannot_show_is_refused() {
     let done = "docs/emr-capabilities.md";
     let planned = "docs/planned-features.md";
-    let every = "Write All, or some of Hospitals, Patients, Developers, Medicines";
+    let every = "Write All, or some of Hospitals, Patients, Developers, Pharma";
     for (file, row, instead, why) in [
         (
             done,
@@ -195,7 +197,7 @@ fn a_row_that_the_map_cannot_show_is_refused() {
         ),
         (
             planned,
-            "| Consent | **Planned** | Patients, Medicines |",
+            "| Consent | **Planned** | Patients, Pharma |",
             "| Consent | **Planned** | Patients, All |",
             format!("“Consent” is for “Patients, All”. {every}"),
         ),
@@ -210,6 +212,15 @@ fn a_row_that_the_map_cannot_show_is_refused() {
             "| [#9](https://example.org/9) |",
             "| Later |",
             "nothing describes “Consent”".to_owned(),
+        ),
+        // The feature was given another name, and the list of its parts was forgotten.
+        (
+            planned,
+            "\n### Consent\n",
+            "\n### Agreement\n",
+            "“[#11](https://example.org/11) Consent of a child” stands under no feature. Its heading has to be the name of \
+             one"
+                .to_owned(),
         ),
     ] {
         let made = repository();
@@ -237,7 +248,7 @@ fn a_map_without_the_newest_plan_is_out_of_date() {
     let rows = fs::read_to_string(&planned).unwrap();
     fs::write(
         &planned,
-        rows.replace("| Consent |", "| Consent on paper |"),
+        rows.replace("| Guided \"workflows\" |", "| Guided on paper |"),
     )
     .unwrap();
     let ran = xtask(made.path(), &["roadmap", "--check"], &[]);
@@ -249,5 +260,5 @@ fn a_map_without_the_newest_plan_is_out_of_date() {
     };
     assert_eq!(ran, stale);
     assert_eq!(fs::read_to_string(made.path().join(MAP)).unwrap(), before);
-    assert!(drawn(&made).contains("| Consent on paper |"));
+    assert!(drawn(&made).contains("| Guided on paper "));
 }

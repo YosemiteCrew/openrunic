@@ -12,11 +12,15 @@ moves there.
 | ● Available now | In the current release. What stands after a colon says how far it goes               |       45 |
 | ◐ Next          | The place where it plugs in is there. What plugs in needs a licence or a certificate |        5 |
 | ○ Later         | Waits for a body outside of this repository                                          |        3 |
-| ◇ Planned       | Described and not there yet                                                          |       46 |
+| ◇ Planned       | Described and not there yet                                                          |       55 |
+
+What is planned has 222 parts besides, each with an issue of its own. A figure such as (+3) in a picture says how many
+a feature has, and [what is planned](planned-features.md) lists them.
 
 ## At a glance
 
 ```mermaid
+%%{init: {"theme": "base", "themeVariables": {"git0": "#8A5A2B", "gitBranchLabel0": "#FFFFFF", "cScale1": "#2F7D4A", "cScaleLabel1": "#FFFFFF", "cScale2": "#3B6EA8", "cScaleLabel2": "#FFFFFF", "cScale3": "#7A5195", "cScaleLabel3": "#FFFFFF", "cScale4": "#A3462F", "cScaleLabel4": "#FFFFFF"}}}%%
 mindmap
   root((openrunic))
     Hospitals
@@ -26,28 +30,30 @@ mindmap
       Revenue cycle, 5 of 9
       Quality and compliance, 5 of 6
       Platform, 11 of 14
-      Studies, 0 of 2
+      Studies, 0 of 5
+      From molecule to patient, 0 of 1
       Across all areas, 0 of 1
     Patients
       Clinical core, 3 of 4
+      Prescribing, 0 of 1
       Revenue cycle, 1 of 2
       Quality and compliance, 2 of 2
       Platform, 9 of 12
-      Prescribing, 0 of 1
-      Studies, 0 of 3
+      Studies, 0 of 6
+      From molecule to patient, 0 of 1
       Across all areas, 0 of 1
     Developers
       Clinical core, 1 of 1
       Interoperability, 9 of 10
       Quality and compliance, 2 of 3
       Platform, 4 of 5
-      Across all areas, 0 of 3
-    Medicines
+      Across all areas, 0 of 4
+    Pharma
       The way in, 0 of 4
       Shared foundations, 0 of 5
-      Studies, 0 of 9
-      From molecule to pharmacy, 0 of 5
-      Across all areas, 0 of 8
+      Studies, 0 of 15
+      From molecule to patient, 0 of 7
+      Across all areas, 0 of 9
 ```
 
 The figures say how many features of an area are available now. A feature that is for several pillars counts in each of
@@ -55,26 +61,27 @@ them.
 
 | Pillar     | Whom it is for                                                             | Available now | Next | Later | Planned |
 | ---------- | -------------------------------------------------------------------------- | ------------: | ---: | ----: | ------: |
-| Hospitals  | Care teams and the front desk, in the staff app                            |            40 |    5 |     3 |      17 |
-| Patients   | Patients and those who look after them, in the portal                      |            15 |    0 |     0 |      10 |
-| Developers | Everybody who builds on top, through open standards                        |            16 |    0 |     1 |       5 |
-| Medicines  | Those who develop, test, make and supply medicines, in a workspace to come |             0 |    0 |     0 |      31 |
+| Hospitals  | Care teams and the front desk, in the staff app                            |            40 |    5 |     3 |      21 |
+| Patients   | Patients and those who look after them, in the portal                      |            15 |    0 |     0 |      14 |
+| Developers | Everybody who builds on top, through open standards                        |            16 |    0 |     1 |       6 |
+| Pharma     | Those who develop, test, make and supply medicines, in a workspace to come |             0 |    0 |     0 |      40 |
 
 ## How the pillars fit together
 
 ```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 300}}}%%
 flowchart TB
   hospitals["Hospitals<br/>the staff app"]:::now
   patients["Patients<br/>the patient portal"]:::now
   developers["Developers<br/>the API and its standards"]:::now
-  medicines["Medicines<br/>a workspace of its own"]:::planned
-  shared["sign-in, permissions, separate practices, the audit trail, self-hosting"]:::area
+  pharma["Pharma<br/>a workspace of its own"]:::planned
+  shared["What they stand on<br/>sign-in, permissions, separate practices, the audit trail, self-hosting"]:::area
   hospitals -->|"record, visits, messages, forms, bills"| patients
   patients -->|"answers, filled-in forms"| hospitals
   developers <-->|"FHIR R4, SMART apps, CDS Hooks, HL7 v2, X12, C-CDA"| hospitals
-  hospitals -.->|"visits and results of a study"| medicines
-  medicines -.->|"consent, questionnaires"| patients
-  medicines -.->|"events, webhooks, exports"| developers
+  hospitals -.->|"visits and results of a study"| pharma
+  pharma -.->|"consent, questionnaires"| patients
+  pharma -.->|"events, webhooks, exports"| developers
   hospitals --- shared
   patients --- shared
   developers --- shared
@@ -137,9 +144,11 @@ flowchart LR
   a5 --- a5now["● Forms engine<br/>● Assistant / agentic layer<br/>● Document management and scanning: API only<br/>● DICOM / imaging: API only<br/>● Telehealth: staff-run visits<br/>● Internationalisation<br/>● Inventory and dispensing: API only"]:::now
   a5 -.- a5planned["◇ Appointments asked for and cancelled in the portal<br/>◇ Stockroom screens<br/>◇ Guided workflows for staff, patients and integrators"]:::planned
   pillar --- a6["Studies"]:::area
-  a6 -.- a6planned["◇ Trial data, filled in from the clinical record where a site runs openrunic<br/>◇ Participants found in the practice and invited by their own clinician"]:::planned
-  pillar --- a7["Across all areas"]:::area
-  a7 -.- a7planned["◇ Research data shared lawfully by care providers"]:::planned
+  a6 -.- a6planned["◇ Trial data, filled in from the clinical record where a site runs openrunic (+18)<br/>◇ Results of a study reviewed by the investigators at the site<br/>◇ One profile of a site for every study it is asked to join<br/>◇ Ethics committee reviews, from the submission to the letter (+5)<br/>◇ Participants found in the practice and invited by their own clinician (+2)"]:::planned
+  pillar --- a7["From molecule to patient"]:::area
+  a7 -.- a7planned["◇ Approved medical content that doctors can look up"]:::planned
+  pillar --- a8["Across all areas"]:::area
+  a8 -.- a8planned["◇ Research data shared lawfully by care providers (+4)"]:::planned
   classDef pillar fill:#2B2A26,stroke:#8A8272,color:#FFFFFF
   classDef area fill:#F3EFE6,stroke:#8A8272,color:#2B2A26
   classDef now fill:#E3F1E5,stroke:#2F7D4A,color:#12351B
@@ -159,18 +168,20 @@ flowchart LR
   pillar --- a0["Clinical core"]:::area
   a0 --- a0now["● Problem list, allergies, medications<br/>● Orders, specimens, results<br/>● Immunisations"]:::now
   a0 -.- a0planned["◇ Care plans, goals and care teams written in the chart"]:::planned
-  pillar --- a1["Revenue cycle"]:::area
-  a1 --- a1now["● Charge capture, claims, payments, remittance, statements"]:::now
-  a1 -.- a1planned["◇ Bills paid in the portal"]:::planned
-  pillar --- a2["Platform"]:::area
-  a2 --- a2now["● Patient portal: reads, sign-in, messaging, forms<br/>● Forms engine<br/>● Assistant / agentic layer<br/>● Telehealth: staff-run visits<br/>● Internationalisation"]:::now
-  a2 -.- a2planned["◇ Appointments asked for and cancelled in the portal<br/>◇ Workspace for outside experts with records behind it<br/>◇ Guided workflows for staff, patients and integrators"]:::planned
-  pillar --- a3["Prescribing"]:::area
-  a3 -.- a3planned["◇ Directory of pharmacies to choose from"]:::planned
+  pillar --- a1["Prescribing"]:::area
+  a1 -.- a1planned["◇ Directory of pharmacies to choose from"]:::planned
+  pillar --- a2["Revenue cycle"]:::area
+  a2 --- a2now["● Charge capture, claims, payments, remittance, statements"]:::now
+  a2 -.- a2planned["◇ Bills paid in the portal"]:::planned
+  pillar --- a3["Platform"]:::area
+  a3 --- a3now["● Patient portal: reads, sign-in, messaging, forms<br/>● Forms engine<br/>● Assistant / agentic layer<br/>● Telehealth: staff-run visits<br/>● Internationalisation"]:::now
+  a3 -.- a3planned["◇ Appointments asked for and cancelled in the portal<br/>◇ Workspace for outside experts with records behind it<br/>◇ Guided workflows for staff, patients and integrators"]:::planned
   pillar --- a4["Studies"]:::area
-  a4 -.- a4planned["◇ Participants found in the practice and invited by their own clinician<br/>◇ One app for participants: questionnaires, consent and visits<br/>◇ Caregivers and representatives with a login of their own"]:::planned
-  pillar --- a5["Across all areas"]:::area
-  a5 -.- a5planned["◇ Research data shared lawfully by care providers"]:::planned
+  a4 -.- a4planned["◇ Participants found in the practice and invited by their own clinician (+2)<br/>◇ Studies that people find for themselves<br/>◇ One app for participants: questionnaires, consent and visits<br/>◇ Questionnaires that say when they are due, late or closed<br/>◇ Study card that a participant can show to any doctor<br/>◇ Caregivers and representatives with a login of their own"]:::planned
+  pillar --- a5["From molecule to patient"]:::area
+  a5 -.- a5planned["◇ Support for patients on the way to their therapy"]:::planned
+  pillar --- a6["Across all areas"]:::area
+  a6 -.- a6planned["◇ Research data shared lawfully by care providers (+4)"]:::planned
   classDef pillar fill:#2B2A26,stroke:#8A8272,color:#FFFFFF
   classDef area fill:#F3EFE6,stroke:#8A8272,color:#2B2A26
   classDef now fill:#E3F1E5,stroke:#2F7D4A,color:#12351B
@@ -197,7 +208,7 @@ flowchart LR
   pillar --- a3["Platform"]:::area
   a3 -.- a3planned["◇ Guided workflows for staff, patients and integrators"]:::planned
   pillar --- a4["Across all areas"]:::area
-  a4 -.- a4planned["◇ One API with events, webhooks and recorded exports<br/>◇ Typed client libraries and extension points<br/>◇ Sandbox for the public API"]:::planned
+  a4 -.- a4planned["◇ Assistants of your own, connected with your own access<br/>◇ One API with events, webhooks and recorded exports (+8)<br/>◇ Typed client libraries and extension points<br/>◇ Sandbox for the public API"]:::planned
   classDef pillar fill:#2B2A26,stroke:#8A8272,color:#FFFFFF
   classDef area fill:#F3EFE6,stroke:#8A8272,color:#2B2A26
   classDef now fill:#E3F1E5,stroke:#2F7D4A,color:#12351B
@@ -206,24 +217,24 @@ flowchart LR
   classDef planned fill:#E6EEF8,stroke:#3B6EA8,color:#14304F,stroke-dasharray:5 4
 ```
 
-## Medicines
+## Pharma
 
 Those who develop, test, make and supply medicines, in a workspace to come.
 
 ```mermaid
 %%{init: {"flowchart": {"wrappingWidth": 520}}}%%
 flowchart LR
-  pillar(["Medicines"]):::pillar
+  pillar(["Pharma"]):::pillar
   pillar --- a0["The way in"]:::area
-  a0 -.- a0planned["◇ Landing page and request for access<br/>◇ Sign-in of its own, also with the account of a company<br/>◇ Organisations, members and roles<br/>◇ One inbox for work and approvals"]:::planned
+  a0 -.- a0planned["◇ Landing page and request for access (+1)<br/>◇ Sign-in of its own, also with the account of a company (+1)<br/>◇ Organisations, members and roles<br/>◇ One inbox for work and approvals (+3)"]:::planned
   pillar --- a1["Shared foundations"]:::area
-  a1 -.- a1planned["◇ Master records, identifiers, units and dates<br/>◇ Access across organisations, with duties kept apart<br/>◇ Signatures and an audit trail that hold up at an inspection<br/>◇ Deadlines, escalation and proof of every notice<br/>◇ Register of licences, named people and expiries"]:::planned
+  a1 -.- a1planned["◇ Master records, identifiers, units and dates (+1)<br/>◇ Access across organisations, with duties kept apart (+1)<br/>◇ Signatures and an audit trail that hold up at an inspection (+3)<br/>◇ Deadlines, escalation and proof of every notice (+1)<br/>◇ Register of licences, named people and expiries"]:::planned
   pillar --- a2["Studies"]:::area
-  a2 -.- a2planned["◇ Studies designed from governed standards<br/>◇ Trial data, filled in from the clinical record where a site runs openrunic<br/>◇ Studies planned, run, monitored and closed<br/>◇ Trial master file, ready for an inspection<br/>◇ Participants found in the practice and invited by their own clinician<br/>◇ One app for participants: questionnaires, consent and visits<br/>◇ Caregivers and representatives with a login of their own<br/>◇ Randomisation, study supplies and specimens<br/>◇ Reproducible analyses, datasets and reports"]:::planned
-  pillar --- a3["From molecule to pharmacy"]:::area
-  a3 -.- a3planned["◇ Medicine pipeline and non-clinical safety<br/>◇ Medicines made, released, shipped and recalled<br/>◇ Registrations, submissions and labels<br/>◇ Adverse event reports and safety duties<br/>◇ Medical, commercial and real-world evidence"]:::planned
+  a2 -.- a2planned["◇ Studies designed from governed standards (+4)<br/>◇ Trial data, filled in from the clinical record where a site runs openrunic (+18)<br/>◇ Results of a study reviewed by the investigators at the site<br/>◇ Studies planned, run, monitored and closed (+18)<br/>◇ One profile of a site for every study it is asked to join<br/>◇ Ethics committee reviews, from the submission to the letter (+5)<br/>◇ Trial master file, ready for an inspection (+4)<br/>◇ Participants found in the practice and invited by their own clinician (+2)<br/>◇ Studies that people find for themselves<br/>◇ One app for participants: questionnaires, consent and visits<br/>◇ Questionnaires that say when they are due, late or closed<br/>◇ Study card that a participant can show to any doctor<br/>◇ Caregivers and representatives with a login of their own<br/>◇ Randomisation, study supplies and specimens (+14)<br/>◇ Reproducible analyses, datasets and reports (+8)"]:::planned
+  pillar --- a3["From molecule to patient"]:::area
+  a3 -.- a3planned["◇ Medicine pipeline and non-clinical safety (+11)<br/>◇ Medicines made, released, shipped and recalled (+15)<br/>◇ Registrations, submissions and labels (+19)<br/>◇ Adverse event reports and safety duties (+16)<br/>◇ Medical, commercial and real-world evidence (+41)<br/>◇ Approved medical content that doctors can look up<br/>◇ Support for patients on the way to their therapy"]:::planned
   pillar --- a4["Across all areas"]:::area
-  a4 -.- a4planned["◇ Quality system and validation<br/>◇ Research data shared lawfully by care providers<br/>◇ Assistant suggestions that a person accepts or rejects<br/>◇ Records brought in from other systems, and a way out<br/>◇ One API with events, webhooks and recorded exports<br/>◇ Typed client libraries and extension points<br/>◇ Sandbox for the public API<br/>◇ One complete reference study as proof"]:::planned
+  a4 -.- a4planned["◇ Quality system and validation (+18)<br/>◇ Research data shared lawfully by care providers (+4)<br/>◇ Assistant suggestions that a person accepts or rejects (+3)<br/>◇ Assistants of your own, connected with your own access<br/>◇ Records brought in from other systems, and a way out (+3)<br/>◇ One API with events, webhooks and recorded exports (+8)<br/>◇ Typed client libraries and extension points<br/>◇ Sandbox for the public API<br/>◇ One complete reference study as proof"]:::planned
   classDef pillar fill:#2B2A26,stroke:#8A8272,color:#FFFFFF
   classDef area fill:#F3EFE6,stroke:#8A8272,color:#2B2A26
   classDef now fill:#E3F1E5,stroke:#2F7D4A,color:#12351B
@@ -236,154 +247,163 @@ flowchart LR
 
 ### Clinical core
 
-| Feature                                                             | State           | Hospitals | Patients | Developers | Medicines | Described in                                                 |
-| ------------------------------------------------------------------- | --------------- | --------- | -------- | ---------- | --------- | ------------------------------------------------------------ |
-| Patient registration, demographics                                  | ● Available now | ✓         |          |            |           | [capability map](emr-capabilities.md#clinical-core)          |
-| Scheduling, flow board                                              | ● Available now | ✓         |          |            |           | [capability map](emr-capabilities.md#clinical-core)          |
-| Encounters, clinical notes                                          | ● Available now | ✓         |          |            |           | [capability map](emr-capabilities.md#clinical-core)          |
-| Problem list, allergies, medications                                | ● Available now | ✓         | ✓        |            |           | [capability map](emr-capabilities.md#clinical-core)          |
-| Orders, specimens, results                                          | ● Available now | ✓         | ✓        |            |           | [capability map](emr-capabilities.md#clinical-core)          |
-| Immunisations                                                       | ● Available now | ✓         | ✓        |            |           | [capability map](emr-capabilities.md#clinical-core)          |
-| Allergy screening at prescribing                                    | ● Available now | ✓         |          |            |           | [capability map](emr-capabilities.md#clinical-core)          |
-| Duplicate therapy screening                                         | ● Available now | ✓         |          |            |           | [capability map](emr-capabilities.md#clinical-core)          |
-| Drug-drug interactions                                              | ◐ Next          | ✓         |          |            |           | [capability map](emr-capabilities.md#clinical-core)          |
-| Dose range, renal and weight dosing                                 | ◐ Next          | ✓         |          |            |           | [capability map](emr-capabilities.md#clinical-core)          |
-| Vitals with growth percentiles                                      | ● Available now | ✓         |          |            |           | [capability map](emr-capabilities.md#clinical-core)          |
-| Clinical decision support (CDS Hooks)                               | ● Available now | ✓         |          | ✓          |           | [capability map](emr-capabilities.md#clinical-core)          |
-| Referral management                                                 | ● Available now | ✓         |          |            |           | [capability map](emr-capabilities.md#clinical-core)          |
-| Care plans, goals and care teams written in the chart               | ◇ Planned       | ✓         | ✓        |            |           | [#299](https://github.com/YosemiteCrew/openrunic/issues/299) |
-| Referral cases that show what is missing and who does the next step | ◇ Planned       | ✓         |          |            |           | [#471](https://github.com/YosemiteCrew/openrunic/issues/471) |
-| Imaging studies shown in the chart                                  | ◇ Planned       | ✓         |          |            |           | [capability map](emr-capabilities.md#platform)               |
-| Incoming documents sorted on a screen                               | ◇ Planned       | ✓         |          |            |           | [capability map](emr-capabilities.md#platform)               |
+| Feature                                                             | State           | Hospitals | Patients | Developers | Pharma | Described in                                                 |
+| ------------------------------------------------------------------- | --------------- | --------- | -------- | ---------- | ------ | ------------------------------------------------------------ |
+| Patient registration, demographics                                  | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#clinical-core)          |
+| Scheduling, flow board                                              | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#clinical-core)          |
+| Encounters, clinical notes                                          | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#clinical-core)          |
+| Problem list, allergies, medications                                | ● Available now | ✓         | ✓        |            |        | [capability map](emr-capabilities.md#clinical-core)          |
+| Orders, specimens, results                                          | ● Available now | ✓         | ✓        |            |        | [capability map](emr-capabilities.md#clinical-core)          |
+| Immunisations                                                       | ● Available now | ✓         | ✓        |            |        | [capability map](emr-capabilities.md#clinical-core)          |
+| Allergy screening at prescribing                                    | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#clinical-core)          |
+| Duplicate therapy screening                                         | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#clinical-core)          |
+| Drug-drug interactions                                              | ◐ Next          | ✓         |          |            |        | [capability map](emr-capabilities.md#clinical-core)          |
+| Dose range, renal and weight dosing                                 | ◐ Next          | ✓         |          |            |        | [capability map](emr-capabilities.md#clinical-core)          |
+| Vitals with growth percentiles                                      | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#clinical-core)          |
+| Clinical decision support (CDS Hooks)                               | ● Available now | ✓         |          | ✓          |        | [capability map](emr-capabilities.md#clinical-core)          |
+| Referral management                                                 | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#clinical-core)          |
+| Care plans, goals and care teams written in the chart               | ◇ Planned       | ✓         | ✓        |            |        | [#299](https://github.com/YosemiteCrew/openrunic/issues/299) |
+| Referral cases that show what is missing and who does the next step | ◇ Planned       | ✓         |          |            |        | [#471](https://github.com/YosemiteCrew/openrunic/issues/471) |
+| Imaging studies shown in the chart                                  | ◇ Planned       | ✓         |          |            |        | [capability map](emr-capabilities.md#platform)               |
+| Incoming documents sorted on a screen                               | ◇ Planned       | ✓         |          |            |        | [capability map](emr-capabilities.md#platform)               |
 
 ### Interoperability
 
-| Feature                                                          | State           | Hospitals | Patients | Developers | Medicines | Described in                                                 |
-| ---------------------------------------------------------------- | --------------- | --------- | -------- | ---------- | --------- | ------------------------------------------------------------ |
-| FHIR R4 boundary                                                 | ● Available now |           |          | ✓          |           | [capability map](emr-capabilities.md#interoperability)       |
-| SMART on FHIR discovery                                          | ● Available now |           |          | ✓          |           | [capability map](emr-capabilities.md#interoperability)       |
-| SMART app launch and token exchange                              | ● Available now |           |          | ✓          |           | [capability map](emr-capabilities.md#interoperability)       |
-| X12 eligibility (270/271)                                        | ● Available now | ✓         |          | ✓          |           | [capability map](emr-capabilities.md#interoperability)       |
-| X12 claims (837P), remittance (835), status (277), ack (999)     | ● Available now | ✓         |          | ✓          |           | [capability map](emr-capabilities.md#interoperability)       |
-| Prior authorisation (278)                                        | ● Available now | ✓         |          | ✓          |           | [capability map](emr-capabilities.md#interoperability)       |
-| Bulk FHIR export (`$export`)                                     | ● Available now |           |          | ✓          |           | [capability map](emr-capabilities.md#interoperability)       |
-| C-CDA generate and import                                        | ● Available now | ✓         |          | ✓          |           | [capability map](emr-capabilities.md#interoperability)       |
-| HL7 v2 interfaces (ADT, ORU, ORM, VXU): codec                    | ● Available now | ✓         |          | ✓          |           | [capability map](emr-capabilities.md#interoperability)       |
-| Direct secure messaging                                          | ○ Later         | ✓         |          |            |           | [capability map](emr-capabilities.md#interoperability)       |
-| Immunisation registry submission                                 | ● Available now | ✓         |          |            |           | [capability map](emr-capabilities.md#interoperability)       |
-| Immunisation reports with everything the national guide asks for | ◇ Planned       | ✓         |          |            |           | [#937](https://github.com/YosemiteCrew/openrunic/issues/937) |
-| Preview of a C-CDA document before anything is imported          | ◇ Planned       | ✓         |          | ✓          |           | [#477](https://github.com/YosemiteCrew/openrunic/issues/477) |
+| Feature                                                          | State           | Hospitals | Patients | Developers | Pharma | Described in                                                 |
+| ---------------------------------------------------------------- | --------------- | --------- | -------- | ---------- | ------ | ------------------------------------------------------------ |
+| FHIR R4 boundary                                                 | ● Available now |           |          | ✓          |        | [capability map](emr-capabilities.md#interoperability)       |
+| SMART on FHIR discovery                                          | ● Available now |           |          | ✓          |        | [capability map](emr-capabilities.md#interoperability)       |
+| SMART app launch and token exchange                              | ● Available now |           |          | ✓          |        | [capability map](emr-capabilities.md#interoperability)       |
+| X12 eligibility (270/271)                                        | ● Available now | ✓         |          | ✓          |        | [capability map](emr-capabilities.md#interoperability)       |
+| X12 claims (837P), remittance (835), status (277), ack (999)     | ● Available now | ✓         |          | ✓          |        | [capability map](emr-capabilities.md#interoperability)       |
+| Prior authorisation (278)                                        | ● Available now | ✓         |          | ✓          |        | [capability map](emr-capabilities.md#interoperability)       |
+| Bulk FHIR export (`$export`)                                     | ● Available now |           |          | ✓          |        | [capability map](emr-capabilities.md#interoperability)       |
+| C-CDA generate and import                                        | ● Available now | ✓         |          | ✓          |        | [capability map](emr-capabilities.md#interoperability)       |
+| HL7 v2 interfaces (ADT, ORU, ORM, VXU): codec                    | ● Available now | ✓         |          | ✓          |        | [capability map](emr-capabilities.md#interoperability)       |
+| Direct secure messaging                                          | ○ Later         | ✓         |          |            |        | [capability map](emr-capabilities.md#interoperability)       |
+| Immunisation registry submission                                 | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#interoperability)       |
+| Immunisation reports with everything the national guide asks for | ◇ Planned       | ✓         |          |            |        | [#937](https://github.com/YosemiteCrew/openrunic/issues/937) |
+| Preview of a C-CDA document before anything is imported          | ◇ Planned       | ✓         |          | ✓          |        | [#477](https://github.com/YosemiteCrew/openrunic/issues/477) |
 
 ### Prescribing
 
-| Feature                                               | State           | Hospitals | Patients | Developers | Medicines | Described in                                                 |
-| ----------------------------------------------------- | --------------- | --------- | -------- | ---------- | --------- | ------------------------------------------------------------ |
-| Prescription authoring, sign, cancel                  | ● Available now | ✓         |          |            |           | [capability map](emr-capabilities.md#prescribing)            |
-| Safety screening before signing: advisory             | ● Available now | ✓         |          |            |           | [capability map](emr-capabilities.md#prescribing)            |
-| Transmission to pharmacy                              | ◐ Next          | ✓         |          |            |           | [capability map](emr-capabilities.md#prescribing)            |
-| Controlled substances (EPCS)                          | ○ Later         | ✓         |          |            |           | [capability map](emr-capabilities.md#prescribing)            |
-| Formulary and benefit check                           | ◐ Next          | ✓         |          |            |           | [capability map](emr-capabilities.md#prescribing)            |
-| Directory of pharmacies to choose from                | ◇ Planned       | ✓         | ✓        |            |           | [#325](https://github.com/YosemiteCrew/openrunic/issues/325) |
-| Coverage and prior authorisation checked in the chart | ◇ Planned       | ✓         |          |            |           | [#790](https://github.com/YosemiteCrew/openrunic/issues/790) |
+| Feature                                               | State           | Hospitals | Patients | Developers | Pharma | Described in                                                 |
+| ----------------------------------------------------- | --------------- | --------- | -------- | ---------- | ------ | ------------------------------------------------------------ |
+| Prescription authoring, sign, cancel                  | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#prescribing)            |
+| Safety screening before signing: advisory             | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#prescribing)            |
+| Transmission to pharmacy                              | ◐ Next          | ✓         |          |            |        | [capability map](emr-capabilities.md#prescribing)            |
+| Controlled substances (EPCS)                          | ○ Later         | ✓         |          |            |        | [capability map](emr-capabilities.md#prescribing)            |
+| Formulary and benefit check                           | ◐ Next          | ✓         |          |            |        | [capability map](emr-capabilities.md#prescribing)            |
+| Directory of pharmacies to choose from                | ◇ Planned       | ✓         | ✓        |            |        | [#325](https://github.com/YosemiteCrew/openrunic/issues/325) |
+| Coverage and prior authorisation checked in the chart | ◇ Planned       | ✓         |          |            |        | [#790](https://github.com/YosemiteCrew/openrunic/issues/790) |
 
 ### Revenue cycle
 
-| Feature                                                  | State           | Hospitals | Patients | Developers | Medicines | Described in                                        |
-| -------------------------------------------------------- | --------------- | --------- | -------- | ---------- | --------- | --------------------------------------------------- |
-| Charge capture, claims, payments, remittance, statements | ● Available now | ✓         | ✓        |            |           | [capability map](emr-capabilities.md#revenue-cycle) |
-| Eligibility checking: local only                         | ● Available now | ✓         |          |            |           | [capability map](emr-capabilities.md#revenue-cycle) |
-| Fee schedules, contract rates: library                   | ● Available now | ✓         |          |            |           | [capability map](emr-capabilities.md#revenue-cycle) |
-| Sliding scale, self-pay discounts: library               | ● Available now | ✓         |          |            |           | [capability map](emr-capabilities.md#revenue-cycle) |
-| Collections and dunning                                  | ● Available now | ✓         |          |            |           | [capability map](emr-capabilities.md#revenue-cycle) |
-| CPT and ICD-10 code sets                                 | ◐ Next          | ✓         |          |            |           | [capability map](emr-capabilities.md#revenue-cycle) |
-| Eligibility asked of the payer                           | ◇ Planned       | ✓         |          |            |           | [capability map](emr-capabilities.md#revenue-cycle) |
-| Agreed rates used when charges are captured              | ◇ Planned       | ✓         |          |            |           | [capability map](emr-capabilities.md#revenue-cycle) |
-| Bills paid in the portal                                 | ◇ Planned       | ✓         | ✓        |            |           | [capability map](emr-capabilities.md#platform)      |
+| Feature                                                  | State           | Hospitals | Patients | Developers | Pharma | Described in                                        |
+| -------------------------------------------------------- | --------------- | --------- | -------- | ---------- | ------ | --------------------------------------------------- |
+| Charge capture, claims, payments, remittance, statements | ● Available now | ✓         | ✓        |            |        | [capability map](emr-capabilities.md#revenue-cycle) |
+| Eligibility checking: local only                         | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#revenue-cycle) |
+| Fee schedules, contract rates: library                   | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#revenue-cycle) |
+| Sliding scale, self-pay discounts: library               | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#revenue-cycle) |
+| Collections and dunning                                  | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#revenue-cycle) |
+| CPT and ICD-10 code sets                                 | ◐ Next          | ✓         |          |            |        | [capability map](emr-capabilities.md#revenue-cycle) |
+| Eligibility asked of the payer                           | ◇ Planned       | ✓         |          |            |        | [capability map](emr-capabilities.md#revenue-cycle) |
+| Agreed rates used when charges are captured              | ◇ Planned       | ✓         |          |            |        | [capability map](emr-capabilities.md#revenue-cycle) |
+| Bills paid in the portal                                 | ◇ Planned       | ✓         | ✓        |            |        | [capability map](emr-capabilities.md#platform)      |
 
 ### Quality and compliance
 
-| Feature                                    | State           | Hospitals | Patients | Developers | Medicines | Described in                                                 |
-| ------------------------------------------ | --------------- | --------- | -------- | ---------- | --------- | ------------------------------------------------------------ |
-| Hash-chained audit log                     | ● Available now | ✓         | ✓        | ✓          |           | [capability map](emr-capabilities.md#quality-and-compliance) |
-| Row-level security                         | ● Available now | ✓         | ✓        | ✓          |           | [capability map](emr-capabilities.md#quality-and-compliance) |
-| Break-glass access                         | ● Available now | ✓         |          |            |           | [capability map](emr-capabilities.md#quality-and-compliance) |
-| eCQM / quality measures                    | ● Available now | ✓         |          |            |           | [capability map](emr-capabilities.md#quality-and-compliance) |
-| MIPS / promoting interoperability: library | ● Available now | ✓         |          |            |           | [capability map](emr-capabilities.md#quality-and-compliance) |
-| ONC certification                          | ○ Later         | ✓         |          | ✓          |           | [capability map](emr-capabilities.md#quality-and-compliance) |
+| Feature                                    | State           | Hospitals | Patients | Developers | Pharma | Described in                                                 |
+| ------------------------------------------ | --------------- | --------- | -------- | ---------- | ------ | ------------------------------------------------------------ |
+| Hash-chained audit log                     | ● Available now | ✓         | ✓        | ✓          |        | [capability map](emr-capabilities.md#quality-and-compliance) |
+| Row-level security                         | ● Available now | ✓         | ✓        | ✓          |        | [capability map](emr-capabilities.md#quality-and-compliance) |
+| Break-glass access                         | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#quality-and-compliance) |
+| eCQM / quality measures                    | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#quality-and-compliance) |
+| MIPS / promoting interoperability: library | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#quality-and-compliance) |
+| ONC certification                          | ○ Later         | ✓         |          | ✓          |        | [capability map](emr-capabilities.md#quality-and-compliance) |
 
 ### Platform
 
-| Feature                                              | State           | Hospitals | Patients | Developers | Medicines | Described in                                                 |
-| ---------------------------------------------------- | --------------- | --------- | -------- | ---------- | --------- | ------------------------------------------------------------ |
-| Authentication and identity                          | ● Available now | ✓         | ✓        | ✓          |           | [capability map](emr-capabilities.md#platform)               |
-| Multi-tenant, multi-facility                         | ● Available now | ✓         | ✓        | ✓          |           | [capability map](emr-capabilities.md#platform)               |
-| Roles and permissions                                | ● Available now | ✓         | ✓        | ✓          |           | [capability map](emr-capabilities.md#platform)               |
-| Patient portal: reads, sign-in, messaging, forms     | ● Available now |           | ✓        |            |           | [capability map](emr-capabilities.md#platform)               |
-| Forms engine                                         | ● Available now | ✓         | ✓        |            |           | [capability map](emr-capabilities.md#platform)               |
-| Self-hosting, backup, restore, upgrade               | ● Available now | ✓         | ✓        | ✓          |           | [capability map](emr-capabilities.md#platform)               |
-| Assistant / agentic layer                            | ● Available now | ✓         | ✓        |            |           | [capability map](emr-capabilities.md#platform)               |
-| Document management and scanning: API only           | ● Available now | ✓         |          |            |           | [capability map](emr-capabilities.md#platform)               |
-| DICOM / imaging: API only                            | ● Available now | ✓         |          |            |           | [capability map](emr-capabilities.md#platform)               |
-| Telehealth: staff-run visits                         | ● Available now | ✓         | ✓        |            |           | [capability map](emr-capabilities.md#platform)               |
-| Internationalisation                                 | ● Available now | ✓         | ✓        |            |           | [capability map](emr-capabilities.md#platform)               |
-| Inventory and dispensing: API only                   | ● Available now | ✓         |          |            |           | [capability map](emr-capabilities.md#platform)               |
-| Appointments asked for and cancelled in the portal   | ◇ Planned       | ✓         | ✓        |            |           | [capability map](emr-capabilities.md#platform)               |
-| Workspace for outside experts with records behind it | ◇ Planned       |           | ✓        |            |           | [#931](https://github.com/YosemiteCrew/openrunic/issues/931) |
-| Stockroom screens                                    | ◇ Planned       | ✓         |          |            |           | [capability map](emr-capabilities.md#platform)               |
-| Guided workflows for staff, patients and integrators | ◇ Planned       | ✓         | ✓        | ✓          |           | [#469](https://github.com/YosemiteCrew/openrunic/issues/469) |
+| Feature                                              | State           | Hospitals | Patients | Developers | Pharma | Described in                                                 |
+| ---------------------------------------------------- | --------------- | --------- | -------- | ---------- | ------ | ------------------------------------------------------------ |
+| Authentication and identity                          | ● Available now | ✓         | ✓        | ✓          |        | [capability map](emr-capabilities.md#platform)               |
+| Multi-tenant, multi-facility                         | ● Available now | ✓         | ✓        | ✓          |        | [capability map](emr-capabilities.md#platform)               |
+| Roles and permissions                                | ● Available now | ✓         | ✓        | ✓          |        | [capability map](emr-capabilities.md#platform)               |
+| Patient portal: reads, sign-in, messaging, forms     | ● Available now |           | ✓        |            |        | [capability map](emr-capabilities.md#platform)               |
+| Forms engine                                         | ● Available now | ✓         | ✓        |            |        | [capability map](emr-capabilities.md#platform)               |
+| Self-hosting, backup, restore, upgrade               | ● Available now | ✓         | ✓        | ✓          |        | [capability map](emr-capabilities.md#platform)               |
+| Assistant / agentic layer                            | ● Available now | ✓         | ✓        |            |        | [capability map](emr-capabilities.md#platform)               |
+| Document management and scanning: API only           | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#platform)               |
+| DICOM / imaging: API only                            | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#platform)               |
+| Telehealth: staff-run visits                         | ● Available now | ✓         | ✓        |            |        | [capability map](emr-capabilities.md#platform)               |
+| Internationalisation                                 | ● Available now | ✓         | ✓        |            |        | [capability map](emr-capabilities.md#platform)               |
+| Inventory and dispensing: API only                   | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#platform)               |
+| Appointments asked for and cancelled in the portal   | ◇ Planned       | ✓         | ✓        |            |        | [capability map](emr-capabilities.md#platform)               |
+| Workspace for outside experts with records behind it | ◇ Planned       |           | ✓        |            |        | [#931](https://github.com/YosemiteCrew/openrunic/issues/931) |
+| Stockroom screens                                    | ◇ Planned       | ✓         |          |            |        | [capability map](emr-capabilities.md#platform)               |
+| Guided workflows for staff, patients and integrators | ◇ Planned       | ✓         | ✓        | ✓          |        | [#469](https://github.com/YosemiteCrew/openrunic/issues/469) |
 
 ### The way in
 
-| Feature                                                | State     | Hospitals | Patients | Developers | Medicines | Described in                                                 |
-| ------------------------------------------------------ | --------- | --------- | -------- | ---------- | --------- | ------------------------------------------------------------ |
-| Landing page and request for access                    | ◇ Planned |           |          |            | ✓         | [#648](https://github.com/YosemiteCrew/openrunic/issues/648) |
-| Sign-in of its own, also with the account of a company | ◇ Planned |           |          |            | ✓         | [#649](https://github.com/YosemiteCrew/openrunic/issues/649) |
-| Organisations, members and roles                       | ◇ Planned |           |          |            | ✓         | [#650](https://github.com/YosemiteCrew/openrunic/issues/650) |
-| One inbox for work and approvals                       | ◇ Planned |           |          |            | ✓         | [#651](https://github.com/YosemiteCrew/openrunic/issues/651) |
+| Feature                                                | State     | Hospitals | Patients | Developers | Pharma | Described in                                                                                                                                      |
+| ------------------------------------------------------ | --------- | --------- | -------- | ---------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Landing page and request for access                    | ◇ Planned |           |          |            | ✓      | [#648](https://github.com/YosemiteCrew/openrunic/issues/648), [1 part](planned-features.md#landing-page-and-request-for-access)                   |
+| Sign-in of its own, also with the account of a company | ◇ Planned |           |          |            | ✓      | [#649](https://github.com/YosemiteCrew/openrunic/issues/649), [1 part](planned-features.md#sign-in-of-its-own-also-with-the-account-of-a-company) |
+| Organisations, members and roles                       | ◇ Planned |           |          |            | ✓      | [#650](https://github.com/YosemiteCrew/openrunic/issues/650)                                                                                      |
+| One inbox for work and approvals                       | ◇ Planned |           |          |            | ✓      | [#651](https://github.com/YosemiteCrew/openrunic/issues/651), [3 parts](planned-features.md#one-inbox-for-work-and-approvals)                     |
 
 ### Shared foundations
 
-| Feature                                                     | State     | Hospitals | Patients | Developers | Medicines | Described in                                                 |
-| ----------------------------------------------------------- | --------- | --------- | -------- | ---------- | --------- | ------------------------------------------------------------ |
-| Master records, identifiers, units and dates                | ◇ Planned |           |          |            | ✓         | [#652](https://github.com/YosemiteCrew/openrunic/issues/652) |
-| Access across organisations, with duties kept apart         | ◇ Planned |           |          |            | ✓         | [#653](https://github.com/YosemiteCrew/openrunic/issues/653) |
-| Signatures and an audit trail that hold up at an inspection | ◇ Planned |           |          |            | ✓         | [#654](https://github.com/YosemiteCrew/openrunic/issues/654) |
-| Deadlines, escalation and proof of every notice             | ◇ Planned |           |          |            | ✓         | [#655](https://github.com/YosemiteCrew/openrunic/issues/655) |
-| Register of licences, named people and expiries             | ◇ Planned |           |          |            | ✓         | [#656](https://github.com/YosemiteCrew/openrunic/issues/656) |
+| Feature                                                     | State     | Hospitals | Patients | Developers | Pharma | Described in                                                                                                                                             |
+| ----------------------------------------------------------- | --------- | --------- | -------- | ---------- | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Master records, identifiers, units and dates                | ◇ Planned |           |          |            | ✓      | [#652](https://github.com/YosemiteCrew/openrunic/issues/652), [1 part](planned-features.md#master-records-identifiers-units-and-dates)                   |
+| Access across organisations, with duties kept apart         | ◇ Planned |           |          |            | ✓      | [#653](https://github.com/YosemiteCrew/openrunic/issues/653), [1 part](planned-features.md#access-across-organisations-with-duties-kept-apart)           |
+| Signatures and an audit trail that hold up at an inspection | ◇ Planned |           |          |            | ✓      | [#654](https://github.com/YosemiteCrew/openrunic/issues/654), [3 parts](planned-features.md#signatures-and-an-audit-trail-that-hold-up-at-an-inspection) |
+| Deadlines, escalation and proof of every notice             | ◇ Planned |           |          |            | ✓      | [#655](https://github.com/YosemiteCrew/openrunic/issues/655), [1 part](planned-features.md#deadlines-escalation-and-proof-of-every-notice)               |
+| Register of licences, named people and expiries             | ◇ Planned |           |          |            | ✓      | [#656](https://github.com/YosemiteCrew/openrunic/issues/656)                                                                                             |
 
 ### Studies
 
-| Feature                                                                    | State     | Hospitals | Patients | Developers | Medicines | Described in                                                 |
-| -------------------------------------------------------------------------- | --------- | --------- | -------- | ---------- | --------- | ------------------------------------------------------------ |
-| Studies designed from governed standards                                   | ◇ Planned |           |          |            | ✓         | [#657](https://github.com/YosemiteCrew/openrunic/issues/657) |
-| Trial data, filled in from the clinical record where a site runs openrunic | ◇ Planned | ✓         |          |            | ✓         | [#658](https://github.com/YosemiteCrew/openrunic/issues/658) |
-| Studies planned, run, monitored and closed                                 | ◇ Planned |           |          |            | ✓         | [#659](https://github.com/YosemiteCrew/openrunic/issues/659) |
-| Trial master file, ready for an inspection                                 | ◇ Planned |           |          |            | ✓         | [#661](https://github.com/YosemiteCrew/openrunic/issues/661) |
-| Participants found in the practice and invited by their own clinician      | ◇ Planned | ✓         | ✓        |            | ✓         | [#662](https://github.com/YosemiteCrew/openrunic/issues/662) |
-| One app for participants: questionnaires, consent and visits               | ◇ Planned |           | ✓        |            | ✓         | [#858](https://github.com/YosemiteCrew/openrunic/issues/858) |
-| Caregivers and representatives with a login of their own                   | ◇ Planned |           | ✓        |            | ✓         | [#771](https://github.com/YosemiteCrew/openrunic/issues/771) |
-| Randomisation, study supplies and specimens                                | ◇ Planned |           |          |            | ✓         | [#664](https://github.com/YosemiteCrew/openrunic/issues/664) |
-| Reproducible analyses, datasets and reports                                | ◇ Planned |           |          |            | ✓         | [#667](https://github.com/YosemiteCrew/openrunic/issues/667) |
+| Feature                                                                    | State     | Hospitals | Patients | Developers | Pharma | Described in                                                                                                                                                            |
+| -------------------------------------------------------------------------- | --------- | --------- | -------- | ---------- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Studies designed from governed standards                                   | ◇ Planned |           |          |            | ✓      | [#657](https://github.com/YosemiteCrew/openrunic/issues/657), [4 parts](planned-features.md#studies-designed-from-governed-standards)                                   |
+| Trial data, filled in from the clinical record where a site runs openrunic | ◇ Planned | ✓         |          |            | ✓      | [#658](https://github.com/YosemiteCrew/openrunic/issues/658), [18 parts](planned-features.md#trial-data-filled-in-from-the-clinical-record-where-a-site-runs-openrunic) |
+| Results of a study reviewed by the investigators at the site               | ◇ Planned | ✓         |          |            | ✓      | [#722](https://github.com/YosemiteCrew/openrunic/issues/722)                                                                                                            |
+| Studies planned, run, monitored and closed                                 | ◇ Planned |           |          |            | ✓      | [#659](https://github.com/YosemiteCrew/openrunic/issues/659), [18 parts](planned-features.md#studies-planned-run-monitored-and-closed)                                  |
+| One profile of a site for every study it is asked to join                  | ◇ Planned | ✓         |          |            | ✓      | [#827](https://github.com/YosemiteCrew/openrunic/issues/827)                                                                                                            |
+| Ethics committee reviews, from the submission to the letter                | ◇ Planned | ✓         |          |            | ✓      | [#761](https://github.com/YosemiteCrew/openrunic/issues/761), [5 parts](planned-features.md#ethics-committee-reviews-from-the-submission-to-the-letter)                 |
+| Trial master file, ready for an inspection                                 | ◇ Planned |           |          |            | ✓      | [#661](https://github.com/YosemiteCrew/openrunic/issues/661), [4 parts](planned-features.md#trial-master-file-ready-for-an-inspection)                                  |
+| Participants found in the practice and invited by their own clinician      | ◇ Planned | ✓         | ✓        |            | ✓      | [#662](https://github.com/YosemiteCrew/openrunic/issues/662), [2 parts](planned-features.md#participants-found-in-the-practice-and-invited-by-their-own-clinician)      |
+| Studies that people find for themselves                                    | ◇ Planned |           | ✓        |            | ✓      | [#830](https://github.com/YosemiteCrew/openrunic/issues/830)                                                                                                            |
+| One app for participants: questionnaires, consent and visits               | ◇ Planned |           | ✓        |            | ✓      | [#858](https://github.com/YosemiteCrew/openrunic/issues/858)                                                                                                            |
+| Questionnaires that say when they are due, late or closed                  | ◇ Planned |           | ✓        |            | ✓      | [#818](https://github.com/YosemiteCrew/openrunic/issues/818)                                                                                                            |
+| Study card that a participant can show to any doctor                       | ◇ Planned |           | ✓        |            | ✓      | [#738](https://github.com/YosemiteCrew/openrunic/issues/738)                                                                                                            |
+| Caregivers and representatives with a login of their own                   | ◇ Planned |           | ✓        |            | ✓      | [#771](https://github.com/YosemiteCrew/openrunic/issues/771)                                                                                                            |
+| Randomisation, study supplies and specimens                                | ◇ Planned |           |          |            | ✓      | [#664](https://github.com/YosemiteCrew/openrunic/issues/664), [14 parts](planned-features.md#randomisation-study-supplies-and-specimens)                                |
+| Reproducible analyses, datasets and reports                                | ◇ Planned |           |          |            | ✓      | [#667](https://github.com/YosemiteCrew/openrunic/issues/667), [8 parts](planned-features.md#reproducible-analyses-datasets-and-reports)                                 |
 
-### From molecule to pharmacy
+### From molecule to patient
 
-| Feature                                        | State     | Hospitals | Patients | Developers | Medicines | Described in                                                 |
-| ---------------------------------------------- | --------- | --------- | -------- | ---------- | --------- | ------------------------------------------------------------ |
-| Medicine pipeline and non-clinical safety      | ◇ Planned |           |          |            | ✓         | [#670](https://github.com/YosemiteCrew/openrunic/issues/670) |
-| Medicines made, released, shipped and recalled | ◇ Planned |           |          |            | ✓         | [#665](https://github.com/YosemiteCrew/openrunic/issues/665) |
-| Registrations, submissions and labels          | ◇ Planned |           |          |            | ✓         | [#668](https://github.com/YosemiteCrew/openrunic/issues/668) |
-| Adverse event reports and safety duties        | ◇ Planned |           |          |            | ✓         | [#666](https://github.com/YosemiteCrew/openrunic/issues/666) |
-| Medical, commercial and real-world evidence    | ◇ Planned |           |          |            | ✓         | [#669](https://github.com/YosemiteCrew/openrunic/issues/669) |
+| Feature                                           | State     | Hospitals | Patients | Developers | Pharma | Described in                                                                                                                               |
+| ------------------------------------------------- | --------- | --------- | -------- | ---------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Medicine pipeline and non-clinical safety         | ◇ Planned |           |          |            | ✓      | [#670](https://github.com/YosemiteCrew/openrunic/issues/670), [11 parts](planned-features.md#medicine-pipeline-and-non-clinical-safety)    |
+| Medicines made, released, shipped and recalled    | ◇ Planned |           |          |            | ✓      | [#665](https://github.com/YosemiteCrew/openrunic/issues/665), [15 parts](planned-features.md#medicines-made-released-shipped-and-recalled) |
+| Registrations, submissions and labels             | ◇ Planned |           |          |            | ✓      | [#668](https://github.com/YosemiteCrew/openrunic/issues/668), [19 parts](planned-features.md#registrations-submissions-and-labels)         |
+| Adverse event reports and safety duties           | ◇ Planned |           |          |            | ✓      | [#666](https://github.com/YosemiteCrew/openrunic/issues/666), [16 parts](planned-features.md#adverse-event-reports-and-safety-duties)      |
+| Medical, commercial and real-world evidence       | ◇ Planned |           |          |            | ✓      | [#669](https://github.com/YosemiteCrew/openrunic/issues/669), [41 parts](planned-features.md#medical-commercial-and-real-world-evidence)   |
+| Approved medical content that doctors can look up | ◇ Planned | ✓         |          |            | ✓      | [#846](https://github.com/YosemiteCrew/openrunic/issues/846)                                                                               |
+| Support for patients on the way to their therapy  | ◇ Planned |           | ✓        |            | ✓      | [#789](https://github.com/YosemiteCrew/openrunic/issues/789)                                                                               |
 
 ### Across all areas
 
-| Feature                                                | State     | Hospitals | Patients | Developers | Medicines | Described in                                                 |
-| ------------------------------------------------------ | --------- | --------- | -------- | ---------- | --------- | ------------------------------------------------------------ |
-| Quality system and validation                          | ◇ Planned |           |          |            | ✓         | [#660](https://github.com/YosemiteCrew/openrunic/issues/660) |
-| Research data shared lawfully by care providers        | ◇ Planned | ✓         | ✓        |            | ✓         | [#663](https://github.com/YosemiteCrew/openrunic/issues/663) |
-| Assistant suggestions that a person accepts or rejects | ◇ Planned |           |          |            | ✓         | [#671](https://github.com/YosemiteCrew/openrunic/issues/671) |
-| Records brought in from other systems, and a way out   | ◇ Planned |           |          |            | ✓         | [#672](https://github.com/YosemiteCrew/openrunic/issues/672) |
-| One API with events, webhooks and recorded exports     | ◇ Planned |           |          | ✓          | ✓         | [#673](https://github.com/YosemiteCrew/openrunic/issues/673) |
-| Typed client libraries and extension points            | ◇ Planned |           |          | ✓          | ✓         | [#780](https://github.com/YosemiteCrew/openrunic/issues/780) |
-| Sandbox for the public API                             | ◇ Planned |           |          | ✓          | ✓         | [#839](https://github.com/YosemiteCrew/openrunic/issues/839) |
-| One complete reference study as proof                  | ◇ Planned |           |          |            | ✓         | [#674](https://github.com/YosemiteCrew/openrunic/issues/674) |
+| Feature                                                | State     | Hospitals | Patients | Developers | Pharma | Described in                                                                                                                                        |
+| ------------------------------------------------------ | --------- | --------- | -------- | ---------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Quality system and validation                          | ◇ Planned |           |          |            | ✓      | [#660](https://github.com/YosemiteCrew/openrunic/issues/660), [18 parts](planned-features.md#quality-system-and-validation)                         |
+| Research data shared lawfully by care providers        | ◇ Planned | ✓         | ✓        |            | ✓      | [#663](https://github.com/YosemiteCrew/openrunic/issues/663), [4 parts](planned-features.md#research-data-shared-lawfully-by-care-providers)        |
+| Assistant suggestions that a person accepts or rejects | ◇ Planned |           |          |            | ✓      | [#671](https://github.com/YosemiteCrew/openrunic/issues/671), [3 parts](planned-features.md#assistant-suggestions-that-a-person-accepts-or-rejects) |
+| Assistants of your own, connected with your own access | ◇ Planned |           |          | ✓          | ✓      | [#838](https://github.com/YosemiteCrew/openrunic/issues/838)                                                                                        |
+| Records brought in from other systems, and a way out   | ◇ Planned |           |          |            | ✓      | [#672](https://github.com/YosemiteCrew/openrunic/issues/672), [3 parts](planned-features.md#records-brought-in-from-other-systems-and-a-way-out)    |
+| One API with events, webhooks and recorded exports     | ◇ Planned |           |          | ✓          | ✓      | [#673](https://github.com/YosemiteCrew/openrunic/issues/673), [8 parts](planned-features.md#one-api-with-events-webhooks-and-recorded-exports)      |
+| Typed client libraries and extension points            | ◇ Planned |           |          | ✓          | ✓      | [#780](https://github.com/YosemiteCrew/openrunic/issues/780)                                                                                        |
+| Sandbox for the public API                             | ◇ Planned |           |          | ✓          | ✓      | [#839](https://github.com/YosemiteCrew/openrunic/issues/839)                                                                                        |
+| One complete reference study as proof                  | ◇ Planned |           |          |            | ✓      | [#674](https://github.com/YosemiteCrew/openrunic/issues/674)                                                                                        |

@@ -54,6 +54,8 @@ pub struct Capability {
     pub pillars: String,
     /// What there is to say about it.
     pub note: String,
+    /// How many parts are listed under its name. Only what is planned has any.
+    pub parts: usize,
 }
 
 /// When somebody can use a capability.
@@ -96,7 +98,7 @@ pub fn facts(root: &Path) -> Result<Facts, Failure> {
     Ok(Facts {
         version: version(root)?,
         capabilities: capabilities(&read(root, CAPABILITIES)?),
-        planned: capabilities(&read(root, PLANNED)?),
+        planned: planned(&read(root, PLANNED)?)?,
         resources: resources(&read(root, SERVED)?, &kinds(root)?)?,
         languages: languages(root)?,
         crates: crates(root)?,
@@ -138,9 +140,31 @@ pub fn capabilities(map: &str) -> Vec<Capability> {
             state: state.to_owned(),
             pillars: cells.next().unwrap_or_default().trim().to_owned(),
             note: cells.next().unwrap_or_default().trim().to_owned(),
+            parts: 0,
         });
     }
     rows
+}
+
+/// The rows of the page about what is planned, each with how many parts it has.
+///
+/// The parts of a feature are a list below its table, under a heading with the name of the feature. One that is a part
+/// of nothing would be missing from the map without a word, so it is refused.
+fn planned(page: &str) -> Result<Vec<Capability>, Failure> {
+    let mut rows = capabilities(page);
+    let mut whole = "";
+    for line in page.lines().map(str::trim) {
+        if let Some(heading) = line.strip_prefix('#') {
+            whole = heading.trim_start_matches('#').trim();
+        } else if let Some(part) = line.strip_prefix("- ") {
+            let row = rows.iter_mut().find(|row| row.name == whole);
+            let why = || {
+                format!("“{part}” stands under no feature. Its heading has to be the name of one")
+            };
+            row.ok_or_else(|| refused(PLANNED, &why()))?.parts += 1;
+        }
+    }
+    Ok(rows)
 }
 
 // Where the other figures are kept, and how they are written there. Nothing outside the functions

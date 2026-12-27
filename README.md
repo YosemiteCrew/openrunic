@@ -117,6 +117,9 @@ The project is organized around three pillars, mirroring Yosemite Crew:
 - **Patients** - patient-facing access to appointments, records, and communication.
 - **Developers** - a clean FHIR R4 API surface and typed crates so others can build on top.
 
+A fourth is planned: **Pharma**, a workspace of its own for the teams who develop, test, make and supply
+medicines. [#675](https://github.com/YosemiteCrew/openrunic/issues/675) says what it will do, and in which order.
+
 [`docs/feature-map.md`](docs/feature-map.md) draws every feature that is there and every one that is
 planned, and shows which of the pillars each is for.
 

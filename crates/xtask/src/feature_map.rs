@@ -14,7 +14,7 @@ enum Pillar {
     Hospitals,
     Patients,
     Developers,
-    Medicines,
+    Pharma,
 }
 
 impl Pillar {
@@ -22,7 +22,7 @@ impl Pillar {
         Self::Hospitals,
         Self::Patients,
         Self::Developers,
-        Self::Medicines,
+        Self::Pharma,
     ];
 
     /// Those that have something to use already. What is for `All` is for these.
@@ -33,7 +33,7 @@ impl Pillar {
             Self::Hospitals => "Hospitals",
             Self::Patients => "Patients",
             Self::Developers => "Developers",
-            Self::Medicines => "Medicines",
+            Self::Pharma => "Pharma",
         }
     }
 
@@ -42,7 +42,7 @@ impl Pillar {
             Self::Hospitals => "Care teams and the front desk, in the staff app",
             Self::Patients => "Patients and those who look after them, in the portal",
             Self::Developers => "Everybody who builds on top, through open standards",
-            Self::Medicines => {
+            Self::Pharma => {
                 "Those who develop, test, make and supply medicines, in a workspace to come"
             }
         }
@@ -115,9 +115,20 @@ struct Feature<'a> {
     pillars: Vec<Pillar>,
     /// Where somebody can read more, as a link.
     source: String,
+    /// How many parts it has that are described one by one.
+    parts: usize,
 }
 
 impl Feature<'_> {
+    /// Its name in a picture, where nobody can follow a link to its parts.
+    fn drawn(&self) -> String {
+        let parts = match self.parts {
+            0 => String::new(),
+            parts => format!(" (+{parts})"),
+        };
+        format!("{} {}{parts}", self.state.mark(), plain(&self.name))
+    }
+
     fn is_for(&self, pillar: Pillar) -> bool {
         self.pillars.contains(&pillar)
     }
@@ -132,7 +143,6 @@ impl Feature<'_> {
 fn capability(row: &Capability) -> Result<Feature<'_>, Failure> {
     let how_far = row.state.strip_prefix("Done (");
     let how_far = how_far.and_then(|rest| rest.strip_suffix(')'));
-    let place = row.section.to_lowercase().replace(' ', "-");
     Ok(Feature {
         area: &row.section,
         name: match how_far {
@@ -145,8 +155,19 @@ fn capability(row: &Capability) -> Result<Feature<'_>, Failure> {
             Stage::Later => State::Later,
         },
         pillars: pillars(CAPABILITIES, row)?,
-        source: format!("[capability map](emr-capabilities.md#{place})"),
+        source: format!(
+            "[capability map](emr-capabilities.md#{})",
+            anchor(&row.section)
+        ),
+        parts: row.parts,
     })
+}
+
+/// Where GitHub puts a heading on its page.
+fn anchor(heading: &str) -> String {
+    let stays = |next: &char| next.is_alphanumeric() || matches!(next, ' ' | '-' | '_');
+    let heading = heading.to_lowercase().replace(' ', "-");
+    heading.chars().filter(stays).collect()
 }
 
 /// A row of the page of what is planned.
@@ -166,7 +187,20 @@ fn plan(row: &Capability) -> Result<Feature<'_>, Failure> {
         name: name.clone(),
         state: State::Planned,
         pillars: pillars(PLANNED, row)?,
-        source: row.note.clone(),
+        source: match row.parts {
+            0 => row.note.clone(),
+            1 => format!(
+                "{}, [1 part](planned-features.md#{})",
+                row.note,
+                anchor(name)
+            ),
+            parts => format!(
+                "{}, [{parts} parts](planned-features.md#{})",
+                row.note,
+                anchor(name)
+            ),
+        },
+        parts: row.parts,
     })
 }
 
@@ -217,6 +251,9 @@ What openrunic can do, what is planned, and which of its pillars each feature is
 moves there.
 
 {legend}
+What is planned has {parts} parts besides, each with an issue of its own. A figure such as (+3) in a picture says how many
+a feature has, and [what is planned](planned-features.md) lists them.
+
 ## At a glance
 
 {glance}
@@ -238,6 +275,7 @@ The same for hospitals, patients and developers.
 
 {every}",
         legend = legend(&features),
+        parts = features.iter().map(|one| one.parts).sum::<usize>(),
         glance = glance(&features),
         overview = overview(&features),
         shared = diagram("All of them", &shared),
@@ -261,9 +299,19 @@ fn legend(features: &[Feature<'_>]) -> String {
     ])
 }
 
+/// The colours of the picture of everything. The ones it would get by itself cannot be told from a dark page.
+const COLOURS: &str = "%%{init: {\"theme\": \"base\", \"themeVariables\": {\
+    \"git0\": \"#8A5A2B\", \"gitBranchLabel0\": \"#FFFFFF\", \
+    \"cScale1\": \"#2F7D4A\", \"cScaleLabel1\": \"#FFFFFF\", \
+    \"cScale2\": \"#3B6EA8\", \"cScaleLabel2\": \"#FFFFFF\", \
+    \"cScale3\": \"#7A5195\", \"cScaleLabel3\": \"#FFFFFF\", \
+    \"cScale4\": \"#A3462F\", \"cScaleLabel4\": \"#FFFFFF\"}}}%%";
+
 /// The pillars and their areas around the product, with how much of each is there.
 fn glance(features: &[Feature<'_>]) -> String {
-    let mut lines = vec!["mindmap".to_owned(), "  root((openrunic))".to_owned()];
+    let mut lines = [COLOURS, "mindmap", "  root((openrunic))"]
+        .map(str::to_owned)
+        .to_vec();
     for pillar in Pillar::EVERY {
         let its: Vec<_> = features.iter().filter(|one| one.is_for(pillar)).collect();
         lines.push(format!("    {}", pillar.name()));
@@ -311,18 +359,19 @@ fn overview(features: &[Feature<'_>]) -> String {
 /// nothing counts it.
 const TOGETHER: &str = "\
 ```mermaid
+%%{init: {\"flowchart\": {\"wrappingWidth\": 300}}}%%
 flowchart TB
   hospitals[\"Hospitals<br/>the staff app\"]:::now
   patients[\"Patients<br/>the patient portal\"]:::now
   developers[\"Developers<br/>the API and its standards\"]:::now
-  medicines[\"Medicines<br/>a workspace of its own\"]:::planned
-  shared[\"sign-in, permissions, separate practices, the audit trail, self-hosting\"]:::area
+  pharma[\"Pharma<br/>a workspace of its own\"]:::planned
+  shared[\"What they stand on<br/>sign-in, permissions, separate practices, the audit trail, self-hosting\"]:::area
   hospitals -->|\"record, visits, messages, forms, bills\"| patients
   patients -->|\"answers, filled-in forms\"| hospitals
   developers <-->|\"FHIR R4, SMART apps, CDS Hooks, HL7 v2, X12, C-CDA\"| hospitals
-  hospitals -.->|\"visits and results of a study\"| medicines
-  medicines -.->|\"consent, questionnaires\"| patients
-  medicines -.->|\"events, webhooks, exports\"| developers
+  hospitals -.->|\"visits and results of a study\"| pharma
+  pharma -.->|\"consent, questionnaires\"| patients
+  pharma -.->|\"events, webhooks, exports\"| developers
   hospitals --- shared
   patients --- shared
   developers --- shared
@@ -354,9 +403,7 @@ fn diagram(title: &str, features: &[&Feature<'_>]) -> String {
         lines.push(format!("  pillar --- a{number}[\"{area}\"]:::area"));
         for state in State::EVERY {
             let its = features.iter().filter(|one| one.area == area);
-            let names = its
-                .filter(|one| one.state == state)
-                .map(|one| format!("{} {}", state.mark(), plain(&one.name)));
+            let names = its.filter(|one| one.state == state).map(|one| one.drawn());
             let names: Vec<_> = names.collect();
             if !names.is_empty() {
                 let (class, names) = (state.class(), names.join("<br/>"));

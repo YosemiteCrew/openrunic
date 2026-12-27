@@ -36,6 +36,7 @@ Some words | **Done** | in a sentence
         state: state.into(),
         pillars: pillars.into(),
         note: note.into(),
+        parts: 0,
     };
     assert_eq!(
         capabilities(map),
@@ -192,7 +193,17 @@ pub fn repository() -> Repository {
 
 | Feature | State | For | Described in |
 | --- | --- | --- | --- |
-| Consent | **Planned** | Patients, Medicines | [#9](https://example.org/9) |
+| Consent | **Planned** | Patients, Pharma | [#9](https://example.org/9) |
+| Drugs, \"batches\" | **Planned** | Pharma | [#10](https://example.org/10) |
+
+### Consent
+
+- [#11](https://example.org/11) Consent of a child
+  - [#12](https://example.org/12) Consent of both parents
+
+### Drugs, \"batches\"
+
+- [#13](https://example.org/13) Recalls
 ";
     let messages = |count: usize| {
         let lines = (0..count).map(|place| format!("key.{place} = It is: {place}\n"));

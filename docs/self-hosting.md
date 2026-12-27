@@ -139,7 +139,7 @@ A demo practice, so the software has something in it on the first day:
 - one practice with five sites
 - twenty invented patients, with charts, appointments, results and claims, in the
   middle of a working day
-- eight people on the staff
+- sixteen people on the staff
 
 Every name in it is obviously fake ("Testina Patientsson", "Placeholder Mutual
 Health"). None of it is real patient information, and it never will be.
@@ -279,8 +279,8 @@ To restore beside the live database, so you can look before committing:
 cargo ops restore --into openrunic_check
 ```
 
-Measured on the demo practice (590 rows, 48 tables): the backup takes 0.7
-seconds, verifying it takes 1.2 seconds, and restoring takes 0.7 seconds. A real
+Measured on the demo practice (1,467 rows, 65 tables): the backup takes 0.4
+seconds, verifying it takes 0.7 seconds, and restoring takes 0.7 seconds. A real
 practice of a few thousand patients takes minutes rather than seconds, scaling
 with data volume rather than with table count.
 

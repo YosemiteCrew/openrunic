@@ -49,6 +49,13 @@ crates/api-core       What every route of the API shares: who is asking, which c
 crates/api-*          The routes themselves, a crate for each area (Rust)
 crates/api            The API program: every route, the partners and the settings in one server (Rust)
 crates/{ui,i18n}      The design system and the texts of both apps (Rust)
+crates/app-core       What the pages of both apps share: who is signed in, the one way to the API, forms, and
+                      what is said when something fails. Its README says how to write a page (Rust)
+crates/assistant-panel
+                      The conversation with an assistant, the same in both apps (Rust)
+crates/web            The staff app: every screen and the public pages in one server (Rust)
+crates/web-*          The screens themselves, a crate for each area (Rust)
+crates/portal-record  What patients read about themselves, and the forms they fill in (Rust)
 crates/client         The program in the browser, compiled to WebAssembly. Its README has every attribute a
                       page can ask it with; there is no script to write (Rust)
 crates/client-files   Builds it and gives the servers its two files; its tests drive a real browser (Rust)

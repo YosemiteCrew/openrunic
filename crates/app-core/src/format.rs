@@ -1,0 +1,431 @@
+//! How the staff app writes what stands on a chart, a board or a ledger: a date, an age, how long somebody has
+//! been waiting, an amount of money, a measured value.
+//!
+//! There is one way to write each of them, because two screens that write the same thing differently make
+//! somebody stop and compare. What is not there is said in words. It is never an empty place, which could be a
+//! fault of the screen, and never a zero, which could be a value.
+//!
+//! ```
+//! use openrunic_schema::Day;
+//! use openrunic_app_core::format;
+//! use openrunic_i18n::Language;
+//!
+//! let (born, today) = ("1991-04-17", "2026-08-12");
+//! let (born, today): (Day, Day) = (born.parse()?, today.parse()?);
+//! assert_eq!(format::date(Language::En, born), "17 Apr 1991");
+//! assert_eq!(format::age(Language::En, born, today), "35 y");
+//! assert_eq!(format::age(Language::En, None, today), "Not recorded");
+//! # Ok::<(), openrunic_schema::Unreadable>(())
+//! ```
+
+use jiff::{SignedDuration, Timestamp, tz::Offset};
+use maud::{Output, ToHtml, html};
+use openrunic_i18n::{Language, say};
+use openrunic_schema::Day;
+use openrunic_ui::BadgeTone;
+
+/// What stands in the place of something that nobody has written down.
+fn absent(t: Language) -> String {
+    say!(t, "common.notRecorded").to_owned()
+}
+
+/// "12 Aug 2026", or that it is not recorded.
+///
+/// The order is the same for every reader, and the month is a word: "08/12" is two different days.
+pub fn date(t: Language, date: impl Into<Option<Day>>) -> String {
+    date.into()
+        .map_or_else(|| absent(t), |date| t.short_date(*date))
+}
+
+/// "12 Aug 2026, 09:20", or that it is not recorded.
+///
+/// It is the time of the practice, which is UTC until a site has a time zone of its own. It is never that of
+/// the computer: an appointment does not move because somebody took their laptop with them.
+pub fn moment(t: Language, at: impl Into<Option<Timestamp>>) -> String {
+    let Some(at) = at.into() else {
+        return absent(t);
+    };
+    let at = Offset::UTC.to_datetime(at);
+    format!("{}, {}", t.short_date(at.date()), t.time(at.time()))
+}
+
+/// "12 Aug, 09:20", or that it is not recorded, for lists of what happened in the last weeks. The time is the one of
+/// [`moment`].
+pub fn moment_without_year(t: Language, at: impl Into<Option<Timestamp>>) -> String {
+    let Some(at) = at.into() else {
+        return absent(t);
+    };
+    let at = Offset::UTC.to_datetime(at);
+    format!(
+        "{}, {}",
+        t.short_date_without_year(at.date()),
+        t.time(at.time())
+    )
+}
+
+/// How old somebody is, in the unit in which people at a practice say it: "35 y", "7 mo" below two years, "12 d"
+/// below a month.
+pub fn age(t: Language, born: impl Into<Option<Day>>, today: Day) -> String {
+    let Some(born) = born.into().filter(|born| *born <= today) else {
+        return absent(t);
+    };
+    let days = today.duration_since(*born).as_hours() / 24;
+    if days < 31 {
+        return say!(t, "common.age.days", count = t.number(days));
+    }
+    // The month that is not over yet does not count.
+    let begun = i32::from(today.day() < born.day());
+    let years = i32::from(today.year()) - i32::from(born.year());
+    let months = years * 12 + i32::from(today.month() - born.month()) - begun;
+    if months < 24 {
+        say!(t, "common.age.months", count = t.number(months))
+    } else {
+        say!(t, "common.age.years", count = t.number(months / 12))
+    }
+}
+
+/// How long ago something began: "just now", "4 min", "1 h 05 min", "3 d".
+///
+/// There are no seconds. A number that changes every second on a board makes people watch it. What begins later
+/// than now counts as not recorded.
+pub fn elapsed(t: Language, since: impl Into<Option<Timestamp>>, now: Timestamp) -> String {
+    let Some(since) = since.into().filter(|since| *since <= now) else {
+        return absent(t);
+    };
+    let passed: SignedDuration = now - since;
+    let (minutes, hours) = (passed.as_mins(), passed.as_hours());
+    match (hours, minutes % 60) {
+        (0, 0) => say!(t, "common.elapsed.justNow").to_owned(),
+        (0, minutes) => say!(t, "common.elapsed.minutes", count = t.number(minutes)),
+        (24.., _) => say!(
+            t,
+            "common.elapsed.days",
+            count = t.number(passed.as_hours() / 24)
+        ),
+        (hours, 0) => say!(t, "common.elapsed.hours", count = t.number(hours)),
+        (hours, minutes) => {
+            // Two digits, so that the times stand under each other in a column.
+            let minutes = format!("{minutes:02}");
+            say!(
+                t,
+                "common.elapsed.hoursMinutes",
+                count = t.number(hours),
+                minutes = minutes
+            )
+        }
+    }
+}
+
+/// The number of a record, as it stands on every screen. Give it the class `or-mono`: it is read letter by
+/// letter.
+#[must_use]
+pub fn mrn(mrn: &str) -> String {
+    mrn.trim().to_uppercase()
+}
+
+/// Somebody of the staff with their credential, "Adaeze Okafor, MD", and without a comma when they have none.
+#[must_use]
+pub fn with_credential(name: &str, credential: Option<&str>) -> String {
+    match credential.filter(|credential| !credential.is_empty()) {
+        Some(credential) => format!("{name}, {credential}"),
+        None => name.to_owned(),
+    }
+}
+
+/// A unit the way people write it: "mmHg" for `mm[Hg]`, "°C" for `Cel`, "x10^9/L" for `10*9/L`.
+///
+/// The API has the codes of UCUM. A machine can take them apart, and nobody at a practice says them. One that is not
+/// known here stays as it is: a unit that looks odd makes somebody ask, and one that is left out makes another value.
+#[must_use]
+pub fn unit(code: &str) -> String {
+    const WORDS: [(&str, &str); 9] = [
+        ("mm[Hg]", "mmHg"),
+        ("Cel", "°C"),
+        ("[degF]", "°F"),
+        ("[lb_av]", "lb"),
+        ("[oz_av]", "oz"),
+        ("[ft_i]", "ft"),
+        ("[in_i]", "in"),
+        ("mL/min/{1.73_m2}", "mL/min/1.73 m2"),
+        ("%{HemoglobinA1C}", "%"),
+    ];
+    if let Some((_, words)) = WORDS.iter().find(|(known, _)| *known == code) {
+        return (*words).to_owned();
+    }
+    // What is in braces is a remark, and when there is nothing else it is the unit: `{dose}`.
+    let remark = code
+        .strip_prefix('{')
+        .and_then(|rest| rest.strip_suffix('}'));
+    let code = remark.unwrap_or(code).replace("[IU]", "IU");
+    match code.strip_prefix("10*") {
+        Some(power) => format!("x10^{power}"),
+        None => code,
+    }
+}
+
+/// An amount of money in a table or a sum.
+///
+/// Below zero it stands in parentheses and has a word with it: a minus at the end of a long column is easily
+/// overlooked. A screen reader says the amount and the word as one sentence.
+///
+/// ```
+/// use openrunic_app_core::format::Money;
+/// use openrunic_i18n::Language;
+///
+/// let balance = Money::new(Language::En, -3800, "USD");
+/// assert_eq!(balance.text(), "($38.00)");
+/// assert_eq!(balance.word(), Some("Credit"));
+/// assert_eq!(balance.spoken(), "38.00 US dollars credit");
+/// ```
+#[derive(Clone, Copy, Debug)]
+pub struct Money<'a> {
+    /// The language of whoever reads it.
+    pub t: Language,
+    /// The amount in hundredths, as the API has it.
+    pub hundredths: i64,
+    /// The code of the currency: `USD`.
+    pub currency: &'a str,
+    /// What an amount below zero is on this screen.
+    pub below_zero: BelowZero,
+    /// Whether it is a sum, which is written larger.
+    pub is_total: bool,
+}
+
+/// What an amount below zero means.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum BelowZero {
+    /// The practice owes it to the patient.
+    #[default]
+    Credit,
+    /// The practice has paid it back.
+    Refund,
+}
+
+impl<'a> Money<'a> {
+    /// An amount in a table.
+    #[must_use]
+    pub fn new(t: Language, hundredths: impl Into<i64>, currency: &'a str) -> Self {
+        Self {
+            t,
+            hundredths: hundredths.into(),
+            currency,
+            below_zero: BelowZero::default(),
+            is_total: false,
+        }
+    }
+
+    /// The amount: "$38.00", or "($38.00)".
+    #[must_use]
+    pub fn text(&self) -> String {
+        let amount = self.t.money(self.hundredths.unsigned_abs(), self.currency);
+        if self.hundredths < 0 {
+            format!("({amount})")
+        } else {
+            amount
+        }
+    }
+
+    /// The word beside it, when it is below zero.
+    #[must_use]
+    pub fn word(&self) -> Option<&'static str> {
+        (self.hundredths < 0).then(|| match self.below_zero {
+            BelowZero::Credit => say!(self.t, "billing.money.credit"),
+            BelowZero::Refund => say!(self.t, "billing.money.refund"),
+        })
+    }
+
+    /// All of it in words: "38.00 US dollars credit".
+    #[must_use]
+    pub fn spoken(&self) -> String {
+        let (t, hundredths) = (self.t, self.hundredths.unsigned_abs());
+        let amount = t.money_in_words(hundredths, self.currency);
+        match self.below_zero {
+            _ if self.hundredths >= 0 => amount,
+            BelowZero::Credit => say!(t, "billing.money.spokenCredit", amount = amount),
+            BelowZero::Refund => say!(t, "billing.money.spokenRefund", amount = amount),
+        }
+    }
+}
+
+impl ToHtml for Money<'_> {
+    fn append_html_to(&self, output: &mut Output) {
+        output.push(html! {
+            span class={ "or-money" @if self.is_total { " or-money--total" } } {
+                span class="or-mono" aria-hidden="true" { (self.text()) }
+                @if let Some(word) = self.word() {
+                    span class="or-money__label" aria-hidden="true" { (word) }
+                }
+                span class="or-visually-hidden" { (self.spoken()) }
+            }
+        });
+    }
+}
+
+/// Something that was measured, and what is normal: a vital sign, a result from the laboratory.
+///
+/// The value never stands without its unit, and never without the word for whether it is normal. The colour
+/// only repeats that word.
+///
+/// ```
+/// use openrunic_app_core::format::{Range, Reading};
+/// use openrunic_i18n::Language;
+///
+/// let glucose = Reading {
+///     label: "Glucose",
+///     value: Some(7.9),
+///     unit: "mmol/L",
+///     low: Some(3.9),
+///     high: Some(7.8),
+/// };
+/// assert_eq!(glucose.range(), Range::Above);
+/// assert_eq!(glucose.sentence(Language::En), "7.9 mmol/L, above range");
+/// assert_eq!(glucose.normal(Language::En).as_deref(), Some("3.9 to 7.8 mmol/L"));
+/// ```
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Reading<'a> {
+    /// What was measured.
+    pub label: &'a str,
+    /// The value. `None` when nobody measured it.
+    pub value: Option<f64>,
+    /// Its unit.
+    pub unit: &'a str,
+    /// Where normal begins.
+    pub low: Option<f64>,
+    /// Where normal ends.
+    pub high: Option<f64>,
+}
+
+/// Where a value is, compared with what is normal.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Range {
+    /// It is normal, the two limits included.
+    In,
+    /// It is too high.
+    Above,
+    /// It is too low.
+    Below,
+    /// Nobody knows, because there is no limit.
+    Unknown,
+    /// There is no value.
+    Absent,
+}
+
+impl Range {
+    /// The colour of the badge that says it.
+    #[must_use]
+    pub fn tone(self) -> BadgeTone {
+        match self {
+            Self::In => BadgeTone::Success,
+            Self::Above | Self::Below => BadgeTone::Danger,
+            Self::Unknown | Self::Absent => BadgeTone::Neutral,
+        }
+    }
+}
+
+impl Reading<'_> {
+    /// The value, if it is a number. What a machine sends that could not measure is none.
+    fn measured(&self) -> Option<f64> {
+        self.value.filter(|value| value.is_finite())
+    }
+
+    /// Whether it is normal.
+    #[must_use]
+    pub fn range(&self) -> Range {
+        match (self.measured(), self.low, self.high) {
+            (None, ..) => Range::Absent,
+            (Some(_), None, None) => Range::Unknown,
+            (Some(value), _, Some(high)) if value > high => Range::Above,
+            (Some(value), Some(low), _) if value < low => Range::Below,
+            _ => Range::In,
+        }
+    }
+
+    /// The value without its unit: "7.9", or that it is not recorded.
+    ///
+    /// It has a point in every language, as long as the words around it are English.
+    #[must_use]
+    pub fn value(&self, t: Language) -> String {
+        self.measured()
+            .map_or_else(|| absent(t), |value| value.to_string())
+    }
+
+    /// The word for whether it is normal: "Above range".
+    #[must_use]
+    pub fn word(&self, t: Language) -> &'static str {
+        match self.range() {
+            Range::In => say!(t, "clinical.range.in"),
+            Range::Above => say!(t, "clinical.range.above"),
+            Range::Below => say!(t, "clinical.range.below"),
+            Range::Unknown => say!(t, "clinical.range.none"),
+            Range::Absent => say!(t, "common.notRecorded"),
+        }
+    }
+
+    /// All of it in one sentence, for a screen reader: "7.9 mmol/L, above range".
+    #[must_use]
+    pub fn sentence(&self, t: Language) -> String {
+        let (value, unit) = (self.value(t), self.unit);
+        match self.range() {
+            Range::In => say!(t, "clinical.vital.reading.in", value = value, unit = unit),
+            Range::Above => say!(
+                t,
+                "clinical.vital.reading.above",
+                value = value,
+                unit = unit
+            ),
+            Range::Below => say!(
+                t,
+                "clinical.vital.reading.below",
+                value = value,
+                unit = unit
+            ),
+            Range::Unknown => say!(t, "clinical.vital.reading.none", value = value, unit = unit),
+            Range::Absent => say!(t, "clinical.vital.absent", label = self.label),
+        }
+    }
+
+    /// What is normal: "3.9 to 7.8 mmol/L", with a dash for a limit that there is not. `None` without a value
+    /// or without any limit.
+    #[must_use]
+    pub fn normal(&self, t: Language) -> Option<String> {
+        if matches!(self.range(), Range::Absent | Range::Unknown) {
+            return None;
+        }
+        let limit = |limit: Option<f64>| limit.map_or("-".to_owned(), |limit| limit.to_string());
+        let (low, high) = (limit(self.low), limit(self.high));
+        Some(say!(
+            t,
+            "clinical.vital.range",
+            low = low,
+            high = high,
+            unit = self.unit
+        ))
+    }
+}
+
+/// A table as a file for a spreadsheet, for [`Reply::file`](crate::Reply::file) with the type
+/// `text/csv; charset=utf-8`. The first row holds the names of the columns.
+///
+/// A cell that begins like a formula gets an apostrophe in front, because a spreadsheet would calculate it, and
+/// what stands in it may have been typed by somebody else.
+#[must_use]
+pub fn csv<Cell: AsRef<str>>(rows: impl IntoIterator<Item = Vec<Cell>>) -> Vec<u8> {
+    let cell = |cell: &Cell| {
+        let cell = cell.as_ref();
+        let guard = if cell.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+            "'"
+        } else {
+            ""
+        };
+        let cell = format!("{guard}{cell}");
+        if cell.contains([',', '"', '\n', '\r']) {
+            format!("\"{}\"", cell.replace('"', "\"\""))
+        } else {
+            cell
+        }
+    };
+    let rows = rows
+        .into_iter()
+        .map(|row| row.iter().map(cell).collect::<Vec<_>>().join(","));
+    rows.collect::<Vec<_>>().join("\r\n").into_bytes()
+}

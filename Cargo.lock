@@ -1624,6 +1624,53 @@ dependencies = [
 ]
 
 [[package]]
+name = "openrunic-app-core"
+version = "0.5.0"
+dependencies = [
+ "aws-lc-rs",
+ "axum",
+ "base64 0.23.1",
+ "ego-tree",
+ "form_urlencoded",
+ "futures-core",
+ "jiff",
+ "maud",
+ "openrunic-api-core",
+ "openrunic-app-core",
+ "openrunic-client-files",
+ "openrunic-i18n",
+ "openrunic-schema",
+ "openrunic-ui",
+ "proc-macro2",
+ "reqwest",
+ "scraper",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tower",
+ "uuid",
+]
+
+[[package]]
+name = "openrunic-assistant-panel"
+version = "0.5.0"
+dependencies = [
+ "axum",
+ "futures-util",
+ "maud",
+ "openrunic-agent",
+ "openrunic-agent-tools",
+ "openrunic-api-assistant",
+ "openrunic-app-core",
+ "openrunic-i18n",
+ "openrunic-ui",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "openrunic-browser-tests"
 version = "0.5.0"
 dependencies = [
@@ -1798,6 +1845,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "openrunic-portal-record"
+version = "0.5.0"
+dependencies = [
+ "axum",
+ "maud",
+ "openrunic-api-core",
+ "openrunic-api-forms",
+ "openrunic-api-portal",
+ "openrunic-app-core",
+ "openrunic-database",
+ "openrunic-forms-engine",
+ "openrunic-i18n",
+ "openrunic-schema",
+ "openrunic-ui",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "openrunic-pricing"
 version = "0.5.0"
 
@@ -1839,6 +1907,262 @@ version = "0.5.0"
 dependencies = [
  "maud",
  "scraper",
+]
+
+[[package]]
+name = "openrunic-web"
+version = "0.5.0"
+dependencies = [
+ "axum",
+ "maud",
+ "openrunic-api",
+ "openrunic-api-core",
+ "openrunic-api-patients",
+ "openrunic-app-core",
+ "openrunic-client",
+ "openrunic-i18n",
+ "openrunic-ui",
+ "openrunic-web-admin",
+ "openrunic-web-assistant",
+ "openrunic-web-chart",
+ "openrunic-web-claims",
+ "openrunic-web-encounter",
+ "openrunic-web-front-desk",
+ "openrunic-web-payments",
+ "openrunic-web-public",
+ "openrunic-web-reports",
+ "openrunic-web-worklists",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "openrunic-web-admin"
+version = "0.5.0"
+dependencies = [
+ "axum",
+ "jiff",
+ "maud",
+ "openrunic-api-core",
+ "openrunic-api-patients",
+ "openrunic-api-platform",
+ "openrunic-app-core",
+ "openrunic-database",
+ "openrunic-i18n",
+ "openrunic-schema",
+ "openrunic-ui",
+ "openrunic-web-reports",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "openrunic-web-assistant"
+version = "0.5.0"
+dependencies = [
+ "axum",
+ "maud",
+ "openrunic-api-assistant",
+ "openrunic-app-core",
+ "openrunic-assistant-panel",
+ "openrunic-i18n",
+ "openrunic-ui",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "openrunic-web-chart"
+version = "0.5.0"
+dependencies = [
+ "axum",
+ "futures-util",
+ "jiff",
+ "maud",
+ "openrunic-api-clinical",
+ "openrunic-api-core",
+ "openrunic-api-inbox",
+ "openrunic-api-medications",
+ "openrunic-api-orders",
+ "openrunic-api-patients",
+ "openrunic-api-payments",
+ "openrunic-api-platform",
+ "openrunic-app-core",
+ "openrunic-database",
+ "openrunic-growth",
+ "openrunic-i18n",
+ "openrunic-schema",
+ "openrunic-ui",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "openrunic-web-claims"
+version = "0.5.0"
+dependencies = [
+ "axum",
+ "jiff",
+ "maud",
+ "openrunic-api-claims",
+ "openrunic-api-clinical",
+ "openrunic-api-core",
+ "openrunic-api-patients",
+ "openrunic-api-payments",
+ "openrunic-api-platform",
+ "openrunic-app-core",
+ "openrunic-database",
+ "openrunic-i18n",
+ "openrunic-schema",
+ "openrunic-ui",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "openrunic-web-encounter"
+version = "0.5.0"
+dependencies = [
+ "axum",
+ "jiff",
+ "maud",
+ "openrunic-api-clinical",
+ "openrunic-api-core",
+ "openrunic-api-inbox",
+ "openrunic-api-medications",
+ "openrunic-api-orders",
+ "openrunic-api-patients",
+ "openrunic-api-payments",
+ "openrunic-api-platform",
+ "openrunic-app-core",
+ "openrunic-database",
+ "openrunic-i18n",
+ "openrunic-schema",
+ "openrunic-ui",
+ "openrunic-web-chart",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "openrunic-web-front-desk"
+version = "0.5.0"
+dependencies = [
+ "axum",
+ "jiff",
+ "maud",
+ "openrunic-api-core",
+ "openrunic-api-patients",
+ "openrunic-api-platform",
+ "openrunic-app-core",
+ "openrunic-database",
+ "openrunic-i18n",
+ "openrunic-schema",
+ "openrunic-ui",
+ "serde",
+ "serde_json",
+ "tokio",
+ "unicode-normalization",
+ "uuid",
+]
+
+[[package]]
+name = "openrunic-web-payments"
+version = "0.5.0"
+dependencies = [
+ "axum",
+ "jiff",
+ "maud",
+ "openrunic-api-core",
+ "openrunic-api-patients",
+ "openrunic-api-payments",
+ "openrunic-api-platform",
+ "openrunic-app-core",
+ "openrunic-database",
+ "openrunic-i18n",
+ "openrunic-schema",
+ "openrunic-ui",
+ "openrunic-web-claims",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "openrunic-web-public"
+version = "0.5.0"
+dependencies = [
+ "axum",
+ "maud",
+ "openrunic-app-core",
+ "openrunic-i18n",
+ "openrunic-ui",
+ "tokio",
+]
+
+[[package]]
+name = "openrunic-web-reports"
+version = "0.5.0"
+dependencies = [
+ "axum",
+ "jiff",
+ "maud",
+ "openrunic-api-claims",
+ "openrunic-api-clinical",
+ "openrunic-api-core",
+ "openrunic-api-fhir",
+ "openrunic-api-forms",
+ "openrunic-api-orders",
+ "openrunic-api-patients",
+ "openrunic-api-payments",
+ "openrunic-api-platform",
+ "openrunic-app-core",
+ "openrunic-database",
+ "openrunic-forms-engine",
+ "openrunic-i18n",
+ "openrunic-schema",
+ "openrunic-ui",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "openrunic-web-worklists"
+version = "0.5.0"
+dependencies = [
+ "axum",
+ "jiff",
+ "maud",
+ "openrunic-api-clinical",
+ "openrunic-api-core",
+ "openrunic-api-inbox",
+ "openrunic-api-orders",
+ "openrunic-api-patients",
+ "openrunic-api-platform",
+ "openrunic-app-core",
+ "openrunic-database",
+ "openrunic-i18n",
+ "openrunic-schema",
+ "openrunic-ui",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]

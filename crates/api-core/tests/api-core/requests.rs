@@ -216,6 +216,9 @@ async fn a_query_that_is_not_what_it_should_be_is_refused_as_a_whole() {
     // Everything that is wrong is said at once.
     let answer = person.get("/search?page=0&pageSize=0&nobody=1").await;
     assert_eq!(issues(&answer).len(), 3, "{answer}");
+    let enough = vec![id.to_string(); 100].join(",");
+    let answer = person.get(&format!("/search?ids={enough}")).await;
+    assert_eq!(answer.status, 200, "{answer}");
 }
 
 #[tokio::test]

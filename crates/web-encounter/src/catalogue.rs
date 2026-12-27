@@ -91,18 +91,22 @@ pub(crate) const CATALOGUE: [Entry; 16] = catalogue! {
 };
 
 impl Entry {
-    /// Whether what somebody has typed stands anywhere in its name, its code or the other words for it.
-    pub fn is_meant(&self, typed: &str) -> bool {
-        let typed = typed.trim().to_lowercase();
+    /// What it can be found by besides its name: its code, what kind of order it is, and the other words for it.
+    pub fn other_words(&self) -> String {
         let category = match self.category {
             Lab => "lab",
             Imaging => "imaging",
             _ => "procedure",
         };
-        [self.name, self.code, category, self.words]
-            .join(" ")
-            .to_lowercase()
-            .contains(&typed)
+        [self.code, category, self.words].join(", ")
+    }
+
+    /// Whether what somebody has typed stands anywhere in its name or its other words. The program in the browser
+    /// goes by the same words.
+    pub fn is_meant(&self, typed: &str) -> bool {
+        let typed = typed.trim().to_lowercase();
+        let words = format!("{}, {}", self.name, self.other_words());
+        words.to_lowercase().contains(&typed)
     }
 
     /// The problem of the patient that it is most likely ordered for.

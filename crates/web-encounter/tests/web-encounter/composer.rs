@@ -177,6 +177,29 @@ async fn the_catalogue_is_searched_by_the_words_that_people_use() {
 }
 
 #[tokio::test]
+async fn a_kind_of_order_finds_all_orders_of_that_kind() {
+    let practice = practice().await;
+    let mut visitor = practice.composer(&[]).await;
+    for (kind, codes, count) in [
+        ("lab", "LAB-", 10),
+        ("imaging", "IMG-", 4),
+        ("Procedure", "PRC-", 2),
+    ] {
+        visitor.fill("Search the order catalogue", kind);
+        visitor.press(button("Search")).await;
+        let list = visitor.find(Role::Listbox.named("Matching orders"));
+        let found = list.all(Role::Option);
+        assert_eq!(found.len(), count, "{kind}");
+        for option in found {
+            assert!(option.name().contains(codes), "{kind}: {}", option.name());
+            // The program in the browser looks for it here while somebody types.
+            let words = option.attribute("data-words").unwrap();
+            assert!(words.contains(&kind.to_lowercase()), "{words}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn what_is_on_the_list_already_says_so_and_can_be_wanted_twice() {
     let practice = practice().await;
     let mut visitor = practice.composer(&[ECG]).await;

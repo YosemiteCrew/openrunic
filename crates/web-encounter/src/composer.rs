@@ -1149,7 +1149,7 @@ fn picker(t: Language, form: &Form<'_, Draft>, problems: &[ProblemAnswer]) -> Ht
                 @for entry in &entries {
                     button class="or-picker__option" id={ "order-" (entry.code) } type="submit" role="option"
                         name="add" value=(entry.code) data-label=(entry.name)
-                        data-words={ (entry.code) ", " (entry.words) } hidden[!entry.is_meant(&draft.search)] {
+                        data-words=(entry.other_words()) hidden[!entry.is_meant(&draft.search)] {
                         span class="or-picker__name" { (entry.name) } " "
                         span class="or-picker__meta or-small" {
                             span class="or-mono" { (entry.code) } " "

@@ -1,0 +1,230 @@
+//! Opening pages, as somebody with a device, a language and a session.
+
+use crate::support::{hasty, on, on_server, on_with, page, site, why, with_browser};
+use openrunic_browser_tests::{
+    Answer, Failure, Situation, StandIn, button, exactly, link, matching, selector, text,
+};
+use serde_json::json;
+use std::thread;
+use std::time::{Duration, Instant};
+
+#[test]
+fn a_page_is_opened_by_its_path_or_by_its_whole_address() {
+    let one = site(&[
+        ("/", "<h1>One</h1><h2 id=x>X</h2>"),
+        ("/two", "<h1>Two</h1>"),
+    ]);
+    let other = site(&[("/", "<h1>Other</h1>")]);
+    on_server(&one, Situation::default(), |page| {
+        for (path, title) in [
+            ("/two", "Two"),
+            (&other.address(), "Other"),
+            ("/", "One"),
+            // This one is there already, and nothing is loaded.
+            ("/#x", "One"),
+        ] {
+            page.open(path).unwrap();
+            assert_eq!(page.text_of(&selector("h1")).unwrap(), title);
+        }
+        assert_eq!(page.address().unwrap(), format!("{}/#x", one.address()));
+        assert_eq!(
+            page.steps()[..2],
+            ["open /two", "read innerText of h1"].map(str::to_owned)
+        );
+    });
+}
+
+#[test]
+fn a_page_is_there_once_everything_it_loads_is() {
+    let server = StandIn::start(|request| match request.address.as_str() {
+        "/" => {
+            page("<script src=/slow.js></script><p id=p></p><script>p.textContent=slow</script>")
+        }
+        _ => {
+            thread::sleep(Duration::from_millis(300));
+            Answer::Gives {
+                status: 200,
+                kind: "text/javascript".to_owned(),
+                body: "slow='It came'".to_owned(),
+            }
+        }
+    });
+    on_server(&server.unwrap(), Situation::default(), |page| {
+        page.open("/").unwrap();
+        assert_eq!(page.count(&text("It came")).unwrap(), 1);
+    });
+}
+
+#[test]
+fn a_page_that_cannot_be_opened_is_a_failure() {
+    let nobody = StandIn::start(|_| Answer::BreaksOff).unwrap().address();
+    let at_nobody = Situation {
+        address: nobody.clone(),
+        ..Situation::default()
+    };
+    with_browser(|browser| {
+        let mut page = browser.open(&at_nobody).unwrap();
+        assert_eq!(
+            why(page.open("/schedule")),
+            format!("{nobody}/schedule could not be opened: net::ERR_CONNECTION_REFUSED")
+        );
+    });
+}
+
+#[test]
+fn a_page_that_never_finishes_loading_is_a_failure() {
+    let server = StandIn::start(|request| match request.address.as_str() {
+        "/" => page("<img src=/never.png>"),
+        _ => {
+            thread::sleep(Duration::from_secs(5));
+            Answer::BreaksOff
+        }
+    })
+    .unwrap();
+    let with_a_second = Situation {
+        limit: Duration::from_secs(1),
+        ..Situation::default()
+    };
+    on_server(&server, with_a_second, |page| {
+        let address = server.address();
+        assert_eq!(
+            why(page.open("/")),
+            format!(
+                "{address}/ had not finished loading when the time was over (all of it may take 1s)"
+            )
+        );
+        assert_eq!(
+            why(page.sees(&button("Book"))),
+            "see button \"Book\": there is none. There is no button at all (all of it may take 1s)"
+        );
+    });
+}
+
+#[test]
+fn it_is_waited_for_an_address() {
+    let there = site(&[("/", "<a href=/two>On</a>"), ("/two", "<h1>Two</h1>")]);
+    on_server(&there, hasty(), |page| {
+        page.open("/").unwrap();
+        let address = there.address();
+        assert_eq!(
+            why(page.arrives_at(matching("/two$"))),
+            format!("arrive at //two$/: it is at {address}/")
+        );
+        page.press(&link("On")).unwrap();
+        page.wait_until("have gone on", |page| Ok(page.address()?.ends_with("/two")))
+            .unwrap();
+        page.arrives_at(exactly(format!("{address}/two"))).unwrap();
+    });
+}
+
+#[test]
+fn a_page_knows_who_looks_at_it_and_on_what() {
+    let server = StandIn::start(|request| {
+        let told = ["accept-language", "cookie", "user-agent"]
+            .map(|name| request.header(name).unwrap_or("nothing").to_owned());
+        page(&format!("<p>{}</p>", told.join(" | ")))
+    })
+    .unwrap();
+    let somebody = Situation {
+        size: (375, 812),
+        reduced_motion: true,
+        language: "es-ES,es".to_owned(),
+        cookies: vec![("session".to_owned(), "a.{\"b\":\"c\"}".to_owned())],
+        ..Situation::default()
+    };
+    on_server(&server, somebody, |page| {
+        page.open("/").unwrap();
+        let told = page.text_of(&selector("p")).unwrap();
+        assert!(
+            told.starts_with("es-ES,es;q=0.9 | session=a.{\"b\":\"c\"} | Mozilla/5.0"),
+            "{told}"
+        );
+        assert!(!told.contains("Headless"), "{told}");
+        let known = page.evaluate(
+            "[innerWidth,innerHeight,devicePixelRatio,navigator.language,\
+             matchMedia('(prefers-reduced-motion)').matches,document.cookie,\
+             new Intl.NumberFormat().format(1.5),matchMedia('(hover)').matches]",
+        );
+        // The session is for the server alone, and no script sees it.
+        let wanted = json!([375, 812, 1, "es-ES", true, "", "1,5", true]);
+        assert_eq!(known.unwrap(), wanted);
+    });
+    // The next page knows nothing of the one before.
+    on_server(&server, Situation::default(), |page| {
+        page.open("/").unwrap();
+        page.says(&selector("p"), "en-US | nothing | ").unwrap();
+        let known = page.evaluate(
+            "[innerWidth,matchMedia('(prefers-reduced-motion)').matches,document.cookie]",
+        );
+        assert_eq!(known.unwrap(), json!([1280, false, ""]));
+    });
+}
+
+/// So that one page can sign in and all others come in with the session it was given.
+#[test]
+fn what_a_page_was_given_to_keep_can_be_brought_to_the_next() {
+    let server = StandIn::start(|_| page("<p>A page</p>")).unwrap();
+    let brought = vec![("session".to_owned(), "a.{\"b\":\"c\"}".to_owned())];
+    let somebody = Situation {
+        cookies: brought.clone(),
+        ..Situation::default()
+    };
+    on_server(&server, somebody, |page| {
+        page.open("/").unwrap();
+        assert_eq!(page.cookies().unwrap(), brought);
+        page.evaluate("document.cookie='language=es'").unwrap();
+        let mut held = page.cookies().unwrap();
+        held.sort();
+        assert_eq!(held[0], ("language".to_owned(), "es".to_owned()));
+        assert_eq!(held[1..], brought);
+    });
+}
+
+#[test]
+fn a_page_can_be_asked_what_nothing_else_tells() {
+    on("<script>one=1</script>", |page| {
+        assert_eq!(page.evaluate("one+1").unwrap(), 2);
+        let later = "new Promise(done=>setTimeout(()=>done('later'),50))";
+        assert_eq!(page.evaluate(later).unwrap(), "later");
+        let why = why(page.evaluate("two"));
+        assert!(
+            why.starts_with("a script failed: ReferenceError: two is not defined"),
+            "{why}"
+        );
+        // The browser is given the command as it is, and says what it does not understand.
+        let failure = page.command("Page.noSuchThing", json!({})).unwrap_err();
+        let Failure::CouldNotRun(why) = failure else {
+            panic!("it is not the page's fault");
+        };
+        assert!(
+            why.starts_with("the browser refused Page.noSuchThing: "),
+            "{why}"
+        );
+    });
+}
+
+#[test]
+fn a_picture_shows_the_window() {
+    let small = Situation {
+        size: (300, 200),
+        ..Situation::default()
+    };
+    on_with("<body style='background:#a8431f'>", small, |page| {
+        let picture = page.picture().unwrap();
+        assert_eq!(picture[..8], *b"\x89PNG\r\n\x1a\n");
+        // The width and the height are written at the start of the file.
+        assert_eq!(picture[16..24], [0, 0, 1, 44, 0, 0, 0, 200]);
+    });
+}
+
+#[test]
+fn a_page_that_crashes_fails_at_once() {
+    on("<p>x</p>", |page| {
+        let failure = page.command("Page.crash", json!({})).unwrap_err();
+        assert_eq!(failure, Failure::Found("the page crashed".to_owned()));
+        // So does whatever is asked of it afterwards.
+        let asked = Instant::now();
+        assert_eq!(page.address(), Err(failure));
+        assert!(asked.elapsed() < Duration::from_secs(10));
+    });
+}

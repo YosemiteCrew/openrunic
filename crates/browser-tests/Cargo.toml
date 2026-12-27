@@ -1,0 +1,29 @@
+[package]
+name = "openrunic-browser-tests"
+description = "The tests that need a real browser: the clinical day, the portal, and every component."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64 = "0.23"
+hmac = "0.13"
+regex = "1"
+serde_json.workspace = true
+sha2 = "0.11"
+
+[dev-dependencies]
+openrunic-api-assistant.workspace = true
+openrunic-api-portal.workspace = true
+serde.workspace = true
+
+# The tests of the apps. They need the apps, so they are a program of their own and no part of
+# `cargo test`, which would otherwise pass without having looked at one.
+[[bin]]
+name = "openrunic-browser-tests"
+path = "tests/apps/run.rs"
+
+[lints]
+workspace = true

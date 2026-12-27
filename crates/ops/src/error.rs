@@ -3,6 +3,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use crate::installation::VOLUME;
+
 /// Why a command stopped. What it says is for the person at the terminal, so it names what to do
 /// next wherever there is something to do.
 #[derive(Debug)]
@@ -29,6 +31,8 @@ pub enum Error {
     DatabaseName(String),
     /// The database in use has the name this needs for one of its own.
     ScratchInUse(&'static str),
+    /// There is a database, and the file with the passwords it was made with is not there.
+    LostEnvironment(PathBuf),
     /// The machine has no random numbers to make a secret of.
     Random(getrandom::Error),
 }
@@ -88,6 +92,18 @@ impl fmt::Display for Error {
                 f,
                 "A backup is verified in a database called {name}, which is the one openrunic is \
                  using. Give it another name with POSTGRES_DB."
+            ),
+            Self::LostEnvironment(path) => write!(
+                f,
+                "There is a database already (the volume {VOLUME}), and {} is not there. That file \
+                 has the passwords the database was made with, and new ones would lock everybody \
+                 out.\n\
+                 \n\
+                 Put the file back. If nothing in that database is needed any more, \
+                 `docker compose down`\n\
+                 and `docker volume rm {VOLUME}` delete it, and the next `cargo ops setup` starts \
+                 over.",
+                path.display()
             ),
             Self::Random(cause) => {
                 write!(f, "No random numbers to make a secret of: {cause}")

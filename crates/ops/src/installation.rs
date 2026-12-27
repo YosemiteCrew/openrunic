@@ -15,6 +15,9 @@ use crate::{
 /// The file that describes the containers.
 pub(crate) const COMPOSE_FILE: &str = "docker-compose.yml";
 
+/// The volume the database is in, by the name that file gives it.
+pub(crate) const VOLUME: &str = "openrunic-pgdata";
+
 /// The migrations of the release that is checked out.
 pub(crate) const MIGRATIONS: &str = "crates/database/migrations";
 
@@ -116,6 +119,16 @@ pub(crate) fn find() -> Result<Option<PathBuf>, Error> {
         compose.is_ok_and(|compose| compose.contains("OPENRUNIC_DB_APP_USER"))
     });
     Ok(installation.map(Path::to_owned))
+}
+
+/// Whether there is a database on this machine, running or not.
+pub(crate) fn has_database() -> Result<bool, Error> {
+    let mut command = Command::new("docker");
+    command.args(["volume", "ls", "--quiet", "--filter"]);
+    command.arg(format!("name={VOLUME}"));
+    let volumes = run(&mut command, "docker volume ls failed")?;
+    // The filter also finds a volume that only has this somewhere in its name.
+    Ok(volumes.lines().any(|volume| volume == VOLUME))
 }
 
 pub(crate) fn current_folder() -> Result<PathBuf, Error> {

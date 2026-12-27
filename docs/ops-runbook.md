@@ -143,7 +143,15 @@ The counts and the dump are of one moment. A transaction holds on to it and
 a good one is not called a bad one for a row that came in between.
 
 `cargo ops verify-backup` restores into a scratch database - never the live one -
-and compares all of it. Run it after every backup. In CI it is a required leg.
+and compares all of it. Run it after every backup. In CI it is a required leg. A
+backup that passes gets a file ending in `.verified` beside it. An upgrade asks for
+that file, and `cargo ops backup` never deletes the newest backup that has one.
+
+`cargo ops restore --yes` restores beside the live database too, and only when all
+of it is there do the two change places, in one transaction. Until then nobody
+notices, and a restore that breaks off has changed nothing. The database that was
+live before stays under a name such as `openrunic_replaced_20270104_213000` until
+somebody drops it.
 
 ### Restore drill
 
@@ -187,7 +195,12 @@ A destructive migration that has **already been applied** does not force a
 window. Its risk is spent; holding a later upgrade for it would be superstition.
 
 Migrations run before containers are replaced. If they fail, the previous
-containers are still running and still serving, and nothing has been swapped.
+containers are still running and still serving, and nothing has been swapped. New
+containers that do not become healthy have already taken the place of the previous
+ones. RELEASING.md has the way back from there.
+
+A setting that the new containers cannot start without is found before that, by the
+`settings` check. `cargo ops setup` makes a value for it.
 
 ### What each flag does
 
@@ -202,6 +215,10 @@ anything.
 override and is recorded in the output as such. `--force` on its own changes
 nothing, because a run without `--apply` is still a dry run.
 
+One thing cannot be overridden: a destructive plan on a database with rows in it,
+without a whole and verified backup of the last day. Such a plan needs `--force` in
+any case, so the word cannot also mean that somebody does without a backup.
+
 `crates/ops/tests/ops/upgrade.rs` has all of these, including the case where the
 checks failed and the operator did not ask to apply.
 
@@ -212,22 +229,28 @@ narrows something the running version still reads. There is no ordering of this
 upgrade that keeps serving through it, so the window is not a preference.
 
 ```bash
-cargo ops backup && cargo ops verify-backup   # do not skip the verify
-docker compose stop web api                 # traffic stops before the schema moves
-cargo ops upgrade --apply --force         # --force: the plan is knowingly destructive
-docker compose up -d --wait api web         # new containers on the new schema
+docker compose stop web api &&
+  cargo ops backup &&
+  cargo ops verify-backup &&
+  cargo ops upgrade --apply --force
 ```
 
-Step 3 needs `--force` because the `migration safety` check fails for exactly
+Traffic stops before the backup is taken. What somebody writes after a backup is
+not in it, and would be lost to whoever has to go back. The `&&` ends it at the
+first step that fails, also when the whole block is pasted.
+
+The last step needs `--force` because the `migration safety` check fails for exactly
 this plan, and it keeps failing once the containers are stopped: stopping them
 is what makes the window safe, not what makes the migration additive. The check
-is reporting the SQL, not the traffic.
+is reporting the SQL, not the traffic. When it is done, the new containers are up.
 
-**If step 3 fails**, the database is the thing to fix and the containers are
-already down, so nothing is serving a half-migrated schema. Restore the backup
-from step 1 (`cargo ops restore --yes`), bring the previous release's
-containers back up, and take the failure to the release notes before trying
-again.
+**If the backup or its proof fails**, nothing has been changed.
+`docker compose start api web` brings back the version that was running.
+
+**If the last step fails**, the database is the thing to fix and the containers are
+already down, so nothing is serving a half-migrated schema. Go back as
+[RELEASING.md](../RELEASING.md#rolling-back-a-release) says, and take the failure to
+the release notes before trying again.
 
 Do this outside clinic hours. The release notes say when a window is needed;
 `cargo ops upgrade` says so too, before anything is applied.
@@ -281,10 +304,11 @@ deliberate trade: the claims they check are ones a clinic otherwise discovers at
 the worst possible time.
 
 The upgrade gate rides on those two legs rather than getting one of its own: the
-install leg has rows and no backup, so `cargo ops upgrade` must refuse to apply
-and must still exit 0 as a dry run; the backup leg has a verified backup, so the
-same command must come back clean. Both assert the exit code, because a gate that
-turns the safe command into a refusal is a regression a passing drill cannot see.
+install leg has rows and no backup, so `cargo ops upgrade` must say that the data
+is at risk, and still exit 0 because it only looks; the backup leg has a verified
+backup, so the same command must have nothing to object to. Both assert the exit
+code, because a gate that turns the safe command into a refusal is a regression a
+passing drill cannot see.
 
 The budgets are asserted, not just measured. If a change makes the install take
 thirty-one minutes, CI says so rather than letting the documentation quietly

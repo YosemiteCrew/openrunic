@@ -5,8 +5,10 @@ use std::{path::Path, process::Command, time::Instant};
 use crate::{
     Arguments, Check, Error, Output,
     environment::{Prepared, prepare},
-    installation::{COMPOSE_FILE, Form, Installation, current_folder, find},
-    megabytes,
+    installation::{
+        COMPOSE_FILE, Form, Installation, MIGRATIONS, current_folder, find, has_database,
+    },
+    megabytes, migrations,
     process::run,
     seconds,
 };
@@ -108,6 +110,36 @@ pub(crate) fn doctor(output: &mut Output) -> Result<bool, Error> {
     report(&checks(find()?.as_deref())?, output)
 }
 
+/// Whether this release can be started on the database that is there. When it would change one that is
+/// in use, that is an upgrade. Those look for a way back first, and this does not.
+fn can_start(installation: &Installation, output: &mut Output) -> Result<bool, Error> {
+    output.line("\nStarting the database that is there\n");
+    // As it was made, so that nobody who is at work notices.
+    if !installation.up(&["--detach", "--wait", "--no-recreate", "postgres"], output)? {
+        output.line("\nThe database did not start. `docker compose logs postgres` says why.");
+        return Ok(false);
+    }
+    let mut session = installation.session(&installation.settings.database)?;
+    let applied = session.applied_migrations()?;
+    let release = migrations::read(&installation.root.join(MIGRATIONS))?;
+    let is_new = |name: &String| !applied.contains(name);
+    let new = release.iter().filter(|one| is_new(&one.name)).count();
+    // A first run that broke off has a record of its migrations, and nothing in the other tables.
+    let mut counts = session.row_counts()?;
+    counts.remove("_prisma_migrations");
+    if new == 0 || counts.values().all(|rows| *rows == 0) {
+        return Ok(true);
+    }
+    output.line(format_args!(
+        "\nThis installation is in use, and this release has {new} migration(s) that its database\n\
+         does not have. To start it is an upgrade, so nothing but the database was started.\n\
+         \n  cargo ops backup && cargo ops verify-backup\
+         \n  cargo ops upgrade            # says what it would do\
+         \n  cargo ops upgrade --apply"
+    ));
+    Ok(false)
+}
+
 /// Installs openrunic, from the checks to a practice that somebody can be booked into.
 pub(crate) fn setup(arguments: &Arguments, output: &mut Output) -> Result<bool, Error> {
     let started = Instant::now();
@@ -119,13 +151,19 @@ pub(crate) fn setup(arguments: &Arguments, output: &mut Output) -> Result<bool, 
         return Ok(false);
     };
 
+    let has_database = has_database()?;
     let Prepared {
         is_new,
+        added,
         generated,
+        kept,
         missing,
-    } = prepare(&root)?;
+    } = prepare(&root, has_database)?;
     let found = if is_new { "created" } else { "found  " };
     output.line(format_args!("\n  {found}  {}", root.join(".env").display()));
+    if !added.is_empty() {
+        output.line(format_args!("  added to it: {}", added.join(", ")));
+    }
     if !generated.is_empty() {
         // Their names. What they are is in the file, which only its owner can read.
         output.line(format_args!(
@@ -133,11 +171,25 @@ pub(crate) fn setup(arguments: &Arguments, output: &mut Output) -> Result<bool, 
             generated.join(", ")
         ));
     }
+    if !kept.is_empty() {
+        let kept = kept.join(", ");
+        output.line(format_args!(
+            "  left alone: {kept}\n\
+             \x20   The database was made with the word from .env.example as this password, and it\n\
+             \x20   would not learn of another one from .env. Everybody can read that word. How to\n\
+             \x20   change it in both places is in docs/self-hosting.md, under \"Security\"."
+        ));
+    }
     if !missing.is_empty() {
         let missing = missing.join(", ");
         output.line(format_args!(
             "  note: .env is missing keys the template has: {missing}"
         ));
+    }
+
+    let installation = Installation::at(root)?;
+    if has_database && !can_start(&installation, output)? {
+        return Ok(false);
     }
 
     let builds = !arguments.has("--skip-build");
@@ -149,7 +201,6 @@ pub(crate) fn setup(arguments: &Arguments, output: &mut Output) -> Result<bool, 
     output.line(format_args!(
         "\n{start}\n  (first run compiles the whole workspace; later runs reuse the layers)\n"
     ));
-    let installation = Installation::at(root)?;
     let mut up = vec!["--detach", "--wait"];
     if builds {
         up.push("--build");

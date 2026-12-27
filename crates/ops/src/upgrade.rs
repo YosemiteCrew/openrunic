@@ -9,7 +9,8 @@ use std::time::Instant;
 
 use crate::{
     Arguments, Check, Error, Output,
-    backup::newest,
+    backup::way_back,
+    environment::waiting,
     installation::{Installation, MIGRATIONS},
     migrations::{self, Report},
     seconds,
@@ -68,13 +69,27 @@ impl Plan {
     }
 }
 
+/// What the look before an upgrade has found.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Found {
+    /// Everything is as it should be.
+    AllWell,
+    /// Something is not. Somebody who knows of it can go on.
+    Something,
+    /// The upgrade takes something away, and there is no backup to bring it back from.
+    NoWayBack,
+}
+
 /// What an upgrade does once it has looked.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Decision {
     /// It says what it found, and changes nothing.
     DryRun,
     /// It was told to go ahead, and refuses.
-    Blocked,
+    Blocked {
+        /// Whether somebody who insists can go on.
+        can_be_forced: bool,
+    },
     /// It goes ahead.
     Apply {
         /// Whether that is although something was found.
@@ -82,32 +97,43 @@ pub enum Decision {
     },
 }
 
-/// Decides what to do, from whether everything is as it should be and what the operator asked for.
+/// Decides what to do, from what was found and what the operator asked for.
 ///
 /// Without `--apply` nothing is changed and nothing is refused, whatever was found and whether or
 /// not there is a `--force`. That is what somebody types who is not sure, so it has to be the one that
 /// cannot do anything, and that does not answer with how to override it.
+///
+/// An upgrade that takes something away always needs a `--force`. So that word says no more than that
+/// somebody knows of this, and cannot stand for a backup as well.
 #[must_use]
-pub fn decide(is_all_well: bool, apply: bool, force: bool) -> Decision {
-    match (apply, is_all_well || force) {
-        (false, _) => Decision::DryRun,
-        (true, false) => Decision::Blocked,
-        (true, true) => Decision::Apply {
-            overridden: !is_all_well,
+pub fn decide(found: Found, apply: bool, force: bool) -> Decision {
+    match (apply, found, force) {
+        (false, _, _) => Decision::DryRun,
+        (true, Found::AllWell, _) => Decision::Apply { overridden: false },
+        (true, Found::Something, true) => Decision::Apply { overridden: true },
+        (true, Found::Something, false) => Decision::Blocked {
+            can_be_forced: true,
+        },
+        (true, Found::NoWayBack, _) => Decision::Blocked {
+            can_be_forced: false,
         },
     }
 }
 
+/// The name of the check that there is a way back.
+const AT_RISK: &str = "data at risk";
+
 /// Everything that is looked at before the first migration is applied. A run that stops in the
 /// middle leaves tables that fit neither release, so it is better not to start.
-fn preflight(installation: &Installation) -> Result<(Plan, [Check; 4]), Error> {
+fn preflight(installation: &Installation) -> Result<(Plan, [Check; 5]), Error> {
     let release = migrations::read(&installation.root.join(MIGRATIONS))?;
     let settings = &installation.settings;
     // A database that does not answer ends it here. Nothing below could be said without one.
     let mut session = installation.session(&settings.database)?;
     let applied = session.applied_migrations()?;
     let counts = session.row_counts()?;
-    let backup = newest(&settings.backups)?;
+    let (is_safe, backup) = way_back(&settings.backups)?;
+    let waiting = waiting(&installation.root)?;
 
     let plan = Plan::new(&migrations::lint(&release), &applied);
     let rows: u64 = counts.values().sum();
@@ -143,19 +169,25 @@ fn preflight(installation: &Installation) -> Result<(Plan, [Check; 4]), Error> {
         // database is one that nobody has verified. An empty database has nothing to go back to, and
         // asking for a backup of it would only teach people that this check means nothing.
         Check {
-            name: "data at risk",
-            is_ok: rows == 0 || backup.is_some(),
-            detail: {
-                let tables = counts.len();
-                let backup = match &backup {
-                    Some(path) => format!("newest backup {}", path.display()),
-                    None => format!("no backup in {}", settings.backups.display()),
-                };
-                format!("{rows} rows across {tables} tables; {backup}")
-            },
+            name: AT_RISK,
+            is_ok: rows == 0 || is_safe,
+            detail: format!("{rows} rows across {} tables; {backup}", counts.len()),
             fix: Some(
                 "Run `cargo ops backup`, then `cargo ops verify-backup`. A backup nobody \
                  has restored is a hypothesis.",
+            ),
+        },
+        // The new containers would end at once without these, and by then the old ones are gone.
+        Check {
+            name: "settings",
+            is_ok: waiting.is_empty(),
+            detail: match waiting.as_slice() {
+                [] => "this release has all it needs".to_owned(),
+                waiting => format!("without a value: {}", list(waiting)),
+            },
+            fix: Some(
+                "Run `cargo ops setup`, which makes a value for each and leaves the others in \
+                 .env as they are.",
             ),
         },
     ];
@@ -180,8 +212,8 @@ pub(crate) fn upgrade(arguments: &Arguments, output: &mut Output) -> Result<bool
         output.line(
             "\n  Destructive migrations cannot be applied under live traffic. The\
              \n  procedure is in docs/ops-runbook.md, \"When the plan is destructive\".\
-             \n  In short: take and verify a backup, stop the web and api containers,\
-             \n  apply, restart.",
+             \n  In short: stop the web and api containers, take and verify a backup,\
+             \n  apply, start them again.",
         );
     }
 
@@ -196,7 +228,15 @@ pub(crate) fn upgrade(arguments: &Arguments, output: &mut Output) -> Result<bool
         }
     }
     let (apply, force) = (arguments.has("--apply"), arguments.has("--force"));
-    match decide(failed.is_empty(), apply, force) {
+    let is_at_risk = failed.iter().any(|check| check.name == AT_RISK);
+    let found = if failed.is_empty() {
+        Found::AllWell
+    } else if plan.needs_a_window() && is_at_risk {
+        Found::NoWayBack
+    } else {
+        Found::Something
+    };
+    match decide(found, apply, force) {
         Decision::DryRun => {
             output.line("\n  Dry run. Nothing has been applied.");
             output.line(if failed.is_empty() {
@@ -206,8 +246,19 @@ pub(crate) fn upgrade(arguments: &Arguments, output: &mut Output) -> Result<bool
             });
             return Ok(true);
         }
-        Decision::Blocked => {
+        Decision::Blocked {
+            can_be_forced: true,
+        } => {
             output.line("\n  Nothing has been applied. Re-run with --apply --force to override.");
+            return Ok(false);
+        }
+        Decision::Blocked {
+            can_be_forced: false,
+        } => {
+            output.line(
+                "\n  Nothing has been applied, and --force does not change that. This upgrade takes\
+                 \n  something away, and there is no backup of today to bring it back from.",
+            );
             return Ok(false);
         }
         Decision::Apply { overridden: true } => {
@@ -228,7 +279,11 @@ pub(crate) fn upgrade(arguments: &Arguments, output: &mut Output) -> Result<bool
         return Ok(false);
     }
     if !installation.up(&["--detach", "--build", "--wait", "api", "web"], output)? {
-        output.line("\nThe new containers did not become healthy. `docker compose logs api`.");
+        output.line(
+            "\nThe new containers did not become healthy, and they have taken the place of the\n\
+             previous ones. `docker compose logs api web` says why. How to go back to the\n\
+             release before is in RELEASING.md, under \"Rolling back a release\".",
+        );
         return Ok(false);
     }
     output.line(format_args!(

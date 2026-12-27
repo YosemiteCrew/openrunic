@@ -221,13 +221,16 @@ backup is the way back:
 
 ```bash
 docker compose stop web api
+cargo ops restore --yes  # only if the upgrade applied database changes
 git checkout api-v<previous>
-cargo ops restore --yes         # only if the upgrade applied database changes
-docker compose up -d
+docker compose up --detach --build --wait
 ```
 
+The restore comes before the checkout, because an older release may not have the same commands. The
+images have the same names in every release, so without `--build` the bad one would start again.
+
 Most releases only add to the database, and the previous version runs unchanged against the newer
-schema, so the restore is often unnecessary: check out the previous tag and start it. When a release
+schema, so the restore is often unnecessary: check out the previous tag, build it and start it. When a release
 removed or narrowed something, its notes say so, and going back means restoring the backup taken
 before the upgrade. Anything recorded after that backup is not in it; export or note it before
 restoring. [docs/self-hosting.md](docs/self-hosting.md) covers backup, verification and restore in

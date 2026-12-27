@@ -82,8 +82,11 @@ then reads the demo practice back out of Postgres, because "the containers
 started" and "the practice can book somebody in" are not the same claim. At the
 end it prints where to reach the application.
 
-It never prints a secret, and it never replaces a value already in `.env`, so it
-is safe to run again after an upgrade adds a new key.
+It never prints a secret, and it never replaces a value that is already in `.env`.
+So it is safe to run again when a release needs a setting that your `.env` does
+not have: it adds what the containers cannot start without. It does not upgrade a
+practice that is in use. When the release would change the database it stops, and
+[Upgrades](#upgrades) is the way.
 
 The first run takes a while, because it compiles the application from source,
 and it prints a lot on the way.
@@ -108,9 +111,10 @@ docker compose up --build
 Three keys carry that `generate-me` sentinel: `POSTGRES_PASSWORD`,
 `OPENRUNIC_DB_APP_PASSWORD` and `SESSION_COOKIE_SECRET`. Replace all three before
 starting, each with a value of its own. The web application does not start with
-the sentinel. The database would, and it is a word that is published here. Every
-other value in the file already has a working default, and each one says what it
-is for.
+the sentinel. The database would, and it is a word that is published here. Once it
+has, it knows that word as its password, whatever `.env` says later:
+[Security](#security) has how to change it in both places. Every other value in the
+file already has a working default, and each one says what it is for.
 
 You are waiting for these lines:
 
@@ -257,7 +261,8 @@ row count, the migration history, and that patient's chart, field by field.
 
 Run this after every backup. It takes about as long as the backup did. A backup
 that fails this check is not a backup, and you want to find that out on a quiet
-Tuesday rather than during an outage.
+Tuesday rather than during an outage. One that passes gets a third file,
+`openrunic-<timestamp>.verified`. An upgrade looks for it.
 
 ### Restore
 
@@ -267,6 +272,16 @@ To restore over the live database, replacing everything currently in it:
 cargo ops restore --yes
 docker compose restart api
 ```
+
+What was written after the backup is not in it, and people can work until the
+moment it takes over. If they still can, stop them first with
+`docker compose stop web api`, and start both again afterwards.
+
+The backup is restored beside the live database and takes its place only when all
+of it is there. If anything goes wrong before that, the live one is as it was. The
+database it replaced is kept under a name with the date in it, for whatever you
+still need from it. The command says that name, and how to delete it. Until you do,
+the disk has to hold both.
 
 A backup does not hold the rights of the database role that the API connects as.
 The restore gives them back by running the `migrate` container once more. When the
@@ -298,28 +313,31 @@ Set `OPENRUNIC_BACKUP_DIR` in `.env` to a path on a different disk, and copy
 those files somewhere else entirely - another building, or an object store -
 on a schedule. Backups older than `OPENRUNIC_BACKUP_RETAIN_DAYS` (30 by default)
 are deleted, but only ever right after a new backup has succeeded, so a run of
-failures cannot quietly age out your last good copy.
+failures cannot quietly age out your last good copy. The newest one that you have
+verified stays, however old it is.
 
 ---
 
 ## Upgrades
 
 ```bash
+cargo ops backup && cargo ops verify-backup
 git pull
 cargo ops upgrade            # says what would happen, changes nothing
-cargo ops upgrade --apply # does it
+cargo ops upgrade --apply    # does it
 ```
 
-The first command is a dry run. It tells you which database changes are pending
-and, importantly, whether they can be applied while people are working.
+`cargo ops upgrade` without `--apply` is a dry run. It tells you which database
+changes are pending and, importantly, whether they can be applied while people are
+working. When it says that the release waits for a setting, `cargo ops setup` makes
+that one and leaves the rest of `.env` alone.
 
-**An upgrade will not start without a backup behind it.** The pre-flight looks
-for one in `OPENRUNIC_BACKUP_DIR` and refuses to apply if the database holds
-rows and there is nothing to go back to. It does not take the backup for you, on
-purpose: a backup taken by the thing that is about to change the database is a
-backup nobody has verified. Run `cargo ops backup` and then
-`cargo ops verify-backup` first. A brand-new install with an empty database is
-exempt, because there is nothing to lose yet.
+**An upgrade will not start without a backup behind it.** When the database holds
+rows, the newest backup in `OPENRUNIC_BACKUP_DIR` has to be whole, verified and
+less than a day old. The upgrade does not take it for you, on purpose: a backup
+taken by the thing that is about to change the database is a backup nobody has
+verified. A brand-new install with an empty database is exempt, because there is
+nothing to lose yet.
 
 **Most upgrades need no downtime.** openrunic only ships database changes that
 add things - a new column, a new table - which the running version simply
@@ -332,17 +350,25 @@ change lands. `cargo ops upgrade` detects this, refuses the live path, and tells
 you. For those:
 
 ```bash
-cargo ops backup && cargo ops verify-backup   # do not skip this
-docker compose stop web api                 # patients cannot reach it now
-cargo ops upgrade --apply --force
-docker compose up -d                        # back online
+docker compose stop web api &&
+  cargo ops backup &&
+  cargo ops verify-backup &&
+  cargo ops upgrade --apply --force
 ```
 
-Do that outside clinic hours. The release notes will say when it is needed; it
-is rare, and it is never a surprise.
+The order matters. Whatever somebody writes after the backup is not in it, so
+nobody can write any more when it is taken. When a step fails, the ones after it do
+not run, and `docker compose start api web` brings back the version you had. The
+last step starts the new one.
 
-If an upgrade fails, the previous containers are still running and still
-serving. Nothing is replaced until the database change has succeeded.
+Do that outside clinic hours. The release notes will say when it is needed; it
+is rare, and it is never a surprise. Such an upgrade does not go on without a
+verified backup of the last day, whatever else you type.
+
+If the database change fails, the previous containers have not been replaced. If the
+new containers do not become healthy after it, they have taken the place of the
+previous ones already: `docker compose logs api web` says why, and
+[RELEASING.md](../RELEASING.md#rolling-back-a-release) has the way back.
 
 ---
 
@@ -409,8 +435,26 @@ reason to open it, and you should not.
 **Change the passwords that came with it.** The stack refuses to start with no
 `.env` at all, but the database starts quite happily with `POSTGRES_PASSWORD`
 still set to the `generate-me` sentinel that ships in `.env.example`, which is a
-string published in this repository. `cargo ops setup` replaces each of them with
-a generated one, and `openssl rand -hex 32` does the same by hand.
+string published in this repository. Before the first start, `cargo ops setup`
+replaces each of them with a generated one, and `openssl rand -hex 32` does the
+same by hand.
+
+After it, a new value in `.env` alone locks everybody out, because the database
+keeps the password it was made with. Tell it first. This asks for each new password
+and shows neither:
+
+```bash
+docker compose exec -it postgres psql -U openrunic -d openrunic
+```
+
+```sql
+\password openrunic
+\password openrunic_app
+```
+
+Then put the first into `.env` as `POSTGRES_PASSWORD` and the second as
+`OPENRUNIC_DB_APP_PASSWORD`, and run `docker compose up -d`. This works as well when
+nobody knows the old ones, because it does not leave the container of the database.
 
 **Keep the containers non-root.** They already are - everything runs as an
 unprivileged user with id 10001. If you bind-mount a directory into a container,
@@ -536,8 +580,8 @@ The last few lines say why. The two common causes are that the database is not
 accepting connections yet (the container retries for a minute, then gives up -
 try again on a slow machine), and that `POSTGRES_PASSWORD` in `.env` was changed
 after the database was created. A password change after first start does not
-change the password Postgres already has; either put the old one back, or delete
-the volume and start over - **which deletes all data**.
+change the password Postgres already has. Either put the old one back, or tell the
+database the new one as [Security](#security) shows.
 
 If those lines are a warning that a role does not exist, `migrate` itself has
 succeeded, and it is the API that cannot connect until somebody has made that

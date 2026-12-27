@@ -4,16 +4,21 @@
 //! what it is, so what a first run prints can be shown to anybody.
 
 use std::{
+    collections::BTreeSet,
     fs::{self, File, Permissions},
     io::ErrorKind,
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
 };
 
-use crate::{Error, is_name, tidy};
+use crate::{Error, installation::COMPOSE_FILE, is_name, tidy};
 
 /// What `.env.example` has wherever an installation needs a secret of its own.
 const TO_BE_MADE: &str = "generate-me";
+
+/// The settings that a database takes over when it is made. It does not learn of a value that is only
+/// written into the file later on, and nobody could connect to it with that.
+const KNOWN_TO_THE_DATABASE: [&str; 2] = ["POSTGRES_PASSWORD", "OPENRUNIC_DB_APP_PASSWORD"];
 
 /// What an installation is set to. What it leaves out is what docker-compose.yml has for it.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -65,58 +70,119 @@ impl Settings {
     }
 }
 
-/// What was done to the file.
-#[derive(Clone, Debug, Eq, PartialEq)]
+/// What was done to the file, as the names of settings.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Prepared {
     /// Whether there was none before.
     pub is_new: bool,
-    /// The names of the settings a secret was made for.
+    /// Those that were added, because the containers do not start without them.
+    pub added: Vec<String>,
+    /// Those a secret was made for.
     pub generated: Vec<String>,
-    /// The names of the settings that `.env.example` has and this file does not.
+    /// Those that wait for a secret and did not get one, because the database knows them as they are.
+    pub kept: Vec<String>,
+    /// Those that `.env.example` has and this file does not.
     pub missing: Vec<String>,
 }
 
-/// Makes the file from `.env.example` when there is none, and a secret for every setting that waits
-/// for one.
+/// Makes the file from `.env.example` when there is none, adds what the containers need and it does not
+/// have, and makes a secret for every setting that waits for one.
 ///
 /// What is set already stays as it is, down to the comments and the blanks. So this can be run on an
-/// installation in use: it adds a secret that a new release needs, and does not change the password
+/// installation in use: it adds a secret that a new release needs, and does not change a password
 /// that the database knows.
 ///
 /// # Errors
 ///
-/// When one of the files cannot be read or written, or there are no random numbers.
-pub fn prepare(installation: &Path) -> Result<Prepared, Error> {
-    let example = installation.join(".env.example");
-    let example = fs::read(&example).map_err(Error::file(&example))?;
+/// When there is a database and the file it was made with is gone, when one of the files cannot be read
+/// or written, or when there are no random numbers.
+pub fn prepare(installation: &Path, has_database: bool) -> Result<Prepared, Error> {
     let path = installation.join(".env");
     let current = contents(&path)?;
-    let is_new = current.is_none();
-    let (filled, generated) = fill(current.as_deref().unwrap_or(&example))?;
+    if has_database && current.is_none() {
+        // A new one would have passwords in it that this database has never heard of.
+        return Err(Error::LostEnvironment(path));
+    }
+    let (complete, prepared) = complete(installation, current.as_deref(), has_database)?;
 
     // For its owner alone, before the first secret is in it. An old file as well, because it holds
     // the password of the database whether or not this run adds anything.
-    if is_new {
+    if prepared.is_new {
         let mut file = File::options();
         file.append(true).create(true).mode(0o600);
         file.open(&path).map_err(Error::file(&path))?;
     }
     fs::set_permissions(&path, Permissions::from_mode(0o600)).map_err(Error::file(&path))?;
-    if is_new || !generated.is_empty() {
-        fs::write(&path, &filled).map_err(Error::file(&path))?;
+    if current.as_ref() != Some(&complete) {
+        fs::write(&path, &complete).map_err(Error::file(&path))?;
     }
-
-    let example = String::from_utf8_lossy(&example);
-    let filled = String::from_utf8_lossy(&filled);
-    let has: Vec<_> = filled.lines().filter_map(setting).collect();
-    let missing = example.lines().filter_map(setting).map(|(name, _)| name);
-    let missing = missing.filter(|name| !has.iter().any(|(other, _)| other == name));
-    Ok(Prepared {
-        is_new,
-        generated,
-        missing: missing.map(str::to_owned).collect(),
-    })
+    Ok(prepared)
 }
+
+/// The settings of an installation in use that [`prepare`] still has to see to. The containers of this
+/// release would not start before that.
+///
+/// # Errors
+///
+/// When one of the files cannot be read, or there are no random numbers.
+pub(crate) fn waiting(installation: &Path) -> Result<Vec<String>, Error> {
+    let current = contents(&installation.join(".env"))?.unwrap_or_default();
+    let (_, prepared) = complete(installation, Some(&current), true)?;
+    // What was added and got a secret is in both.
+    let waiting: BTreeSet<_> = prepared
+        .added
+        .into_iter()
+        .chain(prepared.generated)
+        .collect();
+    Ok(waiting.into_iter().collect())
+}
+
+/// What the file has to say, and what is different about it. `current` is what it says now.
+fn complete(
+    installation: &Path,
+    current: Option<&[u8]>,
+    has_database: bool,
+) -> Result<(Vec<u8>, Prepared), Error> {
+    let read = |name: &str| {
+        let path = installation.join(name);
+        fs::read(&path).map_err(Error::file(&path))
+    };
+    let (example, compose) = (read(".env.example")?, read(COMPOSE_FILE)?);
+    let compose = String::from_utf8_lossy(&compose);
+    // What has a default there is not added. A database that was made without the setting has taken the
+    // default over, and the next release may have another.
+    let is_needed = |name: &str| compose.contains(&format!("${{{name}:?"));
+
+    let (mut complete, mut prepared) = fill(current.unwrap_or(&example), has_database)?;
+    prepared.is_new = current.is_none();
+    let text = String::from_utf8_lossy(&complete).into_owned();
+    let has: Vec<_> = text.lines().filter_map(setting).collect();
+    for (name, value) in String::from_utf8_lossy(&example)
+        .lines()
+        .filter_map(setting)
+        .filter(|(name, _)| !has.iter().any(|(other, _)| other == name))
+    {
+        if !is_needed(name) {
+            prepared.missing.push(name.to_owned());
+            continue;
+        }
+        if prepared.added.is_empty() {
+            let start = if text.ends_with('\n') { "" } else { "\n" };
+            complete.extend(format!("{start}{ADDED}").bytes());
+        }
+        let mut value = value.to_owned();
+        if waits(&value) {
+            value = secret()?;
+            prepared.generated.push(name.to_owned());
+        }
+        complete.extend(format!("{name}={value}\n").bytes());
+        prepared.added.push(name.to_owned());
+    }
+    Ok((complete, prepared))
+}
+
+/// What stands above the settings that were added.
+const ADDED: &str = "\n# Added by `cargo ops setup`. The containers do not start without these.\n";
 
 /// What is in a file, or nothing when there is none.
 fn contents(path: &Path) -> Result<Option<Vec<u8>>, Error> {
@@ -131,23 +197,34 @@ fn contents(path: &Path) -> Result<Option<Vec<u8>>, Error> {
 ///
 /// What is not UTF-8 is passed on as it is. The database knows a password by its bytes, and any other
 /// ones would lock everybody out.
-fn fill(contents: &[u8]) -> Result<(Vec<u8>, Vec<String>), Error> {
+fn fill(contents: &[u8], has_database: bool) -> Result<(Vec<u8>, Prepared), Error> {
     let mut filled = Vec::new();
-    let mut generated = Vec::new();
+    let mut prepared = Prepared::default();
     for line in contents.split_inclusive(|&byte| byte == b'\n') {
         let text = String::from_utf8_lossy(line);
         match setting(&text) {
-            Some((name, value)) if value.trim_matches(['"', '\'']) == TO_BE_MADE => {
+            Some((name, value))
+                if waits(value) && has_database && KNOWN_TO_THE_DATABASE.contains(&name) =>
+            {
+                filled.extend(line);
+                prepared.kept.push(name.to_owned());
+            }
+            Some((name, value)) if waits(value) => {
                 let start = text.find(value).unwrap_or_default();
                 filled.extend(line.iter().take(start));
                 filled.extend(secret()?.bytes());
                 filled.extend(line.iter().skip(start + value.len()));
-                generated.push(name.to_owned());
+                prepared.generated.push(name.to_owned());
             }
             _ => filled.extend(line),
         }
     }
-    Ok((filled, generated))
+    Ok((filled, prepared))
+}
+
+/// Whether a setting has no value of its own yet. Its quotes may be closed or not.
+fn waits(value: &str) -> bool {
+    value.trim_matches(['"', '\'']) == TO_BE_MADE
 }
 
 /// 43 characters from an alphabet of 64, which is 258 bits. None of them means anything in the

@@ -2,7 +2,7 @@
 
 use std::fs;
 
-use crate::support::{Database, Folder, Installation, PRACTICE};
+use crate::support::{Database, Folder, Installation, MIGRATIONS, PRACTICE};
 
 /// An installation nobody has run yet, for this database.
 fn cloned(database: &Database) -> Installation {
@@ -17,6 +17,23 @@ fn cloned(database: &Database) -> Installation {
     disk(&installation.folder, "52428800");
     installation
 }
+
+/// The same with a database from before, and with a file that has every setting of its template.
+fn in_use(database: &Database) -> Installation {
+    let compose = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docker-compose.yml");
+    let compose = fs::read_to_string(compose).unwrap();
+    // It is found by the name that the file gives it.
+    let (_, volume) = compose.split_once("\n  pgdata:\n    name: ").unwrap();
+    let volume = volume.lines().next().unwrap();
+    let installation = cloned(database).docker("volume ls *", &format!("echo {volume}"));
+    let example = installation.folder.read(".env.example");
+    let environment = example.replace("generate-me", "known-to-the-database");
+    installation.folder.write(".env", environment);
+    installation
+}
+
+/// How the database is started that is there already.
+const DATABASE: &str = "compose up --detach --wait --no-recreate postgres";
 
 /// Leaves this many kilobytes of room on the disk.
 fn disk(folder: &Folder, available: &str) {
@@ -95,9 +112,9 @@ Verifying the install
 }
 
 #[test]
-fn a_second_run_keeps_every_secret() {
+fn a_second_run_keeps_every_secret_and_adds_what_is_new() {
     let database = Database::new(PRACTICE);
-    let installation = cloned(&database);
+    let installation = in_use(&database);
     let environment = format!(
         "POSTGRES_USER=postgres\nPOSTGRES_DB={}\nPOSTGRES_PASSWORD=known-to-the-database\nWEB_PORT=8080\n",
         database.0
@@ -109,7 +126,13 @@ fn a_second_run_keeps_every_secret() {
     let expected = format!(
         "{CHECKS}
   found    ~/.env
-  note: .env is missing keys the template has: API_SECRET, API_PORT
+  added to it: API_SECRET
+  generated secrets for: API_SECRET
+  note: .env is missing keys the template has: API_PORT
+
+Starting the database that is there
+
+containers are up
 
 Starting the stack
   (first run compiles the whole workspace; later runs reuse the layers)
@@ -122,8 +145,149 @@ containers are up
         said.contains("\n  Web      http://localhost:8080\n  API      http://localhost:4000\n"),
         "{said}"
     );
-    assert_eq!(installation.folder.read(".env"), environment);
-    assert_eq!(installation.started(), ["compose up --detach --wait"]);
+    let now = installation.folder.read(".env");
+    let added = now.strip_prefix(&environment).unwrap();
+    assert!(added.contains("\nAPI_SECRET="), "{added}");
+    let started = [DATABASE, "compose up --detach --wait"];
+    assert_eq!(installation.started(), started);
+}
+
+#[test]
+fn a_practice_in_use_is_not_upgraded_on_the_way() {
+    // To start the new release would apply this, without a look at whether there is a way back.
+    let database = Database::new(PRACTICE);
+    let installation = in_use(&database);
+    for name in ["20260102000000_add", "20260104000000_index"] {
+        let path = format!("{MIGRATIONS}/{name}/migration.sql");
+        installation.folder.write(&path, "");
+    }
+
+    let said = installation.run(&["setup"]).refused();
+
+    let expected = format!(
+        "{CHECKS}
+  found    ~/.env
+
+Starting the database that is there
+
+containers are up
+
+This installation is in use, and this release has 1 migration(s) that its database
+does not have. To start it is an upgrade, so nothing but the database was started.
+
+  cargo ops backup && cargo ops verify-backup
+  cargo ops upgrade            # says what it would do
+  cargo ops upgrade --apply
+"
+    );
+    assert_eq!(said, expected);
+    assert_eq!(installation.started(), [DATABASE]);
+
+    // It is one row of anything that makes the difference.
+    database.ask(r#"TRUNCATE "Patient", "Encounter""#);
+    installation.run(&["setup"]).refused();
+}
+
+#[test]
+fn a_first_run_that_broke_off_is_finished_by_the_next() {
+    // Before there was a table, or after the first migrations and before anybody was in it.
+    let empty = format!(r#"{PRACTICE} TRUNCATE "Patient", "Appointment", "Encounter""#);
+    for tables in ["", &empty] {
+        let database = Database::new("");
+        let installation = in_use(&database);
+        let path = format!("{MIGRATIONS}/20260104000000_index/migration.sql");
+        installation.folder.write(&path, "");
+        database.ask(tables);
+
+        installation.run(&["setup"]).succeeded();
+
+        let started = [DATABASE, "compose up --detach --wait --build"];
+        assert_eq!(installation.started(), started);
+    }
+}
+
+#[test]
+fn a_database_that_does_not_start_ends_it() {
+    let database = Database::new("");
+    let installation = in_use(&database).docker("* up * postgres", "echo no room left; exit 1");
+
+    let said = installation.run(&["setup"]).refused();
+
+    let expected = "
+Starting the database that is there
+
+no room left
+
+The database did not start. `docker compose logs postgres` says why.
+";
+    assert!(said.ends_with(expected), "{said}");
+    assert_eq!(installation.started(), [DATABASE]);
+}
+
+#[test]
+fn a_password_everybody_can_read_is_named_when_it_cannot_be_changed_here() {
+    let database = Database::new(PRACTICE);
+    let installation = in_use(&database);
+    let example = installation.folder.read(".env.example");
+    installation.folder.write(".env", &example);
+
+    let said = installation.run(&["setup"]).succeeded();
+
+    let expected = "
+  found    ~/.env
+  generated secrets for: API_SECRET
+  left alone: POSTGRES_PASSWORD
+    The database was made with the word from .env.example as this password, and it
+    would not learn of another one from .env. Everybody can read that word. How to
+    change it in both places is in docs/self-hosting.md, under \"Security\".
+
+Starting the database that is there
+";
+    assert!(said.contains(expected), "{said}");
+    let environment = installation.folder.read(".env");
+    assert!(environment.contains("\nPOSTGRES_PASSWORD=generate-me\n"));
+
+    let guide = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/self-hosting.md");
+    let guide = fs::read_to_string(guide).unwrap();
+    let (_, security) = guide.split_once("\n## Security\n").unwrap();
+    let (security, _) = security.split_once("\n## ").unwrap();
+    assert!(security.contains("\n\\password openrunic\n"));
+}
+
+#[test]
+fn a_database_whose_settings_are_lost_is_not_started_with_new_ones() {
+    let database = Database::new(PRACTICE);
+    let installation = in_use(&database);
+    fs::remove_file(installation.folder.path().join(".env")).unwrap();
+
+    let error = installation.run(&["setup"]).stopped();
+
+    let expected = "\
+There is a database already (the volume openrunic-pgdata), and ~/.env is not there. That file has \
+the passwords the database was made with, and new ones would lock everybody out.
+
+Put the file back. If nothing in that database is needed any more, `docker compose down`
+and `docker volume rm openrunic-pgdata` delete it, and the next `cargo ops setup` starts over.
+";
+    assert_eq!(error, expected);
+    assert!(!installation.folder.path().join(".env").exists());
+    assert_eq!(installation.started(), [""; 0]);
+}
+
+#[test]
+fn only_the_volume_of_this_application_is_its_database() {
+    // The filter of Docker finds every volume that has the name somewhere in its own.
+    let database = Database::new("");
+    let others = "echo my-openrunic-pgdata; echo openrunic-pgdata-old";
+    let installation = cloned(&database).docker("volume ls *", others);
+    let said = installation.run(&["setup"]).succeeded();
+    assert!(said.contains("\n  created  ~/.env\n"), "{said}");
+
+    // Not being told is not the same as there being none.
+    let installation = cloned(&database).docker("volume ls *", "echo refused >&2; exit 1");
+    let error = installation.run(&["setup"]).stopped();
+    assert_eq!(error, "docker volume ls failed: refused\n");
+    assert!(!installation.folder.path().join(".env").exists());
 }
 
 #[test]
@@ -270,6 +434,7 @@ fn docker_has_to_be_at_least_version_24() {
 #[test]
 fn an_installation_without_its_template_is_not_set_up() {
     let installation = Installation::new("");
+    fs::remove_file(installation.folder.path().join(".env.example")).unwrap();
     disk(&installation.folder, "52428800");
     let error = installation.run(&["setup"]).stopped();
     assert_eq!(

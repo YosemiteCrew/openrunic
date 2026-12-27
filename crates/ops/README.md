@@ -40,16 +40,28 @@ a `\` mean nothing special here, so these settings cannot be made of others.
 
 ## Secrets
 
-`setup` makes one for every line of `.env` that says `generate-me`.
+`setup` makes one for every line of `.env` that says `generate-me`. When a release needs a setting that
+the file does not have, it adds that line. Which those are is what `docker-compose.yml` has no default
+for.
 
 - **It goes into that file and nowhere else.** What is printed are the names, so that somebody can
   show what they see to anybody they ask for help. The file belongs to its owner alone before the
   first secret is in it.
-- **One that is there is never replaced.** The database knows its password from the first start, and
-  would not learn of another. Everything else in the file stays as well, byte for byte.
+- **One that is there is never replaced.** Everything else in the file stays as well, byte for byte.
+- **What a database was made with is not changed behind its back.** It knows its passwords from the
+  first start, and would not learn of others. So when there is a database, a password in `.env` that is
+  still `generate-me` is only named. And when there is a database and no `.env`, nothing is started: new
+  passwords would lock everybody out.
 - **What another program says about an error goes through `redact`.** `psql` can put the whole address
   of the database into it. What containers say while they start is passed on as it is.
 - **No program is started through a shell**, and the name of a database has to be a plain name.
+
+## Starting again
+
+`setup` can be run on an installation in use. Then it starts the database first and looks at it. When the
+release has migrations that a database with rows does not have, it starts nothing else and points to
+`upgrade`, because that looks for a way back first and this does not. A first run that broke off has no
+rows yet, and is finished.
 
 ## Backups
 
@@ -67,21 +79,33 @@ migrations, the number of rows in each table, and a digest of all there is about
   have something to compare. Otherwise a check without anything to check would say that all is well.
 - **`verify-backup` restores into a database called `openrunic_verify`.** That stays until the next
   time, for whoever wants to look at what is different. It is as confidential as the live one.
-- **Nothing is dropped before the archive has been looked at**: whether it is the one the manifest
-  describes, and whether Postgres can read it.
+- **That it was good is written down**, in a file beside the two that ends in `.verified`. `upgrade` asks
+  for it, and it is taken away again when a later look finds something wrong.
+- **A restore first makes a database of its own.** Whether an archive can be read to its end is only
+  known when it has been. Then the two change their names in one transaction, so there is always one
+  live database and never half of one. The one that was replaced stays, because somebody may need what
+  was written into it after the backup. It takes up room until they drop it.
 - **After a restore over the live database, the preparing step of the stack runs.** A restored
   database gives no rights to the role the API connects as. When the release has migrations that the
   backup does not have, the step does not run, because it would apply them. Somebody may be going back
   because of one of them, so what comes next is for them to say.
 - **Old backups are deleted only after a new one has worked**, and only files with the names this
-  gives them.
+  gives them. The newest that was verified stays, however old it is, or the newest before the new one
+  when none ever was. Nobody knows yet whether the new one is any good.
 
 ## Upgrades
 
 Without `--apply` nothing is changed, whatever else is typed. With it, the tables come first and the
 containers after them, so the version that is running never misses anything. It stops before the
-first step when a migration is destructive, or when there is data and no backup. `--force` goes on
-all the same, and says so.
+first step when
+
+- a migration is destructive,
+- there is data, and the newest backup is not whole, not verified or more than a day old, or
+- the containers of the release would not start because a setting waits for its value.
+
+`--force` goes on all the same, and says so. **Only a destructive migration without such a backup is
+never applied.** It needs `--force` in any case, so that word cannot also mean that nobody wants a way
+back.
 
 It does not take that backup itself. One that is taken by what is about to change the database is
 one that nobody has verified.

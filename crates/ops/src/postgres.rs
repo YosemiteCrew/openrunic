@@ -81,6 +81,8 @@ impl Installation {
     /// that is damaged at the start or is none at all fails here instead of an hour into a restore.
     pub(crate) fn objects(&self, archive: &Path) -> Result<usize, Error> {
         let file = File::open(archive).map_err(Error::file(archive))?;
+        // A database that does not answer would otherwise look like an archive that cannot be read.
+        self.session("postgres")?.version()?;
         let mut command = self.in_container(&["pg_restore", "--list"]);
         let meaning = "the archive is not a readable custom-format dump";
         let list = run(command.stdin(file), meaning)?;
@@ -88,25 +90,64 @@ impl Installation {
         Ok(list.lines().filter(is_object).count())
     }
 
-    /// Replaces a database with what is in an archive.
+    /// Makes a database of what is in an archive.
     ///
-    /// The database is dropped first. Restoring on top of rows that are there gives something that is
-    /// neither the backup nor what was there before.
+    /// One with this name is dropped first. Restoring on top of rows that are there gives something that
+    /// is neither the backup nor what was there before.
     pub(crate) fn restore(&self, archive: &Path, database: &str) -> Result<(), Error> {
         checked(database)?;
         let file = File::open(archive).map_err(Error::file(archive))?;
         let mut server = self.session("postgres")?;
-        // Whoever is still connected would be in the way, and is about to lose the database anyway.
-        server.ask(&format!(
-            "DROP DATABASE IF EXISTS \"{database}\" WITH (FORCE)"
-        ))?;
+        server.ask(&dropping(database))?;
         server.ask(&format!("CREATE DATABASE \"{database}\""))?;
         let mut command = self.in_container(&["pg_restore", "-U", &self.settings.user]);
         command.args(["-d", database, "--no-owner", "--no-privileges"]);
         command.args(["--exit-on-error", "--single-transaction"]);
         // It is all in one transaction, so there is never a part of a backup in the database.
-        let meaning = "pg_restore failed and left the database empty";
+        let meaning = "pg_restore failed, so nothing was restored";
         run(command.stdin(file), meaning).map(drop)
+    }
+
+    /// Deletes a database, if there is one with this name.
+    pub(crate) fn drop_database(&self, database: &str) -> Result<(), Error> {
+        self.session("postgres")?.ask(&dropping(database)).map(drop)
+    }
+
+    /// Gives the database `next` the name `live`, and the one that had it the name `old`. Answers whether
+    /// there was one.
+    ///
+    /// Either both names change or none does. After a failure everybody goes on with the database they had,
+    /// and was only interrupted.
+    pub(crate) fn replace(&self, live: &str, next: &str, old: &str) -> Result<bool, Error> {
+        let mut server = self.session("postgres")?;
+        let named = format!("SELECT count(*) FROM pg_database WHERE datname = '{live}'");
+        let rename = |from, to| format!("ALTER DATABASE \"{from}\" RENAME TO \"{to}\"");
+        if server.value(&named)? == "0" {
+            server.ask(&rename(next, live))?;
+            return Ok(false);
+        }
+        let connections = |database, are_allowed| {
+            format!("ALTER DATABASE \"{database}\" WITH ALLOW_CONNECTIONS {are_allowed}")
+        };
+        // A database in use cannot get another name, and the API would be back in a moment.
+        let steps = [
+            connections(live, false),
+            format!(
+                "SELECT pg_terminate_backend(pid, 10000) FROM pg_stat_activity WHERE datname = '{live}'"
+            ),
+            "BEGIN".to_owned(),
+            rename(live, old),
+            rename(next, live),
+            "COMMIT".to_owned(),
+        ];
+        let replaced = steps.iter().try_for_each(|step| server.ask(step).map(drop));
+        // Whichever has been put aside can be opened again. When that fails as well, what failed before is
+        // the reason to give, and when nothing did, the new one is in use and that is what counts.
+        let aside = if replaced.is_ok() { old } else { live };
+        let _ = self
+            .session("postgres")
+            .and_then(|mut server| server.ask(&connections(aside, true)));
+        replaced.map(|()| true)
     }
 
     fn in_container(&self, program: &[&str]) -> Command {
@@ -116,9 +157,14 @@ impl Installation {
     }
 }
 
+/// Whoever is still connected would be in the way, and is about to lose the database anyway.
+fn dropping(database: &str) -> String {
+    format!("DROP DATABASE IF EXISTS \"{database}\" WITH (FORCE)")
+}
+
 /// Refuses a name that could be read as anything but a name. It becomes part of a statement, because
 /// `CREATE DATABASE` takes it in no other way.
-fn checked(database: &str) -> Result<(), Error> {
+pub(crate) fn checked(database: &str) -> Result<(), Error> {
     if is_name(database) && database.len() <= 63 {
         Ok(())
     } else {

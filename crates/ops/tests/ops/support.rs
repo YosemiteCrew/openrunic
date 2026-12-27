@@ -1,6 +1,6 @@
 use std::{
-    env, fs,
-    fs::Permissions,
+    env,
+    fs::{self, File, Permissions},
     os::unix::fs::{PermissionsExt, symlink},
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -33,6 +33,14 @@ pub const PRACTICE: &str = r#"
 
 /// Where an installation has the migrations of its release.
 pub const MIGRATIONS: &str = "crates/database/migrations";
+
+/// What stands here for docker-compose.yml: two settings that it cannot do without, and one it can.
+pub const COMPOSE: &str = "\
+name: openrunic
+user: ${OPENRUNIC_DB_APP_USER:?required}
+secret: ${API_SECRET:?required}
+password: ${POSTGRES_PASSWORD:-a-default}
+";
 
 /// A folder for one test, gone when the test is done.
 ///
@@ -191,10 +199,9 @@ pub struct Installation {
 impl Installation {
     pub fn new(environment: &str) -> Self {
         let folder = Folder::new();
-        folder.write(
-            "docker-compose.yml",
-            "name: openrunic # OPENRUNIC_DB_APP_USER\n",
-        );
+        folder.write("docker-compose.yml", COMPOSE);
+        // It has all that its template has, until a test says otherwise.
+        folder.write(".env.example", environment);
         folder.write(".env", environment);
         let installation = Self {
             folder,
@@ -214,6 +221,7 @@ impl Installation {
             .docker("*", "echo \"docker did not expect: $*\" >&2; exit 64")
             .docker("compose version", "echo v2")
             .docker("version --format {{.Server.Version}}", "echo 29.5.2")
+            .docker("volume ls *", "")
             .docker("* up *", "echo containers are up")
     }
 
@@ -285,6 +293,22 @@ impl Database {
         ask(&self.0, statements)
     }
 
+    /// What a restore has left of the databases that had its name before.
+    pub fn replaced(&self) -> Vec<String> {
+        self.beside("replaced")
+    }
+
+    /// The databases that a restore has made beside it, by what they are for. Of a long name they have the
+    /// beginning, which nobody else has either.
+    pub fn beside(&self, what: &str) -> Vec<String> {
+        let named = format!(
+            "SELECT datname FROM pg_database WHERE starts_with(datname, '{:.38}_{what}_') ORDER BY 1",
+            self.0
+        );
+        let names = ask("postgres", &named);
+        names.lines().map(str::to_owned).collect()
+    }
+
     /// An archive of it.
     pub fn dump(&self) -> Vec<u8> {
         let (docker, container) = &*SERVER;
@@ -298,15 +322,33 @@ impl Database {
 
 impl Drop for Database {
     fn drop(&mut self) {
-        let statement = format!("DROP DATABASE IF EXISTS {} WITH (FORCE)", self.0);
-        let mut command = asking("postgres", &statement);
+        // A test that failed has said why. A second panic would end the whole program and hide it.
         if thread::panicking() {
-            // The test has said why it failed. A second panic would end the whole program and hide it.
-            let _ = command.status();
+            let _ = drop_database(&self.0).status();
         } else {
-            said(&mut command);
+            self.replaced().iter().for_each(|old| forget(old));
+            forget(&self.0);
         }
     }
+}
+
+/// Deletes a database of the server for tests.
+pub fn forget(database: &str) {
+    said(&mut drop_database(database));
+}
+
+fn drop_database(name: &str) -> Command {
+    let statement = format!("DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)");
+    asking("postgres", &statement)
+}
+
+/// Lets only one test at a time verify a backup, until this is dropped. It is always restored into the same
+/// database, which is gone when the next one begins.
+pub fn one_at_a_time() -> File {
+    let lock = File::create(env::temp_dir().join("openrunic-ops-verify.lock")).unwrap();
+    lock.lock().unwrap();
+    forget("openrunic_verify");
+    lock
 }
 
 /// Runs statements in a database of the server for tests, as its administrator.

@@ -8,7 +8,7 @@ use openrunic_ops::{
     environment::{Prepared, Settings, prepare},
 };
 
-use crate::support::Folder;
+use crate::support::{COMPOSE, Folder};
 
 const EXAMPLE: &str = "\
 # openrunic configuration
@@ -21,6 +21,7 @@ WEB_PORT=3000
 /// A folder with these two files. Everybody can read both.
 fn files(example: &str, environment: Option<&str>) -> Folder {
     let folder = Folder::new();
+    folder.write("docker-compose.yml", COMPOSE);
     folder.write(".env.example", example);
     folder.set_mode(".env.example", 0o644);
     if let Some(environment) = environment {
@@ -33,7 +34,12 @@ fn files(example: &str, environment: Option<&str>) -> Folder {
 /// What becomes of a file, with `<secret>` for every secret that was made, and what got one.
 fn filled(environment: &str) -> (String, Vec<String>) {
     let folder = files(EXAMPLE, Some(environment));
-    let generated = prepare(folder.path()).unwrap().generated;
+    let generated = prepare(folder.path(), false).unwrap().generated;
+    (shown(&folder), generated)
+}
+
+/// The file, with `<secret>` for every secret in it.
+fn shown(folder: &Folder) -> String {
     let contents = folder.read(".env");
     // No other word in these files is as long as a secret.
     let words = contents.split(|next: char| !next.is_ascii_alphanumeric() && !"-_".contains(next));
@@ -41,7 +47,12 @@ fn filled(environment: &str) -> (String, Vec<String>) {
     for secret in words.filter(|word| word.len() == 43) {
         shown = shown.replacen(secret, "<secret>", 1);
     }
-    (shown, generated)
+    shown
+}
+
+/// Several names, as [`Prepared`] has them.
+fn names(names: &[&str]) -> Vec<String> {
+    names.iter().map(|&name| name.to_owned()).collect()
 }
 
 fn settings(environment: &str) -> Settings {
@@ -52,12 +63,12 @@ fn settings(environment: &str) -> Settings {
 fn a_first_run_makes_the_file_and_only_its_owner_can_read_it() {
     let folder = files(EXAMPLE, None);
 
-    let prepared = prepare(folder.path()).unwrap();
+    let prepared = prepare(folder.path(), false).unwrap();
 
     let expected = Prepared {
         is_new: true,
-        generated: vec!["POSTGRES_PASSWORD".to_owned()],
-        missing: Vec::new(),
+        generated: names(&["POSTGRES_PASSWORD"]),
+        ..Prepared::default()
     };
     assert_eq!(prepared, expected);
     assert_eq!(folder.mode(".env"), "600");
@@ -73,13 +84,11 @@ fn a_first_run_makes_the_file_and_only_its_owner_can_read_it() {
 fn a_file_everybody_could_read_is_closed_even_when_nothing_is_added_to_it() {
     let folder = files(EXAMPLE, Some("POSTGRES_PASSWORD=already-set\n"));
 
-    let prepared = prepare(folder.path()).unwrap();
+    let prepared = prepare(folder.path(), false).unwrap();
 
-    let missing = ["POSTGRES_USER", "POSTGRES_DB", "WEB_PORT"];
     let expected = Prepared {
-        is_new: false,
-        generated: Vec::new(),
-        missing: missing.map(str::to_owned).to_vec(),
+        missing: names(&["POSTGRES_USER", "POSTGRES_DB", "WEB_PORT"]),
+        ..Prepared::default()
     };
     assert_eq!(prepared, expected);
     assert_eq!(folder.mode(".env"), "600");
@@ -96,7 +105,7 @@ fn a_file_its_owner_may_only_read_is_no_obstacle() {
     for (environment, generated) in files {
         let folder = self::files(EXAMPLE, Some(environment));
         folder.set_mode(".env", 0o400);
-        let prepared = prepare(folder.path()).unwrap();
+        let prepared = prepare(folder.path(), false).unwrap();
         assert_eq!(prepared.generated.len(), generated, "{environment}");
         assert_eq!(folder.mode(".env"), "600");
     }
@@ -110,7 +119,7 @@ fn what_is_no_text_stays_as_it_is() {
     let folder = files(EXAMPLE, None);
     let path = folder.write(".env", [before, b"generate-me", after].concat());
 
-    let prepared = prepare(folder.path()).unwrap();
+    let prepared = prepare(folder.path(), false).unwrap();
 
     assert_eq!(prepared.generated, ["API_SECRET"]);
     let contents = fs::read(path).unwrap();
@@ -120,12 +129,93 @@ fn what_is_no_text_stays_as_it_is() {
 }
 
 #[test]
+fn a_password_that_a_database_was_made_with_is_never_changed() {
+    // Whoever started plain Docker Compose may have left the word from the template where it was. The
+    // database took it for the password, so another one in this file would lock everybody out.
+    let example = "POSTGRES_PASSWORD=generate-me\nOPENRUNIC_DB_APP_PASSWORD='generate-me'\n\
+                   API_SECRET=generate-me\n";
+    let both = ["POSTGRES_PASSWORD", "OPENRUNIC_DB_APP_PASSWORD"];
+    let folder = files(example, Some(example));
+
+    let prepared = prepare(folder.path(), true).unwrap();
+
+    let expected = Prepared {
+        generated: names(&["API_SECRET"]),
+        kept: names(&both),
+        ..Prepared::default()
+    };
+    assert_eq!(prepared, expected);
+    let expected = "POSTGRES_PASSWORD=generate-me\nOPENRUNIC_DB_APP_PASSWORD='generate-me'\n\
+                    API_SECRET=<secret>\n";
+    assert_eq!(shown(&folder), expected);
+
+    // Without a database there is nobody who knows them.
+    let prepared = prepare(folder.path(), false).unwrap();
+    let expected = Prepared {
+        generated: names(&both),
+        ..Prepared::default()
+    };
+    assert_eq!(prepared, expected);
+}
+
+#[test]
+fn a_database_whose_file_is_lost_does_not_get_new_passwords() {
+    let folder = files(EXAMPLE, None);
+    let path = folder.path().join(".env");
+
+    let error = prepare(folder.path(), true).unwrap_err();
+
+    assert!(matches!(&error, Error::LostEnvironment(lost) if *lost == path));
+    let start = format!(
+        "There is a database already (the volume openrunic-pgdata), and {} is not there.",
+        path.display()
+    );
+    assert!(error.to_string().starts_with(&start), "{error}");
+    assert!(!path.exists());
+}
+
+#[test]
+fn what_a_new_release_cannot_start_without_is_added() {
+    let example = "POSTGRES_PASSWORD=generate-me\nOPENRUNIC_DB_APP_USER=openrunic_app\n\
+                   API_SECRET=\"generate-me\"\nWEB_PORT=3000\n";
+    let added = "
+# Added by `cargo ops setup`. The containers do not start without these.
+OPENRUNIC_DB_APP_USER=openrunic_app
+API_SECRET=<secret>
+";
+    let expected = Prepared {
+        added: names(&["OPENRUNIC_DB_APP_USER", "API_SECRET"]),
+        generated: names(&["API_SECRET"]),
+        // The database was made with the default of the containers for this one, and would not learn of
+        // another. The other one only has a default.
+        missing: names(&["POSTGRES_PASSWORD", "WEB_PORT"]),
+        ..Prepared::default()
+    };
+    // Whether or not somebody ended the last line.
+    for (before, end) in [("OWN=1\n", ""), ("OWN=1", "\n"), ("OWN=1\r\n", "")] {
+        let folder = files(example, Some(before));
+
+        assert_eq!(prepare(folder.path(), true).unwrap(), expected);
+
+        assert_eq!(shown(&folder), format!("{before}{end}{added}"));
+        // The next run has nothing to do.
+        let first = folder.read(".env");
+        let expected = Prepared {
+            missing: expected.missing.clone(),
+            ..Prepared::default()
+        };
+        assert_eq!(prepare(folder.path(), true).unwrap(), expected);
+        assert_eq!(folder.read(".env"), first);
+    }
+}
+
+#[test]
 fn settings_of_somebodys_own_are_not_called_missing() {
     let folder = files("A=1\nB=2\nC=3\n", Some("A=x\nC=y\nOWN=z\n"));
-    assert_eq!(prepare(folder.path()).unwrap().missing, ["B"]);
+    assert_eq!(prepare(folder.path(), false).unwrap().missing, ["B"]);
 
     let folder = files("A=1\n", Some("export A = x\nOWN=z\n"));
-    assert_eq!(prepare(folder.path()).unwrap().missing, [""; 0]);
+    assert_eq!(prepare(folder.path(), false).unwrap().missing, [""; 0]);
 }
 
 #[test]
@@ -196,7 +286,7 @@ fn a_secret_fits_into_an_address_and_is_never_the_same_twice() {
         .map(|number| format!("KEY_{number}=generate-me\n"))
         .collect();
     let folder = files(&example, None);
-    prepare(folder.path()).unwrap();
+    prepare(folder.path(), false).unwrap();
 
     let contents = folder.read(".env");
     let secrets: HashSet<_> = contents
@@ -227,7 +317,7 @@ fn a_machine_without_random_numbers_makes_no_secret() {
 #[test]
 fn what_was_done_can_be_shown_to_anybody() {
     let folder = files(EXAMPLE, None);
-    let prepared = format!("{:?}", prepare(folder.path()).unwrap());
+    let prepared = format!("{:?}", prepare(folder.path(), false).unwrap());
     let contents = folder.read(".env");
     let secret = contents
         .split("PASSWORD=")
@@ -345,16 +435,23 @@ fn the_folder_for_backups_is_taken_from_the_installation() {
 #[test]
 fn a_file_that_cannot_be_read_is_not_taken_for_one_that_is_not_there() {
     let folder = Folder::new();
-    let error = prepare(folder.path()).unwrap_err();
+    let error = prepare(folder.path(), false).unwrap_err();
     assert!(
         matches!(&error, Error::File(path, _) if path.ends_with(".env.example")),
         "{error}"
     );
 
     folder.write(".env.example", EXAMPLE);
+    let error = prepare(folder.path(), false).unwrap_err();
+    assert!(
+        matches!(&error, Error::File(path, _) if path.ends_with("docker-compose.yml")),
+        "{error}"
+    );
+
+    folder.write("docker-compose.yml", COMPOSE);
     folder.write(".env/a folder in its place", "");
     let errors = [
-        prepare(folder.path()).unwrap_err(),
+        prepare(folder.path(), false).unwrap_err(),
         Settings::read(folder.path()).unwrap_err(),
     ];
     for error in errors {

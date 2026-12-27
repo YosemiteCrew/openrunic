@@ -5,10 +5,10 @@ use std::{
     fs::{self, File},
     io::{BufRead, BufReader, ErrorKind},
     path::{Path, PathBuf},
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 
-use jiff::civil::DateTime;
+use jiff::{SignedDuration, Timestamp, civil::DateTime, tz::Offset};
 use openrunic_schema::Instant as Moment;
 use sha2::{Digest, Sha256};
 
@@ -16,13 +16,20 @@ use crate::{
     Arguments, Check, Error, Output,
     installation::{Installation, MIGRATIONS},
     manifest::{self, FORMAT, Manifest},
-    megabytes, migrations, seconds, typed_path,
+    megabytes, migrations,
+    postgres::checked,
+    seconds, typed_path,
 };
 
 /// What a backup is called, after the moment it was taken. Sorted by name they are sorted by age.
 const NAME: &str = "openrunic-%Y%m%dT%H%M%SZ";
 const ARCHIVE: &str = ".dump";
 const MANIFEST: &str = ".manifest.json";
+/// Stands beside the two when `verify-backup` has said yes.
+const VERIFIED: &str = ".verified";
+
+/// How old the backup can be that somebody starts an upgrade with.
+const FRESH: SignedDuration = SignedDuration::from_hours(24);
 
 /// The database a backup is restored into to see whether that works.
 const SCRATCH: &str = "openrunic_verify";
@@ -152,9 +159,7 @@ pub(crate) fn take(output: &mut Output) -> Result<bool, Error> {
     })?;
 
     // Only ever after a backup that worked, so that weeks of failures cannot delete the last good one.
-    let taken = fs::metadata(&archive).and_then(|file| file.modified());
-    let taken = taken.map_err(Error::file(&archive))?;
-    let pruned = prune(folder, settings.keep_days, taken)?;
+    let pruned = prune(folder, settings.keep_days, &archive)?;
 
     let Manifest {
         row_counts,
@@ -250,15 +255,41 @@ pub(crate) fn verify(arguments: &Arguments, output: &mut Output) -> Result<bool,
     }
     output.line("");
     output.line(format_args!("  verified in {}", seconds(started.elapsed())));
-    if checks.iter().all(|check| check.is_ok) {
+    let is_good = checks.iter().all(|check| check.is_ok);
+    if !is_good {
+        output.line(
+            "\nThis backup is NOT restorable. Do not rely on it. Take a new one and\n\
+             verify that instead; if it fails too, the problem is the database, not\n\
+             the backup.",
+        );
+    }
+    let Some(verified) = marker(&backup.path) else {
+        return Ok(is_good);
+    };
+    // An upgrade asks for this, and it keeps the backup while there is no newer one like it.
+    if is_good {
+        if let Err(cause) = fs::write(&verified, format!("{}\n", Moment::now())) {
+            output.line(format_args!(
+                "\nThis backup is good. That could not be written down in {}: {cause}\n\
+                 So `cargo ops upgrade` will not know of it.",
+                verified.display()
+            ));
+        }
         return Ok(true);
     }
-    output.line(
-        "\nThis backup is NOT restorable. Do not rely on it. Take a new one and\n\
-         verify that instead; if it fails too, the problem is the database, not\n\
-         the backup.",
-    );
-    Ok(false)
+    // It may have been good once.
+    match fs::remove_file(&verified) {
+        Err(cause) if cause.kind() != ErrorKind::NotFound => Err(Error::file(&verified)(cause)),
+        _ => Ok(false),
+    }
+}
+
+/// Where it stands that somebody has verified the backup with this manifest. A backup with a name of
+/// somebody else has none, because nothing here would ever look for it.
+fn marker(manifest: &Path) -> Option<PathBuf> {
+    let name = manifest.file_name()?.to_str()?.strip_suffix(MANIFEST)?;
+    taken(name)?;
+    Some(manifest.with_file_name(format!("{name}{VERIFIED}")))
 }
 
 /// Replaces a database with a backup.
@@ -276,8 +307,9 @@ pub(crate) fn restore(arguments: &Arguments, output: &mut Output) -> Result<bool
     if is_live && !arguments.has("--yes") {
         let taken = backup.manifest.created_at;
         output.line(format_args!(
-            "This will DESTROY the current contents of the live database and replace\n\
-             them with the backup taken at {taken}.\n\
+            "This will replace the live database with the backup taken at {taken}.\n\
+             What was written after that is not in it. The database of now is kept beside it\n\
+             under another name, until somebody drops it.\n\
              \n\
              Re-run with --yes when that is what you want, or use --into <database>\n\
              to restore alongside the live one instead."
@@ -287,7 +319,8 @@ pub(crate) fn restore(arguments: &Arguments, output: &mut Output) -> Result<bool
     output.line(format_args!("Restoring {}", backup.archive.display()));
     output.line(format_args!("  into database {into}"));
     let started = Instant::now();
-    // Whatever can be found out has to be found out before the data that is there now is gone.
+    checked(into)?;
+    // Whatever can be found out has to be found out before anybody is interrupted.
     if !backup.is_unchanged()? {
         return Err(Error::ChangedArchive(backup.archive));
     }
@@ -297,7 +330,14 @@ pub(crate) fn restore(arguments: &Arguments, output: &mut Output) -> Result<bool
     } else {
         Vec::new()
     };
-    installation.restore(&backup.archive, into)?;
+    let replaced = if is_live {
+        replace(&installation, &backup.archive).inspect_err(|_| {
+            output.line("\n  Nothing was replaced. The live database is as it was.");
+        })?
+    } else {
+        installation.restore(&backup.archive, into)?;
+        None
+    };
 
     let mut session = installation.session(into)?;
     let restored: u64 = session.row_counts()?.values().sum();
@@ -311,6 +351,14 @@ pub(crate) fn restore(arguments: &Arguments, output: &mut Output) -> Result<bool
     }
     if !is_live {
         return Ok(is_complete);
+    }
+    if let Some(old) = replaced {
+        let user = &settings.user;
+        output.line(format_args!(
+            "\nThe database that was replaced is still there, as {old}.\n\
+             It takes up room. When nobody needs it any more:\n\
+             `docker compose exec postgres dropdb -U {user} {old}`."
+        ));
     }
 
     // A new database knows nothing of the role the API connects as. The step that gives it its
@@ -340,8 +388,57 @@ pub(crate) fn restore(arguments: &Arguments, output: &mut Output) -> Result<bool
     Ok(is_complete)
 }
 
+/// Restores an archive beside the live database, and only then gives it the name of that one. Answers what
+/// the live one is called now, if there was one.
+///
+/// To drop the live one first would be quicker. But that an archive can be read to its end is known only
+/// when it has been, and until then the live database is the best there is.
+fn replace(installation: &Installation, archive: &Path) -> Result<Option<String>, Error> {
+    let live = &installation.settings.database;
+    let now = Moment::now();
+    // A name can have 63 characters, and what follows has up to 25.
+    let named = |what: &str| format!("{live:.38}_{what}_{}", now.strftime("%Y%m%d_%H%M%S"));
+    let (next, old) = (named("restored"), named("replaced"));
+    let restored = installation.restore(archive, &next);
+    let replaced = restored.and_then(|()| installation.replace(live, &next, &old));
+    if replaced.is_err() {
+        // It would only take up room. What failed first is the reason to give.
+        let _ = installation.drop_database(&next);
+    }
+    Ok(replaced?.then_some(old))
+}
+
+/// Whether the newest backup in a folder is one to begin an upgrade with, and what there is to say about it.
+pub(crate) fn way_back(folder: &Path) -> Result<(bool, String), Error> {
+    let Some(path) = newest(folder)? else {
+        return Ok((false, format!("no backup in {}", folder.display())));
+    };
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let name = name.strip_suffix(MANIFEST).unwrap_or_default();
+    let age = taken(name).map_or(SignedDuration::MAX, |taken| {
+        Moment::now().duration_since(taken)
+    });
+    let problem = if !folder.join(format!("{name}{ARCHIVE}")).exists() {
+        "but its archive is gone"
+    } else if !marker(&path).is_some_and(|verified| verified.exists()) {
+        "but nobody has verified it"
+    } else if age > FRESH {
+        "but that is more than a day ago"
+    } else {
+        ""
+    };
+    let said = if problem.is_empty() {
+        "and verified"
+    } else {
+        problem
+    };
+    let (path, hours) = (path.display(), age.as_hours());
+    let said = format!("newest backup {path}, taken {hours} h ago {said}");
+    Ok((problem.is_empty(), said))
+}
+
 /// The manifest of the newest backup in a folder. There is none in a folder that does not exist.
-pub(crate) fn newest(folder: &Path) -> Result<Option<PathBuf>, Error> {
+fn newest(folder: &Path) -> Result<Option<PathBuf>, Error> {
     let entries = match fs::read_dir(folder) {
         Err(cause) if cause.kind() == ErrorKind::NotFound => return Ok(None),
         entries => entries.map_err(Error::file(folder))?,
@@ -349,43 +446,78 @@ pub(crate) fn newest(folder: &Path) -> Result<Option<PathBuf>, Error> {
     let mut newest = None;
     for entry in entries {
         let name = entry.map_err(Error::file(folder))?.file_name();
-        if is_backup(&name.to_string_lossy(), MANIFEST) {
+        if name
+            .to_string_lossy()
+            .strip_suffix(MANIFEST)
+            .and_then(taken)
+            .is_some()
+        {
             newest = newest.max(Some(name));
         }
     }
     Ok(newest.map(|name| folder.join(name)))
 }
 
-/// Deletes the backups that were more than `days` old when the newest was written, and answers how
-/// many files those were. Nothing else in the folder is touched, whatever it is called.
-fn prune(folder: &Path, days: u32, newest: SystemTime) -> Result<usize, Error> {
+/// Deletes the backups that were more than `days` old when the one with this archive was written, and
+/// answers how many files those were. Nothing else in the folder is touched, whatever it is called.
+///
+/// Nobody has verified the new one yet. So the newest that somebody has verified stays, however old it is,
+/// or the newest before this one when none ever was.
+fn prune(folder: &Path, days: u32, archive: &Path) -> Result<usize, Error> {
+    let written = |path: &Path| {
+        let written = fs::metadata(path).and_then(|file| file.modified());
+        written.map_err(Error::file(path))
+    };
     let days = Duration::from_secs(u64::from(days) * 24 * 60 * 60);
-    let Some(oldest) = newest.checked_sub(days).filter(|_| !days.is_zero()) else {
+    let oldest = written(archive)?.checked_sub(days);
+    let Some(oldest) = oldest.filter(|_| !days.is_zero()) else {
         return Ok(0);
     };
-    let mut pruned = 0;
+    // The files of each backup, which are in the order in which they were taken.
+    let mut backups: BTreeMap<String, Vec<(&str, PathBuf)>> = BTreeMap::new();
     for entry in fs::read_dir(folder).map_err(Error::file(folder))? {
         let entry = entry.map_err(Error::file(folder))?;
-        let (path, name) = (entry.path(), entry.file_name());
-        let is_ours = [ARCHIVE, MANIFEST]
-            .iter()
-            .any(|kind| is_backup(&name.to_string_lossy(), kind));
-        let written = entry.metadata().and_then(|file| file.modified());
-        if is_ours && written.map_err(Error::file(&path))? < oldest {
-            fs::remove_file(&path).map_err(Error::file(&path))?;
+        let file = entry.file_name().to_string_lossy().into_owned();
+        for ending in [ARCHIVE, MANIFEST, VERIFIED] {
+            let name = file
+                .strip_suffix(ending)
+                .filter(|name| taken(name).is_some());
+            if let Some(name) = name {
+                let files = backups.entry(name.to_owned()).or_default();
+                files.push((ending, entry.path()));
+            }
+        }
+    }
+    let has = |files: &[(&str, PathBuf)], ending| files.iter().any(|(other, _)| *other == ending);
+    let whole = backups
+        .iter()
+        .filter(|(_, files)| has(files, ARCHIVE) && has(files, MANIFEST));
+    let whole = whole.filter(|(_, files)| !files.iter().any(|(_, path)| path == archive));
+    let (verified, others): (Vec<_>, Vec<_>) = whole.partition(|(_, files)| has(files, VERIFIED));
+    let stays = verified.last().or(others.last()).map(|(name, _)| *name);
+
+    let mut pruned = 0;
+    for (name, files) in &backups {
+        // When it was verified says nothing about how old it is.
+        let of_backup = files.iter().filter(|(ending, _)| *ending != VERIFIED);
+        let mut is_old = Some(name) != stays;
+        for (_, path) in of_backup {
+            is_old = is_old && written(path)? < oldest;
+        }
+        for (_, path) in files.iter().filter(|_| is_old) {
+            fs::remove_file(path).map_err(Error::file(path))?;
             pruned += 1;
         }
     }
     Ok(pruned)
 }
 
-/// Whether a file has the name that a backup gets, with this ending.
-fn is_backup(name: &str, ending: &str) -> bool {
-    let name = name.strip_suffix(ending);
-    name.is_some_and(|name| {
-        // The library reads names that are a little different, too. Those are of somebody else.
-        DateTime::strptime(NAME, name).is_ok_and(|at| at.strftime(NAME).to_string() == name)
-    })
+/// When a backup with this name was taken. There is no answer for a name that a backup does not get.
+fn taken(name: &str) -> Option<Timestamp> {
+    let at = DateTime::strptime(NAME, name).ok()?;
+    // The library reads names that are a little different, too. Those are of somebody else.
+    let is_ours = at.strftime(NAME).to_string() == name;
+    Offset::UTC.to_timestamp(at).ok().filter(|_| is_ours)
 }
 
 /// The SHA-256 hash of a file, which can be larger than the memory of the machine.

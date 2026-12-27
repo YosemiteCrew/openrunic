@@ -2,18 +2,19 @@
 //! tried here is what somebody finds out on the worst day of the year otherwise.
 
 use std::{
-    env,
     fs::File,
     time::{Duration, SystemTime},
 };
 
-use jiff::{SignedDuration, Timestamp};
+use jiff::SignedDuration;
 use openrunic_database::Database as Openrunic;
+use openrunic_schema::Instant;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::support::{
-    Database, Installation, MIGRATIONS, PRACTICE, Ran, address, ask, in_container,
+    Database, Installation, MIGRATIONS, PRACTICE, Ran, address, ask, forget, in_container,
+    one_at_a_time,
 };
 
 /// Takes a backup and answers with its name, which its two files start with.
@@ -40,16 +41,10 @@ fn change(installation: &Installation, name: &str, fields: &Value) {
     installation.folder.write(&path, manifest.to_string());
 }
 
-/// Runs `verify-backup`. It always restores into the same database, so only one test at a time can.
+/// Runs `verify-backup`.
 fn verify(installation: &Installation, arguments: &[&str]) -> Ran {
-    let lock = File::create(env::temp_dir().join("openrunic-ops-verify.lock")).unwrap();
-    lock.lock().unwrap();
-    let ran = installation.run(&[&["verify-backup"], arguments].concat());
-    ask(
-        "postgres",
-        "DROP DATABASE IF EXISTS openrunic_verify WITH (FORCE)",
-    );
-    ran
+    let _alone = one_at_a_time();
+    installation.run(&[&["verify-backup"], arguments].concat())
 }
 
 /// What is in the tables of [`PRACTICE`].
@@ -61,6 +56,20 @@ fn contents(database: &Database) -> String {
 }
 
 const MIGRATE: &str = "compose up --build --exit-code-from migrate migrate";
+
+/// What a restore says about the database that was live before it, when there was one.
+fn put_aside(database: &Database) -> String {
+    let [old] = &database.replaced()[..] else {
+        panic!("{:?}", database.replaced())
+    };
+    format!(
+        "
+The database that was replaced is still there, as {old}.
+It takes up room. When nobody needs it any more:
+`docker compose exec postgres dropdb -U postgres {old}`.
+"
+    )
+}
 
 /// What `docker` does to ask something in a database, next to what a command asks there.
 fn meanwhile(database: &Database, statement: &str) -> String {
@@ -193,6 +202,64 @@ Restoring into a scratch database (the live one is not touched)
         );
         assert_eq!(said, expected);
     }
+
+    // An upgrade has to know of it, and so has whatever deletes old backups.
+    let files = [".dump", ".manifest.json", ".verified"].map(|ending| format!("{name}{ending}"));
+    assert_eq!(installation.folder.list("backups"), files);
+}
+
+#[test]
+fn a_backup_with_a_name_of_somebody_else_is_only_looked_at() {
+    // Nothing is ever written next to it. What its manifest calls the archive is no name to go by either:
+    // this one is what the file would be called that says so.
+    let database = Database::new(PRACTICE);
+    let installation = Installation::with(&database);
+    let name = take(&installation);
+    change(
+        &installation,
+        &name,
+        &json!({ "archive": "practice.verified" }),
+    );
+    let folder = installation.folder.path().join("backups");
+    let archive = std::fs::read(folder.join(format!("{name}.dump"))).unwrap();
+    std::fs::rename(
+        folder.join(format!("{name}.dump")),
+        folder.join("practice.verified"),
+    )
+    .unwrap();
+    let described = folder.join("practice.manifest.json");
+    std::fs::rename(folder.join(format!("{name}.manifest.json")), described).unwrap();
+
+    verify(&installation, &["backups/practice.manifest.json"]).succeeded();
+
+    let files = ["practice.manifest.json", "practice.verified"];
+    assert_eq!(installation.folder.list("backups"), files);
+    assert_eq!(
+        std::fs::read(folder.join("practice.verified")).unwrap(),
+        archive
+    );
+}
+
+#[test]
+fn a_backup_that_was_verified_where_nothing_can_be_written_is_good_all_the_same() {
+    let database = Database::new(PRACTICE);
+    let installation = Installation::with(&database);
+    let name = take(&installation);
+    installation.folder.set_mode("backups", 0o555);
+
+    let said = verify(&installation, &[]).succeeded();
+
+    installation.folder.set_mode("backups", 0o755);
+    let expected = format!(
+        "
+  verified in 0.0s
+
+This backup is good. That could not be written down in ~/backups/{name}.verified: \
+Permission denied (os error 13)
+So `cargo ops upgrade` will not know of it.
+"
+    );
+    assert!(said.ends_with(&expected), "{said}");
 }
 
 #[test]
@@ -200,6 +267,9 @@ fn everything_that_did_not_come_back_is_named() {
     let database = Database::new(PRACTICE);
     let installation = Installation::with(&database);
     let name = take(&installation);
+    // It was good last week.
+    let verified = format!("backups/{name}.verified");
+    installation.folder.write(&verified, "");
     // The same as if the archive had lost it.
     let recorded = manifest(&installation, &name);
     let mut digests = recorded["sampleChartDigests"].clone();
@@ -231,6 +301,16 @@ verify that instead; if it fails too, the problem is the database, not
 the backup.
 ";
     assert_eq!(checks, expected);
+    assert!(!installation.folder.path().join(&verified).exists());
+
+    // That it cannot be taken back is worse than the backup being bad.
+    installation.folder.write(&verified, "");
+    installation.folder.set_mode("backups", 0o555);
+    let ran = verify(&installation, &[]);
+    installation.folder.set_mode("backups", 0o755);
+    assert!(ran.out.contains("\nThis backup is NOT restorable."));
+    let expected = format!("~/{verified}: Permission denied (os error 13)\n");
+    assert_eq!(ran.stopped(), expected);
 }
 
 #[test]
@@ -383,10 +463,15 @@ fn a_count_that_is_no_number_ends_a_backup() {
 
 /// What `docker` does to pass on to `psql` every line it is asked, after a look at each with this
 /// `case` of the shell.
+///
+/// It is `psql` whose end the command sees, as if nobody stood in between. Whoever looks at the lines can still
+/// be waiting for the next one then.
 fn psql_after(case: &str) -> String {
     format!(
-        "while IFS= read -r line; do case \"$line\" in {case} ;; esac; printf '%s\\n' \"$line\"; \
-         done | {{ {}; }}",
+        "lines=\"${{0%/*}}/../lines.$$\"; mkfifo \"$lines\"; exec 3<&0; \
+         ( exec >\"$lines\" 2>/dev/null; rm \"$lines\"; \
+         while IFS= read -r line; do case \"$line\" in {case} ;; esac; printf '%s\\n' \"$line\"; done \
+         ) <&3 & exec <\"$lines\" 3<&-; {}",
         in_container()
     )
 }
@@ -399,11 +484,14 @@ fn old_backups_are_deleted_after_a_new_one() {
     let days = |days: u64| Duration::from_secs(days * 24 * 60 * 60);
     let hour = Duration::from_secs(60 * 60);
     let files = [
-        // Two old ones go.
+        // An old one goes, with everything there is of it.
         ("openrunic-20260101T000000Z.dump", days(30) + hour),
         ("openrunic-20260101T000000Z.manifest.json", days(400)),
-        // Not one that is not old enough yet,
+        ("openrunic-20260101T000000Z.verified", days(400)),
+        // Not one that is not old enough yet, whichever of its files is the younger one,
         ("openrunic-20260102T000000Z.dump", days(30) - hour),
+        ("openrunic-20260102T000000Z.manifest.json", days(400)),
+        ("openrunic-20260102T000000Z.verified", days(400)),
         // and nothing this command did not write, however old it is.
         ("openrunic-before-the-move.dump", days(400)),
         ("openrunic-20260101T000000Z.dump.gpg", days(400)),
@@ -422,7 +510,7 @@ fn old_backups_are_deleted_after_a_new_one() {
     let said = installation.run(&["backup"]).succeeded();
 
     assert!(
-        said.contains("  took      0.0s\n  pruned    2 file(s) past the retention window\n\n"),
+        said.contains("  took      0.0s\n  pruned    3 file(s) past the retention window\n\n"),
         "{said}"
     );
     let left = folder.list("backups");
@@ -432,10 +520,11 @@ fn old_backups_are_deleted_after_a_new_one() {
         gone,
         [
             "openrunic-20260101T000000Z.dump",
-            "openrunic-20260101T000000Z.manifest.json"
+            "openrunic-20260101T000000Z.manifest.json",
+            "openrunic-20260101T000000Z.verified"
         ]
     );
-    assert_eq!(left.len(), files.len() - 2 + 2);
+    assert_eq!(left.len(), files.len() - 3 + 2);
 
     // With 0, or a number nobody can read, nothing is ever too old.
     let environment = folder.read(".env");
@@ -451,6 +540,83 @@ fn old_backups_are_deleted_after_a_new_one() {
         assert!(!said.contains("pruned"), "{said}");
         assert_eq!(folder.list("backups").len(), files.len() + 2);
     }
+}
+
+#[test]
+fn the_newest_backup_that_somebody_has_verified_is_never_deleted() {
+    // Nobody has verified the new one, and it may be a bad one. That is found out later, or never.
+    let database = Database::new(PRACTICE);
+    let installation = Installation::with(&database);
+    let folder = &installation.folder;
+    // The month of each, and what there is of it.
+    let backup = |month: u32, endings: &[&str]| {
+        for ending in endings {
+            let path = format!("backups/openrunic-20260{month}01T000000Z{ending}");
+            let file = folder.write(&path, "");
+            let file = File::options().write(true).open(file).unwrap();
+            file.set_modified(SystemTime::UNIX_EPOCH).unwrap();
+        }
+    };
+    let left = || {
+        let files = folder.list("backups");
+        let months = files
+            .iter()
+            .filter_map(|name| name.strip_prefix("openrunic-20260"));
+        // The new one is of another month, whenever this runs.
+        let months: String = months
+            .filter_map(|rest| rest.split_once("01T000000Z"))
+            .map(|(month, _)| month)
+            .collect();
+        std::fs::remove_dir_all(folder.path().join("backups")).unwrap();
+        months
+    };
+    let (whole, verified) = (
+        &[".dump", ".manifest.json"],
+        &[".dump", ".manifest.json", ".verified"],
+    );
+
+    // Of those that nobody has verified the newest stays, and what is left of one that broke off is not a
+    // backup.
+    backup(1, whole);
+    backup(2, whole);
+    backup(3, &[".dump"]);
+    backup(4, &[".manifest.json"]);
+    installation.run(&["backup"]).succeeded();
+    assert_eq!(left(), "22");
+
+    // One that is known to be good is worth more than a newer one,
+    backup(1, verified);
+    backup(2, verified);
+    backup(3, whole);
+    // and that it was looked at yesterday does not make an old one young.
+    let marker = folder
+        .path()
+        .join("backups/openrunic-20260101T000000Z.verified");
+    File::options()
+        .write(true)
+        .open(marker)
+        .unwrap()
+        .set_modified(SystemTime::now())
+        .unwrap();
+    let said = installation.run(&["backup"]).succeeded();
+    assert!(
+        said.contains("\n  pruned    5 file(s) past the retention window\n"),
+        "{said}"
+    );
+    assert_eq!(left(), "222");
+
+    // and there is nothing to keep the old ones for when a young one is known to be good.
+    backup(1, verified);
+    let young = *Instant::now() - SignedDuration::from_hours(48);
+    let young = young
+        .strftime("backups/openrunic-%Y%m%dT%H%M%SZ")
+        .to_string();
+    for ending in verified {
+        folder.write(&format!("{young}{ending}"), "");
+    }
+    installation.run(&["backup"]).succeeded();
+    assert!(folder.path().join(format!("{young}.verified")).exists());
+    assert_eq!(left(), "");
 }
 
 #[test]
@@ -507,9 +673,9 @@ fn a_backup_is_never_written_over_another_one() {
     let installation = Installation::with(&database);
     let folder = &installation.folder;
     // Whichever second it is taken in, there is one already.
-    let now = Timestamp::now();
+    let now = Instant::now();
     let names: Vec<_> = (0..3600)
-        .map(|second| now + SignedDuration::from_secs(second))
+        .map(|second| *now + SignedDuration::from_secs(second))
         .map(|moment| moment.strftime("openrunic-%Y%m%dT%H%M%SZ.dump").to_string())
         .collect();
     for name in &names {
@@ -549,8 +715,9 @@ fn replacing_the_live_database_has_to_be_confirmed() {
     ] {
         let expected = format!(
             "\
-This will DESTROY the current contents of the live database and replace
-them with the backup taken at {taken}.
+This will replace the live database with the backup taken at {taken}.
+What was written after that is not in it. The database of now is kept beside it
+under another name, until somebody drops it.
 
 Re-run with --yes when that is what you want, or use --into <database>
 to restore alongside the live one instead.
@@ -570,6 +737,7 @@ fn a_restore_brings_back_exactly_what_was_there() {
     let name = take(&installation);
     database.ask(r#"DELETE FROM "Encounter"; CREATE TABLE "Later" (id INT); DROP TABLE "Patient""#);
     installation.calls();
+    let mut asides = Vec::new();
 
     // Wherever the word is, and whether or not the backup is named.
     let path = format!("backups/{name}.manifest.json");
@@ -586,28 +754,82 @@ Restoring ~/backups/{name}.dump
 
   restored 9 rows in 0.0s
   manifest recorded 9 rows
-
+{aside}
 Preparing the database for the API
 containers are up
 
 Restart the stack so the API reconnects: `docker compose restart api`.
 ",
-            database = database.0
+            database = database.0,
+            aside = put_aside(&database),
         );
         assert_eq!(said, expected);
         assert_eq!(contents(&database), before);
         assert_eq!(database.ask("SELECT to_regclass('\"Later\"') IS NULL"), "t");
         assert_eq!(installation.started(), [MIGRATE]);
+        // What was replaced can still be looked into. Two within a second would have the same name.
+        for old in database.replaced() {
+            asides.push(ask(&old, "SELECT to_regclass('\"Later\"') IS NOT NULL"));
+            forget(&old);
+        }
     }
+    assert_eq!(asides, ["t", "f", "f"]);
+    assert_eq!(database.beside("restored"), [""; 0]);
+}
+
+#[test]
+fn a_database_that_is_gone_comes_back_under_its_name() {
+    let database = Database::new(PRACTICE);
+    let installation = Installation::with(&database);
+    let before = contents(&database);
+    take(&installation);
+    forget(&database.0);
+
+    let said = installation.run(&["restore", "--yes"]).succeeded();
+
+    // There is nothing to say about one that was replaced.
+    let expected = "\n  manifest recorded 9 rows\n\nPreparing the database for the API\n";
+    assert!(said.contains(expected), "{said}");
+    assert_eq!(contents(&database), before);
+    assert_eq!(database.replaced(), [""; 0]);
+}
+
+#[test]
+fn a_restore_that_cannot_take_the_place_of_the_live_database_leaves_it_in_use() {
+    // The live one has its other name already when this goes wrong.
+    let database = Database::new(PRACTICE);
+    let named = format!("*'RENAME TO \"{}\"'*)", database.0);
+    let taking_over = format!("{named} echo 'SELECT 1/0;'");
+    let installation = Installation::with(&database);
+    take(&installation);
+    database.ask(r#"DELETE FROM "Encounter""#);
+    let before = contents(&database);
+    let installation = installation.docker("* psql *", &psql_after(&taking_over));
+
+    let ran = installation.run(&["restore", "--yes"]);
+
+    let expected = "\n  Nothing was replaced. The live database is as it was.\n";
+    assert!(ran.out.ends_with(expected), "{}", ran.out);
+    let error = ran.stopped();
+    assert!(
+        error.starts_with("psql failed: ERROR:  division by zero"),
+        "{error}"
+    );
+    // Everybody can connect to it again, and nothing takes up room.
+    assert_eq!(contents(&database), before);
+    assert_eq!(database.replaced(), [""; 0]);
+    assert_eq!(database.beside("restored"), [""; 0]);
+    assert_eq!(installation.started(), [""; 0]);
 }
 
 #[test]
 fn whoever_is_still_connected_is_no_obstacle() {
     let database = Database::new(PRACTICE);
-    // Capitals are where a name and what the server makes of it part.
-    let name = format!("{}_Live", database.0);
+    // Capitals are where a name and what the server makes of it part, and no name can be longer than this.
+    let live = Database(format!("{:_<63}", format!("{}_Live", database.0)));
+    let name = &live.0;
     ask("postgres", &format!("CREATE DATABASE \"{name}\""));
-    ask(&name, PRACTICE);
+    live.ask(PRACTICE);
     let environment = format!("POSTGRES_USER=postgres\nPOSTGRES_DB=\"{name}\"\n");
     let installation =
         Installation::new(&environment).docker("* exec -T postgres *", &in_container());
@@ -617,15 +839,19 @@ fn whoever_is_still_connected_is_no_obstacle() {
         .enable_all()
         .build()
         .unwrap();
-    let connected = Openrunic::at(&address(&name)).unwrap();
+    let connected = Openrunic::at(&address(name)).unwrap();
     runtime.block_on(connected.ping()).unwrap();
-    let said = installation.run(&["restore", "--yes"]);
-    ask(
-        "postgres",
-        &format!("DROP DATABASE \"{name}\" WITH (FORCE)"),
+    // The API is back a moment after it was sent away.
+    let comes_back = format!(
+        "'BEGIN;') if {}; then echo got in; else echo stayed out; fi >\"${{0%/*}}/../api\"",
+        meanwhile(&live, "SELECT 1")
     );
+    let installation = installation.docker("* psql *", &psql_after(&comes_back));
+    let said = installation.run(&["restore", "--yes"]).succeeded();
 
-    assert!(said.succeeded().contains("\n  restored 9 rows in 0.0s\n"));
+    assert!(said.contains("\n  restored 9 rows in 0.0s\n"), "{said}");
+    assert_eq!(live.replaced().len(), 1);
+    assert_eq!(installation.folder.read("api"), "stayed out\n");
 }
 
 #[test]
@@ -783,7 +1009,11 @@ containers are up
 
 Restart the stack so the API reconnects: `docker compose restart api`.
 ";
-    assert!(said.ends_with(&format!("{warning}{ready}")), "{said}");
+    let aside = put_aside(&database);
+    assert!(
+        said.ends_with(&format!("{warning}{aside}{ready}")),
+        "{said}"
+    );
     assert_eq!(installation.started(), [MIGRATE]);
 
     let other = Database(format!("{}_copy", database.0));
@@ -792,10 +1022,12 @@ Restart the stack so the API reconnects: `docker compose restart api`.
 }
 
 #[test]
-fn a_restore_that_breaks_off_says_what_is_left() {
+fn a_restore_that_breaks_off_leaves_the_live_database_as_it_was() {
     let database = Database::new(PRACTICE);
     let installation = Installation::with(&database);
     let name = take(&installation);
+    database.ask(r#"DELETE FROM "Encounter""#);
+    let before = contents(&database);
     // It was cut off when it was written already, so its hash is the right one. The list of what is
     // in it is at the start, and can be read.
     let archive = format!("backups/{name}.dump");
@@ -806,13 +1038,18 @@ fn a_restore_that_breaks_off_says_what_is_left() {
     let hash: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
     change(&installation, &name, &json!({ "archiveSha256": hash }));
 
-    let error = installation.run(&["restore", "--yes"]).stopped();
+    let ran = installation.run(&["restore", "--yes"]);
 
-    let expected = "pg_restore failed and left the database empty: pg_restore: error: ";
+    let expected = "\n  Nothing was replaced. The live database is as it was.\n";
+    assert!(ran.out.ends_with(expected), "{}", ran.out);
+    let error = ran.stopped();
+    let expected = "pg_restore failed, so nothing was restored: pg_restore: error: ";
     assert!(error.starts_with(expected), "{error}");
-    let tables = "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'";
-    assert_eq!(database.ask(tables), "0");
+    assert_eq!(contents(&database), before);
     assert_eq!(installation.started(), [""; 0]);
+    // What there was of it is gone, because it would only take up room.
+    assert_eq!(database.replaced(), [""; 0]);
+    assert_eq!(database.beside("restored"), [""; 0]);
 }
 
 #[test]
@@ -837,15 +1074,18 @@ fn a_restore_does_not_apply_what_somebody_goes_back_from() {
 
     assert_eq!(contents(&database), before);
     assert_eq!(installation.started(), [""; 0]);
-    let expected = "
+    let expected = format!(
+        "
   manifest recorded 9 rows
-
+{}
 The data is back, but the API cannot use it yet. This release has 1 migration(s)
 that the backup does not have, and none was applied. To go on with this release,
 run `cargo ops upgrade`. To go back to an earlier one, check that out and run
 `docker compose up --detach --build`.
-";
-    assert!(said.ends_with(expected), "{said}");
+",
+        put_aside(&database)
+    );
+    assert!(said.ends_with(&expected), "{said}");
 }
 
 #[test]

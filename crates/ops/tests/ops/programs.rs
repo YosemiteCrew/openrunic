@@ -10,6 +10,8 @@ use std::{
 };
 
 use openrunic_ops::redact;
+use serde_json::json;
+use sha2::{Digest, Sha256};
 
 use crate::support::{Database, Folder, Installation, MIGRATIONS, PRACTICE, in_container};
 
@@ -89,8 +91,36 @@ fn a_database_that_does_not_answer_is_not_an_empty_one() {
     installation
         .folder
         .write(&format!("{MIGRATIONS}/1_a/migration.sql"), "");
-    for command in ["backup", "upgrade"] {
-        let error = installation.run(&[command]).stopped();
+    // Nor is a good archive one that cannot be read.
+    let archive = "openrunic-20260101T000000Z.dump";
+    let hash = Sha256::digest("an archive");
+    let hash: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
+    let manifest = json!({
+        "formatVersion": 1,
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "archive": archive,
+        "archiveBytes": 10,
+        "archiveSha256": hash,
+        "postgresVersion": "17.2",
+        "database": "openrunic",
+        "appliedMigrations": [],
+        "rowCounts": { "Patient": 20 },
+        "totalRows": 20,
+        "samplePatientId": null,
+        "sampleChartDigests": {},
+        "objectStores": [],
+    });
+    let folder = &installation.folder;
+    folder.write(&format!("backups/{archive}"), "an archive");
+    let described = "backups/openrunic-20260101T000000Z.manifest.json";
+    folder.write(described, manifest.to_string());
+    for command in [
+        &["backup"][..],
+        &["upgrade"],
+        &["verify-backup"],
+        &["restore", "--yes"],
+    ] {
+        let error = installation.run(command).stopped();
         assert_eq!(error, "psql failed: service \"postgres\" is not running\n");
     }
     // It also happens in the middle of a conversation, or after the last question was put.

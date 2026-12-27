@@ -3,23 +3,23 @@
 use openrunic_xtask::safe_path::resolve_within;
 use std::path::{Path, PathBuf};
 
-const FOLDER: &str = "/tmp/openrunic-safe-path/apps/api";
+const FOLDER: &str = "/tmp/openrunic-safe-path/crates/api";
 
 #[test]
 fn a_path_inside_the_folder_is_given_in_full() {
     for (path, full) in [
-        ("src/a.ts", "/tmp/openrunic-safe-path/apps/api/src/a.ts"),
+        ("src/a.ts", "/tmp/openrunic-safe-path/crates/api/src/a.ts"),
         (
             "./src//b/../a.ts",
-            "/tmp/openrunic-safe-path/apps/api/src/a.ts",
+            "/tmp/openrunic-safe-path/crates/api/src/a.ts",
         ),
         (
             "../api/src/a.ts",
-            "/tmp/openrunic-safe-path/apps/api/src/a.ts",
+            "/tmp/openrunic-safe-path/crates/api/src/a.ts",
         ),
         (
-            "/tmp/openrunic-safe-path/apps/api/src/a.ts",
-            "/tmp/openrunic-safe-path/apps/api/src/a.ts",
+            "/tmp/openrunic-safe-path/crates/api/src/a.ts",
+            "/tmp/openrunic-safe-path/crates/api/src/a.ts",
         ),
         (".", FOLDER),
         ("", FOLDER),

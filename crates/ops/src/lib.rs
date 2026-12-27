@@ -28,7 +28,7 @@ pub use process::redact;
 
 use installation::{MIGRATIONS, current_folder, find};
 
-const USAGE: &str = "openrunic-ops <command>
+const USAGE: &str = "cargo ops <command>
 
   doctor                    check prerequisites
   setup [--skip-build]      first run: env, images, migrations, seed, timing

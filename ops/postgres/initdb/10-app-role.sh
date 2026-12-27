@@ -16,10 +16,9 @@
 # then returns nothing rather than everything, which is the direction this
 # failure should go.
 #
-# Only CREATE ROLE is here. The privileges are granted by section 4 of
-# 20260813120000_row_level_security, which runs as the owner during `migrate`,
-# refuses a role holding SUPERUSER or BYPASSRLS, and attaches default privileges
-# so a table added by a later migration needs no second grant. Doing it there
+# Only CREATE ROLE is here. The privileges are granted by `migrate`, which runs as
+# the owner, refuses a role holding SUPERUSER or BYPASSRLS, and grants them again
+# every time it runs, so they are there after a restore as well. Doing it there
 # rather than here means one description of what this role may do, in the place
 # that also creates the policies it is subject to.
 #
@@ -27,12 +26,12 @@
 # to.
 #
 # This runs once, at initdb, on an empty data directory. A deployment upgrading
-# an existing volume creates the role by hand; packages/database/README.md and
+# an existing volume creates the role by hand; crates/database/README.md and
 # docs/self-hosting.md both carry the statement.
 set -eu
 
 : "${POSTGRES_DB:?required. docker-compose.yml supplies it.}"
-: "${OPENRUNIC_DB_APP_USER:?required. See .env.example, or run pnpm setup:selfhost.}"
+: "${OPENRUNIC_DB_APP_USER:?required. See .env.example, or run cargo ops setup.}"
 
 # Deliberately no message on this one, so the shell's own "parameter null or not
 # set" is what prints. Text after `:?` reads to a secret scanner as the value of

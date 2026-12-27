@@ -1,3 +1,4 @@
-# `cargo xtask` lists the checks and chores of this repository; `cargo xtask <name>` runs one.
+# `cargo xtask` lists the checks and chores of this repository, `cargo ops` the commands for whoever runs openrunic.
 [alias]
 xtask = "run --quiet --package openrunic-xtask --"
+ops = "run --locked --quiet --release --package openrunic-ops --"

@@ -118,10 +118,6 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "xtask hooks",
         "it tells Git which hooks to run in this clone",
     ),
-    (
-        "xtask retry-deferred",
-        "it tries for hours which upgrades that are held back work by now",
-    ),
 ];
 
 /// Runs every step until one does not pass.

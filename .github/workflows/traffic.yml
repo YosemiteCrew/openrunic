@@ -1,167 +1,153 @@
 name: Traffic
 
-# Keeps a permanent record of repository traffic.
+# A permanent record of how often this repository is cloned and looked at.
 #
-# GitHub's traffic API serves a rolling 14-day window and discards everything
-# older, and no setting changes that. So "how many clones since we opened the
-# repository" is a question neither the API nor the Insights graphs can answer -
-# by the time anyone thinks to ask, the data is gone.
+# GitHub tells the last fourteen days and forgets what is older. So this asks every day and adds the
+# answer to a history on the branch `traffic-data`. docs/traffic.md says what the numbers mean.
 #
-# This job answers it by snapshotting the window daily and folding each snapshot
-# into a history keyed by DATE. Keying by date is what makes overlapping windows
-# safe: today's run and yesterday's report thirteen days in common, and summing
-# snapshots would count those twice. Re-recording a date overwrites it with the
-# later, more complete figure instead.
-#
-# The history and the badge payloads live on the `traffic-data` branch, so this
-# never writes to `dev` or `main`. Two checkouts, not one: the script comes from
-# the code branch, the history from the data branch, because a single checkout
-# of `traffic-data` would not contain the script that maintains it.
-#
-# The traffic API needs a credential a workflow's own token cannot be granted,
-# so the read uses the `TRAFFIC_READ_TOKEN` secret while the data branch is
-# still written with the built-in token. Until that secret exists this job
-# records nothing and says so on the run summary, rather than either failing
-# every morning or pretending it worked.
+# Reading them needs a token with more rights than a workflow can have, and keeping them needs one that
+# can write. Neither is given to the job that runs our program and the packages it is made of.
 
 on:
   schedule:
-    # Daily, well inside the 14-day window. A missed day costs nothing; only
-    # fifteen consecutive misses could lose data, and the symptom would be a
-    # visibly stale badge.
+    # A run that fails loses nothing, because the next one is told the same days.
     - cron: '23 3 * * *'
   workflow_dispatch:
 
 concurrency:
-  # Two runs appending to one branch would race, and the loser's push is
-  # rejected. Queue them rather than cancel: each run carries real data.
+  # Two at once would both add to the same history, and one of them could not push. Neither is ended,
+  # because each brings something.
   group: traffic
   cancel-in-progress: false
 
 permissions: {}
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
-  collect:
-    name: Collect traffic
+  read:
+    name: Ask for the last fourteen days
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions:
-      # This is here for the data branch push and nothing else. It buys no
-      # access to the traffic API, which needs Administration: read - a scope a
-      # workflow `permissions:` block cannot express at all. See the header for
-      # the credential that read actually uses.
-      contents: write # push the snapshot to the `traffic-data` branch
+    outputs:
+      asked: ${{ steps.ask.outputs.asked }}
     steps:
-      - name: Checkout the code branch for the script
+      - name: Ask GitHub
+        id: ask
+        env:
+          GH_TOKEN: ${{ secrets.TRAFFIC_READ_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          # Without the token this can never work, and a run that is red every morning for a setting
+          # that nobody has made teaches people to look past it. So that is said and not failed. With
+          # the token, whatever goes wrong is red.
+          if [[ -z $GH_TOKEN ]]; then
+            echo '::notice::No traffic was recorded, because TRAFFIC_READ_TOKEN is not set.'
+            cat >> "$GITHUB_STEP_SUMMARY" <<'END'
+          ### No traffic was recorded
+
+          GitHub only gives these numbers to somebody with the permission Administration: read, and a
+          workflow cannot have it. Make a fine-grained personal access token with that permission for
+          this repository, and save it as the secret TRAFFIC_READ_TOKEN. Until then every day that is
+          older than fourteen is lost.
+          END
+            exit 0
+          fi
+          mkdir traffic
+          for what in clones views; do
+            # An answer without days would look like a time in which nobody came.
+            gh api "repos/$REPO/traffic/$what" |
+              jq --exit-status --arg what "$what" '{days: .[$what]} | select(.days | type == "array")' \
+                > "traffic/$what.json"
+          done
+          echo "asked=true" >> "$GITHUB_OUTPUT"
+
+      - name: Hand over the answer
+        if: steps.ask.outputs.asked == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: traffic
+          path: traffic/
+          if-no-files-found: error
+          retention-days: 30
+
+  fold:
+    name: Add them to the history
+    needs: read
+    if: needs.read.outputs.asked == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Check out the data branch beside it, creating it if new
+      - name: Checkout the history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: traffic-data
+          path: traffic-data
+          persist-credentials: false
+
+      - name: Install xtask
+        uses: ./.github/actions/xtask
+
+      - name: Take over the answer
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: traffic
+          path: traffic/
+
+      - name: Add it
+        run: |
+          CLONES_JSON=$(cat traffic/clones.json)
+          VIEWS_JSON=$(cat traffic/views.json)
+          export CLONES_JSON VIEWS_JSON
+          xtask fold-traffic
+
+      - name: Hand over the history
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: history
+          path: traffic-data/
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    name: Keep the history
+    needs: fold
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # push to the branch with the history
+    steps:
+      - name: Checkout the history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: traffic-data
+          persist-credentials: false
+
+      - name: Take over the new one
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: history
+
+      - name: Commit it if anything is new
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
-          set -euo pipefail
-          REMOTE="https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
-          if git ls-remote --exit-code --heads "$REMOTE" traffic-data >/dev/null 2>&1; then
-            git clone --quiet --depth 1 --branch traffic-data "$REMOTE" traffic-data
-          else
-            # First run. An orphan branch, so the history carries no application
-            # code and cannot be confused for a fork of it.
-            mkdir traffic-data
-            git -C traffic-data init -q
-            git -C traffic-data checkout -q --orphan traffic-data
-            git -C traffic-data remote add origin "$REMOTE"
-          fi
-          mkdir -p traffic-data/history traffic-data/badges
-
-      - name: Fetch the window and fold it into the history
-        env:
-          # Falls back to the built-in token so that a genuine misconfiguration
-          # is a real 403 from a real request, naming the endpoint that refused,
-          # rather than an empty `gh` invocation before any request is made.
-          GH_TOKEN: ${{ secrets.TRAFFIC_READ_TOKEN || github.token }}
-          # Whether the secret exists at all, which is a different question from
-          # whether the request worked. See the guard immediately below.
-          HAS_TRAFFIC_TOKEN: ${{ secrets.TRAFFIC_READ_TOKEN != '' && 'yes' || 'no' }}
-          REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          # NOT CONFIGURED and BROKEN must not look the same, and neither may
-          # look like SUCCESS.
-          #
-          # These endpoints need Administration: read, which GITHUB_TOKEN cannot
-          # be granted, so without the secret this job can never work. Failing
-          # red every morning for a setting nobody has made yet teaches everyone
-          # to ignore a red traffic run, and the day it breaks for a real reason
-          # nobody looks. So an absent secret stops here, green, and says so
-          # loudly in the run summary.
-          #
-          # That is not the bug this job used to have. The old failure recorded
-          # nothing while reporting success and explaining nothing; this records
-          # nothing, reports success, and puts the reason and the fix on the
-          # summary page. Once the secret exists, any failure past this point is
-          # a real one and goes red.
-          if [ "$HAS_TRAFFIC_TOKEN" != 'yes' ]; then
-            {
-              echo '### Traffic history not recorded'
-              echo
-              echo 'The TRAFFIC_READ_TOKEN secret is not set, so no snapshot was taken.'
-              echo
-              echo 'GitHub traffic endpoints require the Administration: read permission,'
-              echo 'which the built-in GITHUB_TOKEN cannot hold. Create a fine-grained'
-              echo 'personal access token with that permission on this repository and save'
-              echo 'it as the TRAFFIC_READ_TOKEN repository secret. Until then the 14-day'
-              echo 'window keeps rolling, and each day older than fourteen is gone for good.'
-            } >> "$GITHUB_STEP_SUMMARY"
-            echo '::notice::TRAFFIC_READ_TOKEN is not set, so no traffic snapshot was taken. See the run summary.'
-            exit 0
-          fi
-          # Each window is fetched into a plain assignment on its own line and
-          # exported afterwards. A failed plain assignment aborts under `set -e`;
-          # an assignment prefixed to a command takes that command's status, so
-          # a failed fetch would pass as an empty window.
-          #
-          # fold-traffic.mjs reads an unparseable payload as an empty window, so
-          # a bad response cannot overwrite real figures with zeroes. An empty
-          # window and a quiet day look the same downstream, so the payload shape
-          # is checked here, where a failure can still be reported.
-          #
-          # GitHub puts the daily entries under a key named after the endpoint
-          # (`clones` or `views`); the script reads them as `days`, so the
-          # response is reshaped as it is fetched.
-          fetch_window() {
-            local endpoint="$1" payload
-            if ! payload="$(gh api "repos/${REPO}/traffic/${endpoint}" --jq "{days: .${endpoint}}")"; then
-              echo "::error::GET repos/${REPO}/traffic/${endpoint} failed. These endpoints need Administration: read, which GITHUB_TOKEN cannot be granted - set the TRAFFIC_READ_TOKEN secret to a fine-grained token that holds it." >&2
-              return 1
-            fi
-            if ! printf '%s' "$payload" | jq -e 'has("days") and (.days | type == "array")' >/dev/null; then
-              echo "::error::repos/${REPO}/traffic/${endpoint} answered without a day-by-day window. Refusing to fold a response this job cannot read, which would silently record nothing." >&2
-              return 1
-            fi
-            printf '%s' "$payload"
-          }
-
-          # Handed to the script in the environment rather than through temporary
-          # files: it already has the payload, and a file would only add a path
-          # for the script to be trusted with. Both responses are a few KB.
-          CLONES_JSON="$(fetch_window clones)"
-          VIEWS_JSON="$(fetch_window views)"
-          export CLONES_JSON VIEWS_JSON
-          node .github/scripts/fold-traffic.mjs
-
-      - name: Commit only when something changed
-        working-directory: traffic-data
-        run: |
-          set -euo pipefail
-          git add history badges
+          git add --all
           if git diff --cached --quiet; then
-            echo "Nothing new to record."
+            echo "Nothing is new."
             exit 0
           fi
           git -c user.name='github-actions[bot]' \
-              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-              commit -qm "chore(repo): record traffic through $(date -u +%Y-%m-%d)"
-          git push -q origin HEAD:traffic-data
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit --quiet --message "chore(repo): record traffic through $(date --utc +%Y-%m-%d)"
+          git push --quiet "https://x-access-token:$GH_TOKEN@github.com/$REPO.git" HEAD:traffic-data

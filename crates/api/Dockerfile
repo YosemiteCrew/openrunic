@@ -47,7 +47,6 @@ WORKDIR /repo
 # file describes. The migrations are compiled into the program.
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
-COPY packages/database/prisma/migrations ./packages/database/prisma/migrations
 RUN cargo auditable build --release --locked -p openrunic-api -p openrunic-database
 
 # ---------------------------------------------------------------------------

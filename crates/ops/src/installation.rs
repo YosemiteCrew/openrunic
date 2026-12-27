@@ -16,7 +16,7 @@ use crate::{
 pub(crate) const COMPOSE_FILE: &str = "docker-compose.yml";
 
 /// The migrations of the release that is checked out.
-pub(crate) const MIGRATIONS: &str = "packages/database/prisma/migrations";
+pub(crate) const MIGRATIONS: &str = "crates/database/migrations";
 
 /// The two ways Docker Compose comes: as a part of `docker`, and as a program of its own.
 const FORMS: [Form; 2] = [

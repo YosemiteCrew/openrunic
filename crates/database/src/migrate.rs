@@ -9,11 +9,7 @@ macro_rules! migration {
     ($name:literal) => {
         (
             $name,
-            include_str!(concat!(
-                "../../../packages/database/prisma/migrations/",
-                $name,
-                "/migration.sql"
-            )),
+            include_str!(concat!("../migrations/", $name, "/migration.sql")),
         )
     };
 }

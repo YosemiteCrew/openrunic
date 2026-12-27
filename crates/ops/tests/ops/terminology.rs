@@ -309,7 +309,7 @@ fn a_file_that_cannot_be_read_is_named_with_the_reason() {
 #[test]
 fn how_to_ask_is_said_to_whoever_does_not_know() {
     let usage = "\
-openrunic-ops terminology verify --manifest <path> --content <path>
+cargo ops terminology verify --manifest <path> --content <path>
                                  [--format ndjson|tsv] [--emit <path>]
 ";
     assert_eq!(said(&["terminology"]), (true, usage.to_owned()));

@@ -10,8 +10,7 @@
 //! would change it, and `--check` would find a page out of date that has just been formatted.
 
 use crate::Failure;
-use regex::Regex;
-use serde_json::Value;
+use regex::{Captures, Regex};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::{fs, iter};
@@ -33,8 +32,8 @@ pub struct Facts {
     pub resources: Vec<String>,
     /// How far the languages are.
     pub languages: Languages,
-    /// Each folder of workspaces, with their names.
-    pub workspaces: Vec<(&'static str, Vec<String>)>,
+    /// The names of the crates.
+    pub crates: Vec<String>,
 }
 
 /// A row of the capability map.
@@ -90,9 +89,9 @@ pub fn facts(root: &Path) -> Result<Facts, Failure> {
     Ok(Facts {
         version: version(root)?,
         capabilities: capabilities(&read(root, CAPABILITIES)?),
-        resources: resources(&read(root, RESOURCES)?)?,
+        resources: resources(&read(root, SERVED)?, &kinds(root)?)?,
         languages: languages(root)?,
-        workspaces: workspaces(root)?,
+        crates: crates(root)?,
     })
 }
 
@@ -135,148 +134,133 @@ pub fn capabilities(map: &str) -> Vec<Capability> {
     rows
 }
 
-// Where the other figures are kept, and how they are written there. Nothing outside the four
-// functions below knows it, so when one of those files moves, its function is all that changes.
+// Where the other figures are kept, and how they are written there. Nothing outside the functions
+// below knows it, so when one of those files moves, its function is all that changes.
 
-const VERSION: &str = "package.json";
-const RESOURCES: &str = "apps/api/src/fhir/resources.ts";
-const CATALOGUES: &str = "packages/i18n/src/catalogues";
+const MANIFEST: &str = "Cargo.toml";
+const SERVED: &str = "crates/api-fhir/src/resources.rs";
+const KINDS: &str = "crates/api-fhir/src/resources";
+const LANGUAGES: &str = "crates/i18n/languages";
+const CRATES: &str = "crates";
 
-/// A folder of workspaces, the file that describes each of them, and how to find the name in it.
-type Group = (&'static str, &'static str, fn(&str) -> Option<String>);
-const GROUPS: [Group; 3] = [
-    ("apps", "package.json", package_name),
-    ("packages", "package.json", package_name),
-    ("crates", "Cargo.toml", crate_name),
-];
-
+/// The version that every crate inherits.
 fn version(root: &Path) -> Result<String, Failure> {
-    let version = entry(&read(root, VERSION)?, "version");
-    version.ok_or_else(|| refused(VERSION, "it has no version"))
+    let version = entry(&read(root, MANIFEST)?, "[workspace.package]", "version");
+    version.ok_or_else(|| refused(MANIFEST, "it has no version"))
 }
 
-/// The FHIR resource types that are served, in the order of the list of modules.
+/// What the file about each FHIR resource type says, one after the other.
+fn kinds(root: &Path) -> Result<String, Failure> {
+    let files = listed(root, KINDS)?;
+    files
+        .iter()
+        .map(|file| read(root, &format!("{KINDS}/{file}")))
+        .collect()
+}
+
+/// The FHIR resource types that are served, in the order of the list of them.
 ///
-/// Each module declares its type, and that is what is read. Its name is something else: the module
-/// for `AllergyIntolerance` is called after allergies. One whose type cannot be found is refused,
+/// The list names the rows that each is made from, and the file about it says what FHIR calls it. The
+/// two are not the same: a `Practitioner` is made from a user. One whose type cannot be found is refused,
 /// because this is the page that tells people what they can call.
-pub fn resources(source: &str) -> Result<Vec<String>, Failure> {
-    let list = Regex::new(r"(?s)export const SERVED_MODULES[^=]*=\s*\[(?<modules>.*?)\]")?;
-    let module = Regex::new(
-        r"(?s)const (?<name>\w+) = defineFhirResource\(\{\s*(?:/\*.*?\*/\s*)?type: '(?<type>\w+)'",
+pub fn resources(list: &str, kinds: &str) -> Result<Vec<String>, Failure> {
+    let row = Regex::new(r"Served::of::<(?:\w+::)*(?<row>\w+)>")?;
+    let kind = Regex::new(
+        r#"impl Resource for (?<row>\w+) \{\s*(?://.*\s*)*const KIND: &str = "(?<kind>\w+)";"#,
     )?;
-    let served = list
-        .captures(source)
-        .and_then(|found| found.name("modules"));
-    let served = served.ok_or_else(|| refused(RESOURCES, "SERVED_MODULES not found"))?;
-    let types: BTreeMap<_, _> = module
-        .captures_iter(source)
-        .filter_map(|found| Some((found.name("name")?.as_str(), found.name("type")?.as_str())))
+    let kinds: BTreeMap<_, _> = kind
+        .captures_iter(kinds)
+        .filter_map(|found| Some((found.name("row")?.as_str(), found.name("kind")?.as_str())))
         .collect();
-    let names = served
-        .as_str()
-        .split(',')
-        .map(str::trim)
-        .filter(|name| !name.is_empty());
-    let type_of = |name| {
-        let unread = || {
-            let why = "is in SERVED_MODULES but its resource type could not be read";
-            refused(RESOURCES, &format!("{name} {why}"))
-        };
-        types
-            .get(name)
-            .map(|found| (*found).to_owned())
+    let type_of = |found: Captures<'_>| {
+        let row = &found["row"];
+        let unread = || refused(SERVED, &format!("nothing says what FHIR calls {row}"));
+        kinds
+            .get(row)
+            .map(|kind| (*kind).to_owned())
             .ok_or_else(unread)
     };
-    names.map(type_of).collect()
+    let served: Vec<_> = row
+        .captures_iter(list)
+        .map(type_of)
+        .collect::<Result<_, _>>()?;
+    if served.is_empty() {
+        return Err(refused(SERVED, "it names nothing that is served"));
+    }
+    Ok(served)
 }
 
 fn languages(root: &Path) -> Result<Languages, Failure> {
     const SOURCE: &str = "en";
-    let is_folder = |name: &String| root.join(CATALOGUES).join(name).is_dir();
-    let mut names = listed(root, CATALOGUES)?;
+    /// How a language writes a number or a currency is not something that somebody translates.
+    const NO_AREAS: [&str; 2] = ["currencies", "formats"];
+    let is_folder = |name: &String| root.join(LANGUAGES).join(name).is_dir();
+    let mut names = listed(root, LANGUAGES)?;
     names.retain(is_folder);
     names.sort_by_key(|name| name != SOURCE);
     let mut areas = Vec::new();
-    for file in listed(root, &format!("{CATALOGUES}/{SOURCE}"))? {
-        let Some(area) = file.strip_suffix(".ts").filter(|area| *area != "index") else {
+    for file in listed(root, &format!("{LANGUAGES}/{SOURCE}"))? {
+        let area = file.strip_suffix(".properties");
+        let Some(area) = area.filter(|area| !NO_AREAS.contains(area)) else {
             continue;
         };
         let count = |language: &String| {
-            let catalogue = format!("{CATALOGUES}/{language}/{file}");
+            let texts = format!("{LANGUAGES}/{language}/{file}");
             // Nobody has begun to translate an area whose file is not there.
-            if !root.join(&catalogue).exists() {
+            if !root.join(&texts).exists() {
                 return Ok(0);
             }
-            read(root, &catalogue).map(|catalogue| messages(&catalogue))
+            read(root, &texts).map(|texts| messages(&texts))
         };
         let counts = names.iter().map(count).collect::<Result<_, _>>()?;
         areas.push((area.to_owned(), counts));
     }
     areas.sort_unstable();
     let has_messages = |(_, counts): &(String, Vec<usize>)| counts.first() != Some(&0);
-    // Another way of writing the catalogues would otherwise put a nought on a public page.
+    // Another way of writing them down would otherwise put a nought on a public page.
     if names.len() < 2 || !areas.iter().any(has_messages) {
         return Err(refused(
-            CATALOGUES,
+            LANGUAGES,
             "no messages found, or in one language only",
         ));
     }
     Ok(Languages { names, areas })
 }
 
-/// How many messages a catalogue has: the lines that begin with a key in quotes.
-fn messages(catalogue: &str) -> usize {
-    let quoted = catalogue
-        .lines()
-        .filter_map(|line| line.trim_start().strip_prefix('\''));
-    let entries = quoted.filter_map(|line| line.split_once('\''));
-    let keys = entries.filter(|(key, rest)| !key.is_empty() && rest.starts_with(':'));
-    keys.map(|(key, _)| key).collect::<BTreeSet<_>>().len()
+/// How many messages an area has in a language: the lines that are not empty and not a note.
+fn messages(texts: &str) -> usize {
+    let lines = texts.lines().map(str::trim);
+    lines
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .count()
 }
 
-fn workspaces(root: &Path) -> Result<Vec<(&'static str, Vec<String>)>, Failure> {
-    let mut groups = Vec::new();
-    for (group, manifest, name) in GROUPS {
-        let mut names = Vec::new();
-        // The last workspace of a group takes the folder with it.
-        let folders = if root.join(group).exists() {
-            listed(root, group)?
-        } else {
-            Vec::new()
-        };
-        for folder in folders {
-            let file = format!("{group}/{folder}/{manifest}");
-            if root.join(&file).exists() {
-                let name = name(&read(root, &file)?);
-                names.push(name.ok_or_else(|| refused(&file, "it has no package name"))?);
-            }
-        }
-        if !names.is_empty() {
-            groups.push((group, names));
+fn crates(root: &Path) -> Result<Vec<String>, Failure> {
+    let mut names = Vec::new();
+    for folder in listed(root, CRATES)? {
+        let file = format!("{CRATES}/{folder}/{MANIFEST}");
+        if root.join(&file).exists() {
+            let name = crate_name(&read(root, &file)?);
+            names.push(name.ok_or_else(|| refused(&file, "it has no package name"))?);
         }
     }
-    Ok(groups)
-}
-
-fn package_name(manifest: &str) -> Option<String> {
-    entry(manifest, "name")
+    Ok(names)
 }
 
 /// The name in the `[package]` table, which is not the only name a manifest can have.
 pub fn crate_name(manifest: &str) -> Option<String> {
-    let table = manifest
-        .lines()
-        .skip_while(|line| *line != "[package]")
-        .skip(1);
-    let mut table = table.take_while(|line| !line.starts_with('['));
-    let name = table.find_map(|line| line.strip_prefix("name = \"")?.split_once('"'));
-    name.map(|(name, _)| name.to_owned())
+    entry(manifest, "[package]", "name")
 }
 
-fn entry(json: &str, key: &str) -> Option<String> {
-    let json: Value = serde_json::from_str(json).ok()?;
-    json.get(key)?.as_str().map(str::to_owned)
+/// What a table of a manifest says about this.
+fn entry(manifest: &str, table: &str, key: &str) -> Option<String> {
+    let lines = manifest.lines().skip_while(|line| *line != table).skip(1);
+    let mut lines = lines.take_while(|line| !line.starts_with('['));
+    let value = lines.find_map(|line| {
+        let value = line.strip_prefix(key)?.strip_prefix(" = \"")?;
+        value.split_once('"')
+    });
+    value.map(|(value, _)| value.to_owned())
 }
 
 fn read(root: &Path, file: &str) -> Result<String, Failure> {
@@ -304,7 +288,7 @@ pub fn page(facts: &Facts) -> String {
         capabilities,
         resources,
         languages,
-        workspaces,
+        crates,
     } = facts;
     let at = |stage| capabilities.iter().filter(move |one| one.stage() == stage);
     let capability_column = |title, stage, cell: fn(&Capability) -> &String| {
@@ -325,14 +309,11 @@ pub fn page(facts: &Facts) -> String {
         let names: Vec<_> = names.iter().map(|name| format!("`{name}`")).collect();
         names.join(", ")
     };
-    let groups = workspaces
-        .iter()
-        .map(|(group, names)| format!("**{group}/** {}.\n\n", quoted(names)));
 
     format!(
         "\
-<!-- Generated by scripts/roadmap/build.mjs. Do not edit by hand. -->
-<!-- Regenerate with `pnpm roadmap`; CI fails if this file is out of date. -->
+<!-- Generated by crates/xtask/src/roadmap.rs. Do not edit by hand. -->
+<!-- Regenerate with `cargo xtask roadmap`; CI fails if this file is out of date. -->
 
 # Roadmap
 
@@ -371,9 +352,9 @@ recorded rather than left as an empty cell.
 {language_table}
 ## Workspace
 
-{workspace_count} workspaces, all at {version}.
+{crate_count} crates, all at {version}: {crate_names}.
 
-{groups}---
+---
 
 The capability states, and the reason behind every one that is not available, live in \
 [emr-capabilities.md](emr-capabilities.md). This page is a view over it.
@@ -398,8 +379,8 @@ The capability states, and the reason behind every one that is not available, li
         resources = quoted(resources),
         progress = progress(languages),
         language_table = language_table(languages),
-        workspace_count = workspaces.iter().map(|(_, names)| names.len()).sum::<usize>(),
-        groups = groups.collect::<String>(),
+        crate_count = crates.len(),
+        crate_names = quoted(crates),
     )
 }
 

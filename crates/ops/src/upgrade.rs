@@ -154,7 +154,7 @@ fn preflight(installation: &Installation) -> Result<(Plan, [Check; 4]), Error> {
                 format!("{rows} rows across {tables} tables; {backup}")
             },
             fix: Some(
-                "Run `openrunic-ops backup`, then `openrunic-ops verify-backup`. A backup nobody \
+                "Run `cargo ops backup`, then `cargo ops verify-backup`. A backup nobody \
                  has restored is a hypothesis.",
             ),
         },

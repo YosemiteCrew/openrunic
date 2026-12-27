@@ -96,8 +96,8 @@ cosign verify-attestation \
 Each image is published with an SPDX and a CycloneDX SBOM of the image itself, generated from the
 published digest and attached to the release as `openrunic-api-image.spdx.json` and
 `openrunic-api-image.cdx.json` (or `openrunic-web-image.*`). They list the operating-system packages
-in the image as well as the JavaScript packages it runs, so they describe what you install. Releases
-up to 0.3.0 predate them.
+in the image as well as the packages our program was built from, so they describe what you install.
+Releases up to 0.3.0 predate them.
 
 The SPDX one is also attested against the image digest, so you can check that the SBOM belongs to
 the image you are about to run:
@@ -117,7 +117,8 @@ grype sbom:openrunic-api-image.spdx.json
 ```
 
 Each release also carries an SPDX and a CycloneDX SBOM of the source tree, attached as release
-assets. It covers every workspace and its development dependencies, not only what ships in an image.
+assets. It covers everything in `Cargo.lock`, development dependencies included, and not only what
+ships in an image.
 To see what is in a release before installing it:
 
 ```bash

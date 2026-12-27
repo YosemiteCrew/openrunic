@@ -105,7 +105,7 @@ Protection and gating:
     An earlier version of this document excluded "CodeQL" by naming the two `Analyze` legs and
     citing #283 as holding it unrequired on purpose. Both halves were wrong: the legs are not the
     context that fails, and #283 is `ci(repo): gate named external products on every pull
-request` - the forbidden-terms work, merged, and required here as of the same change. The
+    request` - the forbidden-terms work, merged, and required here as of the same change. The
     citation was carried from an issue body into this document without being opened. **A stated
     reason with an issue number in it reads as checked**, which is what made it survive.
 

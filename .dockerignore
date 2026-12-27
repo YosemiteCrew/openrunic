@@ -1,74 +1,18 @@
-# Build context filter for the api and web images.
-#
-# The build context is the repository root (both Dockerfiles need the lockfile
-# and every workspace manifest), so this file is what keeps the context from
-# shipping several hundred megabytes of node_modules to the daemon on every
-# build. Anything reproducible from source is excluded and rebuilt inside the
-# image.
+# What the images are built from, and nothing else. A file that is not named here never reaches Docker,
+# so it cannot end up in a layer, which everybody who has the image can read.
+*
+!Cargo.toml
+!Cargo.lock
+!LICENSE
+!THIRD-PARTY-NOTICES.md
+!crates
 
-# Dependencies and build output: reinstalled and rebuilt in the image.
-node_modules
-**/node_modules
-dist
-**/dist
-target
-.next
-**/.next
-out
-**/out
-*.tsbuildinfo
-**/*.tsbuildinfo
-.turbo
-**/.turbo
-storybook-static
-**/storybook-static
-
-# The Prisma client is generated inside the image from schema.prisma. A host
-# copy is built for the host's platform and libc, so copying it in would ship a
-# macOS or glibc engine into an Alpine image.
-packages/database/src/generated
-
-# Secrets and local state. .env is the one file that must never enter an image
-# layer: layers are readable by anyone who can pull the image. Matched at any
-# depth, because a checkout can hold nested working copies with their own .env.
-.env
-.env.*
+# Not even from in there. .env has the passwords of an installation.
 **/.env
 **/.env.*
-!**/.env.example
-.git
-.github
-.husky
-.vscode
-.idea
+**/target
+**/.DS_Store
 
-# Operational data written next to the repository by the backup scripts.
-backups
-**/backups
-.tmp
-**/.tmp
-
-# Git worktrees checked out inside the repository are separate working copies,
-# not build inputs.
-**/worktrees
-
-# The tests of the crates, and what measuring them leaves behind. No image is
-# built from them.
+# No image is built from the tests, nor from what measuring them leaves behind.
 crates/*/tests
 **/*.profraw
-
-# Test, docs and tooling output that no runtime stage reads.
-coverage
-**/coverage
-playwright-report
-**/playwright-report
-test-results
-**/test-results
-docs
-*.md
-!THIRD-PARTY-NOTICES.md
-!apps/*/README.md
-!packages/*/README.md
-
-# OS noise.
-.DS_Store

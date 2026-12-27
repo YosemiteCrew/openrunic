@@ -1,25 +1,19 @@
 name: CI
 
-# Orchestrator for the single-run pipeline. Every stage is a reusable workflow
-# called from here, so all of them execute inside this one Actions run and hand
-# artifacts and outputs to each other by ordinary same-run means: no
-# workflow_run, no download-by-run-id, no PAT.
+# What has to hold before a change is merged, except for what has a workflow of its own.
 #
-# This is the primary CI. The `CI Required` aggregate below is the one check
-# marked required on the branch rulesets - the comment on that job records when
-# that happened and how to read its absence on a pull request.
+# Every job runs for every change. Nothing here works out what a change touches: that would save a few
+# minutes, and a mistake in it would let something through that nobody has looked at.
+#
+# `cargo xtask verify` is the same on your own machine, without what needs a browser, Docker or an
+# account. docs/quality-gates.md says what each gate is for and where its exceptions are.
 
 on:
   pull_request: {}
   push:
     branches: [main, dev]
   merge_group: {}
-  workflow_dispatch:
-    inputs:
-      force_push_base:
-        description: Base SHA override, for re-running after a force push.
-        required: false
-        type: string
+  workflow_dispatch: {}
 
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
@@ -28,50 +22,22 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # Nothing is compiled twice here, and nobody opens a debugger.
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+defaults:
+  run:
+    # With its name, a step also fails when only the first program of a pipe does.
+    shell: bash
+
 jobs:
-  core:
-    uses: ./.github/workflows/_core.yaml
-    with:
-      force_push_base: ${{ inputs.force_push_base }}
-
-  repo:
-    # Repo-wide gates: formatting, stylesheets, workflow YAML, shell scripts and
-    # Dockerfiles. Deliberately not `needs: core` and deliberately unconditional.
-    # Every other stage hangs off the affected-workspace matrix, which is empty
-    # for a change confined to docs, workflows or scripts - exactly the changes
-    # these gates exist to catch. Gating this on `has-any` would reintroduce the
-    # hole it closes.
-    permissions:
-      contents: read
-    uses: ./.github/workflows/_repo.yaml
-
-  test:
-    needs: core
-    if: needs.core.outputs.has-any == 'true'
-    uses: ./.github/workflows/_test.yaml
-    with:
-      matrix: ${{ needs.core.outputs.matrix }}
-
-  agent-disabled:
-    name: Agent disabled
-    needs: core
-    if: needs.core.outputs.has-any == 'true'
-    # ADR-0005 makes the agent-disabled configuration a first-class CI target
-    # rather than an afterthought. The whole suite runs with every assistant
-    # variable explicitly blank, asserting that the product is complete with no
-    # model configured. If any clinical workflow degrades without one, we have
-    # shipped the dependency we said we would not ship; we would just have
-    # moved it over a socket.
+  formatting:
+    name: Formatting
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      OPENRUNIC_AGENT_BASE_URL: ''
-      OPENRUNIC_AGENT_MODEL: ''
-      OPENRUNIC_AGENT_API_KEY: ''
-      OPENRUNIC_AGENT_PROVIDER: ''
-      OPENRUNIC_AGENT_PHI_EGRESS: ''
-      OPENRUNIC_AGENT_APPROVAL_SECRET: ''
-      OPENRUNIC_AGENT_API_BASE_URL: ''
+    timeout-minutes: 15
+
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -79,23 +45,579 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
-      - name: Setup
-        uses: ./.github/actions/setup
+      - name: Install Rust
+        uses: ./.github/actions/rust
 
-      - name: Generate Prisma client
-        run: pnpm --filter @openrunic/database exec prisma generate
+      - name: Install xtask
+        uses: ./.github/actions/xtask
 
-      - name: Run the whole suite with no model configured
-        run: pnpm turbo run test
+      # The hook formats what somebody commits on their own machine. A commit made with --no-verify, on
+      # GitHub's website or by a bot never meets it.
+      - name: Rust
+        run: cargo fmt --all --check
 
-  portal-layout:
-    name: Portal layout
-    needs: core
-    if: needs.core.outputs.has-any == 'true'
-    # The portal's unit suite is jsdom, which reports every width as 0, so an overflow
-    # assertion written there passes without checking anything. This stage is the only place
-    # the question is asked in something that does layout. It is gated on `has-any` rather
-    # than on the portal alone because the stylesheet it measures is half in @openrunic/ui.
+      - name: Everything else
+        if: ${{ !cancelled() }}
+        run: xtask format --check
+
+  lint:
+    name: Lint (Clippy, documentation)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Install Rust
+        uses: ./.github/actions/rust
+        with:
+          cache: lint
+          keep: 'true'
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+
+      # What only a browser runs is left out of every other build, so it is looked at here.
+      - name: Clippy, for the browser
+        if: ${{ !cancelled() }}
+        run: cargo clippy --package openrunic-client --target wasm32-unknown-unknown --locked -- -D warnings
+
+      # A link in a comment that leads nowhere is a warning here.
+      - name: Documentation
+        if: ${{ !cancelled() }}
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --workspace --no-deps --locked
+
+  repository:
+    name: Repository checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    # Each step runs whatever became of the one before it, so one push shows everything there is to put
+    # right.
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Install xtask
+        uses: ./.github/actions/xtask
+
+      - name: Tracked files are not empty
+        run: xtask empty-files
+
+      - name: Documents on the default branch name no version
+        if: ${{ !cancelled() }}
+        run: xtask version-claims
+
+      - name: Stylesheets
+        if: ${{ !cancelled() }}
+        run: xtask css
+
+      # What the gallery shows is what storybook.yml looks at in a browser.
+      - name: Every component is in the gallery
+        if: ${{ !cancelled() }}
+        run: xtask gallery
+
+      # The page is committed, so that people can read it and a reviewer sees what a change does to it.
+      # This keeps it from falling behind what it is made from.
+      - name: The roadmap is current
+        if: ${{ !cancelled() }}
+        run: xtask roadmap --check
+
+      - name: The pipelines and `cargo xtask verify` agree
+        if: ${{ !cancelled() }}
+        run: xtask pipelines
+
+  files:
+    name: Workflows, shell scripts and Dockerfiles
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      # The runner has a shellcheck of its own. This one comes before it on the PATH, and actionlint takes
+      # the first it finds, so the shell inside a workflow and the scripts are judged by the same version.
+      - name: Install actionlint, shellcheck and hadolint
+        uses: ./.github/actions/install
+        with:
+          programs: actionlint shellcheck hadolint
+
+      # What may be merged and who may publish is written down in workflows. actionlint checks every
+      # expression in them, every job that another one waits for, and the shell in between.
+      - name: Workflows
+        run: actionlint
+
+      # The lists come from Git, so a file that is not committed is not judged.
+      - name: Shell scripts
+        if: ${{ !cancelled() }}
+        run: git ls-files -z '*.sh' | xargs -0 -r shellcheck
+
+      - name: Dockerfiles
+        if: ${{ !cancelled() }}
+        run: git ls-files -z '*Dockerfile' '*Dockerfile.*' | xargs -0 -r hadolint
+
+  test:
+    name: Tests and coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    services:
+      # The tests make databases of their own in it, so it starts out empty. It has the major version of
+      # the one in docker-compose.yml. A migration that works on a newer server than people run proves
+      # nothing. Dependabot does not look at the services of a workflow, so whoever changes the version
+      # there brings the three of them here along.
+      postgres:
+        image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+        env:
+          # Not a secret: this server is made for the job and gone when it ends, and only the runner can
+          # reach it.
+          POSTGRES_PASSWORD: ${{ github.run_id }}
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Install Rust
+        uses: ./.github/actions/rust
+        with:
+          cache: coverage
+          keep: 'true'
+
+      - name: Install cargo-llvm-cov
+        uses: ./.github/actions/install
+        with:
+          programs: cargo-llvm-cov
+
+      - name: Install xtask
+        uses: ./.github/actions/xtask
+
+      # What drives a browser is tested here too, with the Chrome of the runner.
+      - name: Test, and hold every crate to its coverage
+        env:
+          DATABASE_URL: postgresql://postgres:${{ github.run_id }}@localhost:5432/postgres
+        run: xtask coverage
+
+      # For the jobs that hand it to Sonar. GitHub lets somebody run a failed job again for 30 days, and
+      # that job needs this from the first run.
+      - name: Hand over the coverage
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: coverage
+          path: target/coverage/*.lcov
+          if-no-files-found: error
+          retention-days: 30
+
+  # ADR-0005 has the product complete without a model behind it. So everything is tested once more with
+  # every setting of the assistant blank. If something a clinic needs broke here, we would have shipped
+  # the dependency we said we would not ship.
+  #
+  # The examples in the documentation run here as well, because a run that measures coverage leaves them
+  # out. What drives a browser is left out in its turn: it knows nothing of the assistant.
+  agent-disabled:
+    name: Agent disabled
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    services:
+      # As in the job above.
+      postgres:
+        image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+        env:
+          POSTGRES_PASSWORD: ${{ github.run_id }}
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Install Rust
+        uses: ./.github/actions/rust
+        with:
+          cache: build
+          keep: 'true'
+
+      - name: Test without a model
+        env:
+          DATABASE_URL: postgresql://postgres:${{ github.run_id }}@localhost:5432/postgres
+          OPENRUNIC_AGENT_API_BASE_URL: ''
+          OPENRUNIC_AGENT_API_KEY: ''
+          OPENRUNIC_AGENT_APPROVAL_SECRET: ''
+          OPENRUNIC_AGENT_BASE_URL: ''
+          OPENRUNIC_AGENT_DAILY_BUDGET_CENTS: ''
+          OPENRUNIC_AGENT_FALLBACK_API_KEY: ''
+          OPENRUNIC_AGENT_FALLBACK_BASE_URL: ''
+          OPENRUNIC_AGENT_FALLBACK_MODEL: ''
+          OPENRUNIC_AGENT_FALLBACK_PHI_EGRESS: ''
+          OPENRUNIC_AGENT_MODEL: ''
+          OPENRUNIC_AGENT_MONTHLY_BUDGET_CENTS: ''
+          OPENRUNIC_AGENT_PHI_EGRESS: ''
+          OPENRUNIC_AGENT_PHI_EGRESS_AGREEMENT: ''
+          OPENRUNIC_AGENT_PHI_EGRESS_RESPONSIBLE_PARTY: ''
+          OPENRUNIC_AGENT_PROVIDER: ''
+        run: cargo test --workspace --exclude openrunic-browser-tests --exclude openrunic-client-files --locked
+
+  migrations:
+    name: Migrations
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          # What was merged before is compared with, so the history has to be there.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install Rust
+        uses: ./.github/actions/rust
+        with:
+          cache: build
+
+      - name: Install xtask
+        uses: ./.github/actions/xtask
+
+      - name: Those that were merged are unchanged
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+        run: xtask migrations ${BASE:+"$BASE"}
+
+      # This does not fail, because a migration that takes something away is sometimes right. What must not
+      # happen is that nobody sees it. So one that this change adds is marked on its lines, where the
+      # reviewer is. Those that were merged are in the log: marked in every pull request, they would soon
+      # be what nobody looks at.
+      - name: Those that take something away are pointed out
+        if: ${{ !cancelled() }}
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+        run: |
+          cargo run --quiet --locked --package openrunic-ops -- lint-migrations --annotate > "$RUNNER_TEMP/said"
+          git diff --name-only --diff-filter=A "${BASE:-origin/dev}...HEAD" > "$RUNNER_TEMP/added"
+          awk -F '[=,]' 'FILENAME == ARGV[1] { added[$0]; next } !/^::/ || $2 in added' \
+            "$RUNNER_TEMP/added" "$RUNNER_TEMP/said"
+
+  # A whole working day of a practice, against the real API and a database, and the portal of its patients.
+  # It shows as well what only a browser knows, such as whether a page is wider than the telephone it is on.
+  # Where nothing is laid out, every width is 0.
+  browser:
+    name: Clinical day, portal and layout
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    services:
+      # As in the job above.
+      postgres:
+        image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+        env:
+          POSTGRES_PASSWORD: ${{ github.run_id }}
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Install Rust
+        uses: ./.github/actions/rust
+        with:
+          cache: build
+
+      # A page offers to read something aloud only in a language the browser has a voice for. Chrome on
+      # Linux takes its voices from speech-dispatcher, and the runner has none.
+      - name: Install voices
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            speech-dispatcher speech-dispatcher-espeak-ng espeak-ng
+
+      # Each line of what the program in the browser promises to a page, with a page made for it.
+      - name: Test the program that runs in the browser
+        run: cargo test --locked --package openrunic-client-files
+
+      # With the Chrome of the runner, which is the stable one that people have. It serves both apps itself.
+      - name: Walk through the day
+        env:
+          DATABASE_URL: postgresql://postgres:${{ github.run_id }}@localhost:5432/postgres
+        run: cargo run --locked --package openrunic-browser-tests
+
+      # What was run, and for each failure a picture, the page and what the browser said.
+      - name: Keep the report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: browser-tests
+          path: target/browser-tests
+          if-no-files-found: warn
+          retention-days: 7
+
+  # What an operator runs is run here as it is documented: the installation, a backup, and getting the
+  # practice back from it. That one of these no longer does what its documentation says is something a
+  # clinic would otherwise find out at the worst possible time, and nothing that stands in for Docker
+  # could show it.
+  install:
+    name: Install drill
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Install Rust
+        uses: ./.github/actions/rust
+
+      # docs/ops-runbook.md gives it 30 minutes. This runner has no image and nothing compiled, not even
+      # the program that installs, so it is the slowest case there is.
+      - name: Install within half an hour
+        env:
+          BUDGET: 1800
+        run: |
+          SECONDS=0
+          cargo ops setup
+          echo "Installed in ${SECONDS} s. The budget is ${BUDGET} s." | tee -a "$GITHUB_STEP_SUMMARY"
+          if (( SECONDS > BUDGET )); then
+            echo "::error::Installing took longer than the 30 minutes in docs/ops-runbook.md."
+            exit 1
+          fi
+
+      # Three healthy containers around an empty database would look the same up to here.
+      - name: Read a patient of the demo practice
+        env:
+          # A name and not a credential. It stands for a person of the demo practice, and an installation
+          # accepts it only as long as nobody configured a way to sign in. It is a variable because a
+          # word right behind `Authorization:` is what a secret scanner looks for, and one that has
+          # learnt to pass over this file would be worse than none.
+          DEMO_TOKEN: dev-frontdesk-a
+        run: |
+          curl -sS --fail-with-body --header "Authorization: Bearer $DEMO_TOKEN" \
+            'http://localhost:4000/bff/v0/patients?pageSize=1' > "$RUNNER_TEMP/patients.json"
+          jq --exit-status '.data | length > 0' "$RUNNER_TEMP/patients.json"
+
+      # Without --apply an upgrade says what it found, changes nothing and succeeds, whatever it found.
+      # An operator can type it at any time only as long as that is so.
+      - name: An upgrade is not cleared without a backup, and is only looked at
+        run: |
+          cargo ops upgrade 2>&1 | tee "$RUNNER_TEMP/upgrade.txt"
+          for said in 'data at risk did not pass' 'Dry run. Nothing has been applied.'; do
+            if ! grep -qF "$said" "$RUNNER_TEMP/upgrade.txt"; then
+              echo "::error::cargo ops upgrade did not say: $said"
+              exit 1
+            fi
+          done
+          if grep -q '^Applying' "$RUNNER_TEMP/upgrade.txt"; then
+            echo "::error::cargo ops upgrade began to apply something without --apply."
+            exit 1
+          fi
+
+      - name: Say what the containers said
+        if: failure()
+        run: docker compose logs --no-color --tail 200
+
+      - name: Remove everything
+        if: always()
+        run: docker compose down --volumes --remove-orphans
+
+  backup-restore:
+    name: Backup and restore drill
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Install Rust
+        uses: ./.github/actions/rust
+
+      - name: Install, with the demo practice
+        run: cargo ops setup
+
+      - name: Take a backup
+        run: cargo ops backup
+
+      # This restores it into a database of its own and compares the rows, the migrations and the whole
+      # chart of one patient with what was backed up. That a restore ends does not mean that it worked.
+      - name: Prove within a quarter of an hour that it can be restored
+        env:
+          BUDGET: 900
+        run: |
+          SECONDS=0
+          cargo ops verify-backup
+          echo "Restored in ${SECONDS} s. The budget is ${BUDGET} s." | tee -a "$GITHUB_STEP_SUMMARY"
+          if (( SECONDS > BUDGET )); then
+            echo "::error::Restoring took longer than the 15 minutes in docs/self-hosting.md."
+            exit 1
+          fi
+
+      # The other half of the drill above. A check that can never be passed is worth as little as one that
+      # can never fail.
+      - name: An upgrade is cleared once there is a backup
+        run: |
+          cargo ops upgrade 2>&1 | tee "$RUNNER_TEMP/upgrade.txt"
+          if grep -qF 'did not pass' "$RUNNER_TEMP/upgrade.txt"; then
+            echo "::error::cargo ops upgrade still found something after a backup and its proof."
+            exit 1
+          fi
+          if ! grep -qF 'Re-run with --apply to perform the upgrade.' "$RUNNER_TEMP/upgrade.txt"; then
+            echo "::error::cargo ops upgrade found nothing and did not say what comes next."
+            exit 1
+          fi
+
+      - name: Lose the database, and get it back
+        run: |
+          docker compose exec -T postgres psql -U openrunic -d postgres \
+            -v ON_ERROR_STOP=1 -c 'DROP DATABASE openrunic WITH (FORCE);'
+          cargo ops restore --yes
+
+      # That the rows are back is not enough. The API connects with a role of its own, and nobody sees a
+      # patient before that one has its rights again. The restart is what the restore says comes next.
+      - name: Read a patient of the practice that came back
+        env:
+          # As in the drill above.
+          DEMO_TOKEN: dev-frontdesk-a
+        run: |
+          docker compose restart api
+          docker compose up --detach --wait api
+          curl -sS --fail-with-body --header "Authorization: Bearer $DEMO_TOKEN" \
+            'http://localhost:4000/bff/v0/patients?pageSize=1' > "$RUNNER_TEMP/patients.json"
+          jq --exit-status '.data | length > 0' "$RUNNER_TEMP/patients.json"
+
+      - name: Say what the containers said
+        if: failure()
+        run: docker compose logs --no-color --tail 200
+
+      - name: Remove everything
+        if: always()
+        run: docker compose down --volumes --remove-orphans
+
+  # Forks get no secrets, and neither does Dependabot. Sonar takes the analysis of a pull request and of
+  # `main` and refuses every other branch.
+  #
+  # This job holds a token. So it runs nothing that this repository or one of its packages wrote: no
+  # build, no xtask, no action of ours, and nothing from a cache. It only reads the sources, and the
+  # coverage that another job measured.
+  sonar-scan:
+    name: Sonar scan (${{ matrix.project }})
+    needs: test
+    if: >-
+      vars.DISABLE_SONAR != 'true' &&
+      github.event.pull_request.user.login != 'dependabot[bot]' &&
+      (github.ref == 'refs/heads/main' ||
+      github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [api, web, portal]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          # Sonar reads from the history what is new and who wrote it. With a part of it, both are wrong
+          # and nothing says so.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Take over the coverage
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: coverage
+          path: target/coverage
+
+      # A settings file can also name programs for the scanner to start. So it says what is measured and
+      # nothing else. The scanner runs Clippy, and with it every build script, if it finds cargo.
+      - name: Leave the scanner nothing to run
+        env:
+          PROJECT: ${{ matrix.project }}
+        run: |
+          settings="crates/$PROJECT/sonar-project.properties"
+          test -s "$settings"
+          test -s "target/coverage/$PROJECT.lcov"
+          LC_ALL=C awk '
+            !/^(#[ -~]*|sonar\.(projectKey|projectName|organization|sourceEncoding|sources|inclusions|exclusions|tests|test\.(inclusions|exclusions)|coverage\.exclusions|cpd\.exclusions|rust\.lcov\.reportPaths|issue\.ignore\.multicriteria[.a-zA-Z0-9]*)=[ -~]*)?$/ {
+              print "::error file=" FILENAME ",line=" FNR "::ci.yaml has no such setting on its list."
+              refused = 1
+            }
+            END { exit refused }
+          ' "$settings"
+          rm -rf ~/.cargo ~/.rustup
+          hash -r
+          if command -v rustup rustc cargo; then
+            echo "::error::There is still a Rust toolchain that the scanner would use."
+            exit 1
+          fi
+
+      # What the settings file must not decide is on the command line, which comes before it: which
+      # server gets the token, that Clippy stays off, and that the scanner does not set itself up from
+      # the build files it finds. Clippy has a job of its own, and there every warning is an error.
+      - name: Scan
+        uses: SonarSource/sonarqube-scan-action@d209202bc7d53ff1cc128f7f907dac145c9d6ae9 # v8.3.0
+        with:
+          args: >-
+            -Dproject.settings=crates/${{ matrix.project }}/sonar-project.properties
+            -Dsonar.host.url=https://sonarcloud.io
+            -Dsonar.scanner.autoconfig.enabled=false
+            -Dsonar.rust.clippy.enabled=false
+            -Dsonar.qualitygate.wait=true
+        env:
+          # Each is named, so that this job can reach these three secrets and no other.
+          SONAR_TOKEN: ${{ (matrix.project == 'api' && secrets.SONAR_TOKEN_API) || (matrix.project == 'web' && secrets.SONAR_TOKEN_WEB) || (matrix.project == 'portal' && secrets.SONAR_TOKEN_PORTAL) || '' }}
+
+  # The quality gate that Sonar offers us passes at 80 % coverage of new code and with open issues. This
+  # holds each project to the numbers in docs/quality-gates.md, which it reads where everybody can.
+  sonar-bar:
+    name: Sonar bar
+    needs: sonar-scan
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -106,141 +628,60 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
-      - name: Setup
-        uses: ./.github/actions/setup
+      - name: Install xtask
+        uses: ./.github/actions/xtask
 
-      # Same cache shape as the storybook workflow: the browser version is pinned by the
-      # lockfile, so the lockfile hash is the exact key and the install below is a no-op on a
-      # hit - which is why it is not behind an `if`.
-      - name: Cache Playwright browsers
-        id: playwright-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('**/pnpm-lock.yaml') }}
+      - name: Compare what Sonar published with the bar
+        env:
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+          PULL_REQUEST: ${{ github.event.pull_request.number }}
+        run: |
+          failed=0
+          for project in Api Web Portal; do
+            xtask sonar-thresholds "yosemitecrew_openrunic_$project" "$COMMIT" \
+              ${PULL_REQUEST:+"$PULL_REQUEST"} || failed=1
+          done
+          exit "$failed"
 
-      - name: Install Chromium
-        run: pnpm --filter portal exec playwright install --with-deps chromium
-
-      # Through turbo rather than pnpm directly: the suite imports the built stylesheet from
-      # @openrunic/ui, and the task declares `dependsOn: ["^build"]` so it cannot run against
-      # a stale one.
-      - name: Run the layout suite
-        run: pnpm turbo run test:layout --filter=portal
-
-  migration:
-    needs: core
-    # Only when the database workspace is affected - that is what carries
-    # schema.prisma and prisma/migrations. No other workspace can change what
-    # `prisma migrate deploy` does, so this stays off the critical path for the
-    # majority of pull requests.
-    #
-    # This ALSO covers `apps/api`, which is not obvious and was got wrong once.
-    # `_core.yaml` builds the matrix from `turbo ... --filter="...[BASE]"`, and
-    # the leading `...` includes a package's DEPENDENCIES - so an apps/api-only
-    # change puts `@openrunic/database` in the matrix and fires this stage
-    # already. Measured, not reasoned: a one-line change under apps/api reports
-    # 17 affected packages and `@openrunic/database` is one of them. The API's
-    # DATABASE_URL-gated suites had never run for a different reason entirely -
-    # this workflow had no step that ran them.
-    if: >
-      needs.core.outputs.has-any == 'true' &&
-      contains(needs.core.outputs.matrix, '@openrunic/database')
-    uses: ./.github/workflows/_migration.yaml
-
-  # Runs the artefacts an operator runs: the migration-safety linter, the
-  # full-day clinical drill, a timed `docker compose up`, and a real
-  # backup-and-restore. Gated on the same affected check as the rest of the
-  # pipeline so a docs-only pull request does not spend forty minutes booting
-  # containers, and independent of `test` because none of its legs consumes the
-  # coverage artifact.
+  # The one check of this workflow that the rules of `dev` and `main` ask for. What else they ask for is
+  # in the rules, and not repeated here, where nothing would notice a change.
   #
-  # These are the slowest legs in the pipeline by a wide margin. That is the
-  # trade being made deliberately: the claims they check - install in under
-  # thirty minutes, restore in under fifteen, a clinic can get through a day -
-  # are ones a clinic finds out about at the worst possible time if CI does not.
-  ops:
-    needs: core
-    if: needs.core.outputs.has-any == 'true'
-    uses: ./.github/workflows/_ops.yaml
-
-  sonar:
-    needs: [core, test]
-    # Gated on the test stage's own output rather than on the affected booleans,
-    # so this can never ask for a coverage artifact that was not produced.
-    # Adding an app to the stage takes three things: a SonarCloud project, a
-    # sonar-project.properties in the app directory, and a SONAR_TOKEN_* secret
-    # wired through the secrets block below.
-    #
-    # Sonar can only publish from a pull_request event (PR analysis) or from
-    # main (the SonarCloud plan accepts analysis of each project's MAIN BRANCH
-    # only). Any other ref - a dev push, a workflow_dispatch from dev, a merge
-    # queue's ephemeral ref - can never publish anywhere and every leg fails
-    # with "Not authorized or project not found" at the quality-gate check, so
-    # those runs skip the stage. PR analysis carries the gate; the push-to-main
-    # scan keeps the dashboard current. Name every SonarCloud project's main
-    # branch `main` - a project whose main branch is named `dev` fails on main
-    # pushes and passes on dev pushes, the mirror image of the others.
-    if: >
-      vars.DISABLE_SONAR != 'true' &&
-      needs.test.outputs.apps-with-coverage != '' &&
-      needs.test.outputs.apps-with-coverage != '[]' &&
-      github.event.pull_request.user.login != 'dependabot[bot]' &&
-      (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
-    # SonarCloud decorates PRs through its GitHub App; the scan job consumes no
-    # GITHUB_TOKEN, so the call site grants nothing beyond read.
-    permissions:
-      contents: read
-    uses: ./.github/workflows/_sonar.yaml
-    with:
-      apps-with-coverage: ${{ needs.test.outputs.apps-with-coverage }}
-    # Only the Sonar tokens, never `secrets: inherit`, which would put the whole
-    # organisation and repository secret store in scope for a workflow whose
-    # scan step selects its token dynamically.
-    secrets:
-      SONAR_TOKEN_WEB: ${{ secrets.SONAR_TOKEN_WEB }}
-      SONAR_TOKEN_API: ${{ secrets.SONAR_TOKEN_API }}
-      SONAR_TOKEN_PORTAL: ${{ secrets.SONAR_TOKEN_PORTAL }}
-
+  # When it is not there at all, it has not reported yet. That does not mean that nobody waits for it.
   ci-required:
     name: CI Required
-    # The one check marked required on BOTH branch rulesets. It was published
-    # first so its behaviour could be observed before that happened - the
-    # switchover has since been made, and this comment went on describing it as
-    # pending until 2026-09-06.
-    #
-    # What each ruleset requires ALONGSIDE it is deliberately not listed here.
-    # An earlier version of this comment enumerated it and was wrong within
-    # three hours: `dev` gained a required context on 2026-09-06 and nothing in
-    # this file can notice when that happens. Read the rulesets.
-    #
-    # Which matters for how a reader treats its absence: a pull request with no
-    # `CI Required` row is a check that has not reported yet, not a check nobody
-    # is enforcing.
     if: always()
-    needs: [core, repo, test, agent-disabled, portal-layout, migration, ops, sonar]
+    needs:
+      - formatting
+      - lint
+      - repository
+      - files
+      - test
+      - agent-disabled
+      - migrations
+      - browser
+      - install
+      - backup-restore
+      - sonar-scan
+      - sonar-bar
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Aggregate stage results
+      # A job that was cancelled or left out has found nothing. Only the two for Sonar may be left out,
+      # for the reasons they give. When the tests fail they are left out as well, and then the tests are
+      # what is red.
+      - name: Look at the result of every job
         env:
           RESULTS: ${{ toJSON(needs) }}
         run: |
-          set -euo pipefail
-          echo "$RESULTS"
-          # `skipped` passes: a packages-only change legitimately skips test's
-          # coverage set, migration only runs for database changes, and sonar
-          # runs only under the conditions on its `if:` above. `cancelled`
-          # fails: an aggregate built on !cancelled() lets a cancelled
-          # dependency through as a pass.
-          #
-          # Because `skipped` passes, a stage that can skip is a stage that can
-          # go quiet. The `repo` stage above is therefore unconditional: it has
-          # no `if:` and none of its jobs do either, so its only outcomes are
-          # success, failure and cancellation. Do not add a condition to it
-          # without first deciding what a skip would be permitting.
-          if ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}; then
-            echo "CI Required: at least one stage failed or was cancelled"
+          bad=$(jq -r '
+            to_entries[]
+            | select(.value.result != "success")
+            | select((.key | startswith("sonar-")) and .value.result == "skipped" | not)
+            | "\(.key): \(.value.result)"
+          ' <<< "$RESULTS")
+          if [[ -n $bad ]]; then
+            echo "::error::Not every job of this run has succeeded."
+            echo "$bad"
             exit 1
           fi
-          echo "CI Required: ok"
+          echo "Every job of this run has succeeded."

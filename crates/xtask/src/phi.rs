@@ -102,17 +102,6 @@ const INVENTED: &[&str] = &[
     "synth", "test", "trial", "unknown", "verif",
 ];
 
-/// Files that are not read, because they are generated or come from elsewhere.
-const SKIPPED: &str = r"(?x)
-    (?: ^ | / ) (?: node_modules | dist | build | \.next | coverage | \.turbo | out ) /
-  | (?: ^ pnpm-lock\.yaml $ )
-  | (?: ^ packages/database/src/generated/ )
-  | (?: ^ security/sbom/ )
-    # These two hold everything this check looks for, and numbers that are valid on purpose.
-    # Revisit when they are gone. Then this can go.
-  | (?: ^ scripts/ci/phi-guard (?: \.test )? \.mjs $ )
-";
-
 /// Files that are not read, because there is no text in them.
 const BINARY: &[&str] = &[
     "png", "jpg", "jpeg", "gif", "webp", "avif", "ico", "pdf", "woff", "woff2", "ttf", "otf",
@@ -280,7 +269,6 @@ fn text(file: &Path) -> Result<Option<String>, Failure> {
 
 /// The rules, ready to be used.
 pub struct Guard {
-    skipped: Regex,
     fixtures: Regex,
     ssn: Regex,
     ssn_field: Regex,
@@ -317,7 +305,6 @@ impl Guard {
         let name = r#"(?:"(\p{L}[\p{L}'’-]{1,24})"|'(\p{L}[\p{L}'’-]{1,24})')"#;
         let day = r#"(?:"[0-9]{4}-[0-9]{2}-[0-9]{2}"|'[0-9]{4}-[0-9]{2}-[0-9]{2}')"#;
         Ok(Self {
-            skipped: Regex::new(SKIPPED)?,
             fixtures: Regex::new(FIXTURES)?,
             ssn: Regex::new(r"(?-u:\b([0-9]{3}[- ][0-9]{2}[- ][0-9]{4})\b)")?,
             ssn_field: Regex::new(
@@ -356,7 +343,7 @@ impl Guard {
 
     /// Whether the file at this path, from the top of the repository, is read at all.
     fn reads(&self, path: &str) -> bool {
-        !self.skipped.is_match(path) && !is_one_of(path, BINARY)
+        !is_one_of(path, BINARY)
     }
 
     /// What is wrong with a file that says this, in the order of its lines.

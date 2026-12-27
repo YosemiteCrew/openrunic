@@ -48,8 +48,6 @@ mod program;
 #[cfg(test)]
 mod repo;
 #[cfg(test)]
-mod retry_deferred;
-#[cfg(test)]
 mod roadmap;
 #[cfg(test)]
 mod safe_path;

@@ -10,7 +10,7 @@ use std::path::{Component, Path, PathBuf, absolute};
 pub fn resolve_within(folder: &Path, path: impl AsRef<Path>) -> Option<PathBuf> {
     let folder = plain(&absolute(folder).ok()?);
     let path = plain(&folder.join(path));
-    // This compares whole names. Compared letter by letter, `apps/api-generated` would be in `apps/api`.
+    // This compares whole names. Compared letter by letter, `crates/api-core` would be in `crates/api`.
     path.starts_with(&folder).then_some(path)
 }
 

@@ -88,7 +88,7 @@ measure refuses to let an absent result look like a good one. It is still report
 
 ## What is not here
 
-No persistence, no scheduling, no submission. This crate says what the numbers are; `apps/api`
+No persistence, no scheduling, no submission. This crate says what the numbers are; `crates/api-platform`
 supplies the population and answers with the report, which is not stored.
 
 Nothing here submits to CMS. MIPS reporting is built on top of these numbers and is a separate

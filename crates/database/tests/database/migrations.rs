@@ -9,10 +9,7 @@ use openrunic_database::{
 
 use crate::support::{ask, connect_to, forget, new_database, rights};
 
-const FOLDER: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../packages/database/prisma/migrations"
-);
+const FOLDER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/migrations");
 
 /// The name of every migration in the folder, in order.
 pub fn folder() -> Vec<String> {

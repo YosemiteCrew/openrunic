@@ -605,27 +605,17 @@ fn the_working_tree_is_read_whether_git_knows_a_file_or_ignores_it() {
 #[test]
 fn the_working_tree_may_hold_settings_and_what_was_built() {
     let made = Repository::new().with("README.md", "nothing here\n");
-    let folders = [
-        "node_modules",
-        "dist",
-        "build",
-        ".next",
-        "coverage",
-        ".turbo",
-        "target",
-        ".git",
-    ];
-    for folder in folders {
+    for folder in ["target", ".git"] {
         untracked(
             &made,
-            &format!("apps/clinic/{folder}/deep/notes.md"),
+            &format!("crates/clinic/{folder}/deep/notes.md"),
             token(),
         );
     }
     untracked(&made, ".env", token());
-    untracked(&made, "packages/database/.env", token());
+    untracked(&made, "crates/database/.env", token());
     // This one is read, but it may be there.
-    untracked(&made, "apps/clinic/.env.mine", "PASSWORD=hunter22\n");
+    untracked(&made, "crates/clinic/.env.mine", "PASSWORD=hunter22\n");
     assert_eq!(check(&made, &[]), Ok(()));
 }
 
@@ -634,31 +624,31 @@ fn what_git_tracks_is_read_wherever_it_is_and_may_not_be_settings() {
     let settings = [
         ".env",
         ".env.example.mine",
-        "apps/clinic/.env.production",
-        "packages/database/.env",
+        "crates/clinic/.env.production",
+        "crates/database/.env",
     ];
     // These are for everybody, or are something else.
     let fine = [
         ".env.example",
         ".environment",
-        "apps/clinic/.env.example",
+        "crates/clinic/.env.example",
         "clinic.env",
         "docs/.env/notes.md",
     ];
-    let mut made = Repository::new().with("dist/notes.md", token());
+    let mut made = Repository::new().with("target/notes.md", token());
     for name in settings.iter().chain(&fine) {
         made = made.with(name, "PASSWORD=\n");
     }
     let expected = Err(Failure::Found(refused(&[
         ".env:1  the settings of somebody's own copy",
         ".env.example.mine:1  the settings of somebody's own copy",
-        "apps/clinic/.env.production:1  the settings of somebody's own copy",
-        "dist/notes.md:1  an npm token",
-        "packages/database/.env:1  the settings of somebody's own copy",
+        "crates/clinic/.env.production:1  the settings of somebody's own copy",
+        "crates/database/.env:1  the settings of somebody's own copy",
+        "target/notes.md:1  an npm token",
     ])));
     assert_eq!(check(&made, &["--tracked"]), expected);
     // A hook that names them gets the same answer.
-    let named = [&settings[..], &fine, &["dist/notes.md"]].concat();
+    let named = [&settings[..], &fine, &["target/notes.md"]].concat();
     assert_eq!(check(&made, &named), expected);
 }
 

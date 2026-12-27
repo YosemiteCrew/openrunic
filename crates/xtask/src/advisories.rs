@@ -177,68 +177,38 @@ pub struct Placeholder {
     pub why: &'static str,
 }
 
-/// The identifiers that are allowed not to exist.
-pub struct Exemptions<'a> {
-    /// How the names of files end whose identifiers are made up for a test.
-    pub endings: &'a [&'a str],
-    /// The ones that documents name.
-    pub placeholders: &'a [Placeholder],
-}
-
-/// The exemptions of this repository. The placeholders are written in two pieces, because in one
-/// piece they would be a citation in this file, and none could ever be found to be out of use.
-pub const EXEMPTIONS: Exemptions<'_> = Exemptions {
-    endings: &[".test.mjs"],
-    placeholders: &[
-        Placeholder {
-            id: concat!("GHSA-", "xxxx-xxxx-xxxx"),
-            documents: &[".grype.yaml"],
-            why: "it shows how an exception is written",
-        },
-        Placeholder {
-            id: concat!("GHSA-", "r8f6-24hv-cj3g"),
-            documents: &[
-                ".github/workflows/advisory-ids.yml",
-                "scripts/ci/advisory-ids.mjs",
-            ],
-            why: "it is the made-up identifier this check exists because of",
-        },
-    ],
-};
+/// The identifiers that are allowed not to exist. They are written in two pieces, because in one piece
+/// they would be a citation in this file, and none could ever be found to be out of use.
+pub const PLACEHOLDERS: &[Placeholder] = &[Placeholder {
+    id: concat!("GHSA-", "xxxx-xxxx-xxxx"),
+    documents: &[".grype.yaml"],
+    why: "it shows how an exception is written",
+}];
 
 /// Every identifier the tracked files name.
 #[derive(Debug, Default, PartialEq)]
 pub struct Scan {
     /// The ones to look up.
     pub cited: Vec<Citation>,
-    /// The ones in a file whose identifiers are made up for a test.
-    pub excluded: Vec<Citation>,
     /// The ones that a document names without claiming that they exist.
     pub placeheld: Vec<Citation>,
 }
 
 /// Reads every tracked file, so that nobody who names an advisory in a new place has to know of a
 /// list that has it.
-pub fn scan(root: &Path, exemptions: &Exemptions<'_>) -> Result<Scan, Failure> {
+pub fn scan(root: &Path, placeholders: &[Placeholder]) -> Result<Scan, Failure> {
     let files = tracked(root)?;
     let mut scan = Scan::default();
     for (file, text) in files.iter().zip(texts(root, &files)?) {
-        let found = citations(&text.unwrap_or_default(), &file.path);
-        let is_test = exemptions.endings.iter().any(|ending| {
-            let stem = file.path.strip_suffix(ending).unwrap_or_default();
-            !stem.is_empty() && !stem.ends_with('/')
-        });
-        for citation in found {
+        for citation in citations(&text.unwrap_or_default(), &file.path) {
             // A placeholder that no register could have given out is not excused, because it is not
             // the name of anything.
-            let is_placeholder = exemptions.placeholders.iter().any(|placeholder| {
+            let is_placeholder = placeholders.iter().any(|placeholder| {
                 placeholder.id == citation.id
                     && placeholder.documents.contains(&file.path.as_str())
                     && citation.scheme.spelling(&citation.id) == Spelling::Usual
             });
-            if is_test {
-                scan.excluded.push(citation);
-            } else if is_placeholder {
+            if is_placeholder {
                 scan.placeheld.push(citation);
             } else {
                 scan.cited.push(citation);
@@ -251,9 +221,9 @@ pub fn scan(root: &Path, exemptions: &Exemptions<'_>) -> Result<Scan, Failure> {
 /// What is wrong before anything is looked up.
 ///
 /// Most of it is about this check and not about the files: a check that read nothing looks the same
-/// as one that read everything and found it clean, and an exemption nobody needs any more would
+/// as one that read everything and found it clean, and a placeholder nobody needs any more would
 /// excuse the next thing it happens to cover.
-pub fn problems(scan: &Scan, exemptions: &Exemptions<'_>) -> Vec<String> {
+pub fn problems(scan: &Scan, placeholders: &[Placeholder]) -> Vec<String> {
     let mut problems = Vec::new();
     if scan.cited.is_empty() {
         problems.push(
@@ -261,19 +231,12 @@ pub fn problems(scan: &Scan, exemptions: &Exemptions<'_>) -> Vec<String> {
                 .to_owned(),
         );
     }
-    if !exemptions.endings.is_empty() && scan.excluded.is_empty() {
-        problems.push(format!(
-            "no identifier was found in a file whose name ends in {}: delete the exemption rather \
-             than leaving one that nobody uses",
-            exemptions.endings.join(" or ")
-        ));
-    }
-    for Placeholder { id, why, .. } in exemptions.placeholders {
+    for Placeholder { id, why, .. } in placeholders {
         let is_usual = |scheme: Scheme| scheme.spelling(id) == Spelling::Usual;
         if !Scheme::ALL.into_iter().any(is_usual) {
             problems.push(format!(
-                "{id} is declared as a placeholder ({why}), and no register could have issued it: an \
-                 exemption is for an identifier a document names, not for a spelling"
+                "{id} is declared as a placeholder ({why}), and no register could have issued it: a \
+                 placeholder is an identifier a document names, not a spelling"
             ));
         } else if !scan.placeheld.iter().any(|citation| citation.id == *id) {
             problems.push(format!(
@@ -460,8 +423,8 @@ pub fn judge(lookups: &[Lookup]) -> Result<String, Failure> {
 pub fn run(root: &Path, arguments: &[String]) -> Result<(), Failure> {
     let has = |name: &str| arguments.iter().any(|argument| argument == name);
     let json = has("--json");
-    let scan = scan(root, &EXEMPTIONS)?;
-    let problems = problems(&scan, &EXEMPTIONS);
+    let scan = scan(root, PLACEHOLDERS)?;
+    let problems = problems(&scan, PLACEHOLDERS);
     if !problems.is_empty() {
         if json {
             let problems: Vec<_> = problems
@@ -478,10 +441,7 @@ pub fn run(root: &Path, arguments: &[String]) -> Result<(), Failure> {
     }
     if has("--offline") {
         if json {
-            println!(
-                "{:#}",
-                json!({ "cited": scan.cited, "exempt": scan.excluded.len() })
-            );
+            println!("{:#}", json!({ "cited": scan.cited }));
         } else {
             for citation in &scan.cited {
                 println!("  {}:{}  {}", citation.file, citation.line, citation.id);

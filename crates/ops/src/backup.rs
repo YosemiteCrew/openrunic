@@ -178,7 +178,7 @@ pub(crate) fn take(output: &mut Output) -> Result<bool, Error> {
         ));
     }
     output.line("");
-    output.line("A backup nobody has restored is a hypothesis. Run `openrunic-ops verify-backup`.");
+    output.line("A backup nobody has restored is a hypothesis. Run `cargo ops verify-backup`.");
     Ok(true)
 }
 
@@ -323,7 +323,7 @@ pub(crate) fn restore(arguments: &Arguments, output: &mut Output) -> Result<bool
         output.line(format_args!(
             "\nThe data is back, but the API cannot use it yet. This release has {new} migration(s)\n\
              that the backup does not have, and none was applied. To go on with this release,\n\
-             run `openrunic-ops upgrade`. To go back to an earlier one, check that out and run\n\
+             run `cargo ops upgrade`. To go back to an earlier one, check that out and run\n\
              `docker compose up --detach --build`."
         ));
         return Ok(false);

@@ -120,18 +120,9 @@ const EXAMPLES: &[(&str, &str)] = &[
     ),
 ];
 
-/// Folders nobody writes in: what was installed, built or measured here. A folder is read without the
-/// ones in it. A file that Git tracks, or that somebody names, is read wherever it is.
-const GENERATED: &[&str] = &[
-    ".git",
-    "node_modules",
-    "dist",
-    "build",
-    ".next",
-    "coverage",
-    ".turbo",
-    "target",
-];
+/// Folders nobody writes in. A folder is read without the ones in it. A file that Git tracks, or that
+/// somebody names, is read wherever it is.
+const GENERATED: &[&str] = &[".git", "target"];
 
 /// Reads the working tree, what Git tracks, or the files and folders that are named.
 pub fn run(root: &Path, arguments: &[String]) -> Result<(), Failure> {

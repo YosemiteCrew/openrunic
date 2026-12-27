@@ -899,13 +899,13 @@ fn codes_and_canonical_addresses_are_left_alone() {
 fn contacts_and_names_are_looked_for_where_patients_are_made_up() {
     let contact = "phone~: '+1 212 200 0000'";
     for path in [
-        "packages/database/src/seed/data.ts",
+        "crates/database/seed/data.jsonl",
         "crates/database/seeds/demo.sql",
         "crates/x12/tests/fixtures/837p-single-line.edi",
         "crates/x12/tests/x12/inputs.rs",
         "fixture/a.json",
         "a/__fixtures__/a.json",
-        "apps/api/src/__tests__/fhir.ts",
+        "a/__tests__/fhir.ts",
         "a/__mocks__/a.ts",
         "a/mock/a.ts",
         "mocks/a.ts",
@@ -916,10 +916,10 @@ fn contacts_and_names_are_looked_for_where_patients_are_made_up() {
         "a/screenshots/a.svg",
         "src/a.test.ts",
         "src/a.spec.jsx",
-        "packages/ui/src/components/Input/Input.stories.tsx",
+        "src/Input.stories.tsx",
         "src/a.test.mjs",
         "src/a.test.cts",
-        "apps/portal/src/lib/api/fixtures.ts",
+        "src/lib/fixtures.ts",
         "src/patient-fixture.js",
         "src/a.snap",
         "docs/compliance.md",
@@ -929,8 +929,8 @@ fn contacts_and_names_are_looked_for_where_patients_are_made_up() {
         assert_eq!(rules(contact, path), ["real-phone"], "{path}");
     }
     for path in [
-        "packages/fhir/src/patient.ts",
-        "apps/api/src/fhir/search.ts",
+        "crates/fhir/src/patient.rs",
+        "crates/api-fhir/src/search.rs",
         "crates/x12/src/claim.rs",
         "crates/x12/README.md",
         "src/docs/a.ts",
@@ -1082,45 +1082,23 @@ fn what_was_found_is_listed_with_its_place_and_without_its_value() {
 }
 
 #[test]
-fn what_is_generated_vendored_or_binary_is_not_read() {
-    let mut made = Repository::new();
-    for path in [
-        "apps/web/node_modules/pkg/index.js",
-        "dist/a.js",
-        "a/build/a.js",
-        "a/.next/a.js",
-        "coverage/a.info",
-        "a/.turbo/a.log",
-        "out/a.html",
-        "pnpm-lock.yaml",
-        "packages/database/src/generated/prisma/client.ts",
-        "security/sbom/web.json",
-        "scripts/ci/phi-guard.mjs",
-        "scripts/ci/phi-guard.test.mjs",
-        "packages/ui/src/assets/logo.PNG",
-    ] {
-        made = made.with(path, number());
-    }
-    let made = made.with("a.bin", format!("{}\0", number()));
+fn only_what_has_no_text_in_it_is_not_read() {
+    let made = Repository::new()
+        .with("crates/ui/src/assets/logo.PNG", number())
+        .with("a.bin", format!("{}\0", number()));
     assert_eq!(run(made.path(), &[]), Ok(()));
 
+    // No name of a folder keeps a file from being read.
     let read = [
         ".png",
+        "Cargo.lock",
         "a/dist",
-        "a/packages/database/src/generated/a.ts",
-        "a/pnpm-lock.yaml",
-        "a/scripts/ci/phi-guard.mjs",
-        "a/security/sbom/web.json",
-        "builds/a.js",
-        "pnpm-lock.yaml.txt",
-        "rebuild/a.js",
-        "scripts/ci/phi-guard.mjs.txt",
-        "scripts/ci/phi-guardian.mjs",
+        "a/target/a.rs",
+        "build/a.rs",
     ];
-    let mut made = made;
-    for path in read {
-        made = made.with(path, number());
-    }
+    let made = read
+        .iter()
+        .fold(made, |made, path| made.with(path, number()));
     let report = found(run(made.path(), &[]));
     let files = report
         .lines()

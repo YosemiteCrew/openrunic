@@ -13,11 +13,11 @@ today.
 | CodeQL                                           | `codeql.yml`            | Injection, unsafe deserialisation, and the rest of the SAST set   | Dismiss in the Security tab              |
 | Secret scan (Gitleaks)                           | `secret-scan.yml`       | Credentials committed to history                                  | None: rotate, do not allowlist           |
 | Dependency review                                | `dependency-review.yml` | A pull request introducing a vulnerable or badly-licensed package | Change the dependency                    |
-| SBOM, dependency vulnerabilities, licence policy | `supply-chain.yml`      | Known CVEs in dependencies; non-AGPL-compatible licences          | `.grype.yaml`, `.grant.yaml`             |
+| SBOM, dependency vulnerabilities, licence policy | `supply-chain.yml`      | Known CVEs in dependencies; non-AGPL-compatible licences          | `.grype.yaml`, `deny.toml`               |
 | **Container image vulnerabilities**              | `container-scan.yml`    | CVEs in the operating-system layer of the images clinics install  | `.grype.yaml` (shared)                   |
 | **Infrastructure misconfiguration**              | `iac-scan.yml`          | Production-hostile container and Compose defaults                 | `.trivyignore`                           |
 | **Workflow security**                            | `workflow-audit.yml`    | Template injection, credential persistence, over-broad tokens     | `.github/zizmor.yml`                     |
-| **Synthetic data only**                          | `phi-guard.yml`         | Real patient data reaching the repository                         | Allowlists in `scripts/ci/phi-guard.mjs` |
+| **Synthetic data only**                          | `phi-guard.yml`         | Real patient data reaching the repository                         | Allowlists in `crates/xtask/src/phi.rs`  |
 | **Release provenance**                           | `release-attest.yml`    | An operator installing an image nobody can trace                  | Not applicable                           |
 | **Exception expiry**                             | `exception-expiry.yml`  | An accepted finding outliving the reasoning that accepted it      | None, deliberately: it guards the others |
 | **Aikido coverage**                              | `aikido-coverage.yml`   | The Aikido review declining to run and reporting nothing at all   | `.github/aikido-plan.json` (see below)   |
@@ -40,6 +40,10 @@ run on their own hardware. A vulnerable base layer is a vulnerable hospital serv
 another scanner so both gates share one vulnerability database, one severity vocabulary, and one
 exception file (`.grype.yaml`).
 
+A program written in Rust does not say what it was built from. So the Dockerfiles build with
+`cargo auditable`, which writes the list into the program, and the workflow fails when an image comes
+without one. An image with an old package in it would otherwise look as clean as one without.
+
 It also runs weekly on a schedule, because a base layer becomes vulnerable when a CVE is published,
 not when somebody commits.
 
@@ -48,13 +52,15 @@ not when somebody commits.
 Two scanners, for a reason worth knowing before you go looking for the second one:
 
 - **Trivy in config mode** covers Dockerfiles, and Kubernetes, Terraform, Helm and CloudFormation if
-  any of those arrive. It fails the build on MEDIUM and above, which catches a root user, a missing
-  `USER` directive, privileged mode and an unpinned base image tag. A missing `HEALTHCHECK` is LOW
-  and is reported without failing.
-- **`scripts/ci/compose-guard.mjs`** covers the Compose file, because Trivy has no Docker Compose
-  policy set - `trivy config docker-compose.yml` reports the file as "not scanned" - and Checkov has
-  no `docker_compose` framework either. The Compose file is what decides whether a clinic's Postgres
-  is reachable from the internet, so leaving it to nothing was not an option.
+  any of those arrive. Any finding fails the build, whatever its severity: a root user, a missing
+  `USER` directive, privileged mode, an unpinned base image tag, a missing `HEALTHCHECK`. Trivy
+  passes over a file it does not recognise, so the workflow also fails when a Dockerfile is not among
+  the files that Trivy has read.
+- **`cargo xtask compose`** covers the Compose file, because Trivy has no Docker Compose policy set -
+  `trivy config docker-compose.yml` reports the file as "not scanned" - and Checkov has no
+  `docker_compose` framework either. The Compose file is what decides whether a clinic's Postgres is
+  reachable from the internet, so leaving it to nothing was not an option. It fails on medium and
+  above, and reports the rest.
 
 What the Compose guard checks, and why each one:
 
@@ -74,34 +80,33 @@ What the Compose guard checks, and why each one:
 
 The guard reads the Compose file as JSON, converted by a pinned, checksum-verified `yq`. It does not
 parse YAML itself, because hand-rolled parsing is how static analysis quietly starts passing files it
-never understood. Its unit tests (`scripts/ci/compose-guard.test.mjs`) run on **every** pull request,
-so a regression in the guard is caught by the change that causes it.
+never understood. For the same reason it refuses a setting that is written in a way it cannot read.
+Its tests (`crates/xtask/tests/xtask/compose.rs`) run on **every** pull request, so a regression in
+the guard is caught by the change that causes it.
 
 Run it locally:
 
 ```bash
-yq -o=json '.' docker-compose.yml | node scripts/ci/compose-guard.mjs -
-pnpm run check:compose:test
+yq -o=json '.' docker-compose.yml | cargo xtask compose -
 ```
 
 ## Workflow security
 
 `actionlint` checks whether a workflow is **correct**. It does not check whether a workflow is
-**safe**. This repository has roughly 1,700 lines of workflow YAML, much of it handling untrusted
-pull-request input, and the failures that matter there are template injection through
-`${{ github.event.* }}` interpolated into a `run:` block, credential persistence leaving
-`GITHUB_TOKEN` in `.git/config`, over-broad token permissions, and `pull_request_target` misuse.
+**safe**. Much of the workflow YAML here handles untrusted pull-request input, and the failures that
+matter there are template injection through `${{ github.event.* }}` interpolated into a `run:` block,
+credential persistence leaving `GITHUB_TOKEN` in `.git/config`, over-broad token permissions, and
+`pull_request_target` misuse.
 
 `workflow-audit.yml` runs zizmor at the `pedantic` persona, failing on LOW and above. Pedantic is
 deliberate: it is what enforces the conventions this repository already writes down - least-privilege
 permissions on every job, a documented reason for every permission beyond `contents: read`, and
 pinned container images.
 
-Findings that cannot be fixed from the branch that added this gate are allowlisted in
-`.github/zizmor.yml`, each with a reason and a revisit condition. So the allowlist cannot quietly
-become a graveyard, the workflow also runs the audit a second time with `--no-config` and writes the
-unfiltered result into the job summary: suppressed findings stay visible on every run, they just do
-not fail the build.
+A finding that is accepted goes into `.github/zizmor.yml`, with a reason and a revisit condition.
+There is none at the moment. So that the allowlist cannot quietly become a graveyard, the workflow
+also runs the audit a second time with `--no-config` and writes the unfiltered result into the job
+summary: suppressed findings stay visible on every run, they just do not fail the build.
 
 Run it locally:
 
@@ -116,19 +121,19 @@ real PHI or PII, in tests, fixtures, seeds, screenshots or logs. `phi-guard.yml`
 
 Contributor-facing detail - what trips it and how to write fixtures that will not - is in the
 ["Synthetic data only" section of CONTRIBUTING.md](../CONTRIBUTING.md#synthetic-data-only). The
-rationale for every rule and every allowlist entry is in `scripts/ci/phi-guard.mjs` itself.
+rationale for every rule and every allowlist entry is in `crates/xtask/src/phi.rs` itself.
 
 The design constraint worth repeating here: a naive regex sweep over a medical codebase produces
 overwhelming false positives, and a gate that cries wolf gets switched off within a week, which is
 strictly worse than no gate. So every rule answers one question - what distinguishes real patient
-data from the synthetic data this repository legitimately contains - and the guard's unit tests
+data from the synthetic data this repository legitimately contains - and the guard's tests
 assert both halves: that each rule catches its shape, and that it stays silent on the repository's
 real fixtures.
 
 ## Exception expiry
 
 Three of the gates above accept a finding rather than fixing it, through `.grype.yaml`,
-`.trivyignore` and `.grant.yaml`. Each of those files asks an entry for the same three things - a
+`.trivyignore` and `deny.toml`. Each of those files asks an entry for the same three things - a
 reason, an owner, and a date it must be looked at again - and `.trivyignore` puts the reasoning
 plainly: an exception without all three "is not an exception, it is a hole".
 
@@ -138,8 +143,9 @@ reasoning that justified it. That is the ordinary way a temporary suppression be
 it is worse than having no expiry field at all, because the field makes the process look rigorous
 while changing nothing.
 
-`exception-expiry.yml` runs `scripts/ci/exception-expiry.mjs` over all three and fails once a date
-has passed. Five things about it are deliberate:
+`exception-expiry.yml` runs `cargo xtask exceptions` over all three, and over the markers in the code
+that tell a scanner to look away, and fails once a date has passed. Five things about it are
+deliberate:
 
 - **A missing date fails too.** Requiring the field only where somebody remembered it would let the
   next entry skip it, which is the one outcome that makes the gate decorative.
@@ -147,19 +153,16 @@ has passed. Five things about it are deliberate:
   found by whoever opened the next unrelated change, which is late and somebody else's problem. The
   scheduled run checks `dev` and `main` separately, because a scheduled workflow is dispatched from
   the default branch and would otherwise never see an exception that has not been promoted yet.
-- **An unreadable exception file is a failure, not an empty scan.** A missing `.trivyignore` is
-  fine, since a file that is not there has no exceptions to expire. A file that exists and cannot be
-  read - permissions, a dangling symlink - would otherwise produce "0 accepted findings, all
-  current" and exit zero, which is a gate passing because it could not do its job.
-- **An entry the script cannot parse is an error, not a skip.** Three separate fail-open bugs
-  turned up in review of this guard, and all three had one shape: something it could not read
-  became something it did not check. A suppression the scanner honours and this does not is an
-  exception with no expiry, which is the state the gate exists to make impossible.
-- **`.grant.yaml` is read only under `ignore-packages:`.** Its `allow:` list is a list of the same
-  shape, and every SPDX identifier on it would otherwise read as an undated exception. Adjacent list
-  items share the comment above them, because a run written with nothing between them is one
-  decision; a blank line or an intervening comment ends the run, so a dated entry cannot vouch for
-  an unrelated one below it.
+- **An exception file that is missing or cannot be read is a failure, not an empty scan.** It would
+  otherwise produce "0 accepted findings, all current" and exit zero, which is a gate passing because
+  it could not do its job.
+- **An entry that cannot be read is an error, not a skip.** A suppression the scanner honours and this
+  does not know of is an exception with no expiry, which is the state the gate exists to make
+  impossible.
+- **`deny.toml` is read only under `ignore` and `exceptions`.** Its list of allowed licences is a
+  policy and not an exception. Adjacent entries share the comment above them, because a run written
+  with nothing between them is one decision; a blank line or an intervening comment ends the run, so a
+  dated entry cannot vouch for an unrelated one below it.
 
 An expiry is not an instruction to delete the entry. It is an instruction to re-read it: confirm the
 finding is still unreachable, check whether a fix has been published since, then either remove the
@@ -232,7 +235,7 @@ carry a permanent red row on this check
 The guard excuses that, and only that: the pair `Aikido Security: Deep Review` + `skipped`, on a
 head whose **commit author** GitHub reports as a `Bot`, read from `commits/<sha>` as `.author.type`.
 It is keyed on that fact rather than on the vendor's sentence, for the same reason the draft
-exemption lives in the workflow. `BOT_EXEMPT` in `scripts/ci/aikido-coverage.mjs` is the pair;
+exemption lives in the workflow. `BOT_EXEMPT` in `crates/xtask/src/aikido_coverage.rs` is the pair;
 widening either half fails a test that asserts its membership directly.
 
 What is _not_ excused is the head. `Aikido Security: check code` is the required context on both
@@ -247,7 +250,8 @@ exemption rather than keep it.
 See [verifying-releases.md](verifying-releases.md) for the operator-facing side: what is published,
 and the exact command to verify an image before installing it.
 
-`release-attest.yml` runs on `release: published` only. It builds each image from the released tag,
-pushes it to the container registry, and records a Sigstore-signed SLSA provenance attestation bound
-to the image digest. It never runs on a pull request, and it exits cleanly when the tree has no
-Dockerfile, so it cannot fail a release that has no images.
+`release-attest.yml` runs when a release is published, or by hand from its tag. It builds the image of
+that release from the tag, refuses one that does not say what our program was built from, pushes it to
+the container registry, and records a Sigstore-signed SLSA provenance attestation bound to the image
+digest. It never runs on a pull request, and it never publishes an image under a tag that already has
+one. A release whose tag names no image publishes none.

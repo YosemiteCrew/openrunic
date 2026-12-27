@@ -1,0 +1,89 @@
+# What a package has to be before anything here is built with it.
+#
+# `cargo deny check advisories licenses sources` applies this. CI runs it on every pull request, in
+# .github/workflows/supply-chain.yml, and anybody who installs cargo-deny gets the same answer.
+#
+# AN EXCEPTION IS A DECISION. It goes under `ignore` or `exceptions`, on a line of its own, with a
+# comment above it that says why it is acceptable, who owns it, and when it is looked at again:
+#
+#   ignore = [
+#     # The parser it is about is never given anything from outside.
+#     # Owner: maintainers. Re-review by: YYYY-MM-DD.
+#     { id = "RUSTSEC-0000-0000", reason = "the parser is never given anything from outside" },
+#   ]
+#
+# `cargo xtask exceptions` refuses one without a date, and one whose date has passed.
+
+[graph]
+all-features = true
+# Where anything from here runs: the container images, the browser, and the computers of the people
+# who work on it. What only some other platform would need is never built, so nothing is asked of it.
+targets = [
+  "aarch64-apple-darwin",
+  "aarch64-unknown-linux-gnu",
+  "aarch64-unknown-linux-musl",
+  "wasm32-unknown-unknown",
+  "x86_64-apple-darwin",
+  "x86_64-pc-windows-msvc",
+  "x86_64-unknown-linux-gnu",
+  "x86_64-unknown-linux-musl",
+]
+
+[advisories]
+# Every vulnerability is refused, whatever its score. These are refused as well: a version that its
+# author took back, an interface that can break memory safety, and a package nobody looks after any
+# more, which will not get a fix on the day it needs one.
+yanked = "deny"
+unsound = "all"
+unmaintained = "all"
+ignore = []
+# An exception goes when what it was for has gone.
+unused-ignored-advisory = "deny"
+
+[licenses]
+# This project is AGPL-3.0-only and grants no further permission, so a package has to be under a
+# licence that can be combined with that one. Everything that is not listed is refused. An addition
+# is reviewed like code: the pull request says why the licence is compatible, from the terms or from
+# the list the Free Software Foundation keeps. GPL and LGPL packages are not approved in advance. The
+# first one is a decision of its own, with the argument written down.
+#
+# Where a package offers a choice, one listed licence is enough.
+allow = [
+  # This project's own.
+  "AGPL-3.0-only",
+  # Permissive. All they ask for is that their notice stays, and Apache-2.0 also ends its patent
+  # licence for whoever sues over a patent, which version 3 of the GNU licences makes room for.
+  "Apache-2.0",
+  "BSD-3-Clause",
+  "ISC",
+  "MIT",
+  # Copyleft for the files it covers and no further. Its section 3.3 lets them be combined with work
+  # under the AGPL.
+  "MPL-2.0",
+  # The tables of Unicode and the code around them: how names are compared, sorted and written in
+  # every script. It is the permission of MIT, and its two conditions are that the notice stays and
+  # that the name of the holder is not used in advertising. Section 7 of the AGPL names both as terms
+  # that may stand beside it, in points b and d.
+  "Unicode-3.0",
+  # The hash function behind every map. Its conditions are that the notice stays, that nobody else
+  # claims to have written it, and that a changed version says so. Section 7 of the AGPL names these
+  # in points b and c.
+  "Zlib",
+]
+# Packages that need a licence which is not for everybody.
+exceptions = [
+  # A list of certificates, so data and no code. It is in none of our builds, as `cargo tree --invert
+  # webpki-root-certs --target` shows for each of the targets above. It only appears when all of them
+  # are looked at together, as this does. The licence asks for no more than that its text is passed on
+  # with the list.
+  # Owner: maintainers. Re-review by: 2027-03-26.
+  { allow = ["CDLA-Permissive-2.0"], crate = "webpki-root-certs" },
+]
+unused-license-exception = "deny"
+# A test that is not shipped is still copied and run by everybody who works here.
+include-dev = true
+
+[sources]
+# From crates.io and nowhere else. No list of advisories covers a package from a Git repository.
+unknown-registry = "deny"
+unknown-git = "deny"

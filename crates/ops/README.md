@@ -4,7 +4,7 @@ What somebody who hosts openrunic runs. It is typed twice a year and at the wors
 every command says what it does and what came of it and, wherever there is something to do next, what
 that is.
 
-| What for                                                             | `openrunic-ops ...`                                                                            |
+| What for                                                             | `cargo ops ...`                                                                                |
 | -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
 | Has this machine what openrunic needs?                               | `doctor`                                                                                       |
 | Install it, or start it again                                        | `setup [--skip-build]`                                                                         |

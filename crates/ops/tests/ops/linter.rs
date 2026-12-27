@@ -552,7 +552,7 @@ fn a_type_is_compared_with_what_the_history_made_of_the_column() {
 
 #[test]
 fn a_reviewer_reads_what_the_statement_does_and_what_to_do_instead() {
-    let folder = Path::new("packages/database/prisma/migrations");
+    let folder = Path::new("crates/database/migrations");
     let sql = "ALTER TABLE \"Patient\" ADD COLUMN \"x\" TEXT;\n\nALTER  TABLE \"Patient\" -- why\n  DROP COLUMN \"note\";\nDROP TABLE \"Legacy\";";
     let report = review(&[BASELINE, sql, "SELECT 1;"]);
     assert_eq!(
@@ -564,13 +564,13 @@ fn a_reviewer_reads_what_the_statement_does_and_what_to_do_instead() {
          \n\
         \x20 20260201000000_step  [contract]\n\
         \x20   Column dropped  (drop-column)\n\
-        \x20     packages/database/prisma/migrations/20260201000000_step/migration.sql:3\n\
+        \x20     crates/database/migrations/20260201000000_step/migration.sql:3\n\
         \x20     ALTER TABLE \"Patient\" DROP COLUMN \"note\"\n\
         \x20     What it does: Drops column \"Patient\".\"note\", destroying its data.\n\
         \x20     Instead: Contract step. Ship the release that stops writing this column, let it run, then drop the column in the next release.\n\
          \n\
         \x20   Table dropped  (drop-table)\n\
-        \x20     packages/database/prisma/migrations/20260201000000_step/migration.sql:5\n\
+        \x20     crates/database/migrations/20260201000000_step/migration.sql:5\n\
         \x20     DROP TABLE \"Legacy\"\n\
         \x20     What it does: Drops table \"Legacy\", destroying every row in it.\n\
         \x20     Instead: Ship the release that stops reading this table first. Drop it in a later, separate migration, once no running version references it.\n\
@@ -586,17 +586,17 @@ fn a_reviewer_reads_what_the_statement_does_and_what_to_do_instead() {
 
 #[test]
 fn a_workflow_shows_each_finding_on_its_own_line_of_the_change() {
-    let folder = Path::new("packages/database/prisma/migrations");
+    let folder = Path::new("crates/database/migrations");
     let sql = "\nALTER TABLE \"Patient\" ALTER COLUMN \"note\" TYPE CHAR(2) USING replace(\"note\", '%0A', '');\nDROP TABLE \"Legacy\";";
     let annotations = review(&[BASELINE, sql]).annotations(folder);
     // A percent sign in the statement stays one, and does not become the start of an escape.
     assert_eq!(
         annotations,
-        "::warning file=packages/database/prisma/migrations/20260201000000_step/migration.sql,line=2,title=Column type narrowed::\
+        "::warning file=crates/database/migrations/20260201000000_step/migration.sql,line=2,title=Column type narrowed::\
          Changes \"Patient\".\"note\" from TEXT to CHAR(2), which is not a widening. Values that do not fit are lost or abort the migration, and the whole table is rewritten under a lock.\
          %0A%0AInstead: Add a new column of the new type, backfill it, switch the code over, then drop the old column in a later release.\
          %0A%0AALTER TABLE \"Patient\" ALTER COLUMN \"note\" TYPE CHAR(2) USING replace(\"note\", '%250A', '')\n\
-         ::warning file=packages/database/prisma/migrations/20260201000000_step/migration.sql,line=3,title=Table dropped::\
+         ::warning file=crates/database/migrations/20260201000000_step/migration.sql,line=3,title=Table dropped::\
          Drops table \"Legacy\", destroying every row in it.\
          %0A%0AInstead: Ship the release that stops reading this table first. Drop it in a later, separate migration, once no running version references it.\
          %0A%0ADROP TABLE \"Legacy\""
@@ -734,8 +734,7 @@ fn a_folder_that_cannot_be_read_is_an_error_and_not_an_empty_history() {
 
 #[test]
 fn the_history_of_this_repository_only_adds_since_its_first_release() {
-    let folder =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/database/prisma/migrations");
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../database/migrations");
     let report = lint(&read(&folder).unwrap());
     assert!(report.0.len() >= 24);
     let destructive: Vec<_> = report
@@ -774,7 +773,7 @@ fn installation() -> Installation {
         ),
     ];
     for (name, sql) in migrations {
-        let path = format!("packages/database/prisma/migrations/{name}/migration.sql");
+        let path = format!("crates/database/migrations/{name}/migration.sql");
         installation.folder.write(&path, sql);
     }
     installation
@@ -783,7 +782,7 @@ fn installation() -> Installation {
 #[test]
 fn the_command_reports_and_only_refuses_when_it_is_told_to() {
     let installation = installation();
-    let folder = "packages/database/prisma/migrations";
+    let folder = "crates/database/migrations";
     let report = |path: &Path, shown: &Path| {
         let report = lint(&read(path).unwrap());
         (
@@ -807,15 +806,11 @@ fn the_command_reports_and_only_refuses_when_it_is_told_to() {
     assert_eq!(said, described);
 
     // Another folder is named as it was typed, or from the installation when it is in there.
-    let from = "packages/database";
+    let from = "crates/database";
     let said = installation.folder.run_from(
         from,
         "bin/openrunic-ops",
-        &[
-            "lint-migrations",
-            "--dir",
-            "../database/./prisma/migrations",
-        ],
+        &["lint-migrations", "--dir", "../database/./migrations"],
     );
     assert_eq!(said.succeeded(), described);
     let elsewhere = Folder::new();

@@ -523,13 +523,7 @@ fn an_example_and_a_drawing_keep_their_spaces() {
 
 #[test]
 fn what_a_program_writes_is_left_to_it() {
-    for name in [
-        "pnpm-lock.yaml",
-        "docs/pnpm-lock.yaml",
-        "Cargo.lock",
-        "LICENSE",
-        ".md/a",
-    ] {
+    for name in ["Cargo.lock", "LICENSE", ".md/a"] {
         assert_eq!(laid_out(name, b"a:   1"), None, "{name}");
     }
 }

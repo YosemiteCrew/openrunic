@@ -1,128 +1,98 @@
 # Quality gates
 
-What CI enforces, what each gate is for, and where the judgement calls are. A gate nobody
-understands is a gate somebody eventually deletes.
+What is checked before a change is merged, what each check is for, and where somebody had to decide.
+A gate nobody understands is a gate somebody eventually deletes.
 
-## React Doctor
-
-`react-doctor` scores the React surface (`apps/web`, `apps/portal`, `packages/ui`) and reports
-diagnostics: dead code, unreachable exports, circular imports, and a set of React and accessibility
-rules.
-
-- **Floor: 95.** Set in `MINIMUM_SCORE` in `.github/workflows/react-doctor.yml`. Raise it as the
-  codebase improves; never lower it to land a change.
-- **Every app clears the floor on its own.** The overall score and each scanned project's score
-  must be at least the floor, so one strong app cannot carry a weak one.
-- **A missing score fails.** The scan is retried once when the scoring service returns nothing; a
-  second miss fails the check rather than skipping it.
-- Run it yourself with `pnpm run doctor`, or `pnpm run doctor:json` to write the full report.
-- Scope exclusions live in `doctor.config.json`: build output, coverage and generated Prisma code.
-
-### The network trade-off, stated rather than buried
-
-**The score is computed by a remote service** operated by the tool's authors. It is not calculated
-on the runner. Passing `--no-score` (alias `--no-telemetry`) disables that call, along with the
-share URL and crash reporting, and the score comes back `null`.
-
-So the score gate and a no-outbound-calls posture are mutually exclusive. This repository currently
-chooses the gate.
-
-The **diagnostics are computed locally**. If the remote call ever becomes unacceptable, most of the
-value survives by switching the workflow's run step to:
+## On your own computer
 
 ```bash
-pnpm exec react-doctor -y --no-score --blocking error
+cargo xtask verify
 ```
 
-That keeps every rule and the dead-code analysis and gives up only the number. Delete the threshold
-step at the same time, or it will fail on the now-null score, which it is written to do
-deliberately: a gate that silently disappears when a service is unreachable is not a gate.
+runs every gate that needs nothing but cargo, Git and a database, the quickest first, and stops at
+the first one that does not pass. [crates/database/README.md](../crates/database/README.md) has the
+commands that start the database.
 
-### Its licence, and why there is an exception for it
+Everything else needs another program, a browser, Docker, or an answer from the internet. A `verify`
+that skipped such a gate wherever its program is missing would call a change clean because it could
+not look. So each is left out by name and with a reason, in `crates/xtask/src/verify.rs`.
+`cargo xtask pipelines` fails when CI runs something that is neither a step of `verify` nor on that
+list, so nobody learns of a gate from the push that fails it.
 
-`react-doctor`, `oxlint-plugin-react-doctor` and `deslop-js` declare `SEE LICENSE IN LICENSE`, which
-is not an SPDX identifier, so the licence-compliance gate cannot classify them and denies them by
-default. That default is correct; `.grant.yaml` carries a deliberate package-level exception with
-the full reasoning.
+The Git hooks do a smaller part of it earlier. `cargo xtask hooks` sets them up in a clone.
 
-In short: all three carry a "Modified MIT License" - the MIT grant verbatim, plus two uses that need
-prior written permission (using the software as ML training data, and selling or hosting it as a
-service whose value derives substantially from it). Neither is engaged by running it as a dev-time
-analyser. It is a devDependency, so it is not linked into or shipped with the product, and no AGPL
-combination question arises.
+## Every gate
 
-The exception names the packages specifically rather than allow-listing the licence string, so the
-permission cannot generalise to some other package that happens to ship the same nonstandard field.
-Each carries an owner and a re-review date.
+Every pull request runs all of them, whatever it changes. Nothing works out which part of the
+repository a change touches, because a mistake in that would let something through that nobody has
+looked at.
 
-## The licence policy, and what an exception in it is worth
+The first column is the name of the check on the pull request. The jobs of `ci.yaml` come together in
+`CI Required`.
 
-`.grant.yaml` is deny-by-default: a dependency licence is either on an allow list of SPDX
-identifiers verified as AGPL-compatible, or it is a named package exception with the reason written
-down.
+### ci.yaml
 
-syft picks catalogers by source type: a `dir:` scan gets only the ones tagged `declared`, and the
-cataloger that reads installed `package.json` files is tagged `installed`. Left at the default,
-every JavaScript package in the SBOM would come from `pnpm-lock.yaml`, which carries no licences,
-so `supply-chain.yml` selects the package cataloger explicitly. The gate reads 1169 packages, 1206
-npm entries of which declare a licence.
+| Check                                      | What it asks                                                                                                                                                                                                                                                                                   | On your own computer                                                      |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `Formatting`                               | Every file is laid out as the formatters do it                                                                                                                                                                                                                                                 | in `verify`; `cargo fmt --all` and `cargo xtask format` put it right      |
+| `Lint (Clippy, documentation)`             | Clippy finds nothing, for a server and for a browser, and every link in a comment leads somewhere                                                                                                                                                                                              | in `verify`                                                               |
+| `Repository checks`                        | No tracked file is empty. No document that GitHub serves from the default branch names a version. The stylesheets keep to the design tokens. The gallery has an example of every component. `docs/roadmap.md` says what its sources say. The workflows agree with each other and with `verify` | in `verify`                                                               |
+| `Workflows, shell scripts and Dockerfiles` | actionlint, shellcheck and hadolint find nothing                                                                                                                                                                                                                                               | the three programs, on the same files                                     |
+| `Tests and coverage`                       | Every test passes, against a real Postgres, and [each crate is covered](#coverage)                                                                                                                                                                                                             | the tests are in `verify`; `cargo xtask coverage`                         |
+| `Agent disabled`                           | Every test passes with every setting of the assistant blank. The product is complete without a model behind it ([ADR-0005](adr/0005-agentic-clinical-assistant.md)), and this is what holds it to that                                                                                         | the tests are in `verify`                                                 |
+| `Migrations`                               | No migration that was merged has changed, and each is applied. One that takes something away is pointed out in the pull request and does not fail                                                                                                                                              | in `verify`                                                               |
+| `Clinical day, portal and layout`          | A working day of an invented practice against the real API, and the portal of its patients, in a real browser                                                                                                                                                                                  | `cargo run -p openrunic-browser-tests`                                    |
+| `Install drill`                            | What an operator runs installs the product within 30 minutes, with nothing prepared, and an upgrade is not cleared without a backup                                                                                                                                                            | `cargo ops setup`, on a machine that has no installation you want to keep |
+| `Backup and restore drill`                 | A backup is taken, restored and compared within 15 minutes, and brings the practice back after its database was dropped                                                                                                                                                                        | the same                                                                  |
+| `Sonar scan`, `Sonar bar`                  | [The three numbers](#the-sonar-bar-and-why-it-is-not-a-quality-gate) below                                                                                                                                                                                                                     | no                                                                        |
 
-`require-license` is still false, and the reason is now the shape of the SBOM rather than the state
-of the tree: it contains 105 GitHub Actions and workflow artifacts that have no licence to declare,
-plus 11 npm entries that are test fixtures vendored inside dependencies. `.grant.yaml` carries the
-detail and what turning it on would take.
+### The other workflows
 
-Two things an exception in that file is **not**.
+| Check                                                      | Workflow                | What it asks                                                                                                                                                  | On your own computer                                                          |
+| ---------------------------------------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `Storybook Required`                                       | `storybook.yml`         | Every component in the gallery of the design system, in every state, is drawn in a real browser and axe finds nothing in it                                   | the two commands in [crates/browser-tests](../crates/browser-tests/README.md) |
+| `Supply Chain Required`                                    | `supply-chain.yml`      | Every package is on the list of what this is made of, nothing critical is known about any of them, and each [is what it has to be](#what-a-package-has-to-be) | `cargo deny --locked check advisories licenses sources`                       |
+| `Scan the image of ...`                                    | `container-scan.yml`    | Nothing critical is known about anything in the images a practice installs, and an image says what it is made of                                              | `docker build`, then `syft` and `grype`                                       |
+| `Scan infrastructure files (Trivy config + Compose guard)` | `iac-scan.yml`          | The Dockerfiles and the Compose file leave nothing open                                                                                                       | `trivy config`; `yq -o=json '.' docker-compose.yml \| cargo xtask compose -`  |
+| `Review dependency changes`                                | `dependency-review.yml` | A pull request brings in no package with a known vulnerability                                                                                                | no                                                                            |
+| `CodeQL`                                                   | `codeql.yml`            | Data from outside reaches nothing it should not, in the Rust sources and in the workflows                                                                     | no                                                                            |
+| `Audit workflow security (zizmor)`                         | `workflow-audit.yml`    | No workflow can be made to run what somebody outside wrote, or has more rights than it needs                                                                  | `zizmor --persona=pedantic --min-severity=low .github/`                       |
+| `Detect secrets (Gitleaks)`                                | `secret-scan.yml`       | No commit has a credential in it, not even one that a later commit takes out                                                                                  | `gitleaks git`                                                                |
+| `Detect secrets (secretlint)`                              | `secret-scan.yml`       | No file has a credential in it, and no file with settings is tracked                                                                                          | in `verify`; `cargo xtask secrets --tracked`                                  |
+| `Synthetic data only`                                      | `phi-guard.yml`         | No file holds what looks like the details of a real person                                                                                                    | in `verify`                                                                   |
+| `No named external product`                                | `forbidden-terms.yml`   | No change, message or description names a product on a private list                                                                                           | no                                                                            |
+| `Cited advisories exist`                                   | `advisory-ids.yml`      | Every security advisory that a file names is a real one                                                                                                       | `cargo xtask advisories`                                                      |
+| `Accepted findings are still current`                      | `exception-expiry.yml`  | Every accepted finding has a date by which it is looked at again, and the date has not passed                                                                 | in `verify`                                                                   |
+| `Aikido reviewed this pull request`                        | `aikido-coverage.yml`   | The checks of Aikido ran. One that declines looks like one that passed                                                                                        | no                                                                            |
+| `Validate PR title`, `Validate commit messages`            | `pr-governance.yml`     | The title and each commit read `type(scope): subject`                                                                                                         | the `commit-msg` hook                                                         |
+| `Promotion source`, `Promotion drift`                      | `promotion-guard.yaml`  | Only `dev` is merged into `main`, and `main` has nothing that `dev` lacks                                                                                     | no                                                                            |
+| `Scorecard analysis`                                       | `scorecard.yml`         | OpenSSF Scorecard, how well this repository guards its supply chain, published. It fails nothing                                                              | no                                                                            |
 
-It is not a finding that the licence is compatible. `elkjs` is Eclipse Public License 2.0, which is
-not on the FSF GPL-compatible list, and its exception says so in as many words. What the exception
-records is that no combination exists to be incompatible: it arrives under the dev-time Prisma
-Studio GUI, nothing in `apps/` or `packages/` imports it, and `apps/api/Dockerfile` deletes it by
-name before the image is published. Each such entry names the condition that would invalidate it.
+Apps post two more: `GitGuardian Security Checks` and `Aikido Security: check code`.
+[security-gates.md](security-gates.md) says more about the ones that are about security.
 
-It is not a grant of rights over third-party content either. The licensed clinical terminology this
-project deliberately does not vendor - the code sets behind CPT, the VSAC value sets a quality
-measure reads - is governed by its publishers, and nothing openrunic writes in a policy file changes
-what a deployment may redistribute. That separation is `packages/terminology`'s subject, and
-`THIRD-PARTY-NOTICES.md` records what actually ships.
+`Storybook Required` and `Detect secrets (secretlint)` have the name of a tool that is gone. The rules
+of `dev` ask for checks with these names, so the names stay.
 
-## The other gates
+## Coverage
 
-| Gate                                   | Where                                 | Enforces                                            |
-| -------------------------------------- | ------------------------------------- | --------------------------------------------------- |
-| ESLint, `tsc`                          | `_core.yaml`, per affected workspace  | Correctness and types                               |
-| Vitest with coverage floors            | `_test.yaml`, `COVERAGE_FLOORS`       | Test coverage per app                               |
-| rustfmt, Clippy, `cargo test`          | `_repo.yaml`, `check:rust`            | The Cargo workspace, with line coverage at 95%      |
-| SonarCloud                             | `_sonar.yaml`                         | 95% coverage, zero duplication, zero open issues    |
-| CodeQL                                 | `codeql.yml`                          | Semantic security analysis                          |
-| Gitleaks, GitGuardian, secret scanning | `secret-scan.yml`, apps               | Committed secrets                                   |
-| syft, grype, grant                     | `supply-chain.yml`                    | SBOM, dependency vulnerabilities, licence policy    |
-| Dependency review                      | `dependency-review.yml`               | New vulnerable or badly-licensed dependencies       |
-| OpenSSF Scorecard                      | `scorecard.yml`                       | Supply-chain posture, published                     |
-| Storybook + axe                        | `storybook.yml`                       | Every story renders and passes accessibility checks |
-| Story coverage                         | `storybook.yml`, `story-coverage.mjs` | A new `packages/ui` component ships with no story   |
-| Promotion source                       | `promotion-guard.yaml`                | Only `dev` may merge into `main`                    |
-| Generated docs                         | `_repo.yaml`, `roadmap:check`         | `docs/roadmap.md` matches what its sources say      |
+Every crate has at least 95% of its lines, its functions and its regions covered, each crate by
+itself. A region is a piece of code that always runs as a whole, so it also shows a condition of which
+only one half was ever tried. One number for all of them would hide a crate that nobody tests behind
+the others.
 
-`CI Required` and `Supply Chain Required` are fail-closed aggregates: a skipped dependency passes,
-a cancelled one fails. Do not edit an aggregate to make a branch green.
+All tests run once, and `cargo xtask coverage` reads what that measured. It also names every file with
+a function in it that no test was built with, because a report says nothing about such a file, and
+nothing is easily taken for nothing wrong.
 
-### Why a generated page needs a gate at all
+`crates/client/src/browser` is left out, since only a build for a browser has it. The tests of
+`crates/client-files` drive it there, with a page for each line of what it promises to one.
 
-`docs/roadmap.md` is built by `scripts/roadmap/build.mjs` from the files that already own the
-truth: the capability map, the served FHIR module list, the message catalogues and the workspace
-manifests. It is committed rather than built on demand so that a reader gets the page without
-running anything and a reviewer sees, in the diff, what a change does to the published status.
-
-Committing a generated file creates the one failure it was written to prevent. The day a capability
-moves from a seam to shipped, `emr-capabilities.md` changes and the roadmap does not, and nothing
-complains: the page keeps saying the old thing, in public, indefinitely. `pnpm roadmap:check`
-regenerates in memory and fails if the committed copy differs, which turns that silence into a red
-check on the pull request that caused it.
+The number is `BAR` in `crates/xtask/src/coverage.rs`. It is never lowered to get a change through.
 
 ## The Sonar bar, and why it is not a quality gate
 
-Every scanned app is held to three numbers:
+Every project is held to three numbers:
 
 | Measure                                | Limit  |
 | -------------------------------------- | ------ |
@@ -130,111 +100,140 @@ Every scanned app is held to three numbers:
 | `duplicated_lines_density`             | 0%     |
 | `violations` (open issues of any kind) | 0      |
 
-Three projects are scanned: `yosemitecrew_openrunic_Web`, `_Api` and `_Portal`, each configured by
-the `sonar-project.properties` in its app directory.
+There are three projects: `yosemitecrew_openrunic_Web` and `_Portal` for the crates of the two apps,
+and `_Api` for every other crate. Each is configured by the `sonar-project.properties` in
+`crates/web`, `crates/portal` and `crates/api`.
 
 The obvious place to state those numbers is a SonarCloud quality gate, and that is not where they
-live. Attaching a custom gate to a project needs a plan this organisation does not have -
-`api/qualitygates/select` answers `Organization ... is not allowed to modify Quality gates` - so the
-only verdict SonarCloud will produce is the built-in **Sonar way**: 80% coverage and 3% duplication
-on new code, ratings at A, hotspots reviewed, and no condition on the issue count at all.
+live. Attaching a custom gate to a project needs a plan this organisation does not have, so the only
+verdict SonarCloud will produce is the built-in **Sonar way**: 80% coverage and 3% duplication on new
+code, ratings at A, hotspots reviewed, and no condition on the issue count at all.
 
-`_sonar.yaml` still waits on that gate, because ratings and hotspot review are real checks and cost
-nothing to keep. The three numbers above are then enforced by `scripts/ci/sonar-thresholds.mjs`,
-which reads the measures the analysis just published and fails the job when any of them is missed.
+`Sonar scan` still waits for that gate, because ratings and hotspot review are real checks and cost
+nothing to keep. `Sonar bar` then runs `cargo xtask sonar-thresholds`, which reads what the analysis
+published and fails when any of the three numbers is missed.
 
-Enforcing them in the job rather than on the server also closes two gaps that any gate written
-against new code has by construction:
+That also closes two gaps that a gate about new code always has:
 
-- A pull request analysis evaluates **new-code conditions only**, and drops even those when the
-  pull request introduces no new lines. A change can pass a green gate while the project as a whole
-  sits well below the bar.
-- Sonar way has no issue condition, so a project accumulating smells passes it indefinitely as long
-  as each individual change is clean.
+- An analysis of a pull request evaluates **conditions about new code only**, and drops even those
+  when the pull request brings no new lines. A change can pass a green gate while the project as a
+  whole sits well below the bar.
+- Sonar way has no condition about issues, so a project accumulating smells passes it indefinitely as
+  long as each individual change is clean.
 
-What the three measures mean depends on the analysis scope, verified against live analyses rather
-than assumed:
+What the three measures mean depends on what is analysed:
 
-- A push to `main` analyses the main branch, and all three measures are whole-branch figures: the
+- A push to `main` analyses the main branch, and all three are figures for the whole branch: the
   project as a whole must sit at 95% coverage, zero duplication and zero open issues.
-- A pull request analysis publishes whole-project `coverage` and `duplicated_lines_density` as of
-  the PR head, while its `violations` counts the issues open on the pull request itself. A PR leg
-  therefore enforces that the whole project meets the coverage and duplication bar and that the
-  change introduces zero issues; the whole-branch zero-issues condition is carried by the
-  push-to-`main` scan.
+- The analysis of a pull request publishes `coverage` and `duplicated_lines_density` for the whole
+  project as of its last commit, while `violations` counts the issues open on the pull request itself.
+  So a pull request holds the whole project to coverage and duplication and itself to zero issues, and
+  the condition of zero issues on the whole branch is carried by the push to `main`.
 
-A measure the analysis did not publish fails the check rather than passing it. Sonar publishes no
-`coverage` at all when it resolved no coverage report, and reading that absence as either zero or as
-fine would turn a broken pipeline into a verdict.
+A measure that the analysis did not publish fails the check. Sonar publishes no `coverage` at all
+when it found no report, and reading that as zero, or as fine, would turn a broken pipeline into a
+verdict.
 
-To move a number, edit the flags in the "Enforce the openrunic Sonar bar" step and this table
-together. To exempt a specific finding, the exclusion goes in the app's `sonar-project.properties`
-with its rationale and revisit condition, the way the entries there already do - never by lowering
-one of these three.
+The scanner holds a token, so the job it runs in builds and runs nothing from this repository. It
+reads the sources and the coverage that another job measured, and a settings file can only contain
+what `ci.yaml` lists. Clippy runs in a job of its own, where every warning is an error.
+
+To move a number, change it in `crates/xtask/src/sonar_thresholds.rs` and in this table together. To
+exempt a specific finding, the exclusion goes in the `sonar-project.properties` of its project, for
+one rule in one file, with its reason and what would bring it back - never by lowering one of these
+three.
+
+## What a package has to be
+
+`deny.toml` has the policy for the packages our programs are built from, and `cargo deny` applies it.
+Everything is refused unless it is allowed:
+
+- **Its licence** is on a list, each with the reason why it can be combined with AGPL-3.0-only. GPL and
+  LGPL packages are not approved in advance: the first one is a decision of its own.
+- **Nothing is known to be wrong with it**, whatever the score. A version its author took back is
+  refused as well, and so is a package that nobody looks after any more.
+- **It comes from crates.io.** No list of advisories covers a package from a Git repository.
+
+syft and grype look at the same packages from another side: syft writes the list of what a release is
+made of, and grype compares it with more than one source of vulnerabilities. They also look at the
+finished images, where `deny.toml` does not reach, because an image has an operating system in it.
+
+An exception in `deny.toml` is **not** a finding that a licence is compatible or a package safe. It
+records what was checked and why that is enough here, and each has a date.
+
+It is not a grant of rights over somebody else's content either. The licensed clinical terminology
+this project deliberately does not have in it - the code sets behind CPT, the VSAC value sets a
+quality measure reads - is governed by its publishers, and nothing openrunic writes in a policy file
+changes what a deployment may redistribute. That separation is the subject of `crates/terminology`,
+and [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md) records what actually ships.
+
+## Why a generated page needs a gate at all
+
+`docs/roadmap.md` is made by `cargo xtask roadmap` from the files that already own the truth: the
+capability map, the list of FHIR modules the API serves, the translations and the manifests. It is
+committed rather than made on demand so that a reader gets the page without running anything and a
+reviewer sees, in the diff, what a change does to the published status.
+
+Committing a generated file creates the one failure it was written to prevent. The day a capability
+moves from a seam to shipped, `emr-capabilities.md` changes and the roadmap does not, and nothing
+complains: the page keeps saying the old thing, in public, indefinitely. `cargo xtask roadmap --check`
+makes the page again and fails if the committed one differs, which turns that silence into a red check
+on the pull request that caused it.
 
 ## Which gates block a merge
 
 A gate that cannot block is a gate that reports. Both are useful, but only one of them stops
 something reaching a clinic, and the difference has to be a decision rather than an accident of which
-integration happened to be wired first.
+check happened to be wired first.
 
-These are **required** on both `dev` and `main`, and a red one makes a pull request unmergeable:
+| Branch         | What its rules ask for                                                                                                                                                                                                                                                                                                                                        |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dev`, `main`  | `CI Required`, `Detect secrets (Gitleaks)`, `GitGuardian Security Checks`, `Aikido Security: check code`                                                                                                                                                                                                                                                      |
+| `dev` as well  | `Storybook Required`, `Supply Chain Required`, `CodeQL`, `Scan infrastructure files (Trivy config + Compose guard)`, `Audit workflow security (zizmor)`, `Review dependency changes`, `Detect secrets (secretlint)`, `Synthetic data only`, `No named external product`, `Cited advisories exist`, `Accepted findings are still current`, `Validate PR title` |
+| `main` as well | `Promotion source`                                                                                                                                                                                                                                                                                                                                            |
 
-| Check                               | What it stops                                                                                            |
-| ----------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `CI Required`                       | The aggregate: lint, types, tests, coverage floors, migrations, the agent-disabled build, the ops drills |
-| `Detect secrets (Gitleaks)`         | A credential entering the history                                                                        |
-| `GitGuardian Security Checks`       | A credential entering the history, from a second vendor with different detectors                         |
-| `Aikido Security: check code`       | SAST findings in application and infrastructure code                                                     |
-| `Promotion source` (on `main` only) | Anything reaching `main` other than a promotion of `dev`                                                 |
+`main` asks for less because everything that reaches it has been through `dev`, and `Promotion source`
+is what makes sure of that.
 
-Two scanners for secrets is deliberate rather than redundant. They use different methods: Gitleaks
-matches patterns, while GitGuardian scores entropy and validates some findings against live
-services. In a repository that will hold clinical records, running both costs a few seconds per pull
-request.
+`CI Required`, `Storybook Required` and `Supply Chain Required` each stand for every job of their
+workflow. A job that was cancelled or left out has found nothing, so it does not count as passed; the
+few that may be left out are named where the results are read. `cargo xtask pipelines` fails when a job
+is missing there. Do not edit one of these three to make a branch green.
+
+Three scanners for secrets is deliberate rather than redundant. Gitleaks matches patterns in every
+commit, our own check knows which files may not be there at all, and GitGuardian scores entropy and
+validates some findings against live services. In a repository that will hold clinical records,
+running all of them costs a few seconds per pull request.
 
 The security scanners are required because "the security scanner is red but the merge went through"
 is a sentence that should not be possible in a health record system, whatever the finding turns out
 to be. A false positive therefore blocks a merge until somebody looks at it, which is the intended
 cost - the alternative is a red badge nobody has to answer for.
 
-The exception process below is what keeps that cost bounded: a verified false positive is recorded,
-with its reasoning and a revisit condition, and stops blocking. What it does not do is stop being
-read.
+The exceptions below are what keeps that cost bounded: a verified false positive is recorded, with
+its reasoning and a revisit condition, and stops blocking. What it does not do is stop being read.
 
 ## Dependency upgrades
 
-Three rules, each learned from a grouped bump that carried thirteen updates and four independent
-breaks.
+**One toolchain for everybody.** `rust-toolchain.toml` names the compiler, its parts and its targets.
+rustup installs them when cargo is first run, so what a contributor sees and what CI sees come from
+the same compiler. It is changed by hand, in a pull request of its own, because a new Clippy finds new
+things.
 
-**`engines.node` states the floor, and the install checks the major.** `engines.node` reads
-`>=22.12`, and with `engine-strict` pnpm refuses an older Node before it resolves anything. The
-major is checked by the root `preinstall` script, `scripts/ci/node-version.mjs`: on any major other
-than the one in `.nvmrc`, which is the Node the workflows install, it prints the reason and
-`pnpm install` exits non-zero. It does not stop the install from starting. pnpm 10 runs the root
-`preinstall` only after it has resolved the tree, written the lockfile, linked `node_modules` and
-run the dependency build scripts it allows, so on the wrong major all of that has already happened
-when the check fails. What the check guarantees is that such an install does not finish green and
-that the root `prepare` step does not run. `--ignore-scripts` skips it.
-
-A contributor on another major would get a local result that disagrees with CI, and the
-disagreement is invisible: during one bump a failure was diagnosed twice as "an artifact of my local
-Node" and was neither time. The major is checked at install rather than in `engines` because
-lockfile-only updates run no package code and do not have to run on the same Node; `--lockfile-only`
-runs no lifecycle scripts, so it never reaches the check.
+**Always with the versions in `Cargo.lock`.** Everything CI builds, it builds with `--locked`. A
+manifest that was changed without the lock file fails there, and does not quietly bring in a version
+nobody has seen.
 
 **Majors arrive in their own pull request.** Minor and patch updates - which are nearly always safe,
 and which carry most security fixes - stay pooled and land quickly. Majors are the ones that break,
-and pooling them meant one broken major held every routine patch behind it, while a failing build
-skipped the test stage so the breaks surfaced one CI cycle at a time. Separated by blast radius, a
-broken major now blocks only itself.
+and pooling them meant one broken major held every routine patch behind it. Separated, a broken major
+blocks only itself.
 
-**A held major is re-tested monthly, not just annotated.** Every `ignore` entry in
-`.github/dependabot.yml` carries a reason and a revisit condition. A revisit condition nobody
-evaluates is not a plan - it is how a repository stops upgrading without deciding to.
-`.github/workflows/deferred-deps.yml` installs the newest version of each held package, runs the gate
-that failed, and writes the answer into one tracking issue. It opens no pull request: a green result
-is evidence that an upgrade is worth attempting, not permission to take it unread.
+**Nothing new on its first day.** Dependabot waits five days before it proposes a version, and
+fourteen for a major. A release published with a stolen account is usually taken back within hours.
+
+**Nothing is held back without a reason.** An `ignore` entry in `.github/dependabot.yml` says why, and
+what has to happen before it can go. There is none at the moment.
 
 ## Where each gate's exceptions live
 
@@ -242,13 +241,20 @@ A suppression is only defensible if the next reader can find it and see why. Eve
 this repository sits beside the gate it applies to, names what was verified, and carries a revisit
 condition.
 
-| Gate                    | Exceptions file                                            |
-| ----------------------- | ---------------------------------------------------------- |
-| Sonar                   | `apps/<app>/sonar-project.properties`, one per scanned app |
-| Licence policy (grant)  | `.grant.yaml`                                              |
-| Workflow audit (zizmor) | `.github/zizmor.yml`                                       |
-| GitGuardian             | `.gitguardian.yaml`                                        |
-| Trivy / IaC             | `.trivyignore`                                             |
+| Gate                           | Exceptions                                                               |
+| ------------------------------ | ------------------------------------------------------------------------ |
+| Clippy                         | The root `Cargo.toml` and `clippy.toml`; no `#[allow]` in the code       |
+| Sonar                          | `crates/{api,web,portal}/sonar-project.properties`, one for each project |
+| Licences, advisories, origin   | `deny.toml`                                                              |
+| Vulnerabilities (grype)        | `.grype.yaml`, for the source tree and for the images                    |
+| Dockerfiles and infrastructure | `.trivyignore` for Trivy, `.hadolint.yaml` for hadolint                  |
+| Workflow audit (zizmor)        | `.github/zizmor.yml`                                                     |
+| Secrets                        | `.gitleaks.toml`, `.gitguardian.yaml`, `crates/xtask/src/secrets.rs`     |
+| Synthetic data only            | `crates/xtask/src/phi.rs`                                                |
+| Aikido                         | `.github/aikido-plan.json`, see [security-gates.md](security-gates.md)   |
+
+`cargo xtask exceptions` reads `.grype.yaml`, `.trivyignore` and `deny.toml`, refuses an entry without
+a date, and fails once the date has passed.
 
 `.gitguardian.yaml` ignores **matches, never paths**. Path-ignoring a file means a real credential
 pasted there later goes unreported, and the file we would most be tempted to ignore is a test about

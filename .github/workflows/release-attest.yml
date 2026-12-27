@@ -1,43 +1,16 @@
 name: Release Provenance
 
-# Build provenance for the images a clinic installs.
+# Builds the image of a release, publishes it, and signs where it came from.
 #
-# An open-source EMR distributed as container images only has a supply-chain
-# story if the person installing it can verify what they are running. Provenance
-# attestation answers the question an operator actually has: was this image
-# built by this repository, from this commit, by this workflow - or by someone
-# who pushed a tag to a registry and hoped nobody looked.
+# Whoever installs this can then ask whether the image was built from this repository, from that commit
+# and by this workflow, or by somebody else. docs/verifying-releases.md has the command. The signature is
+# about the digest of the image and not about its tag, since a tag can be moved.
 #
-# `actions/attest-build-provenance` produces a signed, in-toto SLSA provenance
-# statement bound to the image DIGEST, signed through Sigstore's keyless flow
-# (an ephemeral certificate from Fulcio, logged in Rekor) and pushed to the
-# registry alongside the image. `gh attestation verify` is the operator-facing
-# check; docs/verifying-releases.md has the exact command.
+# The tag of a release names its component, `api-v0.6.0` or `web-v0.6.0`, and there is one image for
+# each. A release with any other tag has no image, and nothing is built for it.
 #
-# SCOPE, HONESTLY STATED:
-#
-#  * This runs ON RELEASE ONLY. Nothing here touches a pull request, and there
-#    is nothing to attest until an image exists.
-#  * apps/api/Dockerfile and apps/web/Dockerfile exist, so a release DOES build
-#    and push images, and this workflow CAN fail a release: a build error, a
-#    rejected push, or a digest it cannot read fails the job. That is
-#    deliberate: a release whose images never built should not look successful.
-#    The failure shows in the Actions tab and in the usual notifications rather
-#    than on the release page itself, which reports nothing about workflow runs.
-#  * The empty-match branch is a fallback, not the expected case. A tag that
-#    matches no Dockerfile leaves the discovery job green with an explanatory
-#    line in the step summary, so a docs-only or tooling tag can be released
-#    without a red workflow. If an `api-` or `web-` tag ever takes that branch
-#    it means the image is missing rather than that none was expected, and the
-#    step summary is the only place that says so.
-#  * Provenance is not the same as signing the image itself. The provenance
-#    statement is signed; a detached signature over the image is a separate
-#    thing, and adding one is deferred deliberately - see the "What this does
-#    not do" section of docs/verifying-releases.md.
-#
-# RELEASING.md specifies component-scoped tags (`api-vX.Y.Z`, `web-vX.Y.Z`), so
-# a component-scoped tag publishes only that component's image. An unscoped tag
-# publishes every image.
+# The image is not signed itself. docs/verifying-releases.md says so as well, under what this does not
+# do.
 
 on:
   release:
@@ -46,296 +19,179 @@ on:
     inputs:
       tag:
         description: >-
-          Release tag to build, publish and attest. Run the dispatch FROM that
-          tag so the images are built from the released code.
+          The tag of the release. Start the run from the tag itself, so that the image is built from the
+          code that was released.
         type: string
         required: true
 
 concurrency:
-  # Never cancel: a half-published set of images with no attestation is worse
-  # than a slow release.
+  # Never ended. A release with half of its images, or with an image nobody can verify, is worse than a
+  # slow one.
   group: release-attest-${{ github.event.release.tag_name || inputs.tag }}
   cancel-in-progress: false
 
 permissions: {}
 
+defaults:
+  run:
+    shell: bash
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
 jobs:
-  discover:
-    name: Find images to publish
+  publish:
+    name: Publish and attest the image
+    if: >-
+      startsWith(github.event.release.tag_name || inputs.tag, 'api-v') ||
+      startsWith(github.event.release.tag_name || inputs.tag, 'web-v')
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 90
     permissions:
-      contents: read # read the tree to find the Dockerfiles
-    outputs:
-      found: ${{ steps.discover.outputs.found }}
-      matrix: ${{ steps.discover.outputs.matrix }}
-      tag: ${{ steps.discover.outputs.tag }}
+      contents: read
+      packages: write # publish the image
+      id-token: write # sign, as this workflow and without a key that somebody keeps
+      attestations: write # record what was signed
     steps:
+      - name: Refuse a run that was not started from the tag
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          if [[ $REF != "refs/tags/$TAG" ]]; then
+            echo "::error::This run was started from $REF. Start it from refs/tags/$TAG."
+            exit 1
+          fi
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false # this job reads the tree and nothing else
-
-      - name: Ensure the dispatched ref is the release tag
-        if: github.event_name == 'workflow_dispatch'
-        env:
-          REF: ${{ github.ref }}
-          TAG: ${{ inputs.tag }}
-        run: |
-          # The images are built from the DISPATCHED ref while TAG names the
-          # release they are published under, so a dispatch from any other ref
-          # would attest code that is not in the release. Fail closed - the same
-          # guard supply-chain.yml applies to its release SBOMs.
-          if [ "${REF}" != "refs/tags/${TAG}" ]; then
-            echo "dispatch ref ${REF} does not match refs/tags/${TAG} - run this workflow FROM the release tag" >&2
-            exit 1
-          fi
-
-      - name: Discover Dockerfiles for this tag
-        id: discover
-        env:
-          TAG: ${{ github.event.release.tag_name || inputs.tag }}
-        run: |
-          set -euo pipefail
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-
-          # RELEASING.md tags components independently ("api-v1.2.3"). A
-          # component-scoped tag publishes only that component; anything else
-          # publishes every image found.
-          #
-          # Only a component that HAS a Dockerfile belongs in this case
-          # statement. A scoped tag with no case here leaves COMPONENT empty,
-          # which skips the filter below and republishes every image under that
-          # tag - so adding a `portal-v*` case while apps/portal has no
-          # Dockerfile would be worse than leaving it out, and leaving it out is
-          # only safe for as long as nobody pushes a `portal-v*` tag.
-          COMPONENT=""
-          case "$TAG" in
-            api-v*) COMPONENT="api" ;;
-            web-v*) COMPONENT="web" ;;
-          esac
-
-          FOUND=$(git ls-files -- '**/Dockerfile' 'Dockerfile' | sort)
-          if [ -n "$COMPONENT" ]; then
-            FOUND=$(printf '%s\n' "$FOUND" | grep -E "(^|/)apps/${COMPONENT}/Dockerfile$" || true)
-          fi
-
-          if [ -z "$FOUND" ]; then
-            echo "found=false" >> "$GITHUB_OUTPUT"
-            echo "matrix={\"include\":[]}" >> "$GITHUB_OUTPUT"
-            echo "No Dockerfile matches tag ${TAG} - nothing to publish or attest."
-            echo "No image was published for \`${TAG}\`: the tree contains no matching Dockerfile." \
-              >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-
-          # apps/api/Dockerfile -> openrunic-api. Anything outside apps/ keeps a
-          # path-derived name, so a new image is never published anonymously.
-          ROWS=""
-          while IFS= read -r dockerfile; do
-            [ -n "$dockerfile" ] || continue
-            dir=$(dirname "$dockerfile")
-            case "$dir" in
-              apps/*) image="openrunic-$(basename "$dir")" ;;
-              .) image="openrunic" ;;
-              *) image="openrunic-$(printf '%s' "$dir" | tr '/' '-')" ;;
-            esac
-            ROWS="${ROWS}${ROWS:+,}{\"dockerfile\":\"${dockerfile}\",\"image\":\"${image}\"}"
-          done <<< "$FOUND"
-          MATRIX="{\"include\":[${ROWS}]}"
-
-          echo "found=true" >> "$GITHUB_OUTPUT"
-          echo "matrix=${MATRIX}" >> "$GITHUB_OUTPUT"
-          echo "Publishing: ${MATRIX}"
-
-  publish:
-    name: Publish and attest ${{ matrix.image }}
-    needs: discover
-    if: needs.discover.outputs.found == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.discover.outputs.matrix) }}
-    permissions:
-      contents: read # read the tree to build the image
-      packages: write # push the image to GitHub Container Registry
-      id-token: write # Sigstore keyless signing needs an OIDC token
-      attestations: write # record the provenance attestation for the image
-    steps:
-      - name: Checkout the released code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.discover.outputs.tag }}
-          # The registry login below is explicit; the checkout credential must
-          # not linger in .git/config where a build layer could capture it.
+          # The whole folder is handed to Docker, so nothing in it may be a credential.
           persist-credentials: false
 
-      - name: Log in to the container registry
-        # Plain `docker login` rather than a third-party action: one fewer
-        # dependency to pin in the job that publishes what clinics install.
-        env:
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ACTOR: ${{ github.actor }}
-        run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+      - name: Install syft
+        uses: ./.github/actions/install
+        with:
+          programs: syft
 
-      - name: Build and push
-        id: build
+      - name: Name the image
         env:
-          DOCKERFILE: ${{ matrix.dockerfile }}
           OWNER: ${{ github.repository_owner }}
-          IMAGE_NAME: ${{ matrix.image }}
-          TAG: ${{ needs.discover.outputs.tag }}
-          DOCKER_BUILDKIT: '1'
         run: |
-          set -euo pipefail
-          # `github.repository_owner` carries the owner's REGISTERED casing, and
-          # a Docker repository name must be lowercase. Interpolated straight
-          # into the tag, `docker build --tag
-          # ghcr.io/YosemiteCrew/openrunic-api:api-v0.1.0 .` dies on "invalid
-          # reference format: repository name must be lowercase" before it ever
-          # reads the Dockerfile - so every release built zero images and went
-          # red on its own release page. Do not delete this as noise: GHCR
-          # resolves the owner case-insensitively, so the lowercased name is the
-          # same namespace, but `docker build` does not.
-          IMAGE="ghcr.io/$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')/${IMAGE_NAME}"
+          component=${TAG%%-v*}
+          {
+            echo "COMPONENT=$component"
+            # The name of the owner has capitals, and the name of an image may not.
+            echo "IMAGE=ghcr.io/${OWNER,,}/openrunic-$component"
+          } >> "$GITHUB_ENV"
 
-          # A published image is never built again over its tag. An operator
-          # verifies what they run against the digest this workflow attested;
-          # pushing a second build under the same tag would move the tag to a
-          # digest nobody verified against, with the first one still out there.
-          # So an existing tag stops the job before anything is built. The
-          # registry's answer is read, not just its exit code: only "there is no
-          # such manifest" means the tag is free, and anything else - a timeout,
-          # a refused login - is not evidence of that.
-          if existing=$(docker manifest inspect "${IMAGE}:${TAG}" 2>&1); then
-            echo "::error::${IMAGE}:${TAG} is already published. Nothing was built or pushed." >&2
-            echo "::error::A fix ships as a new version (see RELEASING.md, Rolling back a release)." >&2
+      - name: Sign in to the registry
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+        run: docker login ghcr.io --username "$ACTOR" --password-stdin <<< "$GH_TOKEN"
+
+      # An image that was published is never built again under its tag. The tag would move to a digest
+      # that nobody has verified, with the first one still in use somewhere. Only the answer that there
+      # is no such image means that the tag is free. No answer means nothing.
+      - name: Refuse a tag that has an image
+        run: |
+          if said=$(docker manifest inspect "$IMAGE:$TAG" 2>&1); then
+            echo "::error::$IMAGE:$TAG is published already. A correction is a new version, see RELEASING.md."
             exit 1
-          elif ! printf '%s' "$existing" | grep -qiE 'manifest unknown|no such manifest|name unknown'; then
-            echo "::error::Could not tell whether ${IMAGE}:${TAG} exists, so nothing was pushed:" >&2
-            printf '%s\n' "$existing" >&2
+          fi
+          if ! grep -qiE 'manifest unknown|no such manifest|name unknown' <<< "$said"; then
+            echo "::error::It is not certain that $IMAGE:$TAG is not there: $said"
             exit 1
           fi
 
-          # Repository root as the build context: these are pnpm workspace
-          # images and need the lockfile and the sibling packages.
-          docker build --file "$DOCKERFILE" --tag "${IMAGE}:${TAG}" .
-          docker push "${IMAGE}:${TAG}"
-          # The attestation binds to the DIGEST, not the tag: a tag can be moved
-          # afterwards, a digest cannot. Match the digest for THIS repository
-          # rather than taking the first entry, which would be the wrong one if
-          # the image is ever also tagged elsewhere.
-          DIGEST=$(docker image inspect "${IMAGE}:${TAG}" \
-            --format '{{range .RepoDigests}}{{println .}}{{end}}' \
-            | grep "^${IMAGE}@" | head -n 1 | cut -d@ -f2)
-          if [ -z "$DIGEST" ]; then
-            echo "no digest for ${IMAGE}:${TAG} after push - refusing to attest an image we cannot name" >&2
-            exit 1
-          fi
-          echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
-          echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
-          echo "Published ${IMAGE}:${TAG} @ ${DIGEST}"
+      - name: Build the image
+        run: docker build --file "crates/$COMPONENT/Dockerfile" --tag "$IMAGE:$TAG" .
 
-      - name: Attest build provenance
+      # `cargo auditable` writes into a program what it was built from. Without that the list below would
+      # lack everything our program is made of, and nobody could tell.
+      - name: Refuse an image that does not say what is in it
+        run: |
+          syft scan "docker:$IMAGE:$TAG" -o json |
+            jq --exit-status 'any(.artifacts[]; .type == "rust-crate")'
+
+      - name: Publish it
+        id: published
+        run: |
+          docker push "$IMAGE:$TAG"
+          # The digest it has in this registry, should it have one in another as well.
+          digest=$(docker image inspect "$IMAGE:$TAG" --format '{{range .RepoDigests}}{{println .}}{{end}}' |
+            sed -n "s|^$IMAGE@||p")
+          test -n "$digest"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Sign where it came from
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-name: ${{ steps.build.outputs.image }}
-          subject-digest: ${{ steps.build.outputs.digest }}
-          # Store the attestation in the registry next to the image, so an
-          # operator can verify from the image reference alone.
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.published.outputs.digest }}
+          # Next to the image, so that its name alone is enough to verify it.
           push-to-registry: true
 
-      # An SBOM of the image itself, read back from the registry by digest, so it
-      # lists what was published: the operating-system packages as well as the
-      # JavaScript packages in the runtime. supply-chain.yml keeps the SBOM of the
-      # source tree; this one is in addition to it.
-      - name: Install syft (pinned, checksum-verified)
+      # Read back from the registry by its digest, so that they describe what was published.
+      - name: List what is in it
         env:
-          # Kept in lockstep with supply-chain.yml.
-          SYFT_VERSION: 1.51.0
-          # sha256 of syft_1.51.0_linux_amd64.tar.gz from the release's
-          # published checksums, verified before extraction.
-          SYFT_SHA256: 2a2e837a2c8d59ec9af5472ee22d3b04ee463c4e44476ecf993fd1e5ab6ebc7f
+          DIGEST: ${{ steps.published.outputs.digest }}
         run: |
-          set -euo pipefail
-          curl -sSfL --retry 5 --retry-delay 2 --retry-all-errors "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz" \
-            -o "$RUNNER_TEMP/syft.tar.gz"
-          echo "${SYFT_SHA256}  ${RUNNER_TEMP}/syft.tar.gz" | sha256sum -c -
-          tar -xzf "$RUNNER_TEMP/syft.tar.gz" -C "$RUNNER_TEMP" syft
-          "$RUNNER_TEMP/syft" version
+          mkdir -p target/sbom
+          syft scan "registry:$IMAGE@$DIGEST" \
+            -o "spdx-json=target/sbom/openrunic-$COMPONENT-image.spdx.json" \
+            -o "cyclonedx-json=target/sbom/openrunic-$COMPONENT-image.cdx.json"
 
-      - name: Generate SBOMs of the published image
-        env:
-          IMAGE: ${{ steps.build.outputs.image }}
-          DIGEST: ${{ steps.build.outputs.digest }}
-          IMAGE_NAME: ${{ matrix.image }}
-        run: |
-          set -euo pipefail
-          mkdir -p security/sbom
-          "$RUNNER_TEMP/syft" scan "registry:${IMAGE}@${DIGEST}" \
-            -o "spdx-json=security/sbom/${IMAGE_NAME}-image.spdx.json" \
-            -o "cyclonedx-json=security/sbom/${IMAGE_NAME}-image.cdx.json"
-
-      - name: Attest the image SBOM
+      - name: Sign the list
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-name: ${{ steps.build.outputs.image }}
-          subject-digest: ${{ steps.build.outputs.digest }}
-          sbom-path: security/sbom/${{ matrix.image }}-image.spdx.json
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.published.outputs.digest }}
+          sbom-path: target/sbom/openrunic-${{ env.COMPONENT }}-image.spdx.json
           push-to-registry: true
 
-      - name: Keep the image SBOMs for the release
+      - name: Hand over the lists
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: image-sbom-${{ matrix.image }}
-          path: security/sbom/
-          retention-days: 90
+          name: image-sbom
+          path: target/sbom/
           if-no-files-found: error
+          retention-days: 90
 
-      - name: Record the verification command
+      - name: Say how to verify it
         env:
-          IMAGE: ${{ steps.build.outputs.image }}
-          DIGEST: ${{ steps.build.outputs.digest }}
+          DIGEST: ${{ steps.published.outputs.digest }}
           REPO: ${{ github.repository }}
         run: |
-          {
-            echo "### ${IMAGE}"
-            echo
-            echo "Digest: \`${DIGEST}\`"
-            echo
-            echo 'Verify before installing:'
-            echo
-            echo '```bash'
-            echo "gh attestation verify oci://${IMAGE}@${DIGEST} --repo ${REPO}"
-            echo '```'
-            echo
-            echo 'See docs/verifying-releases.md.'
-          } >> "$GITHUB_STEP_SUMMARY"
+          cat >> "$GITHUB_STEP_SUMMARY" <<END
+          ### $IMAGE
 
+          Digest: \`$DIGEST\`
+
+          Before installing it (docs/verifying-releases.md):
+
+          \`\`\`bash
+          gh attestation verify oci://$IMAGE@$DIGEST --repo $REPO
+          \`\`\`
+          END
+
+  # A job of its own, so that what builds the image cannot write to the release.
   attach-image-sboms:
     name: Attach image SBOMs to the release
-    # A job of its own so that the write permission on the release never sits in
-    # the job that builds the image.
-    needs: [discover, publish]
+    needs: publish
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: write # `gh release upload` attaches the image SBOMs to the release
+      contents: write # attach the lists to the release
     steps:
-      - name: Download the image SBOMs
+      - name: Take over the lists
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          pattern: image-sbom-*
-          path: security/sbom/
-          merge-multiple: true
+          name: image-sbom
+          path: sbom/
 
-      - name: Upload the image SBOMs as release assets
+      - name: Attach them
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.discover.outputs.tag }}
-          REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          gh release upload "$TAG" security/sbom/*-image.spdx.json security/sbom/*-image.cdx.json \
-            --clobber --repo "$REPO"
+          GH_REPO: ${{ github.repository }}
+        run: gh release upload "$TAG" sbom/*-image.spdx.json sbom/*-image.cdx.json --clobber

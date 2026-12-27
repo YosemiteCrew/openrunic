@@ -30,29 +30,28 @@ fn environment(service: &str) -> Vec<(String, String)> {
 }
 
 /// What the program reads and the file does not pass on. An installation that is started with it belongs to a practice,
-/// and the program takes it for one when nobody says otherwise. The others are for an assistant, which nobody can set
-/// up there yet.
-const NOT_PASSED: [&str; 12] = [
-    "OPENRUNIC_AGENT_API_BASE_URL",
-    "OPENRUNIC_AGENT_API_KEY",
-    "OPENRUNIC_AGENT_APPROVAL_SECRET",
-    "OPENRUNIC_AGENT_BASE_URL",
-    "OPENRUNIC_AGENT_DAILY_BUDGET_CENTS",
-    "OPENRUNIC_AGENT_FALLBACK_BASE_URL",
-    "OPENRUNIC_AGENT_FALLBACK_MODEL",
-    "OPENRUNIC_AGENT_MODEL",
-    "OPENRUNIC_AGENT_MONTHLY_BUDGET_CENTS",
-    "OPENRUNIC_AGENT_PHI_EGRESS",
-    "OPENRUNIC_AGENT_PROVIDER",
-    "OPENRUNIC_ENV",
-];
+/// and the program takes it for one when nobody says otherwise.
+const NOT_PASSED: [&str; 1] = ["OPENRUNIC_ENV"];
+
+/// The settings of somebody who has set up everything. Most of them are only asked for when another is there.
+fn everything(name: &str) -> Option<String> {
+    let value = match name {
+        "OPENRUNIC_AGENT_FALLBACK_BASE_URL" => "http://another-model:8000/v1",
+        "OPENRUNIC_AGENT_FALLBACK_MODEL" => "another-local-model",
+        "OPENRUNIC_AGENT_PHI_EGRESS" | "OPENRUNIC_AGENT_FALLBACK_PHI_EGRESS" => "configured-baa",
+        "OPENRUNIC_AGENT_PHI_EGRESS_AGREEMENT" => "The agreement of 2026",
+        "OPENRUNIC_AGENT_PHI_EGRESS_RESPONSIBLE_PARTY" => "The privacy officer",
+        _ => return with_an_assistant(name),
+    };
+    Some(value.to_owned())
+}
 
 #[tokio::test]
 async fn the_api_is_given_every_setting_that_it_reads() {
     let asked = Mutex::new(BTreeSet::new());
     let source = |name: &str| {
         asked.lock().unwrap().insert(name.to_owned());
-        with_an_assistant(name)
+        everything(name)
     };
     routes_of(source).await;
 
@@ -62,7 +61,7 @@ async fn the_api_is_given_every_setting_that_it_reads() {
         .collect();
     let asked = asked.into_inner().unwrap();
     assert!(
-        asked.contains("OIDC_ISSUER") && asked.len() > 10,
+        asked.contains("OIDC_ISSUER") && asked.len() > 24,
         "{asked:?}"
     );
     let missing: Vec<_> = asked.difference(&given).collect();

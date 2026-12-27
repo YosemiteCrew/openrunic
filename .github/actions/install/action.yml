@@ -1,0 +1,20 @@
+name: Install programs
+description: >
+  Installs programs the runner does not have, or has in another version. install.sh has the list.
+
+inputs:
+  programs:
+    description: Their names, with a space between them.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Install them
+      shell: bash
+      env:
+        PROGRAMS: ${{ inputs.programs }}
+      run: |
+        set -euo pipefail
+        read -ra programs <<< "$PROGRAMS"
+        bash "$GITHUB_ACTION_PATH/install.sh" "${programs[@]}"

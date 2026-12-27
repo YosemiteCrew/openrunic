@@ -13,11 +13,7 @@ const MARK: &str = concat!("no", "sec");
 
 /// A repository with the three lists, all of them empty but for what is given.
 fn with(files: &[(&str, &str)]) -> Repository {
-    let lists = [
-        (".grype.yaml", ""),
-        (".trivyignore", ""),
-        (".grant.yaml", ""),
-    ];
+    let lists = [(".grype.yaml", ""), (".trivyignore", ""), ("deny.toml", "")];
     let files = lists.iter().chain(files);
     files.fold(Repository::new(), |made, (path, text)| {
         made.with(path, text)
@@ -75,18 +71,28 @@ const TRIVY: &str = "# AVD-DS-0026 on the migration image: it runs once and ends
 AVD-DS-0026
 ";
 
-const GRANT: &str = "allow:
-  - MIT
-  - Apache-2.0
-require-license: false
-ignore-packages:
-  # Their metadata cannot be read. Owner: someone. Re-review by: 2027-01-01.
-  - some-package
-  - @some/package
-  - '@other/package'
-  - \"@another/package\"
-deny:
-  - ISC
+const DENY: &str = "[advisories]
+yanked = \"deny\"
+ignore = [
+  # The parser it is about only reads what we wrote. Owner: someone. Re-review by: 2027-01-01.
+  { id = \"EXAMPLE-3\", reason = \"the crate = \\\"it\\\" only reads what we wrote\" },
+  { crate = \"foo@1.2.3\", reason = \"taken back by its author\" }
+]
+unused-ignored-advisory = \"deny\"
+
+[licenses]
+allow = [
+  # Permissive.
+  \"MIT\",
+]
+# Packages with a licence that is not for everybody.
+exceptions = [
+  # Data and no code. Owner: someone. Re-review by: 2027-02-01.
+  { allow = [\"CDLA-Permissive-2.0\"], crate = \"some-package\" },
+]
+unused-license-exception = \"deny\"
+[licenses.private]
+registries = []
 ";
 
 #[test]
@@ -95,17 +101,16 @@ fn every_entry_is_found_with_the_date_above_it() {
         entries(&[
             (".grype.yaml", GRYPE),
             (".trivyignore", TRIVY),
-            (".grant.yaml", GRANT)
+            ("deny.toml", DENY)
         ]),
         [
             ".grype.yaml:4  EXAMPLE-1  2026-11-18",
             ".grype.yaml:8  EXAMPLE-2  2026-01-01",
             ".trivyignore:3  AVD-DS-0026  2026-11-18",
             // And nothing that is on the list of what is allowed anyway.
-            ".grant.yaml:7  some-package  2027-01-01",
-            ".grant.yaml:8  @some/package  2027-01-01",
-            ".grant.yaml:9  @other/package  2027-01-01",
-            ".grant.yaml:10  @another/package  2027-01-01",
+            "deny.toml:5  EXAMPLE-3  2027-01-01",
+            "deny.toml:6  foo@1.2.3  2027-01-01",
+            "deny.toml:18  some-package  2027-02-01",
         ]
     );
 }
@@ -199,30 +204,34 @@ fn an_example_in_a_comment_is_not_an_entry() {
 /// comes later would never let anything be due.
 #[test]
 fn an_entry_has_the_date_of_the_comment_that_it_was_written_under() {
-    let dated = "ignore-packages:\n  # Owner: someone. Re-review by: 2027-01-01.\n  - first\n";
+    let dated =
+        "ignore:\n  # Owner: someone. Re-review by: 2027-01-01.\n  - vulnerability: first\n";
     for (below, second) in [
-        ("  - second\n", "4  second  2027-01-01"),
-        ("\n  - second\n", "5  second  undated"),
-        ("  # Another one.\n  - second\n", "5  second  undated"),
+        ("  - vulnerability: second\n", "4  second  2027-01-01"),
+        ("\n  - vulnerability: second\n", "5  second  undated"),
         (
-            "  # Re-review by: 2028-01-01.\n  - second\n",
+            "  # Another one.\n  - vulnerability: second\n",
+            "5  second  undated",
+        ),
+        (
+            "  # Re-review by: 2028-01-01.\n  - vulnerability: second\n",
             "5  second  2028-01-01",
         ),
         // The first of two is what the comment begins with.
         (
-            "  # Re-review by: 2028-01-01.\n  # It was: Re-review by: 2026-01-01.\n  - second\n",
+            "  # Re-review by: 2028-01-01.\n  # It was: Re-review by: 2026-01-01.\n  - vulnerability: second\n",
             "6  second  2028-01-01",
         ),
         (
-            "  # Re-review by: 2028-01-01.\n\n  - second\n",
+            "  # Re-review by: 2028-01-01.\n\n  - vulnerability: second\n",
             "6  second  undated",
         ),
     ] {
         assert_eq!(
-            entries(&[(".grant.yaml", &format!("{dated}{below}"))]),
+            entries(&[(".grype.yaml", &format!("{dated}{below}"))]),
             [
-                ".grant.yaml:3  first  2027-01-01".to_owned(),
-                format!(".grant.yaml:{second}")
+                ".grype.yaml:3  first  2027-01-01".to_owned(),
+                format!(".grype.yaml:{second}")
             ],
             "{below}"
         );
@@ -244,49 +253,82 @@ fn an_entry_has_the_date_of_the_comment_that_it_was_written_under() {
 fn an_entry_that_cannot_be_read_is_refused_and_not_passed_over() {
     for (file, text, line) in [
         (
-            ".grant.yaml",
-            "ignore-packages:\n  - { name: some-package }\n",
-            "2 - - { name: some-package }",
+            ".grype.yaml",
+            "ignore: [{vulnerability: EXAMPLE-1}]\n",
+            "1 - ignore: [{vulnerability: EXAMPLE-1}]",
         ),
         (
-            ".grant.yaml",
-            "ignore-packages:\n  - 'some-package\"\n",
-            "2 - - 'some-package\"",
+            ".grype.yaml",
+            "\"ignore\":\n  - vulnerability: EXAMPLE-1\n",
+            "1 - \"ignore\":",
         ),
         (
-            ".grant.yaml",
-            "ignore-packages:\n  - some-package # Why not.\n",
-            "2 - - some-package # Why not.",
+            ".grype.yaml",
+            "{ignore: [{vulnerability: EXAMPLE-1}]}\n",
+            "1 - {ignore: [{vulnerability: EXAMPLE-1}]}",
         ),
         (
-            ".grant.yaml",
-            "ignore-packages:\n  -\n    some-package\n",
-            "2 - -",
+            ".grype.yaml",
+            "ignore:\n  [{vulnerability: EXAMPLE-1}]\n",
+            "2 - [{vulnerability: EXAMPLE-1}]",
         ),
         (
-            ".grant.yaml",
-            "ignore-packages:\n  [some-package]\n",
-            "2 - [some-package]",
+            "deny.toml",
+            "ignore = [\n  \"EXAMPLE-1\",\n]\n",
+            "2 - \"EXAMPLE-1\",",
         ),
         (
-            ".grant.yaml",
-            "ignore-packages: [some-package]\n",
-            "1 - ignore-packages: [some-package]",
+            "deny.toml",
+            "ignore = [\n  { id = \"EXAMPLE-1\" }, { id = \"EXAMPLE-2\" },\n]\n",
+            "2 - { id = \"EXAMPLE-1\" }, { id = \"EXAMPLE-2\" },",
         ),
         (
-            ".grant.yaml",
-            "Ignore-Packages: *others\n",
-            "1 - Ignore-Packages: *others",
+            "deny.toml",
+            "ignore = [\n  { id = \"EXAMPLE-1\",\n    reason = \"why\" },\n]\n",
+            "2 - { id = \"EXAMPLE-1\",",
         ),
         (
-            ".grant.yaml",
-            "\"ignore-packages\":\n  - some-package\n",
-            "1 - \"ignore-packages\":",
+            "deny.toml",
+            "exceptions = [\n  { allow = [\"MIT\"] },\n]\n",
+            "2 - { allow = [\"MIT\"] },",
         ),
         (
-            ".grant.yaml",
-            "{ignore-packages: [some-package]}\n",
-            "1 - {ignore-packages: [some-package]}",
+            "deny.toml",
+            "exceptions = [\n  { allow = [\"MIT\"], crate = \"foo\" }]\n",
+            "2 - { allow = [\"MIT\"], crate = \"foo\" }]",
+        ),
+        (
+            "deny.toml",
+            "ignore = [\"EXAMPLE-1\"]\n",
+            "1 - ignore = [\"EXAMPLE-1\"]",
+        ),
+        (
+            "deny.toml",
+            "ignore = [ # Why.\n]\n",
+            "1 - ignore = [ # Why.",
+        ),
+        ("deny.toml", "ignore=[\n]\n", "1 - ignore=["),
+        ("deny.toml", "  ignore = [\n  ]\n", "1 - ignore = ["),
+        ("deny.toml", "\"ignore\" = [\n]\n", "1 - \"ignore\" = ["),
+        (
+            "deny.toml",
+            "advisories.ignore = [\n]\n",
+            "1 - advisories.ignore = [",
+        ),
+        (
+            "deny.toml",
+            "advisories = { ignore = [\"EXAMPLE-1\"] }\n",
+            "1 - advisories = { ignore = [\"EXAMPLE-1\"] }",
+        ),
+        (
+            "deny.toml",
+            "allow = [\n  \"MIT\",\n  ignore = [\n]\n",
+            "3 - ignore = [",
+        ),
+        (
+            "deny.toml",
+            "[[licenses.exceptions]]\ncrate = \"foo\"\n",
+            "1 - [[licenses.exceptions]]",
         ),
         (
             ".grype.yaml",
@@ -322,8 +364,8 @@ fn an_entry_that_cannot_be_read_is_refused_and_not_passed_over() {
             "2 - there is a line break in it that is not a plain one",
         ),
         (
-            ".grant.yaml",
-            "ignore-packages:\n  # Why.\u{85}  - some-package\n",
+            ".grype.yaml",
+            "ignore:\n  # Why.\u{85}  - vulnerability: EXAMPLE-1\n",
             "2 - there is a line break in it that is not a plain one",
         ),
         (
@@ -350,12 +392,12 @@ fn an_entry_that_is_written_in_another_way_is_an_entry() {
     let grype =
         "Ignore:\n- vulnerability: EXAMPLE-1\n-   vulnerability:   EXAMPLE-2   # Why not.\n";
     let trivy = "  AVD-DS-0026\nAVD-DS-0002 exp:2027-01-01\r\nsome-secret-rule\n";
-    let grant = "ignore-packages: # Here they come.\n- some-package\n";
+    let deny = "ignore = []\nexceptions = [\n{ crate = \"some-package\", allow = [\"MIT\"] }\n]\n";
     assert_eq!(
         entries(&[
             (".grype.yaml", grype),
             (".trivyignore", trivy),
-            (".grant.yaml", grant)
+            ("deny.toml", deny)
         ]),
         [
             ".grype.yaml:2  EXAMPLE-1  undated",
@@ -363,7 +405,7 @@ fn an_entry_that_is_written_in_another_way_is_an_entry() {
             ".trivyignore:1  AVD-DS-0026  undated",
             ".trivyignore:2  AVD-DS-0002  undated",
             ".trivyignore:3  some-secret-rule  undated",
-            ".grant.yaml:2  some-package  undated",
+            "deny.toml:3  some-package  undated",
         ]
     );
 }
@@ -371,7 +413,7 @@ fn an_entry_that_is_written_in_another_way_is_an_entry() {
 /// It would look like a list with nothing in it, and go on looking like one.
 #[test]
 fn a_list_that_is_not_there_is_refused() {
-    for file in [".grype.yaml", ".trivyignore", ".grant.yaml"] {
+    for file in [".grype.yaml", ".trivyignore", "deny.toml"] {
         let made = with(&[]);
         fs::remove_file(made.path().join(file)).unwrap();
         let why = refusal(checked(&made, "2026-01-01"));
@@ -490,10 +532,9 @@ fn everything_that_this_repository_accepts_is_found() {
             String::new()
         }
     };
-    let grant = fs::read_to_string(root.join(".grant.yaml")).unwrap();
-    let packages = grant.lines().skip_while(|line| *line != "ignore-packages:");
-    let packages = packages.filter(|line| line.starts_with("  - ")).count();
-    assert_eq!(report.matches("  .grant.yaml:").count(), packages);
+    let deny = fs::read_to_string(root.join("deny.toml")).unwrap();
+    let entries = deny.lines().filter(|line| line.starts_with("  { "));
+    assert_eq!(report.matches("  deny.toml:").count(), entries.count());
 
     let pattern = format!("(//|/\\*) *{MARK}");
     let code = ["*.rs", "*.ts", "*.tsx", "*.js", "*.jsx", "*.mjs", "*.cjs"];

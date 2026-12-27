@@ -475,7 +475,7 @@ async fn a_database_that_is_late_is_waited_for() {
 fn without_an_address_that_can_be_used_nothing_is_tried() {
     let address = "postgres://user:secret@127.0.0.1:1/openrunic";
     let missing = "DATABASE_URL is not set. Copy .env.example to .env and fill it in, or run \
-                   'pnpm setup:selfhost'.";
+                   'cargo ops setup'.";
     let wrong = "the address of the database has to start with postgres:// or postgresql://";
     for (name, address, problem) in [
         ("DATABASE_URL", "", missing),

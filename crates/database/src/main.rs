@@ -205,7 +205,7 @@ fn database() -> Result<Database, String> {
     let Some(address) = setting("DATABASE_URL") else {
         return Err(
             "DATABASE_URL is not set. Copy .env.example to .env and fill it in, or run \
-             'pnpm setup:selfhost'."
+             'cargo ops setup'."
                 .to_owned(),
         );
     };

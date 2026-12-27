@@ -24,7 +24,6 @@ pub mod phi;
 pub mod pipelines;
 pub mod program;
 pub mod repo;
-pub mod retry_deferred;
 pub mod roadmap;
 pub mod safe_path;
 pub mod secrets;
@@ -76,11 +75,6 @@ pub const TASKS: &[Task] = &[
         name: "compose",
         about: "A Compose file, given as JSON, leaves no practice's server open.",
         run: compose::run,
-    },
-    Task {
-        name: "retry-deferred",
-        about: "Tries every upgrade that Dependabot holds back, and reports which ones work by now.",
-        run: retry_deferred::run,
     },
     Task {
         name: "fold-traffic",

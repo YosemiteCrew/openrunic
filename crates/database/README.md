@@ -148,7 +148,7 @@ The first two have to be true, and the last has to be false.
 
 ## Changing the tables
 
-1. Write the SQL in a new folder under `packages/database/prisma/migrations/`, named after the date
+1. Write the SQL in a new folder under `migrations/`, named after the date
    and what it does.
 2. Add its name to the end of `MIGRATIONS` in `src/migrate.rs`.
 3. Change the structs in `src/tables/`. A test compares every struct and every enum with the table

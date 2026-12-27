@@ -7,8 +7,8 @@
 use crate::support::Repository;
 use openrunic_xtask::Failure;
 use openrunic_xtask::advisories::{
-    Citation, EXEMPTIONS, Exemptions, Lookup, Placeholder, Scan, Scheme, Spelling, State,
-    citations, judge, look_up, look_up_all, problems, scan,
+    Citation, Lookup, PLACEHOLDERS, Placeholder, Scan, Scheme, Spelling, State, citations, judge,
+    look_up, look_up_all, problems, scan,
 };
 use openrunic_xtask::curl::Answer;
 use std::cell::RefCell;
@@ -53,7 +53,7 @@ mod finding {
     fn every_identifier_on_a_line_is_found_and_not_only_the_first() {
         let text = "\nCVE-2025-60876 # GHSA-f65p-4m7j-42xc / GHSA-fph4-wmhf-6fwf, GHSA-5jgf-p345-68v8:\n\
                     GHSA-ggr8-5vv4-36mx";
-        let found = citations(text, "pnpm-workspace.yaml");
+        let found = citations(text, "deny.toml");
         assert_eq!(
             ids(&found),
             [
@@ -140,51 +140,31 @@ mod finding {
     }
 }
 
-mod exempting {
+mod making_up {
     use super::*;
 
     const EXAMPLE: &str = concat!("GHSA-", "r8f6-24hv-cj3g");
     const MISTYPED: &str = concat!("GHSA-", "aa-bb-cc");
-    const ONLY_IN_NOTES: Exemptions<'_> = Exemptions {
-        endings: &[],
-        placeholders: &[
-            Placeholder {
-                id: MISTYPED,
-                documents: &["notes.md"],
-                why: "the case under test",
-            },
-            Placeholder {
-                id: EXAMPLE,
-                documents: &["notes.md"],
-                why: "the control",
-            },
-        ],
-    };
+    const ONLY_IN_NOTES: &[Placeholder] = &[
+        Placeholder {
+            id: MISTYPED,
+            documents: &["notes.md"],
+            why: "the case under test",
+        },
+        Placeholder {
+            id: EXAMPLE,
+            documents: &["notes.md"],
+            why: "the control",
+        },
+    ];
 
     #[test]
-    fn what_a_test_makes_up_is_not_looked_up() {
+    fn this_check_does_not_excuse_itself() {
         let made = Repository::new()
-            .with("scripts/ci/some.test.mjs", format!("// {EXAMPLE}"))
-            .with("top.test.mjs", format!("// {REAL}"))
-            .with("scripts/ci/.test.mjs", format!("// {REAL}"))
-            .with("scripts/ci/some.test.mjs.md", format!("// {REAL}"))
-            // The check does not excuse itself.
-            .with("crates/xtask/src/advisories.rs", format!("// {REAL}"));
-        let scanned = scan(made.path(), &EXEMPTIONS).unwrap();
-        assert_eq!(ids(&scanned.excluded), [EXAMPLE, REAL]);
-        let files: Vec<_> = scanned
-            .cited
-            .iter()
-            .map(|cited| cited.file.as_str())
-            .collect();
-        assert_eq!(
-            files,
-            [
-                "crates/xtask/src/advisories.rs",
-                "scripts/ci/.test.mjs",
-                "scripts/ci/some.test.mjs.md"
-            ]
-        );
+            .with("crates/xtask/src/advisories.rs", format!("// {REAL}"))
+            .with("crates/xtask/tests/xtask/advisories.rs", REAL);
+        let scanned = scan(made.path(), PLACEHOLDERS).unwrap();
+        assert_eq!(ids(&scanned.cited), [REAL, REAL]);
     }
 
     /// The same made-up identifier explains what one is in one file, and would justify an exception
@@ -192,21 +172,12 @@ mod exempting {
     #[test]
     fn a_placeholder_is_excused_only_in_the_document_it_was_declared_for() {
         let made = Repository::new()
-            .with(
-                "pnpm-workspace.yaml",
-                format!("  # {EXAMPLE}: mysql2 override\n"),
-            )
-            .with(
-                ".github/workflows/advisory-ids.yml",
-                format!("# {EXAMPLE} is unreal\n"),
-            );
-        let scanned = scan(made.path(), &EXEMPTIONS).unwrap();
+            .with("deny.toml", format!("  # {EXAMPLE}: not reachable\n"))
+            .with("notes.md", format!("# {EXAMPLE} is unreal\n"));
+        let scanned = scan(made.path(), ONLY_IN_NOTES).unwrap();
         let example = |file| citation(EXAMPLE, Scheme::Ghsa, file, 1);
-        assert_eq!(
-            scanned.placeheld,
-            [example(".github/workflows/advisory-ids.yml")]
-        );
-        assert_eq!(scanned.cited, [example("pnpm-workspace.yaml")]);
+        assert_eq!(scanned.placeheld, [example("notes.md")]);
+        assert_eq!(scanned.cited, [example("deny.toml")]);
     }
 
     /// Excusing it would excuse a spelling and not an identifier, and saying that it appears nowhere
@@ -214,81 +185,60 @@ mod exempting {
     #[test]
     fn a_placeholder_no_register_could_have_issued_is_named_as_that_and_not_excused() {
         let made = Repository::new().with("notes.md", format!("{MISTYPED} and {EXAMPLE}\n"));
-        let scanned = scan(made.path(), &ONLY_IN_NOTES).unwrap();
+        let scanned = scan(made.path(), ONLY_IN_NOTES).unwrap();
         assert_eq!(ids(&scanned.placeheld), [EXAMPLE]);
         assert_eq!(ids(&scanned.cited), [MISTYPED]);
         assert_eq!(
-            problems(&scanned, &ONLY_IN_NOTES),
+            problems(&scanned, ONLY_IN_NOTES),
             [format!(
                 "{MISTYPED} is declared as a placeholder (the case under test), and no register \
-                 could have issued it: an exemption is for an identifier a document names, not for \
-                 a spelling"
+                 could have issued it: a placeholder is an identifier a document names, not a \
+                 spelling"
             )]
         );
     }
 
     #[test]
-    fn finding_nothing_at_all_is_a_problem_and_so_is_an_exemption_nobody_needs() {
+    fn finding_nothing_at_all_is_a_problem_and_so_is_a_placeholder_nobody_needs() {
         let one = || vec![citation(REAL, Scheme::Ghsa, "a", 1)];
-        let placeheld: Vec<_> = EXEMPTIONS
-            .placeholders
+        let named = PLACEHOLDERS
             .iter()
-            .map(|placeholder| citation(placeholder.id, Scheme::Ghsa, "a", 1))
-            .collect();
+            .map(|placeholder| citation(placeholder.id, Scheme::Ghsa, "a", 1));
         let all = Scan {
             cited: one(),
-            excluded: one(),
-            placeheld,
+            placeheld: named.collect(),
         };
-        assert_eq!(problems(&all, &EXEMPTIONS), [""; 0]);
+        assert_eq!(problems(&all, PLACEHOLDERS), [""; 0]);
 
         let nothing = Scan {
             cited: vec![],
-            ..Scan { ..all }
+            ..all
         };
-        let [problem] = &problems(&nothing, &EXEMPTIONS)[..] else {
+        let [problem] = &problems(&nothing, PLACEHOLDERS)[..] else {
             panic!("one problem");
         };
         assert!(problem.ends_with("this check read nothing"), "{problem}");
 
-        let unused = Scan {
-            cited: one(),
-            excluded: vec![],
-            ..nothing
-        };
-        let [problem] = &problems(&unused, &EXEMPTIONS)[..] else {
-            panic!("one problem");
-        };
-        assert!(
-            problem.contains("ends in .test.mjs: delete the exemption"),
-            "{problem}"
-        );
-        // Having no such exemption at all is how it should be, and nothing to complain about.
-        let none = Exemptions {
-            endings: &[],
-            ..EXEMPTIONS
-        };
-        assert_eq!(problems(&unused, &none), [""; 0]);
-
         let nowhere = Scan {
             cited: one(),
-            excluded: one(),
             placeheld: vec![],
         };
-        let found = problems(&nowhere, &EXEMPTIONS);
-        assert_eq!(found.len(), EXEMPTIONS.placeholders.len());
+        let found = problems(&nowhere, PLACEHOLDERS);
+        assert_eq!(found.len(), PLACEHOLDERS.len());
         for problem in found {
             assert!(
                 problem.ends_with("it appears nowhere: delete the entry"),
                 "{problem}"
             );
         }
+        // Having none is how it should be, and nothing to complain about.
+        assert_eq!(problems(&nowhere, &[]), [""; 0]);
     }
 
     #[test]
     fn a_binary_file_names_nothing() {
         let made = Repository::new().with("blob.bin", format!("{REAL}\0\n"));
-        assert_eq!(scan(made.path(), &EXEMPTIONS), Ok(Scan::default()));
+        assert_eq!(scan(made.path(), PLACEHOLDERS), Ok(Scan::default()));
     }
 }
 
@@ -298,8 +248,8 @@ mod this_repository {
 
     #[test]
     fn has_no_problem_and_names_no_identifier_that_cannot_exist() {
-        let scanned = scan(&this_repository(), &EXEMPTIONS).unwrap();
-        assert_eq!(problems(&scanned, &EXEMPTIONS), [""; 0]);
+        let scanned = scan(&this_repository(), PLACEHOLDERS).unwrap();
+        assert_eq!(problems(&scanned, PLACEHOLDERS), [""; 0]);
         for cited in scanned.cited.iter().chain(&scanned.placeheld) {
             assert_eq!(
                 cited.scheme.spelling(&cited.id),
@@ -307,7 +257,7 @@ mod this_repository {
                 "{cited:?}"
             );
         }
-        for placeholder in EXEMPTIONS.placeholders {
+        for placeholder in PLACEHOLDERS {
             assert!(ids(&scanned.placeheld).contains(&placeholder.id));
             assert!(!ids(&scanned.cited).contains(&placeholder.id));
         }
@@ -519,7 +469,7 @@ mod judging {
             detail: detail.map(str::to_owned),
             scheme: Scheme::Ghsa,
             sites: vec![
-                citation(id, Scheme::Ghsa, "pnpm-workspace.yaml", 7),
+                citation(id, Scheme::Ghsa, "deny.toml", 7),
                 citation(id, Scheme::Ghsa, "ops/Dockerfile", 12),
             ],
         }
@@ -553,9 +503,9 @@ mod judging {
             what,
             "advisories: 2 identifier(s) do not exist\n\n\
              \x20 A  not found in somewhere\n\
-             \x20   cited at pnpm-workspace.yaml:7, ops/Dockerfile:12\n\n\
+             \x20   cited at deny.toml:7, ops/Dockerfile:12\n\n\
              \x20 C  never asked for\n\
-             \x20   cited at pnpm-workspace.yaml:7, ops/Dockerfile:12\n\n\
+             \x20   cited at deny.toml:7, ops/Dockerfile:12\n\n\
              The comment is probably describing a real advisory under the wrong id. Find the\n\
              one it means and correct the identifier - deleting the reference instead leaves\n\
              the exception with nothing a later reader can check it against."
@@ -572,7 +522,7 @@ mod judging {
             what,
             "advisories: 1 real identifier(s) outgrew the local syntax\n\n\
              \x20 A  why\n\
-             \x20   cited at pnpm-workspace.yaml:7, ops/Dockerfile:12\n\n\
+             \x20   cited at deny.toml:7, ops/Dockerfile:12\n\n\
              The citation is real. Add the letter to the alphabet of its scheme and the identifier to\n\
              the tests; do not replace or delete the citation."
         );
@@ -633,16 +583,12 @@ mod running {
             *) printf '{}\n200' ;;
         esac"#;
 
-    /// One that names everything the exemptions of this repository are for, and this.
+    /// One that names every placeholder of this repository, and this.
     fn naming(notes: &str) -> Repository {
-        let [shape, example] = EXEMPTIONS.placeholders else {
-            panic!("two placeholders");
-        };
-        Repository::new()
-            .with(shape.documents[0], shape.id)
-            .with(example.documents[0], example.id)
-            .with("a.test.mjs", REAL)
-            .with("notes.md", notes)
+        let made = Repository::new().with("notes.md", notes);
+        PLACEHOLDERS.iter().fold(made, |made, placeholder| {
+            made.with(placeholder.documents[0], placeholder.id)
+        })
     }
 
     /// How it went, and what curl was told.
@@ -737,8 +683,7 @@ mod running {
         assert_eq!(
             serde_json::from_str::<Value>(&ran.out).unwrap(),
             json!({
-                "cited": [{ "id": "GO-2026-4337", "kind": "go", "file": "notes.md", "line": 2 }],
-                "exempt": 1
+                "cited": [{ "id": "GO-2026-4337", "kind": "go", "file": "notes.md", "line": 2 }]
             })
         );
         assert_eq!((heard, heard_again), (String::new(), String::new()));

@@ -155,7 +155,7 @@ fn the_installation_is_the_one_the_program_is_in_or_else_the_one_around_the_call
     let root =
         |from: &str, command: &str| folder.run_from(from, command, &["verify-backup"]).stopped();
     let is = |root: &str| {
-        format!("No backup found in ~/{root}/backups. Run `openrunic-ops backup` first.\n")
+        format!("No backup found in ~/{root}/backups. Run `cargo ops backup` first.\n")
     };
 
     assert_eq!(

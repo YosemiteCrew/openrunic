@@ -29,9 +29,6 @@ const INDENT: u8 = 2;
 /// How often a document is laid out again when that still changes something.
 const MOST_RUNS: usize = 10;
 
-/// The package manager writes this file, and would undo the layout the next time it runs.
-const LEFT_ALONE: &str = "pnpm-lock.yaml";
-
 /// A language that documents are written in.
 struct Language {
     /// How the names of its files end, and what a code block in Markdown calls it.
@@ -136,7 +133,7 @@ impl Language {
     fn of(path: &str) -> Option<&'static Self> {
         let name = path.rsplit('/').next()?;
         let (_, ending) = name.rsplit_once('.')?;
-        Self::called(ending).filter(|_| name != LEFT_ALONE)
+        Self::called(ending)
     }
 
     fn called(name: &str) -> Option<&'static Self> {

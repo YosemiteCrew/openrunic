@@ -76,7 +76,7 @@ fn what_no_page_can_use_or_draw_is_no_component() {
 
 #[test]
 fn a_library_that_is_not_there_is_refused() {
-    let made = Repository::new().with("packages/ui/src/actions.rs", CARD);
+    let made = Repository::new().with("crates/web/src/actions.rs", CARD);
     let Err(Failure::CouldNotRun(why)) = run(made.path(), &[]) else {
         panic!("it passed without a component");
     };

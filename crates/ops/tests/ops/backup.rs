@@ -94,7 +94,7 @@ Taking a backup
   contents  9 rows across 4 tables
   took      0.0s
 
-A backup nobody has restored is a hypothesis. Run `openrunic-ops verify-backup`.
+A backup nobody has restored is a hypothesis. Run `cargo ops verify-backup`.
 "
     );
     assert_eq!(said, expected);
@@ -670,7 +670,7 @@ fn the_newest_backup_is_the_one_that_is_meant() {
     let database = Database::new(PRACTICE);
     let installation = Installation::with(&database);
     let folder = &installation.folder;
-    let missing = "No backup found in ~/backups. Run `openrunic-ops backup` first.\n";
+    let missing = "No backup found in ~/backups. Run `cargo ops backup` first.\n";
     assert_eq!(installation.run(&["verify-backup"]).stopped(), missing);
     // These are not the names it gives.
     for name in [
@@ -842,7 +842,7 @@ fn a_restore_does_not_apply_what_somebody_goes_back_from() {
 
 The data is back, but the API cannot use it yet. This release has 1 migration(s)
 that the backup does not have, and none was applied. To go on with this release,
-run `openrunic-ops upgrade`. To go back to an earlier one, check that out and run
+run `cargo ops upgrade`. To go back to an earlier one, check that out and run
 `docker compose up --detach --build`.
 ";
     assert!(said.ends_with(expected), "{said}");

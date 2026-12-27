@@ -15,7 +15,7 @@ use serde_json::Value;
 
 use crate::{Arguments, Error, Output, typed_path};
 
-const USAGE: &str = "openrunic-ops terminology verify --manifest <path> --content <path>
+const USAGE: &str = "cargo ops terminology verify --manifest <path> --content <path>
                                  [--format ndjson|tsv] [--emit <path>]";
 
 /// Checks a code system, and writes its rows when asked to.

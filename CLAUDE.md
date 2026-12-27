@@ -192,7 +192,7 @@ Before declaring a task finished, run and pass, scoped to what you changed:
   reaches the default branch, `main`. It does fire later, at the next `dev` -> `main`
   promotion - 11 issues closed exactly that way between 2026-08-14 and 2026-08-17, each within
   three seconds of the promotion merge, at promotions of 7, 6 and 8 commits (`git rev-list
---count <merge>^1..<merge>^2`, which excludes the merge commit, the same basis as
+  --count <merge>^1..<merge>^2`, which excludes the merge commit, the same basis as
   `main..dev`). It has never had the chance to fire at a larger one: the 76-commit promotion
   (PR #230) named 11 issues and all 11 had been closed by hand seven days earlier. The absence
   of evidence above 8 commits is an absence of subjects, not an absence of firings - do not

@@ -1,1 +1,2 @@
-pnpm exec commitlint --edit "$1"
+# For a clone that still has its hooks from the time before Rust. A new one uses crates/xtask/hooks.
+exec crates/xtask/hooks/commit-msg "$@"

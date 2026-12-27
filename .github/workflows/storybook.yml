@@ -1,24 +1,13 @@
-name: Storybook
+name: Design System
 
-# The component library's own gate, kept out of ci.yaml on purpose: it needs a real
-# browser, so it is the slowest thing in the repository per changed file, and it is the
-# only stage that publishes anything. Its aggregate below, `Storybook Required`, is required on
-# the `dev` ruleset and not on `main` - see ADR-0003 for why the `main` list is shorter.
+# Every component of the design system, in every state it has, in a real browser: it is drawn, nothing
+# runs out of its box, and axe finds nothing that would keep somebody from using it.
 #
-# What runs here:
-#   1. `storybook build`, which is both the compile check and the artifact that Pages
-#      serves.
-#   2. Every CSF3 story executed in a pinned headless Chromium: the story renders, its
-#      play function runs, and axe checks the rendered result. A story error or an axe
-#      violation fails the job (.storybook/preview.ts sets `a11y.test: 'error'`).
+# The gallery is what they are looked at in. It is a folder with a page for each of them, and what is
+# on `main` is published, so that anybody can look.
 #
-# The suite is Storybook's Vitest addon rather than @storybook/test-runner. The test
-# runner's current release supports Storybook 10 only, and for a Vite-based framework the
-# addon is the path Storybook maintains: same builder, same .storybook config, same
-# preview annotations, so a passing test means the story is correct as the workshop draws
-# it. The trade is that the suite exercises the story modules through Storybook's Vite
-# pipeline rather than the files in storybook-static; both come out of the same builder
-# and the same config, and the build above is what proves the static output compiles.
+# This file and its last job have the name of a tool that is gone, because the rules of `dev` ask for
+# `Storybook Required`.
 
 on:
   pull_request: {}
@@ -31,15 +20,24 @@ concurrency:
   group: storybook-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
-permissions:
-  contents: read
+permissions: {}
+
+env:
+  # As in ci.yaml.
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
-  stories:
-    name: Build Storybook and run story tests
+  components:
+    name: Test every component
     runs-on: ubuntu-latest
-    timeout-minutes: 25
-
+    timeout-minutes: 45
+    permissions:
+      contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -47,150 +45,89 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
-      - name: Setup
-        uses: ./.github/actions/setup
-
-      # The browser binaries are the only large download this job makes, and their
-      # version is pinned by the lockfile, so the lockfile hash is the exact cache key:
-      # a Playwright bump invalidates it and nothing else does. The install step below
-      # is a no-op on a hit, which is why it stays outside the `if`.
-      - name: Cache Playwright browsers
-        id: playwright-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Install Rust
+        uses: ./.github/actions/rust
         with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('**/pnpm-lock.yaml') }}
+          cache: build
 
-      # Chromium only. The suite pins one browser (see vitest.storybook.config.ts) so the
-      # rendering it checks is identical on every run; --with-deps installs the system
-      # libraries the runner image does not carry.
-      - name: Install Chromium
-        run: pnpm --filter @openrunic/ui exec playwright install --with-deps chromium
+      - name: Make the gallery
+        run: cargo run --locked --package openrunic-ui --bin openrunic-gallery -- --write target/gallery
 
-      - name: Build Storybook
-        run: pnpm --filter @openrunic/ui run build-storybook
+      # What the gallery lists is what is tested, and a gallery that lists nothing fails this.
+      - name: Test every component
+        env:
+          OPENRUNIC_E2E_GALLERY_URL: file://${{ github.workspace }}/target/gallery/index.html
+        run: cargo run --locked --package openrunic-browser-tests -- components
 
-      - name: Run story tests (interactions + axe)
-        run: pnpm --filter @openrunic/ui run test-storybook
-
-      # Uploaded on every event, not just main: a reviewer can download the built
-      # workshop from a pull request run, and the deploy job below consumes this same
-      # artifact instead of building the site a second time.
-      - name: Upload built Storybook
+      - name: Keep the report
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: storybook-static
-          path: packages/ui/storybook-static
-          if-no-files-found: error
+          name: component-tests
+          path: target/browser-tests
+          if-no-files-found: warn
           retention-days: 7
+
+      # For every change and not only for `main`, so that a reviewer can look at it.
+      - name: Hand over the gallery
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: gallery
+          path: target/gallery
+          if-no-files-found: error
+          retention-days: 30
 
   publish:
     name: Publish to GitHub Pages
-    needs: stories
-    # Only the released branch is published, so the public component library always
-    # matches main. Pull requests and dev pushes build and test the same Storybook and
-    # stop at the artifact.
+    needs: components
+    # What anybody can look at is what was released.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: read # read-only: nothing here writes to the repository
-      pages: write # the write scope for the deployment itself
-      id-token: write # exchanged by deploy-pages for a short-lived deployment token
+      pages: write # publish the pages
+      id-token: write # prove to GitHub Pages which workflow this is
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
-
     steps:
-      # Storybook builds every asset URL relative to the page, so the site works unchanged
-      # under the /openrunic/ project-pages path. configure-pages still runs: it is what
-      # resolves the site's own URL for the environment link below.
-      - name: Configure Pages
-        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
-
-      - name: Download built Storybook
+      # The site is not at the root of its host, so every address in the gallery is relative.
+      - name: Take over the gallery
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          name: storybook-static
-          path: storybook-static
+          name: gallery
+          path: gallery
 
-      - name: Upload Pages artifact
+      - name: Upload it
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
-          path: storybook-static
+          path: gallery
 
-      # Fails until Pages is enabled for the repository with "GitHub Actions" as the
-      # source (Settings > Pages). That is a one-time manual step; the aggregate below
-      # treats a skipped publish as a pass, so pull requests are unaffected either way.
-      - name: Deploy to GitHub Pages
+      - name: Deploy it
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
-  story-coverage:
-    name: Story coverage
-    # scripts/ci/story-coverage.mjs fails a PR that adds a new packages/ui
-    # component with no sibling Storybook story. This workflow has no `core`
-    # job of its own to gate on (unlike ci.yaml) - `stories` above runs
-    # unconditionally for the same reason, so this does too. Pure
-    # node:fs/path/child_process, no pnpm install needed.
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          # story-coverage.mjs diffs added files against the merge base, so
-          # full history must be present.
-          fetch-depth: 0
-          persist-credentials: false
-
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version-file: .nvmrc
-
-      - name: Compute base SHA
-        id: base
-        env:
-          GITHUB_EVENT_NAME: ${{ github.event_name }}
-          EVENT_BEFORE: ${{ github.event.before }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
-        run: ./scripts/ci/compute-base-sha.sh >> "$GITHUB_OUTPUT"
-
-      - name: Every new component needs a story
-        env:
-          BASE_SHA: ${{ steps.base.outputs.sha }}
-        run: |
-          set -euo pipefail
-          # Fail closed, matching compute-base-sha.sh's own contract: an empty
-          # sha means no trustworthy base was found, not "nothing changed".
-          if [ -z "$BASE_SHA" ]; then
-            echo "::error::No trustworthy base SHA to diff against - cannot verify story coverage."
-            exit 1
-          fi
-          node scripts/ci/story-coverage.mjs --base "$BASE_SHA" --head HEAD
-
   storybook-required:
     name: Storybook Required
-    # The one check to mark required on the branch rulesets for this workflow, following
-    # the same fail-closed shape as `CI Required` in ci.yaml.
     if: always()
-    needs: [stories, publish, story-coverage]
+    needs: [components, publish]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Aggregate stage results
+      # A job that was cancelled or left out has found nothing. Only the one that publishes may be left
+      # out, because it runs on `main` alone.
+      - name: Look at the result of every job
         env:
           RESULTS: ${{ toJSON(needs) }}
         run: |
-          set -euo pipefail
-          echo "$RESULTS"
-          # `skipped` passes: publish only runs on a push to main, so it is skipped on
-          # every pull request and merge-queue run. `cancelled` fails: an aggregate built
-          # on !cancelled() lets a cancelled dependency through as a pass.
-          if ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}; then
-            echo "Storybook Required: at least one stage failed or was cancelled"
+          bad=$(jq -r '
+            to_entries[]
+            | select(.value.result != "success")
+            | select(.key == "publish" and .value.result == "skipped" | not)
+            | "\(.key): \(.value.result)"
+          ' <<< "$RESULTS")
+          if [[ -n $bad ]]; then
+            echo "::error::Not every job of this run has succeeded."
+            echo "$bad"
             exit 1
           fi
-          echo "Storybook Required: ok"

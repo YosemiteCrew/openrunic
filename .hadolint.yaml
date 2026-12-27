@@ -1,22 +1,14 @@
-# hadolint configuration.
-#
-# Findings are fixed rather than ignored here as a rule. The one exception is
-# below, and it is a case where the tool's advice and this image's goal genuinely
-# point in opposite directions.
+# What hadolint, which reads the Dockerfiles in .github/workflows/ci.yaml, does not have to say.
+
 ignored:
-  # DL3059 - "multiple consecutive RUN instructions, consider consolidation".
+  # DL3059: "Multiple consecutive RUN instructions. Consider consolidation."
   #
-  # The advice is about layer count. These builds care about layer *reuse*: the
-  # dependency install, the Prisma generate and the turbo build are separate
-  # layers precisely so that editing a source file re-runs the build without
-  # re-running the install, which is the difference between a fast rebuild and a
-  # slow one on every developer machine and every CI run.
-  #
-  # The layers are also discarded. Each of these is in a builder stage, and the
-  # runtime images copy a tree out of them, so consolidating would trade real
-  # cache hits for a saving that never reaches the shipped image.
+  # It is about how many layers an image has. For us it matters more which of them can be used again:
+  # with the packages in a layer of their own, somebody who changes a line of our code does not compile
+  # all of them once more. And these layers are in a stage that only builds, so none of them is in the
+  # image that a clinic installs.
   - DL3059
 
-# Trust only the registry the base images are actually pinned to.
+# The only registry that the images we build on come from.
 trustedRegistries:
   - docker.io

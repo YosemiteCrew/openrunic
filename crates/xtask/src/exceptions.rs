@@ -32,7 +32,7 @@ struct Source {
 }
 
 /// All of them. A scanner that is no longer used takes its entry here along.
-const SOURCES: [Source; 3] = [
+const SOURCES: [Source; 4] = [
     Source {
         file: ".grype.yaml",
         what: "vulnerability exception",
@@ -46,10 +46,16 @@ const SOURCES: [Source; 3] = [
         accepts: first_word,
     },
     Source {
-        file: ".grant.yaml",
+        file: "deny.toml",
+        what: "vulnerability exception",
+        list: Some("ignore"),
+        accepts: table,
+    },
+    Source {
+        file: "deny.toml",
         what: "licence exception",
-        list: Some("ignore-packages"),
-        accepts: package,
+        list: Some("exceptions"),
+        accepts: table,
     },
 ];
 
@@ -88,7 +94,11 @@ pub fn run(root: &Path, arguments: &[String]) -> Result<(), Failure> {
 
     let mut accepted = Vec::new();
     for source in &SOURCES {
-        accepted.extend(listed(&read(root, source.file)?, source)?);
+        let text = read(root, source.file)?;
+        accepted.extend(match source.list {
+            Some(list) if source.file.ends_with(".toml") => in_brackets(&text, source, list)?,
+            _ => listed(&text, source)?,
+        });
     }
     accepted.extend(marked(root)?);
 
@@ -190,21 +200,76 @@ fn listed(text: &str, source: &Source) -> Result<Vec<Accepted>, Failure> {
             key(about).is_some()
         };
         if !is_read {
-            return Err(Failure::CouldNotRun(format!(
-                "cannot parse {}:{number} - {about}",
-                source.file
-            )));
+            return Err(not_read(source, number, about));
         }
     }
     Ok(accepted)
 }
 
+/// Everything that a list in a TOML file accepts.
+///
+/// It begins with `name = [`, it ends with `]`, and every entry in between has a line of its own. TOML
+/// has other ways of writing the same, and none of them is known here.
+fn in_brackets(text: &str, source: &Source, wanted: &str) -> Result<Vec<Accepted>, Failure> {
+    let lines: Vec<_> = text.lines().collect();
+    let mut accepted = Vec::new();
+    let mut list = None;
+    for (index, line) in lines.iter().enumerate() {
+        let about = line.trim();
+        if about.is_empty() || about.starts_with('#') {
+            continue;
+        }
+        let number = index + 1;
+        let is_read = match (list, line.split_once(" = ")) {
+            (Some(_), _) if *line == "]" => {
+                list = None;
+                true
+            }
+            (Some(list), _) if list == wanted => (source.accepts)(line).is_some_and(|id| {
+                accepted.push(Accepted {
+                    file: source.file.to_owned(),
+                    line: number,
+                    what: source.what,
+                    id: id.to_owned(),
+                    date: date_above(&lines, index, "#", |line| (source.accepts)(line).is_some()),
+                });
+                true
+            }),
+            (Some(_), _) => about.starts_with(['"', '{']),
+            (None, Some((name, "["))) => {
+                list = Some(name);
+                is_name(name)
+            }
+            (None, Some((name, value))) => {
+                is_name(name) && !value.starts_with('{') && (name != wanted || value == "[]")
+            }
+            (None, None) => {
+                let section = line
+                    .strip_prefix('[')
+                    .and_then(|line| line.strip_suffix(']'));
+                section.is_some_and(|section| section.split('.').all(is_name))
+            }
+        };
+        if !is_read {
+            return Err(not_read(source, number, about));
+        }
+    }
+    Ok(accepted)
+}
+
+fn not_read(source: &Source, number: usize, about: &str) -> Failure {
+    Failure::CouldNotRun(format!("cannot parse {}:{number} - {about}", source.file))
+}
+
 /// The two sides of a line like `name: value`. Another way of writing a key is not known here.
 fn key(line: &str) -> Option<(&str, &str)> {
     let (name, value) = line.split_once(':')?;
+    is_name(name).then_some((name, value))
+}
+
+fn is_name(text: &str) -> bool {
     let is_plain = |letter: char| letter.is_ascii_alphanumeric() || letter == '-';
-    let is_name = name.starts_with(char::is_alphabetic) && name.chars().all(is_plain);
-    is_name.then_some((name, value))
+    text.starts_with(char::is_alphabetic) && text.chars().all(is_plain)
 }
 
 /// `- vulnerability: EXAMPLE-1`
@@ -213,14 +278,15 @@ fn vulnerability(line: &str) -> Option<&str> {
     first_word(item.strip_prefix("vulnerability:")?)
 }
 
-/// `- some-package`, in quotes or without them.
-fn package(line: &str) -> Option<&str> {
-    let item = line.trim_start().strip_prefix('-')?.trim();
-    let within = |quote| item.strip_prefix(quote)?.strip_suffix(quote);
-    let name = within('\'').or_else(|| within('"')).unwrap_or(item);
-    let starts_a_name = |letter: char| letter == '@' || letter.is_ascii_alphanumeric();
-    let ends_a_name = |letter: char| letter.is_whitespace() || matches!(letter, '\'' | '"');
-    (name.starts_with(starts_a_name) && !name.contains(ends_a_name)).then_some(name)
+/// `{ id = "EXAMPLE-1", reason = "why" },`, or a package by the name of `crate`.
+fn table(line: &str) -> Option<&str> {
+    let line = line.trim();
+    let inside = line.strip_suffix(',').unwrap_or(line);
+    let inside = inside.strip_prefix('{')?.strip_suffix('}')?;
+    let value = |name| Some(inside.split_once(name)?.1.split_once('"')?.0);
+    let id = value(" id = \"").or_else(|| value(" crate = \""))?;
+    // With another one on the same line, only the first would be found.
+    (!inside.contains(['{', '}'])).then_some(id)
 }
 
 /// What a line begins with, unless it is a comment.

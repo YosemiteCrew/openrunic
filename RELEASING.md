@@ -70,30 +70,24 @@ anywhere near patients.
 - Components are tagged independently with component-scoped tags:
 
   ```text
-  web-vX.Y.Z    # apps/web
-  api-vX.Y.Z    # apps/api
+  web-vX.Y.Z    # crates/web
+  api-vX.Y.Z    # crates/api
   ```
 
-  Packages (`types`, `fhir`, `database` and the rest of `packages/`) version with the app releases
-  unless they are published independently later.
+  Every other crate has the same version and is not published by itself.
 
-- Every tag points at a commit on `main` that passed the full CI matrix.
+- Every tag points at a commit on `main` that passed CI.
 
-### Why `apps/portal` has no component tag
+### Why the patient portal has no component tag
 
-The patient portal ships in the source tree and its `package.json` version moves with the apps at
-every release, but it deliberately has **no `portal-vX.Y.Z` tag**.
+The patient portal ships in the source tree, and its version moves with every other crate at every
+release, but it deliberately has **no `portal-vX.Y.Z` tag**.
 
-A component tag exists to publish and attest one container image. The discovery job in
-`.github/workflows/release-attest.yml` finds images by looking for Dockerfiles, and the tree
-contains exactly two: `apps/api/Dockerfile` and `apps/web/Dockerfile`. The portal has none, so
-there is no image a portal tag could point at.
-
-Worse than nothing, in fact. That job recognises a component-scoped tag by matching `api-v*` or
-`web-v*`; an unrecognised tag is treated as unscoped and publishes **every** image it finds. A
-`portal-v0.1.0` tag would therefore republish the api and web images under a portal version number,
-which is the opposite of what the tag claims. The portal gets a component tag when it gets a
-Dockerfile and the discovery job learns to match it, and not before.
+A component tag exists to publish and attest one container image, and
+`.github/workflows/release-attest.yml` knows two: `api-v*` is `crates/api/Dockerfile`, and `web-v*` is
+`crates/web/Dockerfile`. The portal has no Dockerfile, so there is no image a portal tag could point
+at, and a release under one would publish nothing. The portal gets a component tag when it gets a
+Dockerfile and that workflow learns its name, and not before.
 
 ## Files that must stay identical on dev and main
 
@@ -112,7 +106,7 @@ edit, or otherwise behave badly when the two branches diverge. Keep these identi
 
 Three of those are configuration; `SECURITY.md`, the pull-request template and the issue forms are
 prose, which is the half that rots quietly, because nothing bumps a sentence at release time.
-`check:version-claims` holds those three to naming no version - see step 3.
+`cargo xtask version-claims` holds those three to naming no version - see step 3.
 
 The practical rule: change these files on `dev` like everything else, then promote. Never patch
 them on `main` alone, and if a hotfix touches them, back-merge immediately.
@@ -125,42 +119,32 @@ promotion; doing them afterwards means patching `main` directly, which this mode
 1. `dev` is green and contains everything intended for the release.
 
 2. **Bump the version on `dev`, before the promotion PR is opened.** Nothing in this repository
-   derives a version from a tag: the version a released commit advertises is whatever is written in
-   its `package.json` files. The root package and the three apps currently sit at `0.0.0`, so a tag
-   pushed today would name `0.1.0` while the code inside it still says `0.0.0`, and every SBOM,
-   image label and `--version` output taken from that commit would repeat the wrong number. Set the
-   root `package.json`, every workspace under `apps/` and `packages/`, and `[workspace.package]` in
-   the root `Cargo.toml` (then `cargo update --workspace`) to the release version in one commit on
-   `dev`, and check the result with `git grep -n '"version"' -- '**/package.json'`.
+   derives a version from a tag: the version a released commit advertises is whatever its manifests
+   say. A tag pushed without this step would name one version while the code inside it says another,
+   and every SBOM taken from that commit would repeat the wrong number. Set the version once, in
+   `[workspace.package]` in the root `Cargo.toml`, where every crate takes it from. Then bring
+   `Cargo.lock` along in the same commit and check the result, which has to be one line:
+
+   ```bash
+   cargo update --workspace
+   cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[].version' | sort -u
+   ```
 
    Two documents report a version in prose and are part of this step, because nothing else opens
    them: the **Project status** heading in `README.md`, which names the current release, and the
    worked image tags in `docs/verifying-releases.md`, which a reader pastes. `docs/roadmap.md`
-   also carries the number and is not in this step: it is generated, and `pnpm run roadmap:check`
+   also carries the number and is not in this step: it is generated, and `cargo xtask roadmap --check`
    fails if it is stale.
 
-3. **Retire the statements that say openrunic has no releases.** Several files assert it, and each
-   becomes false the moment the release is published. They are not all in this document, so find
-   them rather than trying to remember them:
+3. **There is nothing to do for the documents GitHub serves from the default branch**, and that is
+   the point of spending a gate on them. `SECURITY.md` once named `0.1.x` as the supported line and
+   went on naming it for three weeks after the next minor retired it. No search for a phrase finds
+   the next one of those, because the stale claim was not a phrase but a _number_.
 
-   ```bash
-   git grep -nEi "nothing (is )?(released|tagged)|no (versioned )?releases (yet|exist)"
-   ```
-
-   At the time of writing that finds `docs/verifying-releases.md`, the marketing site footer in
-   `apps/web`, and the header comment in `.github/workflows/release-attest.yml`. Correct what is
-   now untrue; do not delete the warnings that are still true.
-
-   That grep is not a gate and cannot become one: it matches a fixed phrase, and the stale claim
-   that reached a published page was not a phrase but a _number_ - `SECURITY.md` named `0.1.x` as
-   the supported line and went on naming it for three weeks after the next minor retired it. No
-   fixed pattern finds the next one of those.
-
-   So the documents GitHub serves from the **default branch** name no version at all. They state
-   the rule and link the Releases page, which has no release at which it becomes false, and
-   `pnpm run check:version-claims` (`scripts/ci/version-claims.mjs`, in `verify` and in CI) keeps
-   them that way. There is nothing to do in this step for those files, which is the point of
-   spending a gate on them. Everywhere else a version is named on purpose and step 2 owns it.
+   So these documents name no version at all. They state the rule and link the Releases page, which
+   has no release at which it becomes false, and `cargo xtask version-claims`
+   (`crates/xtask/src/version_claims.rs`, in `cargo xtask verify` and in CI) keeps them that way.
+   Everywhere else a version is named on purpose and step 2 owns it.
 
 4. **Write the release notes as a file on `dev`**, at `docs/releases/<version>.md`, drafted from
    the conventional commit history since the last tag. They are a file rather than text typed into a
@@ -190,7 +174,7 @@ promotion; doing them afterwards means patching `main` directly, which this mode
    ```
 
    `.github/workflows/release.yml` is the whole of the release, done the same way every time. It
-   refuses to start unless every workspace reports that version, the notes file from steps 4 and 5
+   refuses to start unless every crate has that version, the notes file from steps 4 and 5
    is in the tree, and CI passed on the commit. Then it creates `api-v<version>` and
    `web-v<version>` on that commit, publishes the two GitHub Releases, and for each tag starts
    `.github/workflows/release-attest.yml`, which builds, publishes and attests the container image
@@ -232,13 +216,13 @@ that points anywhere else.
 3. Promote and run the Release workflow as usual. The fix reaches operators as a new version, with
    its own images and provenance.
 
-**For operators.** `pnpm ops:upgrade` does not start without a verified backup behind it, and that
+**For operators.** `cargo ops upgrade` does not start without a verified backup behind it, and that
 backup is the way back:
 
 ```bash
 docker compose stop web api
 git checkout api-v<previous>
-pnpm ops:restore -- --yes        # only if the upgrade applied database changes
+cargo ops restore --yes         # only if the upgrade applied database changes
 docker compose up -d
 ```
 

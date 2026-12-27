@@ -32,7 +32,7 @@ pub const PRACTICE: &str = r#"
 "#;
 
 /// Where an installation has the migrations of its release.
-pub const MIGRATIONS: &str = "packages/database/prisma/migrations";
+pub const MIGRATIONS: &str = "crates/database/migrations";
 
 /// A folder for one test, gone when the test is done.
 ///

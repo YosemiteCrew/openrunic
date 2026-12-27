@@ -25,7 +25,7 @@ keeping:
   itself.** The gate is structural, not a startup check somebody has to
   remember to write.
 - **The migration toolchain is not in the serving image.** `prisma migrate
-deploy` needs the Prisma CLI, and the CLI loads `prisma.config.ts`, so it
+  deploy` needs the Prisma CLI, and the CLI loads `prisma.config.ts`, so it
   needs TypeScript too. None of that belongs in a long-lived process holding
   patient data.
 

@@ -65,7 +65,7 @@ impl fmt::Display for Error {
             ),
             Self::NoBackup(folder) => write!(
                 f,
-                "No backup found in {}. Run `openrunic-ops backup` first.",
+                "No backup found in {}. Run `cargo ops backup` first.",
                 folder.display()
             ),
             Self::Manifest(path, problems) => {

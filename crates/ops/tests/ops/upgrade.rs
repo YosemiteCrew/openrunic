@@ -121,7 +121,7 @@ const RELEASE: [(&str, &str); 3] = [
 
 const RISK: &str = "
   data at risk did not pass.
-    Run `openrunic-ops backup`, then `openrunic-ops verify-backup`. A backup nobody has restored is a hypothesis.
+    Run `cargo ops backup`, then `cargo ops verify-backup`. A backup nobody has restored is a hypothesis.
 ";
 
 #[test]
@@ -318,7 +318,6 @@ fn a_release_without_its_migrations_is_not_put_in() {
     let installation = Installation::with(&database);
     fs::remove_dir_all(installation.folder.path().join(MIGRATIONS)).unwrap();
     let error = installation.run(&["upgrade", "--apply"]).stopped();
-    let expected =
-        "~/packages/database/prisma/migrations: No such file or directory (os error 2)\n";
+    let expected = "~/crates/database/migrations: No such file or directory (os error 2)\n";
     assert_eq!(error, expected);
 }

@@ -60,15 +60,14 @@ Each task is a function in the library with a line in `TASKS`. To add one, write
 
 ## The tasks that ask a service or make something
 
-| Task                                                                   | Runs                                | Needs                       |
-| ---------------------------------------------------------------------- | ----------------------------------- | --------------------------- |
-| `advisories [--offline] [--json]`                                      | on every pull request, and weekly   | `GITHUB_TOKEN`              |
-| `aikido-coverage <owner/repo> <sha>`                                   | on every pull request               | `GITHUB_TOKEN`              |
-| `sonar-thresholds [--coverage <n>] [--duplication <n>] [--issues <n>]` | after a scan, in the scanned folder | `SONAR_TOKEN`               |
-| `compose <file> [--fail-on <severity>] [--json]`                       | on every Compose file, as JSON      | nothing                     |
-| `retry-deferred`                                                       | once a month                        | `npm` and `pnpm`            |
-| `fold-traffic`                                                         | once a day                          | `CLONES_JSON`, `VIEWS_JSON` |
-| `roadmap [--check]`                                                    | after a change to what it counts    | nothing                     |
+| Task                                                   | Runs                              | Needs                       |
+| ------------------------------------------------------ | --------------------------------- | --------------------------- |
+| `advisories [--offline] [--json]`                      | on every pull request, and weekly | `GITHUB_TOKEN`              |
+| `aikido-coverage <owner/repo> <sha>`                   | on every pull request             | `GITHUB_TOKEN`              |
+| `sonar-thresholds <project> <commit> [<pull request>]` | after a scan                      | nothing                     |
+| `compose <file> [--fail-on <severity>] [--json]`       | on every Compose file, as JSON    | nothing                     |
+| `fold-traffic`                                         | once a day                        | `CLONES_JSON`, `VIEWS_JSON` |
+| `roadmap [--check]`                                    | after a change to what it counts  | nothing                     |
 
 - **What did not answer is not clean.** A register that cannot be reached, an analysis that is still under way and a
   setting in a Compose file that cannot be read are never a pass.
@@ -77,17 +76,14 @@ Each task is a function in the library with a line in `TASKS`. To add one, write
   and the configuration file of whoever runs it is left out.
 - **Files are read as Git has them** by `advisories`, through `blobs.rs`. A file that is only lying in the folder says
   nothing about the repository.
-- **`sonar-thresholds` looks in the folder it is started in** and not at the top of the repository, because one job scans
-  one app. Everything that keeps it from measuring counts as a finding: a project that nobody could measure does not meet
-  the bar.
-- **`retry-deferred` never fails because an upgrade still does not work.** That is what everybody expects. It fails when
-  Dependabot holds back something that has no line in `DEFERRED`, which says what would have to pass. It also refuses to
-  start over changes that are not committed, because every attempt ends with `git checkout -- .`.
+- **`sonar-thresholds` asks which commit was analysed before it reads the numbers.** Sonar gives those of the last analysis
+  there was. After a scan that came to nothing they would be the numbers of the commit before, and would pass. The
+  numbers of a public project are public, so it needs no token and runs in a job without one.
 - **`fold-traffic` replaces a day and never adds to it.** Two snapshots have most of their days in common.
-- **`roadmap` lays its tables out like Prettier**, so that the check and `format:check` agree about the page. The four
-  functions under `Where the other figures are kept` are the only ones that know which files the figures come from.
-- **An exemption that no longer exempts anything is a finding.** `EXEMPTIONS` in `advisories.rs` says which tests and
-  documents name identifiers that are made up, and gets shorter as they go.
+- **`roadmap` lays its tables out like `format` does**, so that the two agree about the page. The functions under
+  `Where the other figures are kept` are the only ones that know which files the figures come from.
+- **A placeholder that nothing names any more is a finding.** `PLACEHOLDERS` in `advisories.rs` says which documents
+  name an identifier that is made up.
 
 ## Commits and hooks
 

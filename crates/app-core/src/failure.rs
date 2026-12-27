@@ -119,7 +119,11 @@ impl Failure {
             ),
             FailureKind::Broken => (
                 say!(t, "common.error.server.title"),
-                say!(t, "common.error.server.message", subject = subject),
+                // Only where there is a number can somebody report it.
+                match self.request {
+                    Some(_) => say!(t, "common.error.server.message", subject = subject),
+                    None => say!(t, "common.error.unknown.message", subject = subject),
+                },
             ),
             FailureKind::Unreachable => (
                 say!(t, "common.error.network.title"),

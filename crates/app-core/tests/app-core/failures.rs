@@ -128,6 +128,13 @@ async fn every_way_to_fail_has_a_page_of_its_own() {
     }
     // Nothing looks like a list with nobody in it.
     visitor.finds_no(Role::List);
+    // Nobody is asked to report a number that is not there.
+    api.says("GET", PEOPLE, 500, &json!({}));
+    visitor.open("/people").await;
+    visitor
+        .find(Role::Alert)
+        .says("openrunic could not load this screen. Try again.");
+    visitor.does_not_see("equest id");
     api.answers("GET", PEOPLE, &["Tess"]);
     visitor.press("Try again").await;
     visitor.sees("Tess");

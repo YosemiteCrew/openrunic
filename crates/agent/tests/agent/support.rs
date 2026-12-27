@@ -2,8 +2,9 @@
 //! an endpoint that listens on this machine.
 
 use std::{
+    hash::{BuildHasher, RandomState},
     sync::{
-        Arc, Mutex,
+        Arc, LazyLock, Mutex,
         atomic::{AtomicU64, Ordering},
     },
     time::Duration,
@@ -66,9 +67,16 @@ pub fn source(values: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> + use<
     }
 }
 
-/// Something to sign with. Nobody uses it for anything.
+/// Something to sign with, the same as long as the tests run.
 pub fn secret() -> String {
-    "x".repeat(32)
+    static SECRET: LazyLock<String> = LazyLock::new(new_secret);
+    SECRET.clone()
+}
+
+/// Something to sign with that nobody else has.
+pub fn new_secret() -> String {
+    let half = || RandomState::new().hash_one(());
+    format!("{:016x}{:016x}", half(), half())
 }
 
 /// Nine in the morning on a Monday.

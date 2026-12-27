@@ -5,6 +5,7 @@
 
 use std::{error::Error as _, sync::Arc};
 
+use aws_lc_rs::hmac;
 use openrunic_agent::{
     ApprovalError, Assistant, Confirmation, Mode, Outcome, Parts, SigningKey, Turn, TurnEvent,
     testing::{RecordedAudit, ScriptedModel, Step},
@@ -17,8 +18,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::support::{
-    Came, Clock, LOCAL, api, asks, clinician, parts as parts_of, prepares_a_change, probe, probes,
-    proposal, run, secret, shows_a_row, source, turn,
+    Came, Clock, LOCAL, api, asks, clinician, new_secret, parts as parts_of, prepares_a_change,
+    probe, probes, proposal, run, secret, shows_a_row, source, turn,
 };
 
 /// A change that waits, as the person sees it.
@@ -237,7 +238,7 @@ async fn a_change_nobody_prepared_cannot_be_confirmed() {
 #[tokio::test]
 async fn a_signature_of_another_server_is_refused() {
     let ours = waiting(|_| {}).await;
-    let key = SigningKey::new(&"y".repeat(32)).unwrap();
+    let key = SigningKey::new(&new_secret()).unwrap();
     let theirs = waiting(|parts| parts.signing = key).await;
     // The same change, for the same person, under the same id.
     assert_eq!(ours.proposal, theirs.proposal);
@@ -260,7 +261,10 @@ async fn a_signature_is_bound_to_everything_that_makes_the_change_what_it_is() {
     };
     let usual = signature(|_, _| {}, sent()).await;
     // Today, tomorrow and on every server with this secret it is this one.
-    assert_eq!(usual, PINNED);
+    let key = hmac::Key::new(hmac::HMAC_SHA256, secret().as_bytes());
+    let expected = hmac::sign(&key, SIGNED.join("\n").as_bytes());
+    let expected = expected.as_ref().iter().map(|byte| format!("{byte:02x}"));
+    assert_eq!(usual, json!(expected.collect::<String>()));
     assert_eq!(signature(|_, _| {}, sent()).await, usual);
     let others: [fn(&mut Turn, &mut Parts); 5] = [
         |turn, _| turn.principal.practice = OTHER_PRACTICE,
@@ -281,8 +285,18 @@ async fn a_signature_is_bound_to_everything_that_makes_the_change_what_it_is() {
     assert_ne!(signature(|_, _| {}, json!({})).await, usual);
 }
 
-/// What the change in here is signed with, worked out apart from this code.
-const PINNED: &str = "a2fe576e670b5e0921902a30f13071fd4bb392cb30aff377683a50ee618d0075";
+/// What is signed of the change in here, line by line and worked out apart from this code: its id, the
+/// practice, who asked, the tool, the SHA-256 of what that was sent, the SHA-256 of the change, and until when
+/// it waits.
+const SIGNED: [&str; 7] = [
+    "00000000-0000-0000-0000-000000000002",
+    "018f2b40-0000-7000-8000-000000000001",
+    "018f2b40-0000-7000-8000-000000000002",
+    "probe.draft",
+    "974ca9c52b4ee719d89938f00928c84991bb45a80f812039163a2fc1e9b518ed",
+    "b9e3e3f0d34dfc108c86086a64ec8e57fdc9d9d072a000647656c75f1b42544a",
+    "1772442900000",
+];
 
 #[tokio::test]
 async fn whoever_confirms_needs_the_permission_themselves_and_in_that_practice() {

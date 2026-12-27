@@ -48,8 +48,10 @@ assistant is not a second door with a lock of its own.
   is cited and not against the level that came with it. The criteria are published by others and are
   not in this repository, so without such rules a level goes to a coder.
 - **A patient is shown less.** Severity, criticality, measured values and what a clinician wrote are
-  left out, and ADR-0006 says why for each. Every row names the chart it is from, because that is
-  what is compared with the chart the reader signed in to.
+  left out, and ADR-0006 says why for each. A diagnosis that was ruled out, a vaccine that was not
+  given and a bill nobody has sent are left out as the portal's screens leave them out, because
+  nothing else in the row would say so. Every row names the chart it is from, because that is what
+  is compared with the chart the reader signed in to.
 - **`audit.query` is in the list and nobody sees it.** It names a permission that the platform does
   not have yet. It begins to work on the day the permission does.
 

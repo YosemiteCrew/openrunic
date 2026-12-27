@@ -12,6 +12,9 @@
 //!   it, and as anybody at the practice or in an imported document may have, it could also hold an
 //!   instruction. The rows below do not even read those fields.
 //! - **No results.** What a measured value means is for a person to say.
+//! - **Nothing that is not so.** A diagnosis that was ruled out, a vaccine that was not given, a bill
+//!   nobody has sent: the portal's screens leave them out, because a patient would read them as
+//!   something they have, had or owe. They are left out here by the same rules, and not counted.
 //!
 //! None of them names a patient to the API. It gives somebody on the portal the rows of their own
 //! chart and no others, by the same code the screens go through, and a filter here would be a second
@@ -72,6 +75,7 @@ struct Condition {
     id: String,
     display: String,
     clinical_status: String,
+    verification_status: String,
     recorded_at: String,
 }
 
@@ -98,48 +102,78 @@ struct Allergy {
 struct Vaccination {
     id: String,
     display: String,
+    status: String,
     administered_at: String,
 }
 
 async fn record(asked: WhichPart, context: Context) -> Result<Retrieval<Owned<Card>>, Error> {
     let context = &context;
     match asked.part {
-        Part::Conditions => part(context, "conditions", "/bff/v0/problems", condition).await,
-        Part::Medicines => {
-            part(
-                context,
-                "medicines",
-                "/bff/v0/medications/statements",
-                medicine,
-            )
-            .await
+        Part::Conditions => {
+            let is_so = |row: &Condition| {
+                !matches!(
+                    row.verification_status.as_str(),
+                    "REFUTED" | "ENTERED_IN_ERROR"
+                )
+            };
+            let path = "/bff/v0/problems";
+            part(context, "conditions", path, is_so, condition).await
         }
-        Part::Allergies => part(context, "allergies", "/bff/v0/allergies", allergy).await,
+        Part::Medicines => {
+            let is_so = |row: &Medicine| {
+                !matches!(
+                    row.status.as_str(),
+                    "INTENDED" | "NOT_TAKEN" | "ENTERED_IN_ERROR"
+                )
+            };
+            let path = "/bff/v0/medications/statements";
+            part(context, "medicines", path, is_so, medicine).await
+        }
+        Part::Allergies => {
+            let path = "/bff/v0/allergies";
+            part(context, "allergies", path, |_| true, allergy).await
+        }
         Part::Vaccinations => {
-            part(
-                context,
-                "vaccinations",
-                "/bff/v0/immunisations",
-                vaccination,
-            )
-            .await
+            let is_so = |row: &Vaccination| row.status == "COMPLETED";
+            let path = "/bff/v0/immunisations";
+            part(context, "vaccinations", path, is_so, vaccination).await
         }
     }
 }
 
-/// Reads one part of the record and puts each row on a card.
+/// Reads one part of the record and puts each row that is so on a card.
 async fn part<Row: DeserializeOwned + JsonSchema>(
     context: &Context,
     name: &str,
     path: &str,
+    is_so: fn(&Row) -> bool,
     card: fn(Row) -> Card,
 ) -> Result<Retrieval<Owned<Card>>, Error> {
     let query = vec![("pageSize", MOST_OF_A_RECORD.to_string())];
-    let page: Page<Owned<Row>> = context
+    let page = context
         .read(RECORD, "a list", Request::get(path, query))
         .await?;
-    let cards = page.data.into_iter().map(|row| row.map(card)).collect();
-    Ok(Retrieval::new(name, page.page.total, cards))
+    Ok(shown(context, name, page, is_so, card))
+}
+
+/// The cards of a page, without what is not so. How many there are does not count those either: a
+/// patient who is told that there is one more than they see would have to ask which.
+fn shown<Row>(
+    context: &Context,
+    name: &str,
+    page: Page<Owned<Row>>,
+    is_so: fn(&Row) -> bool,
+    card: fn(Row) -> Card,
+) -> Retrieval<Owned<Card>> {
+    let chart = context.principal().chart.map(|chart| chart.to_string());
+    let found = page.data.len();
+    // One of another chart stays in every case. The check on everything a tool gives back ends the
+    // turn with it, and could not if it was left out here.
+    let is_shown = |row: &Owned<Row>| is_so(&row.row) || chart.as_ref() != Some(&row.patient_id);
+    let cards = page.data.into_iter().filter(is_shown);
+    let cards: Vec<_> = cards.map(|row| row.map(card)).collect();
+    let left_out = found - cards.len();
+    Retrieval::new(name, page.page.total.saturating_sub(left_out), cards)
 }
 
 fn condition(row: Condition) -> Card {
@@ -238,24 +272,27 @@ async fn visits(
         (from_or_to, now.to_string()),
     ];
     let request = Request::get("/bff/v0/appointments", query);
-    let page: Page<Appointment> = context.read(VISITS, "a list", request).await?;
-    let visits = page.data.into_iter().filter_map(visit).collect();
-    Ok(Retrieval::new(name, page.page.total, visits))
+    let Page { data, page } = context.read(VISITS, "a list", request).await?;
+    let data = data.into_iter().filter_map(of_somebody).collect();
+    let is_so = |row: &Appointment| row.status != "ENTERED_IN_ERROR";
+    Ok(shown(&context, name, Page { data, page }, is_so, visit))
 }
 
 /// An appointment, unless it is a time held for nobody yet. That one has no chart to check and so is
 /// not shown.
-fn visit(row: Appointment) -> Option<Owned<Card>> {
-    Some(Owned {
-        patient_id: row.patient_id.0?,
-        row: Card::new("Appointment", row.id, "start", &row.kind.display)
-            // As it is stored. What time that is on a clock depends on where the reader is, which
-            // this program does not know, and a wrong time is a missed appointment. The screen the
-            // row leads to knows.
-            .with("Starts", row.start)
-            .with("How long", format!("{} minutes", row.duration_minutes))
-            .with("Status", in_plain_words(&row.status)),
-    })
+fn of_somebody(mut row: Appointment) -> Option<Owned<Appointment>> {
+    let patient_id = row.patient_id.0.take()?;
+    Some(Owned { patient_id, row })
+}
+
+fn visit(row: Appointment) -> Card {
+    Card::new("Appointment", row.id, "start", &row.kind.display)
+        // As it is stored. What time that is on a clock depends on where the reader is, which this
+        // program does not know, and a wrong time is a missed appointment. The screen the row leads
+        // to knows.
+        .with("Starts", row.start)
+        .with("How long", format!("{} minutes", row.duration_minutes))
+        .with("Status", in_plain_words(&row.status))
 }
 
 /// Lists the reader's bills and what is left to pay on each.
@@ -318,9 +355,9 @@ async fn bills(asked: WhichBills, context: Context) -> Result<Retrieval<Owned<Ca
         Which::All => "all",
     };
     let request = Request::get("/bff/v0/statements", query);
-    let page: Page<Owned<Statement>> = context.read(BILLS, "a list", request).await?;
-    let bills = page.data.into_iter().map(|row| row.map(bill)).collect();
-    Ok(Retrieval::new(name, page.page.total, bills))
+    let page = context.read(BILLS, "a list", request).await?;
+    let was_sent = |row: &Statement| matches!(row.status.as_str(), "SENT" | "PAID");
+    Ok(shown(&context, name, page, was_sent, bill))
 }
 
 fn bill(row: Statement) -> Card {
@@ -355,10 +392,7 @@ fn in_plain_words(status: &str) -> &'static str {
         "INACTIVE" | "REMISSION" => "Not being treated now",
         "RESOLVED" => "Resolved",
         "STOPPED" => "Stopped",
-        "INTENDED" => "Planned",
-        "NOT_TAKEN" => "Not taken",
         "ON_HOLD" => "Paused",
-        "ENTERED_IN_ERROR" => "Recorded by mistake",
         "PROPOSED" | "PENDING" => "Being arranged",
         "BOOKED" => "Booked",
         "ARRIVED" => "You arrived",
@@ -366,9 +400,8 @@ fn in_plain_words(status: &str) -> &'static str {
         "ROOMED" => "You were called through",
         "IN_PROGRESS" => "Happening now",
         "COMPLETED" | "CHECKED_OUT" | "FULFILLED" => "Finished",
-        "CANCELLED" | "VOID" => "Cancelled",
+        "CANCELLED" => "Cancelled",
         "NOSHOW" => "Missed",
-        "DRAFT" | "GENERATED" => "Not sent to you yet",
         "SENT" => "Sent to you",
         "PAID" => "Paid",
         _ => "Recorded",

@@ -20,6 +20,7 @@ fn condition() -> Value {
         "patientId": PATIENT,
         "display": "Underactive thyroid",
         "clinicalStatus": "ACTIVE",
+        "verificationStatus": "CONFIRMED",
         "recordedAt": "2024-11-02T10:15:00.000Z",
         "severity": "SEVERE"
     })
@@ -54,6 +55,7 @@ fn vaccination() -> Value {
         "id": RECORD,
         "patientId": PATIENT,
         "display": "Flu vaccine",
+        "status": "COMPLETED",
         "administeredAt": "2025-10-14T11:30:00.000Z"
     })
 }
@@ -114,6 +116,47 @@ async fn a_row_of_another_chart_ends_the_turn_and_is_never_left_out() {
             let error = shown.unwrap_err();
             assert!(error.ends_turn(), "{sent}");
             assert_eq!(error.code(), "AGENT_COMPARTMENT_VIOLATION");
+        }
+    }
+}
+
+/// The states in which something is not so, or is not for the patient to know yet, next to one in which
+/// it is. The portal's screens go by the same ones.
+#[tokio::test]
+async fn what_is_not_so_is_neither_shown_nor_counted() {
+    let states = [
+        (
+            "verificationStatus",
+            "UNCONFIRMED PROVISIONAL DIFFERENTIAL CONFIRMED",
+            "REFUTED ENTERED_IN_ERROR",
+        ),
+        (
+            "status",
+            "ACTIVE COMPLETED STOPPED ON_HOLD UNKNOWN",
+            "INTENDED NOT_TAKEN ENTERED_IN_ERROR",
+        ),
+        ("clinicalStatus", "ACTIVE INACTIVE RESOLVED", ""),
+        ("status", "COMPLETED", "NOT_DONE ENTERED_IN_ERROR"),
+        ("status", "BOOKED CANCELLED NOSHOW", "ENTERED_IN_ERROR"),
+        ("status", "SENT PAID", "DRAFT GENERATED VOID WRITTEN_OFF"),
+    ];
+    let states = [0, 1, 2, 3, 4, 4, 5, 5].map(|question| states[question]);
+    for ((tool, sent, path, row), (field, so, not_so)) in questions().into_iter().zip(states) {
+        let in_state = |state: &str| with(row.clone(), json!({ field: state }));
+        let of = |states: &str| -> Vec<_> { states.split_whitespace().map(in_state).collect() };
+        let (so, not_so) = (of(so), of(not_so));
+        let all = [so.clone(), not_so.clone()].concat();
+        let api = api([(path, page(all))]);
+        let shown = run(&tool, patient(), &api, sent.clone()).await.unwrap();
+        assert_eq!(shown["rows"].as_array().unwrap().len(), so.len(), "{sent}");
+        assert_eq!(shown["total"], json!(so.len()), "{sent}");
+
+        // Of another chart it ends the turn as anything else does, and is not quietly left out.
+        for row in not_so {
+            let other = with(row, json!({ "patientId": OTHER_PATIENT }));
+            let api = super::support::api([(path, page([other]))]);
+            let error = run(&tool, patient(), &api, sent.clone()).await.unwrap_err();
+            assert_eq!(error.code(), "AGENT_COMPARTMENT_VIOLATION", "{sent}");
         }
     }
 }
@@ -409,10 +452,7 @@ async fn a_status_is_said_in_words_and_an_unknown_one_is_only_recorded() {
         ("REMISSION", "Not being treated now"),
         ("RESOLVED", "Resolved"),
         ("STOPPED", "Stopped"),
-        ("INTENDED", "Planned"),
-        ("NOT_TAKEN", "Not taken"),
         ("ON_HOLD", "Paused"),
-        ("ENTERED_IN_ERROR", "Recorded by mistake"),
         ("PROPOSED", "Being arranged"),
         ("PENDING", "Being arranged"),
         ("BOOKED", "Booked"),
@@ -424,10 +464,7 @@ async fn a_status_is_said_in_words_and_an_unknown_one_is_only_recorded() {
         ("CHECKED_OUT", "Finished"),
         ("FULFILLED", "Finished"),
         ("CANCELLED", "Cancelled"),
-        ("VOID", "Cancelled"),
         ("NOSHOW", "Missed"),
-        ("DRAFT", "Not sent to you yet"),
-        ("GENERATED", "Not sent to you yet"),
         ("SENT", "Sent to you"),
         ("PAID", "Paid"),
         ("SOMETHING_NEW", "Recorded"),

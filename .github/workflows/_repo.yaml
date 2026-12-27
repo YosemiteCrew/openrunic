@@ -240,7 +240,8 @@ jobs:
       # would only repeat them. `check:rust` is the local equivalent without the
       # coverage floor.
       - name: Test, with the line coverage floor
-        run: cargo llvm-cov --workspace --locked --fail-under-lines 95
+        # One run shows every test that fails, and not only those of the first crate that has one.
+        run: cargo llvm-cov --workspace --locked --no-fail-fast --fail-under-lines 95
 
   styles:
     name: Stylesheets (stylelint)

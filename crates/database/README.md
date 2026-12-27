@@ -175,18 +175,29 @@ and never for a session, because the next one on the same connection belongs to 
 tests fail for a table without the policy. One that is only ever added to also belongs in `LEDGERS`, in the same
 file as the names of the migrations.
 
-A statement that changes rows sees none of them, because the owner is held to the policies too. So a
-migration says which practice it is changing, or takes the policy off that table and puts it back:
+**A migration that changes rows says whose.** The owner is held to the policies too, unless it is a
+superuser. So on a managed Postgres a plain `UPDATE` finds no row, reports success and leaves everything
+as it was, and in the containers of this repository it works. To go through all practices, take the policy
+off the list of them for a moment, and leave all the others in force:
 
 ```sql
-SELECT set_config('openrunic.tenant_id', '<practice>', true);
-UPDATE "Patient" SET ...;
-
--- For every practice at once:
-ALTER TABLE "Patient" NO FORCE ROW LEVEL SECURITY;
-UPDATE "Patient" SET ...;
-ALTER TABLE "Patient" FORCE ROW LEVEL SECURITY;
+ALTER TABLE "Organisation" NO FORCE ROW LEVEL SECURITY;
+DO $$
+DECLARE
+  practice UUID;
+BEGIN
+  FOR practice IN SELECT "id" FROM "Organisation" LOOP
+    PERFORM set_config('openrunic.tenant_id', practice::TEXT, true);
+    UPDATE "Patient" SET ... WHERE "tenantId" = practice;
+  END LOOP;
+  PERFORM set_config('openrunic.tenant_id', '', true);
+END
+$$;
+ALTER TABLE "Organisation" FORCE ROW LEVEL SECURITY;
 ```
+
+Four of the older migrations did not do this, and `20261227120000_fill_in_old_rows` makes up for it. The
+tests fail for a new one that changes rows without setting the practice.
 
 Each migration runs in one transaction with the line that records it, so one that fails leaves
 nothing behind. The record is a table called `_prisma_migrations`, as earlier releases left it.

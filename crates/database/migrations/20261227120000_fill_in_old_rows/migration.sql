@@ -1,0 +1,103 @@
+-- Fills in what four earlier migrations left out.
+--
+-- Each of them changed rows that were there already, for all practices at once. That works for an owner
+-- who is a superuser, as in docker-compose.yml. The owner of a managed Postgres is held to the policies
+-- like everybody else, so there they saw no row and reported success. Whoever upgraded such a database
+-- from 0.1.0 or 0.2.0 has these gaps: what was handed out for a prescription before counts for nothing,
+-- and a patient does not find the messages from before.
+--
+-- Where nothing is missing, this changes nothing.
+
+-- Only the list of practices is needed without saying which one is meant. All the rest is done for one
+-- practice after the other, with the policies in force.
+ALTER TABLE "Organisation" NO FORCE ROW LEVEL SECURITY;
+
+DO $$
+DECLARE
+  practice UUID;
+  -- Until then nobody counted notices, and every statement said one.
+  counted CONSTANT TIMESTAMP := (
+    SELECT max("finished_at") AT TIME ZONE 'UTC'
+    FROM "_prisma_migrations"
+    WHERE "migration_name" = '20260821000000_collections_workflow' AND "rolled_back_at" IS NULL
+  );
+BEGIN
+  FOR practice IN SELECT "id" FROM "Organisation" LOOP
+    PERFORM set_config('openrunic.tenant_id', practice::TEXT, true);
+
+    -- As in 20260918000000_message_patient_compartment: a message belongs to the patient of its thread.
+    UPDATE "Message" AS message
+    SET "patientId" = thread."patientId"
+    FROM "MessageThread" AS thread
+    WHERE thread."id" = message."threadId"
+      AND thread."tenantId" = practice
+      AND thread."patientId" IS NOT NULL
+      AND message."patientId" IS NULL;
+
+    -- As in 20260912120000_prescription_fills, which says why it asks for all of this.
+    INSERT INTO "PrescriptionFill" (
+      "id", "tenantId", "patientId", "prescriptionId", "stockPostingId", "filledOn", "createdAt", "updatedAt"
+    )
+    SELECT
+      gen_random_uuid(), practice, posting."patientId", posting."prescriptionId", posting."id",
+      posting."occurredOn", posting."createdAt", posting."updatedAt"
+    FROM "StockPosting" AS posting
+    JOIN "MedicationRequest" AS prescription
+      ON prescription."id" = posting."prescriptionId"
+      AND prescription."tenantId" = posting."tenantId"
+      AND prescription."patientId" = posting."patientId"
+    WHERE posting."tenantId" = practice
+      AND posting."kind" = 'DISPENSE'
+      AND EXISTS (
+        SELECT FROM "StockMovement" AS movement
+        WHERE movement."postingId" = posting."id"
+          AND movement."tenantId" = practice
+          AND movement."kind" = 'DISPENSE'
+          AND movement."quantity" > 0
+      )
+    ON CONFLICT ("stockPostingId") DO NOTHING;
+
+    -- As in 20260823120000_lot_status_history: a lot has been in the state it is in since it came. One that
+    -- has been released since then was in another before that. Which one nobody wrote down, so it was
+    -- quarantined: a question about those days should rather refuse a lot than hand it out.
+    INSERT INTO "StockLotStatusChange" (
+      "id", "tenantId", "lotId", "status", "effectiveOn", "lotSeq", "reason", "createdAt", "updatedAt"
+    )
+    SELECT
+      gen_random_uuid(), practice, lot."id",
+      CASE WHEN first."status" IS NULL THEN lot."status" ELSE 'QUARANTINED' END,
+      lot."receivedOn", 0,
+      'Filled in afterwards. The state it was in before the next entry was not recorded.',
+      now() AT TIME ZONE 'UTC', now() AT TIME ZONE 'UTC'
+    FROM "StockLot" AS lot
+    LEFT JOIN LATERAL (
+      SELECT change."status", change."effectiveOn"
+      FROM "StockLotStatusChange" AS change
+      WHERE change."tenantId" = practice AND change."lotId" = lot."id"
+      ORDER BY change."effectiveOn", change."lotSeq"
+      LIMIT 1
+    ) AS first ON true
+    WHERE lot."tenantId" = practice
+      AND (
+        first."status" IS NULL
+        OR (first."status" = 'AVAILABLE' AND first."effectiveOn" > lot."receivedOn")
+      );
+
+    -- As in 20260821000000_collections_workflow: to send a statement was the first notice, and one that
+    -- nobody had sent yet has had none.
+    UPDATE "Statement" SET "lastNoticeAt" = "deliveredAt"
+    WHERE "tenantId" = practice AND "lastNoticeAt" IS NULL AND "deliveredAt" < counted;
+
+    UPDATE "Statement" SET "dunningCycle" = 0
+    WHERE "tenantId" = practice
+      AND "createdAt" < counted
+      AND "dunningCycle" = 1
+      AND "lastNoticeAt" IS NULL
+      AND ("status" IN ('DRAFT', 'GENERATED') OR "deliveredAt" >= counted);
+  END LOOP;
+
+  PERFORM set_config('openrunic.tenant_id', '', true);
+END
+$$;
+
+ALTER TABLE "Organisation" FORCE ROW LEVEL SECURITY;

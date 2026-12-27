@@ -7,7 +7,7 @@ use openrunic_database::{
     testing::{self, APPLICATION, OWNER},
 };
 
-use crate::support::{ask, connect_to, forget, new_database, rights};
+use crate::support::{ask, ask_within, connect_to, forget, new_database, rights};
 
 const FOLDER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/migrations");
 
@@ -20,6 +20,11 @@ pub fn folder() -> Vec<String> {
         .collect();
     names.sort_unstable();
     names
+}
+
+/// What a migration runs.
+fn script(name: &str) -> String {
+    fs::read_to_string(Path::new(FOLDER).join(name).join("migration.sql")).unwrap()
 }
 
 #[tokio::test]
@@ -37,8 +42,8 @@ async fn a_new_database_gets_every_migration_once() {
         FROM "_prisma_migrations" ORDER BY "started_at""#;
     let recorded = ask(&connect_to(&address).await, ledger).await.unwrap();
     let expected = folder().into_iter().map(|name| {
-        let script = fs::read(Path::new(FOLDER).join(&name).join("migration.sql")).unwrap();
-        Some(format!("{name} {} 1 t t t", sha256(&script)))
+        let checksum = sha256(script(&name).as_bytes());
+        Some(format!("{name} {checksum} 1 t t t"))
     });
     assert_eq!(recorded, expected.collect::<Vec<_>>());
     testing::discard(&address).await.unwrap();
@@ -137,14 +142,15 @@ async fn a_migration_that_was_left_half_done_is_for_somebody_to_look_at() {
     let address = testing::empty().await.unwrap();
     let (database, client) = (Database::at(&address).unwrap(), connect_to(&address).await);
     database.migrate(APPLICATION).await.unwrap();
-    let last = folder().pop().unwrap();
+    // It makes a table, so it cannot be applied to a database that has it.
+    let one = "20260912120000_prescription_fills";
     let unfinished = format!(
-        r#"UPDATE "_prisma_migrations" SET "finished_at" = NULL WHERE "migration_name" = '{last}'"#
+        r#"UPDATE "_prisma_migrations" SET "finished_at" = NULL WHERE "migration_name" = '{one}'"#
     );
     client.batch_execute(&unfinished).await.unwrap();
     let error = database.migrate(APPLICATION).await.unwrap_err().to_string();
     let problem = "was started by an earlier release and did not finish";
-    assert_eq!(error, format!("migration {last}: {problem}"));
+    assert_eq!(error, format!("migration {one}: {problem}"));
 
     // Marked as undone, it does not count as applied. Here it was, so the database objects.
     client
@@ -154,6 +160,248 @@ async fn a_migration_that_was_left_half_done_is_for_somebody_to_look_at() {
     let error = database.migrate(APPLICATION).await.unwrap_err().to_string();
     assert!(error.contains("already exists"), "{error}");
     testing::discard(&address).await.unwrap();
+}
+
+/// The record as the releases before 0.6.0 made it, saying that everything after 0.1.0 has been applied.
+const LEFT_BY_0_1_0: &str = r#"CREATE TABLE "_prisma_migrations" (
+    "id" VARCHAR(36) PRIMARY KEY NOT NULL,
+    "checksum" VARCHAR(64) NOT NULL,
+    "finished_at" TIMESTAMPTZ,
+    "migration_name" VARCHAR(255) NOT NULL,
+    "logs" TEXT,
+    "rolled_back_at" TIMESTAMPTZ,
+    "started_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+    "applied_steps_count" INTEGER NOT NULL DEFAULT 0
+)"#;
+
+/// The last migration of 0.1.0, and the one that fills in what those after it left out.
+const FIRST_RELEASE: &str = "20260817000000_inventory";
+const FILLS_IN: &str = "20261227120000_fill_in_old_rows";
+
+/// What a practice had written with 0.1.0. `{p}` stands for all of an id but its last two digits, and `{p}00`
+/// is the practice.
+const FROM_BEFORE: &str = r#"
+INSERT INTO "Organisation" ("id", "slug", "name", "updatedAt") VALUES ('{p}00', '{p}', 'Testville Clinic', now());
+INSERT INTO "Facility" ("id", "tenantId", "name", "code", "updatedAt") VALUES ('{p}01', '{p}00', 'Testville', 'T', now());
+INSERT INTO "User" ("id", "tenantId", "email", "givenName", "familyName", "updatedAt")
+    VALUES ('{p}02', '{p}00', 'testina@example.org', 'Testina', 'Testersen', now());
+INSERT INTO "Patient" ("id", "tenantId", "mrn", "givenName", "familyName", "birthDate", "updatedAt") VALUES
+    ('{p}03', '{p}00', 'OR-3', 'Testina', 'Patientsson', '1994-03-02', now()),
+    ('{p}04', '{p}00', 'OR-4', 'Exampla', 'Patientsson', '1996-03-02', now());
+INSERT INTO "MedicationRequest"
+    ("id", "tenantId", "patientId", "prescriberId", "display", "sigText", "quantity", "quantityUnit", "updatedAt")
+    VALUES ('{p}05', '{p}00', '{p}03', '{p}02', 'Amoxicillin 500 mg', 'One a day', 30, 'capsule', now());
+INSERT INTO "StockItem" ("id", "tenantId", "sku", "name", "unit", "updatedAt")
+    VALUES ('{p}06', '{p}00', 'AMOX-500', 'Amoxicillin 500 mg', 'capsule', now());
+INSERT INTO "StockLot"
+    ("id", "tenantId", "itemId", "facilityId", "lotNumber", "receivedOn", "status", "updatedAt") VALUES
+    ('{p}10', '{p}00', '{p}06', '{p}01', 'never changed', '2026-08-01', 'AVAILABLE', now()),
+    ('{p}11', '{p}00', '{p}06', '{p}01', 'released later', '2026-08-01', 'QUARANTINED', now()),
+    ('{p}12', '{p}00', '{p}06', '{p}01', 'recalled later', '2026-08-01', 'AVAILABLE', now());
+INSERT INTO "StockPosting" ("id", "tenantId", "kind", "facilityId", "occurredOn", "postedById", "patientId",
+    "prescriptionId", "updatedAt") VALUES
+    ('{p}20', '{p}00', 'DISPENSE', '{p}01', '2026-08-02', '{p}02', '{p}03', '{p}05', now()),
+    ('{p}21', '{p}00', 'DISPENSE', '{p}01', '2026-08-03', '{p}02', '{p}03', '{p}05', now()),
+    -- Nothing left the shelf.
+    ('{p}22', '{p}00', 'DISPENSE', '{p}01', '2026-08-04', '{p}02', '{p}03', '{p}05', now()),
+    -- The prescription of somebody else, and none.
+    ('{p}23', '{p}00', 'DISPENSE', '{p}01', '2026-08-05', '{p}02', '{p}04', '{p}05', now()),
+    ('{p}24', '{p}00', 'DISPENSE', '{p}01', '2026-08-06', '{p}02', '{p}03', NULL, now()),
+    -- It came back, and somebody put an entry right.
+    ('{p}25', '{p}00', 'PATIENT_RETURN', '{p}01', '2026-08-07', '{p}02', '{p}03', '{p}05', now()),
+    ('{p}27', '{p}00', 'CORRECTION', '{p}01', '2026-08-08', '{p}02', '{p}03', '{p}05', now());
+INSERT INTO "StockMovement" ("id", "tenantId", "postingId", "lotId", "itemId", "facilityId", "kind", "quantity",
+    "occurredOn", "actorId", "lotSeq", "updatedAt")
+    SELECT gen_random_uuid(), "tenantId", "id", '{p}10', '{p}06', "facilityId",
+        CASE WHEN "kind" = 'PATIENT_RETURN' THEN 'RETURN' ELSE 'DISPENSE' END::"StockMovementKind", 30, "occurredOn",
+        "postedById", row_number() OVER (), now()
+    FROM "StockPosting" WHERE "tenantId" = '{p}00' AND "id" <> '{p}22';
+INSERT INTO "MessageThread" ("id", "tenantId", "subject", "patientId", "updatedAt") VALUES
+    ('{p}30', '{p}00', 'Your results', '{p}03', now()), ('{p}31', '{p}00', 'The rota', NULL, now());
+INSERT INTO "Message" ("id", "tenantId", "threadId", "body", "updatedAt") VALUES
+    ('{p}40', '{p}00', '{p}30', 'They are normal.', now()), ('{p}41', '{p}00', '{p}30', 'Thank you.', now()),
+    ('{p}42', '{p}00', '{p}31', 'Who is in on Friday?', now());
+INSERT INTO "Statement" ("id", "tenantId", "patientId", "balanceCents", "status", "deliveredAt", "updatedAt") VALUES
+    ('{p}50', '{p}00', '{p}03', 1400, 'DRAFT', NULL, now()),
+    ('{p}51', '{p}00', '{p}03', 1500, 'SENT', '2026-08-05 10:00', now()),
+    ('{p}52', '{p}00', '{p}03', 1600, 'GENERATED', NULL, now()),
+    ('{p}53', '{p}00', '{p}03', 1700, 'GENERATED', NULL, now()),
+    ('{p}55', '{p}00', '{p}03', 1900, 'GENERATED', NULL, now())"#;
+
+/// What it wrote with the releases after that. These knew of the new columns and tables.
+const SINCE: &str = r#"
+INSERT INTO "StockLot"
+    ("id", "tenantId", "itemId", "facilityId", "lotNumber", "receivedOn", "status", "updatedAt")
+    VALUES ('{p}13', '{p}00', '{p}06', '{p}01', 'came later', '2026-10-01', 'AVAILABLE', now());
+INSERT INTO "StockLotStatusChange" ("id", "tenantId", "lotId", "status", "effectiveOn", "lotSeq", "updatedAt") VALUES
+    (gen_random_uuid(), '{p}00', '{p}11', 'AVAILABLE', '2026-10-10', 1, now()),
+    (gen_random_uuid(), '{p}00', '{p}12', 'RECALLED', '2026-10-11', 1, now()),
+    (gen_random_uuid(), '{p}00', '{p}13', 'AVAILABLE', '2026-10-01', 1, now()),
+    (gen_random_uuid(), '{p}00', '{p}13', 'QUARANTINED', '2026-10-12', 2, now()),
+    (gen_random_uuid(), '{p}00', '{p}13', 'AVAILABLE', '2026-10-13', 3, now());
+INSERT INTO "StockPosting" ("id", "tenantId", "kind", "facilityId", "occurredOn", "postedById", "patientId",
+    "prescriptionId", "updatedAt")
+    VALUES ('{p}26', '{p}00', 'DISPENSE', '{p}01', '2026-10-02', '{p}02', '{p}03', '{p}05', now());
+INSERT INTO "StockMovement" ("id", "tenantId", "postingId", "lotId", "itemId", "facilityId", "kind", "quantity",
+    "occurredOn", "actorId", "lotSeq", "updatedAt")
+    VALUES (gen_random_uuid(), '{p}00', '{p}26', '{p}13', '{p}06', '{p}01', 'DISPENSE', 30, '2026-10-02', '{p}02', 1, now());
+INSERT INTO "PrescriptionFill"
+    ("id", "tenantId", "patientId", "prescriptionId", "stockPostingId", "filledOn", "updatedAt")
+    VALUES (gen_random_uuid(), '{p}00', '{p}03', '{p}05', '{p}26', '2026-10-02', now());
+-- To send a statement is no notice any more, and to send a notice counts one. The last is of a database where
+-- nothing was left out, so it began at 0.
+UPDATE "Statement" SET "status" = 'SENT', "deliveredAt" = now() WHERE "id" IN ('{p}52', '{p}53', '{p}55');
+UPDATE "Statement" SET "dunningCycle" = 2, "lastNoticeAt" = '2026-10-03 10:00' WHERE "id" = '{p}53';
+UPDATE "Statement" SET "dunningCycle" = 1, "lastNoticeAt" = '2026-10-04 10:00' WHERE "id" = '{p}55';
+-- Somebody brought this one from another system, and said that the patient has been reminded once.
+INSERT INTO "Statement" ("id", "tenantId", "patientId", "balanceCents", "status", "dunningCycle", "updatedAt")
+    VALUES ('{p}54', '{p}00', '{p}03', 1800, 'GENERATED', 1, now())"#;
+
+/// Everything the migrations of today were to fill in, one line for each row.
+const FILLED_IN: &str = r#"
+SELECT line FROM (
+    SELECT concat_ws(' ', 'fill', right("stockPostingId"::text, 2), "filledOn", right("patientId"::text, 2),
+        right("prescriptionId"::text, 2)) AS line FROM "PrescriptionFill"
+    UNION ALL SELECT concat_ws(' ', 'lot', right("lotId"::text, 2), "effectiveOn", "lotSeq", "status")
+        FROM "StockLotStatusChange"
+    UNION ALL SELECT concat_ws(' ', 'message', right("id"::text, 2), coalesce(right("patientId"::text, 2), 'nobody'))
+        FROM "Message"
+    UNION ALL SELECT concat_ws(' ', 'statement', right("id"::text, 2), "dunningCycle",
+        coalesce("lastNoticeAt"::text, 'never')) FROM "Statement"
+) AS lines ORDER BY line COLLATE "C""#;
+
+#[tokio::test]
+async fn what_earlier_migrations_did_not_see_is_filled_in() {
+    let address = testing::empty().await.unwrap();
+    let (database, client) = (Database::at(&address).unwrap(), connect_to(&address).await);
+    // The owner here is no superuser. That is how it is on a managed Postgres.
+    let applied = |names: &[String]| {
+        let lines = names
+            .iter()
+            .map(|name| format!("(gen_random_uuid(), '-', now(), '{name}')"));
+        let columns = r#""_prisma_migrations" ("id", "checksum", "finished_at", "migration_name")"#;
+        format!(
+            "INSERT INTO {columns} VALUES {}",
+            lines.collect::<Vec<_>>().join(", ")
+        )
+    };
+    let later: Vec<_> = folder()
+        .into_iter()
+        .filter(|name| name.as_str() > FIRST_RELEASE)
+        .collect();
+    let record = format!("{LEFT_BY_0_1_0}; {}", applied(&later));
+    client.batch_execute(&record).await.unwrap();
+    // The rights of the role are for the tables of today.
+    let nobody = "openrunic_nobody_yet";
+    let first = database.migrate(nobody).await.unwrap().added;
+    assert_eq!(first.last(), Some(&FIRST_RELEASE));
+    let practices = ["1", "2"].map(|which| format!("00000000-0000-4000-8000-000000000{which}"));
+    let practices = practices.map(|start| (format!("{start}00").parse().unwrap(), start));
+    for (practice, start) in &practices {
+        let rows = FROM_BEFORE.replace("{p}", start);
+        ask_within(&client, *practice, &rows).await.unwrap();
+    }
+
+    // The releases until 0.5.0 have been here, and the practice went on.
+    let forget =
+        |names: &str| format!(r#"DELETE FROM "_prisma_migrations" WHERE "migration_name" {names}"#);
+    let since = forget(&format!(
+        "> '{FIRST_RELEASE}' AND \"migration_name\" < '{FILLS_IN}'"
+    ));
+    client.batch_execute(&since).await.unwrap();
+    assert_eq!(
+        database.migrate(nobody).await.unwrap().added.len(),
+        later.len() - 1
+    );
+    for (practice, start) in &practices {
+        let gaps = ask_within(&client, *practice, FILLED_IN).await.unwrap();
+        let expected = [
+            "message 40 nobody",
+            "message 41 nobody",
+            "message 42 nobody",
+            "statement 50 1 never",
+            "statement 51 1 never",
+            "statement 52 1 never",
+            "statement 53 1 never",
+            "statement 55 1 never",
+        ];
+        assert_eq!(gaps, expected);
+        let rows = SINCE.replace("{p}", start);
+        ask_within(&client, *practice, &rows).await.unwrap();
+    }
+
+    let expected = [
+        "fill 20 2026-08-02 03 05",
+        "fill 21 2026-08-03 03 05",
+        "fill 26 2026-10-02 03 05",
+        "lot 10 2026-08-01 0 AVAILABLE",
+        // What was released had been set aside.
+        "lot 11 2026-08-01 0 QUARANTINED",
+        "lot 11 2026-10-10 1 AVAILABLE",
+        "lot 12 2026-10-11 1 RECALLED",
+        "lot 13 2026-10-01 1 AVAILABLE",
+        "lot 13 2026-10-12 2 QUARANTINED",
+        "lot 13 2026-10-13 3 AVAILABLE",
+        "message 40 03",
+        "message 41 03",
+        "message 42 nobody",
+        "statement 50 0 never",
+        "statement 51 1 2026-08-05 10:00:00",
+        "statement 52 0 never",
+        "statement 53 2 2026-10-03 10:00:00",
+        "statement 54 1 never",
+        "statement 55 1 2026-10-04 10:00:00",
+    ];
+    // The second time there is nothing left to do.
+    for _ in 0..2 {
+        client
+            .batch_execute(&forget(&format!("= '{FILLS_IN}'")))
+            .await
+            .unwrap();
+        assert_eq!(database.migrate(nobody).await.unwrap().added, [FILLS_IN]);
+        for (practice, _) in &practices {
+            assert_eq!(
+                ask_within(&client, *practice, FILLED_IN).await.unwrap(),
+                expected
+            );
+        }
+    }
+
+    // Afterwards the owner is held to every policy again, and nobody is meant.
+    assert_eq!(
+        ask(&client, r#"SELECT "id" FROM "Organisation""#)
+            .await
+            .unwrap(),
+        []
+    );
+    testing::discard(&address).await.unwrap();
+}
+
+#[test]
+fn a_migration_that_changes_rows_says_whose() {
+    // For an owner who is held to the policies, a change for nobody in particular finds no row and reports success.
+    let changes = ["UPDATE \"", "INSERT INTO \"", "DELETE FROM \""];
+    let says_nothing = |name: &String| {
+        let script = script(name);
+        let mut lines = script.lines().map(str::trim_start);
+        lines.any(|line| changes.iter().any(|change| line.starts_with(change)))
+            && !script.contains("set_config('openrunic.tenant_id'")
+    };
+    let expected = [
+        "20260821000000_collections_workflow",
+        "20260823120000_lot_status_history",
+        // The table it changes came with the same release, so nobody had a row in it.
+        "20260903040000_care_team_patient_and_restrict",
+        "20260912120000_prescription_fills",
+        "20260918000000_message_patient_compartment",
+    ];
+    assert_eq!(
+        folder()
+            .into_iter()
+            .filter(says_nothing)
+            .collect::<Vec<_>>(),
+        expected
+    );
 }
 
 #[tokio::test]

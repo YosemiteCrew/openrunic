@@ -445,6 +445,22 @@ async fn a_page_with_something_no_page_may_have_ends_the_test() {
             html! { button type="button" { "Copy" } },
             "nothing happens at",
         ),
+        (
+            html! { dialog aria-label="Refund" { a href="/bill" data-close { "Close" } a href="/bill" { "Keep" } } },
+            "<a> leads out of the dialog like its way out",
+        ),
+        (
+            html! {
+                form method="post" action="/x" {
+                    dialog aria-label="Sign" {
+                        button name="step" value="look" data-close { "Close" }
+                        button name="step" value="look" { "Not yet" }
+                        button { "Sign" }
+                    }
+                }
+            },
+            "<button> leads out of the dialog like its way out",
+        ),
     ] {
         let text = body.clone().into_string();
         let said = complaint_of(async { drop(shown(body).await) }).await;

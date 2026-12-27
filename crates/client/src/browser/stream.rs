@@ -53,7 +53,7 @@ thread_local! {
 
 /// The button that stops an answer is only there while one arrives.
 pub fn prepare(page: &Document) {
-    let is_arriving = ARRIVING.with_borrow(Option::is_some);
+    let is_arriving = is_arriving(|_| true);
     for button in all(page, "[data-stop]") {
         mark(&button, "hidden", !is_arriving);
     }
@@ -71,7 +71,7 @@ pub fn ask_for(
         return;
     };
     let signal = stop.signal();
-    let marks = (Busy::set(form, button.as_ref()), Slow::start());
+    let marks = (Busy::set(form, button.as_ref(), false), Slow::start());
     let visit = Visit {
         body: Some(body),
         form: Some(form.clone()),
@@ -216,7 +216,7 @@ pub fn stop() {
 }
 
 /// Says whether an answer is arriving whose form is like this.
-fn is_arriving(form: impl FnOnce(&HtmlFormElement) -> bool) -> bool {
+pub fn is_arriving(form: impl FnOnce(&HtmlFormElement) -> bool) -> bool {
     ARRIVING.with_borrow(|arriving| {
         arriving
             .as_ref()

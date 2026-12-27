@@ -438,6 +438,7 @@ fn dialog(
                     label: say!(t, "schedule.action.cancel"),
                     variant: ButtonVariant::Secondary,
                     press: back,
+                    closes: true,
                     ..Button::default()
                 })
                 (Button {

@@ -11,7 +11,7 @@ use crate::support::{
 const CLOCK: &str = "const now = Date.now; window.later = 0; Date.now = () => now() + later;";
 
 const SIGNED_IN: &str = r#"
-    <form id="idle" method="post" action="/sign-out" data-idle="900" data-present="/session" hidden>
+    <form id="idle" method="post" action="/sign-out" data-idle="900" data-present="/session" data-who="user-1" hidden>
         <input type="hidden" name="reason" value="idle"></form>
     <div id="connection" role="alert" data-connection="/health">
         <template data-state="degraded"><p>The server cannot work.</p></template></div>
@@ -311,5 +311,64 @@ fn a_page_the_browser_has_kept_is_asked_for_again() {
         is_loaded_anew(page)?;
         assert_eq!(server.asked("/").len(), 2);
         Ok(())
+    });
+}
+
+/// Another tab of the same browser, which says what the program says there, and hears what it says here.
+const OTHER_TAB: &str = "window.other = new BroadcastChannel('openrunic-presence');
+    window.heard = []; other.onmessage = (word) => heard.push(word.data);
+    window.witness = new BroadcastChannel('openrunic-presence');
+    window.passed = []; witness.onmessage = (word) => passed.push(word.data);";
+
+/// Somebody works in the other tab.
+fn works_elsewhere(page: &mut Page<'_>, who: &str) -> Result<(), Failure> {
+    page.evaluate(&format!("passed = []; other.postMessage('{who}')"))?;
+    holds(page, &format!("passed.includes('{who}')"))
+}
+
+#[test]
+fn a_tab_that_nobody_looks_at_does_not_sign_out_whoever_works_in_another() {
+    for (who, stays) in [("user-1", true), ("user-2", false)] {
+        let answer = |request: &Request| match request.path() {
+            "/sign-out" => signed_out(),
+            "/health" => Answer::text("fine"),
+            _ => chart(),
+        };
+        on_with(CLOCK, answer, |page, server| {
+            page.evaluate(OTHER_TAB)?;
+            pass(page, 800)?;
+            works_elsewhere(page, who)?;
+            pass(page, 200)?;
+            look_away(page, false)?;
+            if stays {
+                wait(300);
+                assert_eq!(server.asked("/sign-out").len(), 0);
+                page.sees(&heading("Testina Patientsson"))?;
+                pass(page, 700)?;
+                look_away(page, false)?;
+            }
+            is_loaded_anew(page)?;
+            page.sees(&heading("Sign in"))?;
+            assert_eq!(server.asked("/sign-out").len(), 1);
+            Ok(())
+        });
+    }
+}
+
+#[test]
+fn the_other_tabs_hear_that_somebody_works_in_this_one() {
+    let answer = |request: &Request| match request.path() {
+        "/session" => Answer::text("").with_status(204),
+        "/health" => Answer::text("fine"),
+        _ => chart(),
+    };
+    on_with(CLOCK, answer, |page, _| {
+        page.evaluate(OTHER_TAB)?;
+        // A key is a sign of somebody, and so is a page they ask for.
+        pass(page, 61)?;
+        page.press(&selector("#note"))?;
+        holds(page, "heard.join() === 'user-1'")?;
+        page.press(&link("About us"))?;
+        holds(page, "heard.join() === 'user-1,user-1'")
     });
 }

@@ -485,6 +485,7 @@ fn question(t: Language, receipt: &Receipt, undo: Undo, form: &Form<'_, Why>) ->
                     label: say!(t, "billing.receipt.keep"),
                     variant: ButtonVariant::Secondary,
                     press: Press::Open(&back),
+                    closes: true,
                     ..Button::default()
                 })
                 (Button { label, variant: ButtonVariant::Danger, ..Button::default() })

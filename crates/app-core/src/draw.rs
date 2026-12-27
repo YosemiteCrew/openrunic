@@ -75,7 +75,7 @@ pub(crate) fn document(
                 (page.body)
                 @if let Some(visit) = visit {
                     form id="idle" method="post" action=(signing::SIGN_OUT)
-                        data-idle=(IDLE.as_secs()) data-present=(signing::PRESENT)
+                        data-idle=(IDLE.as_secs()) data-present=(signing::PRESENT) data-who=(visit.person.subject)
                         data-ends=((visit.ends - visit.now).as_secs()) {
                         input type="hidden" name="reason" value="idle";
                     }
@@ -87,8 +87,9 @@ pub(crate) fn document(
 
 /// The banner for when this server or the API is gone. The program in the browser asks every few
 /// seconds and shows one of its texts, which have to be on the page before there is no server to ask
-/// for them. The last one is for a change that was sent and got no answer. Whoever has gone on by then reads it on the
-/// next page, so it does not say that what they typed is still there.
+/// for them. The last two are for a change that was sent and got no answer, and for one that was refused, or led to a
+/// question, after whoever sent it had gone on. They read it on the next page, so neither says that what they typed is
+/// still there.
 fn connection(t: Language, for_patients: bool) -> Html {
     let (offline, degraded) = if for_patients {
         (
@@ -122,10 +123,16 @@ fn connection(t: Language, for_patients: bool) -> Html {
         say!(t, "downtime.unanswered.detail"),
         "",
     ];
+    let unfinished = [
+        say!(t, "downtime.unfinished.title"),
+        say!(t, "downtime.unfinished.detail"),
+        "",
+    ];
     let states = [
         ("offline", offline),
         ("degraded", degraded),
         ("unanswered", unanswered),
+        ("unfinished", unfinished),
     ];
     html! {
         div class="or-connection" id="connection" role="alert" data-connection=(signing::HEALTH) {

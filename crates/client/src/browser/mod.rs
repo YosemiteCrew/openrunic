@@ -37,8 +37,9 @@ use fields::{Change, Field, Fields};
 use page::{Listener, all, announce, around, document, is, part, remove, set, window};
 
 /// Everything the program hears of.
-const EVENTS: [&str; 20] = [
+const EVENTS: [&str; 21] = [
     "beforetoggle",
+    "cancel",
     "change",
     "click",
     "close",
@@ -124,7 +125,7 @@ fn clear_up() {
         // Half a page of one record and half of another must not be read by anybody.
         page::load_again();
     }
-    let marked = "[inert], form[aria-busy], button[aria-disabled], [data-loading]";
+    let marked = "[inert], form[aria-busy], button[aria-disabled], [data-close], [data-loading]";
     for element in all(&document(), marked) {
         for mark in ["inert", "aria-busy", "aria-disabled", "data-loading"] {
             remove(&element, mark);
@@ -260,6 +261,11 @@ fn hear(event: Event) {
         }
         ("toggle", Some(element)) => dialogs::opened(element),
         ("beforetoggle", Some(element)) => dialogs::closing(element, &event),
+        ("cancel", Some(dialog)) => {
+            if marks::keeps(dialog.unchecked_ref()) {
+                event.prevent_default();
+            }
+        }
         ("close", Some(dialog)) => dialogs::closed(dialog.unchecked_ref()),
         ("popstate", _) => visit::go_through_history(),
         ("online" | "offline", _) => connection::check_now(),

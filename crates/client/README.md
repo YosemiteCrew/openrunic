@@ -67,8 +67,16 @@ yesterday's program. A change is still sent by the program, which loses nothing 
   the program's script in its head is not one of ours, and the browser shows it instead.
 - **A form is sent once.** Until its answer is there it cannot be sent a second time, not even after
   somebody has gone on to something else, and it is never sent again by itself unless it is a draft
-  (`data-saves`). Whoever still has the form in front of them is shown what became of it. On another
-  page they hear when it was refused or got no answer.
+  (`data-saves`). It is done when the server leads to another page, as it does after everything that was
+  sent. A page in answer to the form itself is about what was sent: a mistake, or a question before
+  anything is done. Whoever still has the form in front of them is shown that, also when they have pressed
+  a link since. Whoever is on another page by then reads there that it was not finished (`unfinished`) or
+  that nobody knows (`unanswered`). When it is done, what the page after it says in its `messages` is said
+  on the page they are on, and that page comes anew, because it may be older than the change.
+- **A question keeps its dialog.** While a form that changes something is on its way, nothing closes the
+  dialog it stands in: not its buttons with `data-close`, not Escape and not a press beside it. Whoever
+  pressed `Keep the payment` in that moment would believe that nothing has happened. A dialog that only
+  asks for something can be closed at any time.
 - **Line ends.** What somebody has typed is sent with LF. A browser alone sends CRLF, so a server turns
   one into the other in every form.
 - **No copies.** Going back asks the server again, so a record is not shown to somebody who has
@@ -463,6 +471,10 @@ minute, unless something else was asked for in that minute. The time counts from
 heard of somebody, so the two never disagree. After 401 or a way to another address the session is over and the page
 is loaded again. Any other answer, or none, costs nobody what they have typed.
 
+**`data-who="..."`** on it says who is signed in, in any words that are the same on every page of theirs. The tabs of one
+browser have one session, so they tell each other when the server has heard of somebody: a tab that nobody looks at
+does not sign out whoever works in another one. A tab with the record of somebody else goes dark as ever.
+
 **`data-ends="28800"`** on the same form says in how many seconds the session is over whatever somebody does. The
 page is emptied then and asked for again, also while somebody is typing.
 
@@ -472,6 +484,7 @@ page is emptied then and asked for again, also while somebody is typing.
   action="/sign-out"
   data-idle="900"
   data-present="/session"
+  data-who="d1d3a7"
   data-ends="28800"
   hidden
 >
@@ -483,7 +496,8 @@ page is emptied then and asked for again, also while somebody is typing.
 seconds, when the browser is online again, and whenever an answer fails to come. 200 means that all is well,
 503 that the server is there and cannot work, and everything else that nothing answers, a redirect too. The
 words are templates, because they belong to the server. `unanswered` is for a change that was sent and got no
-answer: nobody knows whether it was made. While the words of one are shown, the banner has its name in
+answer: nobody knows whether it was made. `unfinished` is for one that was refused, or led to a question, after
+whoever sent it had gone on. While the words of one are shown, the banner has its name in
 `data-status`, for the stylesheet. A button with `data-check` asks at once. The words change as a whole:
 whoever has pressed it finds the focus on the button of the next words, or on `<main>` where there is none.
 
@@ -495,6 +509,7 @@ whoever has pressed it finds the focus on the button of the next words, or on `<
   </template>
   <template data-state="degraded"><p>Nothing can be saved at the moment.</p></template>
   <template data-state="unanswered"><p>It is not certain whether this was saved.</p></template>
+  <template data-state="unfinished"><p>Your last change was not finished.</p></template>
 </div>
 ```
 

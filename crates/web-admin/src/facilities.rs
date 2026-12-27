@@ -609,6 +609,7 @@ fn frame<'a>(t: Language, list: &'a str, may_change: bool) -> Drawer<'a> {
                 label: if may_change { say!(t, "admin.action.cancel") } else { say!(t, "admin.action.close") },
                 variant: ButtonVariant::Ghost,
                 press: Press::Open(list),
+                closes: true,
                 ..Button::default()
             })
             @if may_change {

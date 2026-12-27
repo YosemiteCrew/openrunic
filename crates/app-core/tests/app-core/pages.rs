@@ -251,6 +251,7 @@ async fn what_there_is_to_say_when_the_connection_is_gone_is_on_the_page_before_
             "unanswered",
             "Look whether it is there before you enter it again.",
         ),
+        ("unfinished", "Your last change was not finished"),
     ] {
         let text = banner
             .split_once(&format!(r#"<template data-state="{state}">"#))
@@ -297,7 +298,7 @@ async fn a_patient_is_told_in_other_words_that_the_connection_is_gone() {
         assert!(page.contains(&description), "{page}");
     }
     let page = html(&mut visitor, "/my-day").await;
-    for state in ["offline", "degraded", "unanswered"] {
+    for state in ["offline", "degraded", "unanswered", "unfinished"] {
         assert!(page.contains(&format!(r#"<template data-state="{state}">"#)));
     }
     assert!(!page.contains("Tell whoever looks after"), "{page}");

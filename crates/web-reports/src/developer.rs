@@ -239,6 +239,7 @@ async fn drawer(visit: &Visit) -> Answer<Html> {
                     label: say!(t, "admin.action.cancel"),
                     variant: ButtonVariant::Ghost,
                     press: back,
+                    closes: true,
                     ..Button::default()
                 })
                 (Button {

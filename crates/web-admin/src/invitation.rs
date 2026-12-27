@@ -193,6 +193,7 @@ fn drawer(t: Language, form: &Form<'_, Draft>, directory: Option<&Directory>) ->
                 label: say!(t, "admin.action.cancel"),
                 variant: ButtonVariant::Ghost,
                 press: back(),
+                closes: true,
                 ..Button::default()
             })
             (Button {

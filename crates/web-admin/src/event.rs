@@ -72,6 +72,7 @@ pub(crate) fn drawer(
                     label: say!(t, "admin.action.close"),
                     variant: ButtonVariant::Ghost,
                     press: Press::Open(&list),
+                    closes: true,
                     ..Button::default()
                 })
             }),

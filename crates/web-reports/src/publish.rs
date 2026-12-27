@@ -165,6 +165,7 @@ fn question(t: Language, open: &Open, form: &Form<'_, Sure>, is_refused: bool) -
                     label: say!(t, "admin.forms.publish.back"),
                     variant: ButtonVariant::Secondary,
                     press: back,
+                    closes: true,
                     ..Button::default()
                 })
                 @if is_ready {

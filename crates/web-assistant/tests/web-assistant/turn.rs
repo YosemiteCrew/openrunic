@@ -24,6 +24,7 @@ async fn every_claim_leads_to_the_record_it_was_drawn_from() {
             source("Encounter", CHART, "of 4 August 2026"),
             source("Patient", CHART, "Avery Quill"),
             source("Claim", CHART, "over 120.00"),
+            source("ClinicalNote", CHART, "from the front desk"),
             source("ClinicalNote", "note-7", "Progress note"),
             source("DiagnosticReport", "report-3", "X-ray of the knee"),
             source("ProblemList", "list-2", "of 1 August 2026"),
@@ -36,7 +37,7 @@ async fn every_claim_leads_to_the_record_it_was_drawn_from() {
     .await;
     visitor.sees("You asked: What about the knee? The knee was swollen. Drawn from");
     for (name, address) in [
-        ("Encounter of 4 August 2026", "/encounters/"),
+        ("Note from the front desk", "/encounters/"),
         ("Patient Avery Quill", "/patients/"),
         ("Claim over 120.00", "/billing/claims?claim="),
     ] {
@@ -45,13 +46,14 @@ async fn every_claim_leads_to_the_record_it_was_drawn_from() {
         assert_eq!(link.attribute("href"), Some(address.as_str()));
     }
     assert_eq!(links(&visitor), 3);
-    // What has no page of its own is named with its number.
+    // What has no page of its own is named with its number. The page of a visit is the one of its note.
+    visitor.sees(&format!("Encounter of 4 August 2026 {CHART}"));
     visitor.sees("Note Progress note note-7");
     visitor.sees("Result X-ray of the knee report-3");
     visitor.sees("Problem list of 1 August 2026 list-2");
     visitor.sees(&format!("Appointment on Monday {CHART}"));
     visitor.sees("Patient of somebody ../admin?a=b");
-    visitor.sees("Answer ready, drawn from 8 records.");
+    visitor.sees("Answer ready, drawn from 9 records.");
 }
 
 #[tokio::test]

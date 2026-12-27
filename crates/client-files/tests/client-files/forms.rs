@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use openrunic_browser_tests::{Failure, Page, button, field, heading, link, selector, text};
 use serde_json::json;
@@ -318,7 +318,8 @@ fn an_answer_that_is_a_file_does_not_send_the_form_a_second_time() {
 const BANNER: &str = r#"<div id="connection" role="alert" data-connection="/health">
     <template data-state="offline"><p>Nothing answers.</p></template>
     <template data-state="degraded"><p>The server cannot work.</p></template>
-    <template data-state="unanswered"><p>It is not certain whether this was saved.</p></template></div>"#;
+    <template data-state="unanswered"><p>It is not certain whether this was saved.</p></template>
+    <template data-state="unfinished"><p>Your last change was not finished.</p></template></div>"#;
 
 /// A form on a page that can say how the server is.
 fn booking_under_a_banner() -> Answer {
@@ -458,11 +459,16 @@ fn desk(request: &Request, message: &str, mistake: &str) -> Answer {
     } else {
         request.value("reason")
     };
+    let said = if message.is_empty() {
+        String::new()
+    } else {
+        format!("<p>{message}</p>")
+    };
     Answer::page(
         title,
         &format!(
             r#"{BANNER}<h1>{title}</h1><a href="/?more=1">Show more</a> <a href="/other">Other</a>
-               <p id="message" role="status">{message}</p><form id="booking" method="post" action="/book">{mistake}
+               <div id="messages" role="status">{said}</div><form id="booking" method="post" action="/book">{mistake}
                <label for="reason">Reason</label><input id="reason" name="reason" value="{refused}">
                <button id="send" data-busy="Booking…">Book</button></form>
                <form id="search" action="/" data-live><label for="q">Name</label>
@@ -520,8 +526,9 @@ fn a_form_somebody_did_not_wait_for_is_sent_once_and_says_what_became_of_it() {
     let gate = Gate::default();
     let answer = {
         let gate = gate.clone();
-        move |request: &Request| match request.path() {
-            "/book" => desk(request, "Booked.", "").held_back(&gate),
+        move |request: &Request| match request.address.as_str() {
+            "/book" => Answer::leads_to("/?booked=1").held_back(&gate),
+            "/?booked=1" => desk(request, "Booked.", ""),
             _ => desk(request, "", ""),
         }
     };
@@ -618,8 +625,9 @@ fn what_was_saved_does_not_look_unsaved_on_the_page_that_comes_after_it() {
     let answer = {
         let (booked, more) = (booked.clone(), more.clone());
         move |request: &Request| match request.address.as_str() {
-            "/book" => desk(request, "Booked.", "").held_back(&booked),
-            "/?more=1" => desk(request, "", "").held_back(&more),
+            "/book" => Answer::leads_to("/?booked=1").held_back(&booked),
+            "/?booked=1" => desk(request, "Booked.", ""),
+            "/?more=1" => desk(request, "Two are waiting.", "").held_back(&more),
             _ => desk(request, "", ""),
         }
     };
@@ -631,7 +639,111 @@ fn what_was_saved_does_not_look_unsaved_on_the_page_that_comes_after_it() {
         holds(page, is_empty)?;
         more.open();
         page.sees(&heading("More"))?;
-        holds(page, is_empty)
+        holds(page, is_empty)?;
+        // Nobody would hear of it otherwise, and it does not take the place of what this page says.
+        page.sees(&text("Two are waiting."))?;
+        page.sees(&text("Booked."))
+    });
+}
+
+/// The question before something is done that somebody may not want, such as a medicine they are allergic to.
+const QUESTION: &str = r#"<p id="question" tabindex="-1" autofocus>Record it all the same?</p>"#;
+
+#[test]
+fn a_question_about_what_was_sent_is_asked_although_somebody_has_pressed_a_link_since() {
+    let (gate, never) = (Gate::default(), Gate::default());
+    let answer = {
+        let (gate, never) = (gate.clone(), never.clone());
+        move |request: &Request| match request.path() {
+            "/book" => desk(request, "", QUESTION).held_back(&gate),
+            "/other" => Answer::page("Other", "<h1>Other</h1>").held_back(&never),
+            _ => desk(request, "", ""),
+        }
+    };
+    on(answer, |page, server| {
+        book(page, server)?;
+        page.press(&link("Other"))?;
+        page.wait_until("the other page is asked for", |_| {
+            Ok(!server.asked("/other").is_empty())
+        })?;
+        gate.open();
+        has_focus(page, "question")?;
+        holds(page, "document.getElementById('reason').value === 'Cough'")?;
+        never.open();
+        wait(300);
+        page.sees(&heading("Desk"))
+    });
+}
+
+#[test]
+fn whoever_has_gone_on_reads_that_a_change_of_theirs_was_not_finished() {
+    for status in [200, 422] {
+        let gate = Gate::default();
+        let answer = {
+            let gate = gate.clone();
+            move |request: &Request| match request.path() {
+                "/book" => desk(request, "", QUESTION)
+                    .with_status(status)
+                    .held_back(&gate),
+                "/other" => {
+                    let next = r#"<h1>Other</h1><a href="/next">Next</a>"#;
+                    Answer::page("Other", &format!("{BANNER}{next}"))
+                }
+                "/next" => Answer::page("Next", &format!("{BANNER}<h1>Next</h1>")),
+                "/health" => Answer::text("fine"),
+                _ => desk(request, "", ""),
+            }
+        };
+        on(answer, |page, server| {
+            page.tolerates("422")?;
+            book(page, server)?;
+            page.press(&link("Other"))?;
+            page.sees(&heading("Other"))?;
+            gate.open();
+            page.sees(&text("Your last change was not finished."))?;
+            page.does_not_see(&text("It is not certain whether this was saved."))?;
+            page.press(&link("Next"))?;
+            page.sees(&heading("Next"))?;
+            page.does_not_see(&text("Your last change was not finished."))
+        });
+    }
+}
+
+#[test]
+fn whoever_has_gone_on_reads_that_a_change_of_theirs_is_done_and_sees_what_it_changed() {
+    let gate = Gate::default();
+    let answer = {
+        let (gate, is_booked) = (gate.clone(), AtomicBool::new(false));
+        move |request: &Request| match request.address.as_str() {
+            "/book" => {
+                is_booked.store(true, Ordering::Relaxed);
+                Answer::leads_to("/?booked=1").held_back(&gate)
+            }
+            "/?booked=1" => desk(request, "Booked.", ""),
+            "/other" => {
+                // It was drawn before the server had heard of the booking.
+                let is_first = request.header("X-Openrunic-Unasked").is_none();
+                let count = u32::from(!is_first && is_booked.load(Ordering::Relaxed));
+                Answer::page(
+                    "Other",
+                    &format!(
+                        r#"<main id="main"><h1>Other</h1><p>Bookings: {count}</p></main><div id="messages" role="status"></div>"#
+                    ),
+                )
+            }
+            _ => desk(request, "", ""),
+        }
+    };
+    on(answer, |page, server| {
+        book(page, server)?;
+        page.press(&link("Other"))?;
+        page.sees(&text("Bookings: 0"))?;
+        gate.open();
+        page.sees(&text("Booked."))?;
+        page.sees(&text("Bookings: 1"))?;
+        holds(page, "location.pathname === '/other' && isTheSame")?;
+        assert_eq!(server.asked("/book").len(), 1);
+        Ok(())
     });
 }
 

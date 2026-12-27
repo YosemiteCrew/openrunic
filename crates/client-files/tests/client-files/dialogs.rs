@@ -1,6 +1,8 @@
 use openrunic_browser_tests::{button, exactly, field, heading, link, selector};
 
-use crate::support::{Answer, Request, has_focus, holds, on, on_with, press_from_to, starts};
+use crate::support::{
+    Answer, Gate, Request, has_focus, holds, on, on_with, press_from_to, starts, wait,
+};
 
 /// A list, with a dialog over it when the address asks for one.
 fn app(request: &Request) -> Answer {
@@ -486,4 +488,127 @@ fn a_list_nothing_was_picked_from_is_so_again_when_a_dialog_is_closed() {
             holds(page, "document.getElementById('why').value === ''")
         },
     );
+}
+
+/// The question before money goes back, with a way out of it.
+fn refund(request: &Request, answer: &Answer) -> Answer {
+    let (over, kind) = match request.path() {
+        "/refund" => return answer.clone(),
+        "/ask" => ("dialog", ""),
+        "/aside" => ("drawer", r#"closedby="any""#),
+        _ if request.address.contains("done") => return Answer::page("Bill", "<h1>Refunded</h1>"),
+        _ => ("", ""),
+    };
+    let dialog = format!(
+        r#"<div class="scrim"><dialog id="{over}" data-modal open {kind} tabindex="-1" aria-label="Refund">
+           <form method="post" action="/refund"><a id="keep" href="/" data-close>Keep the payment</a>
+           <button id="refund">Refund</button></form></dialog></div>"#
+    );
+    let dialog = if over.is_empty() {
+        String::new()
+    } else {
+        dialog
+    };
+    let ways = r#"<a href="/ask">Ask</a> <a href="/aside">Beside</a>"#;
+    Answer::page(
+        "Bill",
+        &format!("<main id=\"main\"><h1>Bill</h1>{ways}</main>{dialog}"),
+    )
+}
+
+const IS_ASKING: &str = "!!document.querySelector('dialog[open] #keep')";
+
+#[test]
+fn nobody_gets_out_of_a_question_while_what_it_asks_about_is_being_done() {
+    for way in ["Ask", "Beside"] {
+        let gate = Gate::default();
+        let answer = Answer::leads_to("/?done=1").held_back(&gate);
+        on(
+            move |request| refund(request, &answer),
+            |page, server| {
+                page.press(&link(way))?;
+                page.press(&button("Refund"))?;
+                page.wait_until("it is sent", |_| Ok(!server.asked("/refund").is_empty()))?;
+                page.evaluate(
+                    "window.closings = 0; addEventListener('close', () => closings++, true)",
+                )?;
+                page.evaluate("document.getElementById('keep').click()")?;
+                page.press_key("Escape")?;
+                press_from_to(page, (2, 2), (2, 2))?;
+                wait(200);
+                holds(page, &format!("{IS_ASKING} && closings === 0"))?;
+                // A phone closes it without asking the page when somebody goes back twice.
+                page.evaluate("document.querySelector('dialog').close()")?;
+                holds(page, &format!("{IS_ASKING} && closings === 1"))?;
+                holds(page, "document.getElementById('main').inert")?;
+                assert_eq!(server.asked("/").len(), 1, "nothing leads away from it");
+                gate.open();
+                page.sees(&heading("Refunded"))?;
+                holds(page, IS_FREE)
+            },
+        );
+    }
+}
+
+#[test]
+fn the_way_out_of_a_question_is_open_again_when_nothing_was_done() {
+    let refused = Answer::page(
+        "Bill",
+        r#"<main id="main"><h1>Bill</h1></main><div class="scrim"><dialog id="dialog" data-modal open tabindex="-1"
+           aria-label="Refund"><form method="post" action="/refund"><p>Say why.</p>
+           <a id="keep" href="/" data-close>Keep the payment</a><button id="refund">Refund</button></form></dialog></div>"#,
+    );
+    for answer in [refused.with_status(422), Answer::silence()] {
+        on(
+            move |request| refund(request, &answer),
+            |page, server| {
+                page.tolerates("422")?;
+                page.tolerates("ERR_EMPTY_RESPONSE")?;
+                page.press(&link("Ask"))?;
+                page.press(&button("Refund"))?;
+                page.wait_until("it is sent", |_| Ok(!server.asked("/refund").is_empty()))?;
+                holds(
+                    page,
+                    "!document.querySelector('[aria-busy], [aria-disabled]')",
+                )?;
+                page.press_key("Escape")?;
+                page.arrives_at("/")?;
+                holds(page, &format!("!({IS_ASKING})"))
+            },
+        );
+    }
+}
+
+/// Looking for something changes nothing, so nobody has to wait for it.
+#[test]
+fn a_dialog_that_only_asks_for_something_can_be_closed_meanwhile() {
+    let gate = Gate::default();
+    let held = gate.clone();
+    let answer = move |request: &Request| match request.address.as_str() {
+        "/filter" => {
+            let dialog = r#"<div class="scrim"><dialog id="dialog" data-modal open tabindex="-1" aria-label="Filter">
+                <form action="/found"><a id="close" href="/" data-close>Close</a><button>Show</button></form></dialog></div>"#;
+            Answer::page(
+                "Filter",
+                &format!("<main id=\"main\"><h1>Filter</h1></main>{dialog}"),
+            )
+        }
+        "/" => Answer::page(
+            "Patients",
+            r#"<main id="main"><h1>Patients</h1><a href="/filter">Filter</a></main>"#,
+        ),
+        _ => Answer::page("Found", "<h1>Found</h1>").held_back(&held),
+    };
+    on(answer, |page, server| {
+        page.press(&link("Filter"))?;
+        page.press(&button("Show"))?;
+        page.wait_until("it is asked for", |_| {
+            Ok(!server.asked("/found").is_empty())
+        })?;
+        page.press_key("Escape")?;
+        page.sees(&heading("Patients"))?;
+        gate.open();
+        wait(300);
+        page.sees(&heading("Patients"))
+    });
 }

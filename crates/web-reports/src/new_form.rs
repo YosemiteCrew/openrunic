@@ -147,6 +147,7 @@ async fn page(visit: &Visit, form: &Form<'_, Draft>, is_sent: bool) -> Answer {
                     label: say!(t, "admin.action.cancel"),
                     variant: ButtonVariant::Ghost,
                     press: back,
+                    closes: true,
                     ..Button::default()
                 })
                 (Button {

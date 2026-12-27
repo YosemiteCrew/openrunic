@@ -216,6 +216,7 @@ fn drawer(t: Language, shown: &Shown, user: &UserAnswer, directory: &Directory) 
                     label: say!(t, "admin.action.close"),
                     variant: ButtonVariant::Ghost,
                     press: Press::Open(&list),
+                    closes: true,
                     ..Button::default()
                 })
                 @if may_close(directory, user) {

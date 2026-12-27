@@ -314,3 +314,33 @@ fn nobody_is_asked_and_nothing_is_kept_when_the_time_is_over() {
         Ok(())
     });
 }
+
+/// Somebody presses `Save` and goes on. The page that comes back is the note itself, and that is no question.
+#[test]
+fn a_note_that_was_saved_is_not_called_unfinished_on_the_next_page() {
+    let gate = Gate::default();
+    let held = gate.clone();
+    let answer = move |request: &Request| match (request.path(), request.method.as_str()) {
+        ("/note", "POST") => note(request, "Saved.").held_back(&held),
+        ("/note", _) => note(request, ""),
+        ("/health", _) => Answer::text("fine"),
+        _ => Answer::page(
+            "Next",
+            r#"<div id="connection" role="alert" data-connection="/health">
+               <template data-state="unfinished">Not finished.</template></div><main id="main"><h1>Next</h1>
+               <a id="open" href="/note">Open</a></main>"#,
+        ),
+    };
+    on(answer, |page, server| {
+        page.press(&selector("#open"))?;
+        page.press(&button("Save"))?;
+        page.wait_until("it is sent", |_| Ok(sent(server).len() == 1))?;
+        page.press(&selector("#next"))?;
+        page.sees(&heading("Next"))?;
+        gate.open();
+        page.wait_until("the page comes anew", |_| {
+            Ok(server.asked("/next").len() == 2)
+        })?;
+        page.does_not_see(&text("Not finished."))
+    });
+}

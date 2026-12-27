@@ -446,6 +446,65 @@ fn the_address_is_that_of_the_page_on_the_screen_when_another_one_did_not_come()
 }
 
 #[test]
+fn whoever_goes_back_again_after_a_page_did_not_come_gets_to_the_page_before() {
+    let asked = AtomicUsize::new(0);
+    let answer = move |request: &Request| match request.path() {
+        "/gone" | "/health" => Answer::silence(),
+        "/middle" => page("Middle", AT_WORK),
+        _ => {
+            let home = page("Home", r#"<a id="middle" href="/middle">Middle</a>"#);
+            if asked.fetch_add(1, Ordering::Relaxed) == 1 {
+                home.held_back(&Gate::default())
+            } else {
+                home
+            }
+        }
+    };
+    on(answer, |page, server| {
+        page.tolerates("ERR_EMPTY_RESPONSE")?;
+        page.press(&selector("#middle"))?;
+        page.sees(&heading("Middle"))?;
+        page.evaluate("history.back()")?;
+        page.wait_until("the page before is asked for", |_| {
+            Ok(server.asked("/").len() == 2)
+        })?;
+        page.press(&link("Gone"))?;
+        page.wait_until("the other one is asked for", |_| {
+            Ok(!server.asked("/gone").is_empty())
+        })?;
+        holds(page, "location.pathname === '/middle'")?;
+        page.evaluate("history.back()")?;
+        page.sees(&heading("Home"))?;
+        page.arrives_at("/")?;
+        page.evaluate("history.forward()")?;
+        page.sees(&heading("Middle"))?;
+        page.arrives_at("/middle")
+    });
+}
+
+#[test]
+fn whoever_came_back_from_a_place_on_the_page_stays_at_its_top_when_another_page_does_not_come() {
+    let answer = |request: &Request| match request.path() {
+        "/gone" | "/health" => Answer::silence(),
+        _ => page(
+            "Home",
+            &format!(r##"{AT_WORK}<a href="#part">Part</a><p id="part">Here</p>"##),
+        ),
+    };
+    on(answer, |page, server| {
+        page.tolerates("ERR_EMPTY_RESPONSE")?;
+        page.press(&link("Part"))?;
+        holds(page, "location.hash === '#part'")?;
+        page.evaluate("history.back()")?;
+        holds(page, "location.hash === ''")?;
+        page.press(&link("Gone"))?;
+        page.wait_until("it is asked for", |_| Ok(!server.asked("/gone").is_empty()))?;
+        wait(300);
+        holds(page, "location.hash === '' && isTheSame")
+    });
+}
+
+#[test]
 fn going_back_twice_at_once_loses_no_place_on_the_page_between() {
     let answer = |request: &Request| {
         let next = match request.path() {

@@ -25,14 +25,18 @@ const LIMIT: u32 = 5_000;
 
 /// The state of a page on which somebody sent something and never heard what became of it.
 const UNANSWERED: &str = "unanswered";
+/// The state of a page after somebody has sent something and gone on, and it was refused, or there was a question about
+/// it that they have not seen.
+const UNFINISHED: &str = "unfinished";
 
 thread_local! {
     static NEXT: RefCell<Option<Timer>> = const { RefCell::new(None) };
     /// How often the server was asked, and the last question whose answer is shown.
     static ASKED: Cell<u32> = const { Cell::new(0) };
     static SHOWN: Cell<u32> = const { Cell::new(0) };
-    /// The last page that somebody had asked for when a change got no answer.
-    static UNANSWERED_SINCE: Cell<Option<u32>> = const { Cell::new(None) };
+    /// What somebody has to know about a change of theirs that is not done or may not be, and the last page that they had
+    /// asked for by then.
+    static OPEN: Cell<Option<(&'static str, u32)>> = const { Cell::new(None) };
 }
 
 fn banner() -> Option<HtmlElement> {
@@ -67,8 +71,7 @@ pub async fn check() -> Option<Connection> {
     if number > SHOWN.replace(SHOWN.get().max(number)) {
         let was_interrupted = banner.has_attribute("data-status");
         show(match connection {
-            Connection::Online if UNANSWERED_SINCE.get().is_some() => UNANSWERED,
-            Connection::Online => "",
+            Connection::Online => OPEN.get().map_or("", |(state, _)| state),
             other => other.name(),
         });
         if was_interrupted && connection == Connection::Online {
@@ -83,8 +86,7 @@ pub async fn check() -> Option<Connection> {
 pub async fn lost(is_change: bool) -> Option<bool> {
     if is_change {
         // Said at once. How the server is may take a while to find out.
-        UNANSWERED_SINCE.set(Some(visit::last()));
-        show(UNANSWERED);
+        say(UNANSWERED);
     }
     let is_there = check().await? == Connection::Online;
     if is_there && !is_change {
@@ -93,12 +95,25 @@ pub async fn lost(is_change: bool) -> Option<bool> {
     Some(is_there)
 }
 
-/// A page came that somebody waited for. If they asked for it after a change had got no answer, they
-/// have read that, and it goes.
+/// The answer to a change has come, and it is not done: something in it was refused, or there is a question about it.
+/// Whoever sent it has gone on and does not see that.
+pub fn left_open() {
+    say(UNFINISHED);
+}
+
+fn say(state: &'static str) {
+    OPEN.set(Some((state, visit::last())));
+    show(state);
+}
+
+/// A page came that somebody waited for. If they asked for it after they could read what is said about a change of
+/// theirs, that goes.
 pub fn answered(number: u32) {
-    if UNANSWERED_SINCE.get().is_some_and(|since| number > since) {
-        UNANSWERED_SINCE.set(None);
-        if banner().is_some_and(|banner| says(&banner, "data-status") == UNANSWERED) {
+    if let Some((state, since)) = OPEN.get()
+        && number > since
+    {
+        OPEN.set(None);
+        if banner().is_some_and(|banner| says(&banner, "data-status") == state) {
             show("");
         }
     }

@@ -683,6 +683,7 @@ impl Question<'_> {
                         label: say!(t, "billing.statementDrawer.cancel"),
                         variant: ButtonVariant::Secondary,
                         press: back(),
+                        closes: true,
                         ..Button::default()
                     })
                     (Button { label: self.label, variant: self.variant, press: step(self.confirms), ..Button::default() })

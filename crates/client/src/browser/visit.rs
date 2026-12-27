@@ -16,14 +16,17 @@ use super::fields::{Change, Fields, Sent, empty, sent};
 use super::live::{self, saving};
 use super::marks::{Busy, Slow, is_busy};
 use super::page::{
-    announce, around, attempt, begin, document, focused, is, load_again, named, part, says, set,
-    window,
+    announce, around, attempt, begin, children, document, first, focused, is, load_again, named,
+    part, says, set, window,
 };
 use super::{Arrival, connection, lists, presence, stream};
 use crate::navigation::{Address, Fate, History, Reason, takes_form, takes_link, with_query};
 
 /// How long an answer that nobody waits for may take, in milliseconds.
 const PATIENCE: u32 = 30_000;
+
+/// The place on every page that says what has happened.
+const MESSAGES: &str = "messages";
 
 /// A page that is asked for.
 pub struct Visit {
@@ -89,6 +92,15 @@ pub struct Arrived {
 }
 
 impl Answer {
+    /// Whether what was sent is done. The server leads to another page then. A page in answer to the form itself is
+    /// about what was sent: a mistake, or a question that comes before anything is done. Only a form that saves
+    /// itself is answered with its own page when all of it is saved.
+    fn is_done(&self, visit: &Visit) -> bool {
+        let Self::Page(page) = self else { return false };
+        let saves = || visit.form.as_ref().is_some_and(saving::saves);
+        page.status < 400 && (page.is_redirected || saves())
+    }
+
     /// The status, if this is a page of ours.
     pub fn status(&self) -> Option<u16> {
         match self {
@@ -156,9 +168,13 @@ struct State {
     /// What may have changed something and is still on its way after somebody has gone on to
     /// something else.
     left: RefCell<Vec<UnderWay>>,
-    /// The address of the page that is shown, without a place on it.
+    /// The pages that came after changes which somebody did not wait for. What they say has not been said yet.
+    late: RefCell<Vec<Document>>,
+    /// The address of the page that is shown, without a place on it, and its entry.
     shown: RefCell<String>,
+    shown_entry: Cell<u32>,
     entries: RefCell<HashMap<u32, Entry>>,
+    /// The entry the browser is at. While a page before is still on its way it is not the one that is shown.
     entry: Cell<u32>,
     is_going_back: Cell<bool>,
     /// The server has other files than this page was made with, so the browser has to load the
@@ -429,7 +445,7 @@ pub fn go_now(visit: Visit) {
     live::finish(visit.form.as_ref());
     somebody_asks(&visit);
     let form = visit.form.as_ref();
-    let busy = form.map(|form| Busy::set(form, visit.pressed.as_ref()));
+    let busy = form.map(|form| Busy::set(form, visit.pressed.as_ref(), visit.is_change()));
     let under_way = UnderWay::new(&visit, busy, Some(Slow::start()));
     let signal = under_way.signal();
     STATE.with(|state| state.awaited.replace(Some(under_way)));
@@ -451,6 +467,7 @@ pub fn go_now(visit: Visit) {
         } else {
             return;
         }
+        say_what_came_late().await;
         live::catch_up(true);
         saving::go_on();
     });
@@ -493,19 +510,56 @@ pub fn was_left(visit: &Visit) -> bool {
 
 /// Does what the answer to a change asks for after somebody has gone on to something else.
 async fn look_back(visit: &Visit, answer: Answer) {
-    let is_done = answer.status().is_some_and(|status| status < 400);
-    if visit.form.as_ref().is_some_and(|form| form.is_connected()) {
-        if is_done && STATE.with(|state| state.awaited.borrow().is_some()) {
-            // The page that comes next has it. Until then nobody shall take it for unsent.
-            empty(&visit.sent);
-            return;
-        }
+    let is_done = answer.is_done(visit);
+    let is_there = visit.form.as_ref().is_some_and(|form| form.is_connected());
+    if is_there && !(is_done && is_awaited()) {
         // Whoever still has the form in front of them waits for this after all, and the next page
-        // would take away what was refused.
+        // would take away what was refused, or the question that comes first.
         put_aside();
         take_in(visit, answer).await;
-    } else if !is_done {
-        connection::lost(true).await;
+        return;
+    }
+    let status = answer.status();
+    match answer {
+        Answer::Page(arrived) if is_done => {
+            // Until the next page is there nobody shall take it for unsent.
+            empty(&visit.sent);
+            STATE.with(|state| state.late.borrow_mut().push(arrived.page));
+        }
+        _ if status.is_some_and(|status| status < 500) => connection::left_open(),
+        _ => {
+            connection::lost(true).await;
+        }
+    }
+}
+
+/// Whether somebody waits for another page.
+fn is_awaited() -> bool {
+    STATE.with(|state| state.awaited.borrow().is_some())
+}
+
+/// Says on the page that somebody has gone on to what has become of the changes they did not wait for. It may have been
+/// asked for before they were done, so the rest of it comes anew.
+async fn say_what_came_late() {
+    if is_awaited() {
+        return;
+    }
+    let late = STATE.with(|state| state.late.take());
+    for page in &late {
+        if let (Some(here), Some(there)) = (named(&document(), MESSAGES), named(page, MESSAGES)) {
+            // What is said there already is no older, so it stays.
+            let more: js_sys::Array = children(&here)
+                .iter()
+                .filter_map(|said| attempt(page.import_node_with_deep(said, true)))
+                .collect();
+            attempt(there.append_with_node(&more));
+        }
+        super::prepare(page);
+        show_part(MESSAGES, page, &Change::default(), None);
+    }
+    let main = first(&document(), "main[id]").filter(|_| !late.is_empty());
+    if let Some(main) = main.filter(|_| !stream::is_arriving(|_| true)) {
+        renew(&[main.id()]).await;
     }
 }
 
@@ -573,14 +627,13 @@ pub async fn take_in(visit: &Visit, answer: Answer) {
     }
 }
 
-/// The page stays. Whoever went back or forward has the other address in the browser already.
+/// The page stays. Whoever went back or forward is at the other entry already, so the browser is led to the one of this
+/// page again. Going back once more then leads where it should have led before.
 pub fn stay() {
-    if without_place(&address_bar()) == shown() {
-        return;
-    }
-    if let Some(history) = attempt(window().history()) {
-        let entry = STATE.with(|state| state.entry.get());
-        attempt(history.replace_state_with_url(&entry.into(), "", Some(&shown())));
+    let (shown, entry) = STATE.with(|state| (state.shown_entry.get(), state.entry.get()));
+    if let Some(history) = attempt(window().history()).filter(|_| shown != entry) {
+        STATE.with(|state| state.entry.set(shown));
+        attempt(history.go_with_delta(shown.wrapping_sub(entry).cast_signed()));
     }
 }
 
@@ -783,6 +836,7 @@ fn arrive_at(address: &str, change: History) {
         }
         entry.address = without_place(address);
         state.shown.replace(entry.address.clone());
+        state.shown_entry.set(state.entry.get());
     });
 }
 
@@ -826,6 +880,7 @@ pub fn go_through_history() {
         STATE.with(|state| state.entry.set(state.entry.get().wrapping_add(1)));
         arrive_at(&address_bar(), History::Replace);
     } else if is_same_page {
+        STATE.with(|state| state.shown_entry.set(state.entry.get()));
         scroll_back();
     } else {
         go(Visit::to(address_bar(), Reason::History));

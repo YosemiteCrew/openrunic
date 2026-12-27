@@ -92,6 +92,7 @@ fn drawer(t: Language, shown: &Shown, roles: &[RoleAnswer], summarised: &Summari
                     label: say!(t, "admin.action.cancel"),
                     variant: ButtonVariant::Ghost,
                     press: Press::Open(&list),
+                    closes: true,
                     ..Button::default()
                 })
                 (Button { label: say!(t, "admin.users.roles.save"), disabled: true, ..Button::default() })

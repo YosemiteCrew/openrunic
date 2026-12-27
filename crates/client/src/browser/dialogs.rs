@@ -11,7 +11,7 @@ use web_sys::{
 use super::page::{
     all, around, attempt, children, document, first, focused, is, named, part, remove, says, set,
 };
-use super::{Arrival, lists, live};
+use super::{Arrival, lists, live, marks};
 use crate::keys::Pressed;
 use crate::matching::{Neighbour, next_home};
 
@@ -450,6 +450,13 @@ pub fn closing(element: &Element, event: &Event) {
 
 /// The browser has closed a dialog.
 pub fn closed(dialog: &HtmlElement) {
+    if marks::keeps(dialog) {
+        // It does not always ask first. Nobody knows yet what becomes of what was sent in it, so it stands there again.
+        let place = Place::of(focused());
+        set(dialog, "open", "");
+        settle(&Arrival::default(), place);
+        return;
+    }
     let is_known = |opened: &Vec<Opened>| opened.iter().any(|known| known.element == *dialog);
     if OPENED.with_borrow(is_known) {
         // The page has opened this one. A browser that knows `closedby` closes it after a press beside

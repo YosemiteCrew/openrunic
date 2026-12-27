@@ -53,8 +53,9 @@ nothing to press on it. ADR-0005 wants the records read again before a person ap
 yet. The API has the addresses for it.
 
 **The records stand below the words.** They are what somebody checks the answer against, and nobody opens a remark at the
-side. Only what has a page of its own is a link: patients, visits and claims. Everything else is named with its number,
-because a link that leads to a list says that it is there and does not show it.
+side. Only what has a page under its own number is a link: patients, notes and claims. Everything else is named with its
+number, because a link that leads to a list says that it is there and does not show it. A visit is one of them: it is
+read on the page of its note.
 
 **A failure is said in our words.** The code of the API decides which ones. Its own sentence is shown for a code that
 nobody has written about here, and for `AGENT_TURN_LIMIT`, which stands for half a dozen limits: only the API knows

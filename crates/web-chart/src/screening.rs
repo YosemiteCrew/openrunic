@@ -118,6 +118,7 @@ impl Check {
                         label: say!(t, "chart.check.back"),
                         variant: ButtonVariant::Ghost,
                         press: back,
+                        closes: true,
                         ..Button::default()
                     })
                     (Button {

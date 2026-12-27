@@ -202,6 +202,7 @@ fn page(
                     label: say!(t, "schedule.action.cancel"),
                     variant: ButtonVariant::Secondary,
                     press: back,
+                    closes: true,
                     ..Button::default()
                 })
                 @if is_open {

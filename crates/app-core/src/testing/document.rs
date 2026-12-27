@@ -920,6 +920,7 @@ impl Document {
             problems.extend(self.lost(node));
             problems.extend(ignored(node));
             problems.extend(self.useless(node));
+            problems.extend(says_no_way_out(node));
         }
         for (name, role) in [("<h1>", None), ("main", Some(Role::Main))] {
             let count = self.elements().filter(|node| match role {
@@ -1014,6 +1015,39 @@ impl Document {
 fn called(node: Node) -> String {
     let id = attribute(node, "id").map(|id| format!("#{id}"));
     format!("<{}{}>", tag(node), id.unwrap_or_default())
+}
+
+/// What does the same as the way out of a dialog and does not say that it is one. The program in the browser would let
+/// somebody press `Keep the payment` while the refund is on its way.
+fn says_no_way_out(dialog: Node) -> Vec<String> {
+    if tag(dialog) != "dialog" {
+        return Vec::new();
+    }
+    let does = |node: &Node| {
+        ["href", "formaction", "name", "value"]
+            .map(|name| attribute(*node, name).map(str::to_owned))
+    };
+    let controls = || {
+        dialog
+            .descendants()
+            .filter(|node| matches!(tag(*node), "a" | "button"))
+    };
+    let ways_out: Vec<_> = controls()
+        .filter(|node| has(*node, "data-close"))
+        .map(|node| does(&node))
+        .collect();
+    let is_one = |node: &Node| !has(*node, "data-close") && ways_out.contains(&does(node));
+    let wrong = controls()
+        .filter(is_one)
+        .filter(|node| does(node) != [None, None, None, None]);
+    wrong
+        .map(|node| {
+            format!(
+                "{} leads out of the dialog like its way out, and does not say so",
+                called(node)
+            )
+        })
+        .collect()
 }
 
 /// What is wrong with its id, when those that stand before it are `known`.

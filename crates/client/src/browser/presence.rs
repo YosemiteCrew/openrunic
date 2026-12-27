@@ -9,7 +9,8 @@ use js_sys::Function;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{
-    AddEventListenerOptions, Event, HtmlFormElement, RequestInit, RequestRedirect, Response,
+    AddEventListenerOptions, BroadcastChannel, Event, HtmlFormElement, MessageEvent, RequestInit,
+    RequestRedirect, Response,
 };
 
 use super::connection;
@@ -28,6 +29,10 @@ const SECONDS: f64 = 900.0;
 /// goes on with the rest of a timer, and by the clock the time may have been over for an hour.
 const LOOK: f64 = 10_000.0;
 
+/// Where the tabs of one browser tell each other that somebody is there. They have one session, so a tab that nobody
+/// looks at must not end it for the one in which somebody works.
+const TABS: &str = "openrunic-presence";
+
 struct Watch {
     form: HtmlFormElement,
     presence: Presence,
@@ -37,6 +42,7 @@ struct Watch {
 thread_local! {
     static WATCH: RefCell<Option<Watch>> = const { RefCell::new(None) };
     static IS_OVER: Cell<bool> = const { Cell::new(false) };
+    static OTHERS: Option<BroadcastChannel> = attempt(BroadcastChannel::new(TABS));
 }
 
 pub fn start() -> Result<(), JsValue> {
@@ -53,6 +59,15 @@ pub fn start() -> Result<(), JsValue> {
         )?;
     }
     see.forget();
+    let hear = Closure::<dyn Fn(MessageEvent)>::new(|event: MessageEvent| {
+        told_elsewhere(&event.data().as_string().unwrap_or_default());
+    });
+    OTHERS.with(|others| {
+        if let Some(others) = others {
+            others.set_onmessage(Some(hear.as_ref().unchecked_ref()));
+        }
+    });
+    hear.forget();
     Ok(())
 }
 
@@ -72,6 +87,7 @@ pub fn settle() {
         let form: HtmlFormElement = form;
         let now = now();
         let watch = watch.get_or_insert_with(|| {
+            pass_on(&form);
             let limit = says(&form, "data-idle").parse().ok();
             let limit = limit.filter(|limit| *limit > 0.0).unwrap_or(SECONDS);
             Watch {
@@ -94,6 +110,27 @@ pub fn settle() {
 pub fn told() {
     WATCH.with_borrow_mut(|watch| {
         if let Some(watch) = watch {
+            watch.presence.told(now());
+            pass_on(&watch.form);
+        }
+    });
+}
+
+/// Tells the other tabs that the server has heard of whoever is signed in here.
+fn pass_on(form: &HtmlFormElement) {
+    let who = says(form, "data-who");
+    OTHERS.with(|others| {
+        if let Some(others) = others.as_ref().filter(|_| !who.is_empty()) {
+            attempt(others.post_message(&who.into()));
+        }
+    });
+}
+
+/// The server has heard of somebody in another tab. That says nothing about a record that somebody else has left open.
+fn told_elsewhere(who: &str) {
+    WATCH.with_borrow_mut(|watch| {
+        let watch = watch.as_mut();
+        if let Some(watch) = watch.filter(|watch| says(&watch.form, "data-who") == who) {
             watch.presence.told(now());
         }
     });
@@ -121,7 +158,10 @@ fn see(event: Event) {
     let Some(form) = form else { return };
     match sign {
         Sign::Known => {}
-        Sign::Tell => tell(says(&form, "data-present")),
+        Sign::Tell => {
+            pass_on(&form);
+            tell(says(&form, "data-present"));
+        }
         Sign::TooLate => {
             if event.cancelable() && event.type_() == "keydown" {
                 event.prevent_default();

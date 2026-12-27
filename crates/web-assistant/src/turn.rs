@@ -230,13 +230,14 @@ fn source(t: Language, source: &Source) -> Html {
     }
 }
 
-/// The page of a record. Only patients, visits and claims have one. The others are named with their number, because a link
-/// that leads somewhere else is worse than none.
+/// The page of a record. Only patients, notes and claims have one that is found with their number. A visit is read on the
+/// page of its note, and its own number leads nowhere. The others are named with theirs, because a link that leads
+/// somewhere else is worse than none.
 fn address(source: &Source) -> Option<String> {
     let id: Uuid = source.resource_id.parse().ok()?;
     match source.resource_type.as_str() {
         "Patient" => Some(format!("/patients/{id}")),
-        "Encounter" => Some(format!("/encounters/{id}")),
+        "ClinicalNote" => Some(format!("/encounters/{id}")),
         "Claim" => Some(format!("/billing/claims?claim={id}")),
         _ => None,
     }

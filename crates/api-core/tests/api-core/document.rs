@@ -159,10 +159,13 @@ fn everything_a_route_reads_and_answers_is_published() {
                 "content": { "application/json": { "schema": schema_of_a_sheet() } },
             },
             "204": answer("Nothing was changed."),
-            "400": refused("The query string is not valid."),
+            "400": refused(
+                "The identifier is not valid, or the query string is not valid, or the body is not JSON."
+            ),
             "401": refused("No usable bearer token."),
             "403": refused("The role lacks the permission, or the facility is not granted."),
             "404": refused("No such record in this organisation."),
+            "409": refused("Somebody else is busy with the same record. It can be tried again."),
             "422": refused("The body failed validation."),
         },
     });
@@ -244,7 +247,7 @@ fn a_problem_is_named_where_it_can_happen() {
         (route("/a", anyone(open), about("a", DONE)), vec!["204"]),
         (
             route("/b", signed_in(nothing), about("b", DONE)),
-            vec!["204", "401"],
+            vec!["204", "401", "409"],
         ),
         (
             route(
@@ -252,19 +255,19 @@ fn a_problem_is_named_where_it_can_happen() {
                 needs(Permission::OrderRead, nothing),
                 about("c", DONE),
             ),
-            vec!["204", "401", "403"],
+            vec!["204", "401", "403", "409"],
         ),
         (
             route("/d/{id}", signed_in(one), about("d", DONE)),
-            vec!["204", "400", "401", "404"],
+            vec!["204", "400", "401", "404", "409"],
         ),
         (
             route("/e", signed_in(start), about("e", DONE)),
-            vec!["204", "400", "401", "422"],
+            vec!["204", "400", "401", "409", "422"],
         ),
         (
             route("/f", signed_in(list), about("f", &[(200, "Some.")])),
-            vec!["200", "400", "401"],
+            vec!["200", "400", "401", "409"],
         ),
         (
             route("/g", signed_in(add), about("g", &[(201, "The sheet.")])).says(409, "Taken."),
@@ -277,12 +280,12 @@ fn a_problem_is_named_where_it_can_happen() {
                 signed_in(anything),
                 about("h", &[(200, "A file."), (415, "No file.")]),
             ),
-            vec!["200", "401", "415"],
+            vec!["200", "401", "409", "415"],
         ),
         // Only an identifier has a parameter of its own.
         (
             route("/i/{code}", signed_in(coded), about("i", DONE)),
-            vec!["204", "401"],
+            vec!["204", "401", "409"],
         ),
     ];
     let document = document(routes.iter().map(|(route, _)| route)).unwrap();
@@ -314,6 +317,13 @@ fn a_problem_is_named_where_it_can_happen() {
     assert_eq!(of("/c").get("x-openrunic-permissions"), None);
     assert_eq!(of("/c").get("x-openrunic-authenticated"), None);
     assert_eq!(of("/g")["responses"]["409"]["description"], "Taken.");
+    for (path, unreadable) in [
+        ("/d/{id}", "The identifier is not valid."),
+        ("/e", "The body is not JSON."),
+        ("/f", "The query string is not valid."),
+    ] {
+        assert_eq!(of(path)["responses"]["400"]["description"], unreadable);
+    }
     assert_eq!(
         of("/h")["responses"]["200"],
         json!({ "description": "A file." })

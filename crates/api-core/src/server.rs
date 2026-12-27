@@ -51,13 +51,15 @@ use uuid::Uuid;
 use crate::{
     Caller, Principal, Problem, Route, Shared, SignIn, Visitor,
     answer::{JSON, content},
-    anyone, openapi,
+    anyone,
+    input::arrived,
+    openapi,
     problem::CHALLENGE,
     route::Service,
     trail::{Asked, is_fhir},
 };
 
-/// How long a request may take altogether, unless its route says otherwise. Whoever is waiting has
+/// How long the work for a request may take, unless its route says otherwise. Whoever is waiting has
 /// given up long before.
 pub(crate) const LONGEST: Duration = Duration::from_secs(30);
 
@@ -332,7 +334,7 @@ async fn respond(
     id: &str,
     at: Instant,
 ) -> Result<Response, Problem> {
-    let limit = Limit::from_now(route.map_or(LONGEST, |route| route.longest));
+    let longest = route.map_or(LONGEST, |route| route.longest);
     if let Some(route) = route {
         let at_hand = request.extensions_mut();
         at_hand.extend(standing.shared.clone());
@@ -344,10 +346,13 @@ async fn respond(
         let mut visitor = Visitor {
             request_id: id.to_owned(),
         };
-        return limit.of(run(&mut visitor, request)).await;
+        return Limit::from_now(longest)
+            .of(run(&mut visitor, request))
+            .await;
     }
 
-    let principal = limit.of(standing.who(request.headers(), at)).await?;
+    let known = standing.who(request.headers(), at);
+    let principal = Limit::from_now(LONGEST).of(known).await?;
     let named = request.headers().get(PRACTICE).map(HeaderValue::as_bytes);
     let elsewhere =
         named.is_some_and(|named| Uuid::try_parse_ascii(named).ok() != Some(principal.practice));
@@ -361,7 +366,7 @@ async fn respond(
         log: Arc::clone(&standing.log),
     };
     let mut caller = Caller::new(asked, standing.database.clone());
-    let answer = limit.of(async {
+    let answer = async {
         if elsewhere {
             let detail = "The request names an organisation this principal cannot access.";
             return Err(caller.turn_away(json!({ "reason": "organisation" }), detail));
@@ -372,9 +377,11 @@ async fn respond(
         for permission in needed {
             caller.needs(*permission)?;
         }
+        // The work begins when there is something to work with, however slow the line is.
+        let request = arrived(request).await?;
         let answer = run(&mut caller, request);
-        unbroken(answer).await
-    });
+        Limit::from_now(longest).of(unbroken(answer)).await
+    };
     let answer = answer.await;
     caller.finish(answer).await
 }
@@ -395,7 +402,7 @@ async fn unbroken<T>(work: impl Future<Output = Result<T, Problem>>) -> Result<T
 /// line it came from.
 const PANICKED: &str = "the route panicked, and the error output says where";
 
-/// How long a request may take from beginning to end.
+/// How long the work for a request may take from beginning to end.
 ///
 /// What comes after that, keeping what was done and writing it down, is not cut short. Nobody could say
 /// then whether it had been kept, and the database has a limit of its own for each of these statements.

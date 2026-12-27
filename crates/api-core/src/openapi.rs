@@ -5,7 +5,7 @@ use std::{
     sync::Arc,
 };
 
-use axum::http::Extensions;
+use axum::http::{Extensions, Method};
 use openrunic_schema::{Reader, document_as_written};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
@@ -34,15 +34,17 @@ impl Operation {
 }
 
 /// The sentences for the usual problems.
-const USUAL: [(u16, &str); 6] = [
-    (400, "The query string is not valid."),
+const USUAL: [(u16, &str); 5] = [
     (401, "No usable bearer token."),
     (
         403,
         "The role lacks the permission, or the facility is not granted.",
     ),
     (404, "No such record in this organisation."),
-    (409, "The record is not in a state that allows this."),
+    (
+        409,
+        "Somebody else is busy with the same record. It can be tried again.",
+    ),
     (422, "The body failed validation."),
 ];
 
@@ -161,31 +163,35 @@ fn responses(route: &Route, about: &Published) -> Result<Value, String> {
         responses.insert(status.to_string(), response);
     }
     let problem = published(closed(document_as_written::<ProblemDocument>()));
-    let mut problems: BTreeMap<u16, &str> = BTreeMap::new();
+    let mut problems: BTreeMap<u16, String> = BTreeMap::new();
     for (status, text) in &about.answers {
         if operation.answers.contains_key(status) {
             continue;
         }
         if *status >= 400 {
-            problems.insert(*status, text);
+            problems.insert(*status, (*text).to_owned());
         } else if operation.speaks_for_itself {
             responses.insert(status.to_string(), json!({ "description": text }));
         } else {
             return Err(format!("it never answers {status}"));
         }
     }
-    let reads = operation.query.is_some() || operation.body.is_some();
+    if let Some(text) = malformed(operation) {
+        problems.entry(400).or_insert(text);
+    }
     for (status, text) in USUAL {
+        let is_known = route.permissions().is_some();
         let happens = match status {
-            400 => operation.has_id || reads,
-            401 => route.permissions().is_some(),
+            401 => is_known,
             403 => route.permissions().is_some_and(|needed| !needed.is_empty()),
             404 => operation.has_id,
+            // Whoever only reads waits for nobody.
+            409 => is_known && route.method != Method::GET,
             422 => operation.body.is_some(),
             _ => false,
         };
         if happens {
-            problems.entry(status).or_insert(text);
+            problems.entry(status).or_insert_with(|| text.to_owned());
         }
     }
     for (status, text) in problems {
@@ -194,6 +200,20 @@ fn responses(route: &Route, about: &Published) -> Result<Value, String> {
         responses.insert(status.to_string(), response);
     }
     Ok(responses.into())
+}
+
+/// What about a request to this route may not be readable at all.
+fn malformed(operation: &Operation) -> Option<String> {
+    let is_named = operation.has_id || operation.named.is_some();
+    let parts = [
+        (is_named, "the identifier is not valid"),
+        (operation.query.is_some(), "the query string is not valid"),
+        (operation.body.is_some(), "the body is not JSON"),
+    ];
+    let parts = parts.into_iter().filter(|(is_there, _)| *is_there);
+    let parts: Vec<_> = parts.map(|(_, part)| part).collect();
+    let text = parts.join(", or ");
+    text.strip_prefix('t').map(|text| format!("T{text}."))
 }
 
 /// One parameter for each field of what is read from the query string.

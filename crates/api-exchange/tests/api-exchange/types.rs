@@ -119,7 +119,7 @@ fn every_route_is_published_with_who_may_use_it_and_what_it_answers() {
         (
             "importCcd",
             format!(
-                "post {} document.write 200 400 401 403 422",
+                "post {} document.write 200 400 401 403 409 422",
                 path::READ_SUMMARY
             ),
         ),
@@ -134,7 +134,7 @@ fn every_route_is_published_with_who_may_use_it_and_what_it_answers() {
         (
             "createReferral",
             format!(
-                "post {} order.write 201 400 401 403 404 422",
+                "post {} order.write 201 400 401 403 404 409 422",
                 path::REFERRALS
             ),
         ),

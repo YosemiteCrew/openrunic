@@ -4,9 +4,10 @@
 //! against that same description. So nothing can be accepted that is not published, or the other way
 //! round.
 
-use std::{ops::Deref, sync::Arc};
+use std::{ops::Deref, sync::Arc, time::Duration};
 
 use axum::{
+    body::{self, Bytes},
     extract::{FromRequest, FromRequestParts, Path, RawPathParams, RawQuery, Request},
     http::{Extensions, HeaderMap, Uri, request::Parts},
 };
@@ -14,6 +15,7 @@ use openrunic_schema::{Issue, Reader, Rules, document, has_format};
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::DeserializeOwned, de::Error};
 use serde_json::{Map, Value, json};
+use tokio::time::timeout;
 use url::form_urlencoded;
 use uuid::Uuid;
 
@@ -25,6 +27,10 @@ use crate::{
 /// How much a body may hold. The largest that anybody has a reason to send is a chart from another
 /// practice, with its scans.
 const LARGEST_BODY: usize = 16 * 1024 * 1024;
+
+/// How long a body may take to arrive. A chart with its scans takes minutes over a slow line, and nothing
+/// here waits for it meanwhile.
+const ARRIVAL: Duration = Duration::from_secs(300);
 
 /// What an input or an answer has to say about a route.
 pub trait Described {
@@ -317,7 +323,7 @@ impl<T: DeserializeOwned + Rules + 'static, S: Send + Sync> FromRequest<S> for M
 
     async fn from_request(request: Request, _: &S) -> Result<Self, Problem> {
         let reader = reader::<T>(request.extensions())?;
-        let body = bytes(request).await?;
+        let body = bytes(request.into_body()).await?;
         let body = if body.trim_ascii().is_empty() {
             json!({})
         } else {
@@ -335,9 +341,15 @@ impl<S: Send + Sync> FromRequest<S> for AnyJson {
     }
 }
 
-async fn bytes(request: Request) -> Result<axum::body::Bytes, Problem> {
-    let read = axum::body::to_bytes(request.into_body(), LARGEST_BODY).await;
-    read.map_err(|_| {
+/// The same request with its whole body at hand.
+pub(crate) async fn arrived(request: Request) -> Result<Request, Problem> {
+    let (parts, body) = request.into_parts();
+    Ok(Request::from_parts(parts, bytes(body).await?.into()))
+}
+
+async fn bytes(body: body::Body) -> Result<Bytes, Problem> {
+    let read = timeout(ARRIVAL, body::to_bytes(body, LARGEST_BODY)).await;
+    read.ok().and_then(Result::ok).ok_or_else(|| {
         let largest = LARGEST_BODY / 1024 / 1024;
         Problem::malformed(format!(
             "The request body did not arrive, or is larger than {largest} MiB."
@@ -351,7 +363,7 @@ fn parsed(body: &[u8]) -> Result<Value, Problem> {
 }
 
 async fn sent(request: Request) -> Result<Value, Problem> {
-    parsed(&bytes(request).await?)
+    parsed(&bytes(request.into_body()).await?)
 }
 
 fn checked<T: DeserializeOwned + Rules>(reader: &Reader<T>, body: Value) -> Result<T, Problem> {

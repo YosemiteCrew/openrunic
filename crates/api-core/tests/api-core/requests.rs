@@ -1,12 +1,13 @@
 //! What a request brings along, and what is refused before a route sees it.
 
-use std::sync::Arc;
+use std::{convert::Infallible, sync::Arc, time::Duration};
 
 use axum::{
     body::Body as Content,
     extract::{FromRequest, FromRequestParts, Path, RawQuery, Request},
     http::{HeaderMap, Uri},
 };
+use futures_util::{StreamExt, stream};
 use openrunic_api_core::{
     About, AnyJson, Body, Caller, Change, Flag, Id, Ids, Json, Kind, MaybeBody, Method, Named,
     Nothing, Paging, Permission, Problem, Query, Route, Shared, Visitor, anyone, needs, openapi,
@@ -414,6 +415,36 @@ async fn a_body_can_be_a_chart_and_not_a_library() {
         200
     );
     let answer = sent(&person, Method::POST, "/any", text(largest + 1)).await;
+    assert_eq!(answer.status, 400);
+    let detail = "The request body did not arrive, or is larger than 16 MiB.";
+    assert_eq!(answer.problem().unwrap().detail, detail);
+}
+
+/// `"half"` in two halves, and a line that takes this long between them.
+fn in_two_halves(pause: Duration) -> Content {
+    let halves = stream::iter(["\"ha", "lf\""]).enumerate();
+    Content::from_stream(halves.then(move |(number, half)| async move {
+        if number == 1 {
+            // From here on time passes as soon as nobody has anything to do.
+            tokio::time::pause();
+            tokio::time::sleep(pause).await;
+            tokio::time::resume();
+        }
+        Ok::<_, Infallible>(half)
+    }))
+}
+
+#[tokio::test]
+async fn a_body_may_take_longer_to_arrive_than_the_work_with_it() {
+    let demo = Demo::new(routes()).await.unwrap();
+    let person = demo.signed_in_as("clinician");
+    let slow = in_two_halves(Duration::from_secs(290));
+    let answer = sent(&person, Method::POST, "/any", slow).await;
+    assert_eq!(answer.json::<Value>().unwrap(), "half");
+
+    let never = in_two_halves(Duration::MAX);
+    let answer = sent(&person, Method::POST, "/any", never).await;
+    tokio::time::resume();
     assert_eq!(answer.status, 400);
     let detail = "The request body did not arrive, or is larger than 16 MiB.";
     assert_eq!(answer.problem().unwrap().detail, detail);

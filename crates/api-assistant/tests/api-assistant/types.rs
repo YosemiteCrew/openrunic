@@ -177,5 +177,5 @@ async fn the_routes_say_what_they_do_and_that_somebody_has_to_be_signed_in() {
     let turn = &document["paths"][path::TURNS]["post"];
     assert_eq!(turn["operationId"], "runAgentTurn");
     let statuses: Vec<_> = turn["responses"].as_object().unwrap().keys().collect();
-    assert_eq!(statuses, ["200", "400", "401", "422"]);
+    assert_eq!(statuses, ["200", "400", "401", "409", "422"]);
 }

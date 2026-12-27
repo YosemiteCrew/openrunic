@@ -1,5 +1,7 @@
 //! A service on this machine that answers what a test tells it to.
 
+use base64::Engine as _;
+use base64::prelude::BASE64_STANDARD;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
@@ -54,4 +56,9 @@ pub fn reply(status: u16, header: &str, body: &str) -> String {
     format!(
         "HTTP/1.1 {status} Said\r\nContent-Length: {length}\r\nConnection: close\r\n{header}\r\n{body}"
     )
+}
+
+/// The header with which a program signs in as this, a name and a password with a colon between them.
+pub fn signs_in(as_whom: &str) -> String {
+    format!("Authorization: Basic {}", BASE64_STANDARD.encode(as_whom))
 }

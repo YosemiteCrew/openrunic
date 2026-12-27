@@ -171,11 +171,13 @@ async fn a_payment_is_taken_back_once() {
     let payment = office.receipt("RCP-70399").await;
     assert_eq!(payment.status, PaymentStatus::Voided);
     // Asked about it once more, there is no question any more.
-    let payer = payment.patient_id.unwrap();
-    let address = format!(
-        "{PAYMENTS}?account={payer}&receipt={}&ask=refund",
-        payment.id
+    let receipt = reading(&office, "RCP-70399").await;
+    assert!(
+        receipt.address().contains("receipt="),
+        "{}",
+        receipt.address()
     );
+    let address = format!("{}&ask=refund", receipt.address());
     second.open(&address).await;
     second.finds_no(Role::AlertDialog);
     second.find(Role::Dialog.named("Receipt RCP-70399"));

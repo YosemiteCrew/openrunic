@@ -1,6 +1,6 @@
 //! Asking a service something, and what comes back when it cannot answer.
 
-use crate::server::{Server, reply};
+use crate::server::{Server, reply, signs_in};
 #[cfg(unix)]
 use crate::stand_in::{path_with, stand_in};
 #[cfg(unix)]
@@ -55,8 +55,7 @@ fn what_is_to_be_sent_arrives_as_it_is() {
     assert!(with_headers.starts_with("GET /a%20b?list=[1,2]&set={x} HTTP/1.1\n"));
     assert!(with_headers.contains("\nx-odd: a \"quoted\" \\ word # and = more\n"));
     assert!(with_headers.contains("\nauthorization: Bearer made-up\n"));
-    // `made-up:` in Base64.
-    assert!(with_user.contains("\nAuthorization: Basic bWFkZS11cDo=\n"));
+    assert!(with_user.contains(&format!("\n{}\n", signs_in("made-up:"))));
 }
 
 #[test]

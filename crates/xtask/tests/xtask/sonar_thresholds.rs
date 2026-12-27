@@ -1,6 +1,6 @@
 //! Telling a project that meets the bar from one that does not, and from one nobody could measure.
 
-use crate::server::{Server, reply};
+use crate::server::{Server, reply, signs_in};
 use crate::support::{Ran, Repository, xtask};
 use openrunic_xtask::curl::Answer;
 use openrunic_xtask::sonar_thresholds::{
@@ -416,12 +416,10 @@ mod running {
         }
         let asked = server.asked();
         assert_eq!(asked.len(), 4);
+        // A name without a password.
+        let token = format!("{}\n", signs_in("made-up:"));
         for asked in asked {
-            // `made-up:` in Base64, which is a name without a password.
-            assert!(
-                asked.contains("Authorization: Basic bWFkZS11cDo=\n"),
-                "{asked}"
-            );
+            assert!(asked.contains(&token), "{asked}");
             assert!(!asked.contains("x-set-at-home"), "{asked}");
         }
 

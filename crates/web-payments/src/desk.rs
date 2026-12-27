@@ -3,7 +3,7 @@
 use maud::{Html, html};
 use openrunic_api_core::{Direction, Page as Rows, Paging, PaymentAnswer};
 use openrunic_api_payments::path;
-use openrunic_api_payments::payments::{NewPayment, PaymentDetails, PaymentQuery, PaymentSort};
+use openrunic_api_payments::payments::{NewPayment, PaymentDetails, PaymentQuery};
 use openrunic_app_core::format::{self, Money};
 use openrunic_app_core::{
     Answer, Asked, Change, Command, Form, Message, Mistakes, Page, PostForm, Reply, Visit, address,
@@ -517,7 +517,6 @@ async fn page(visit: &Visit, form: &Form<'_, Tender>, desk: Answer<Desk>, dialog
                     page_size: RECENT,
                 },
                 source: Some(PaymentSource::Patient),
-                sort: PaymentSort::ReceivedAt,
                 order: Direction::Desc,
                 ..PaymentQuery::default()
             },

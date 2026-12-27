@@ -112,7 +112,7 @@ impl Sheet {
 
 pub(crate) async fn send(change: &Change<Balances>) -> Answer<Reply> {
     let (t, balances) = (change.t, &change.values);
-    let Some(sheet) = about(change).await? else {
+    let Some(sheet) = about(change).await else {
         return change.ask(as_it_was(change).await?);
     };
     let Ok(list) = List::of(change, balances).await else {
@@ -165,7 +165,7 @@ fn wrong_with(t: Language, reason: &str) -> Option<String> {
 
 pub(crate) async fn hold(change: &Change<Balances>) -> Answer<Reply> {
     let (t, balances) = (change.t, &change.values);
-    let Some(sheet) = about(change).await? else {
+    let Some(sheet) = about(change).await else {
         return change.ask(as_it_was(change).await?);
     };
     let mut mistakes = Mistakes::default();
@@ -214,7 +214,7 @@ pub(crate) async fn hold(change: &Change<Balances>) -> Answer<Reply> {
 
 pub(crate) async fn write_off(change: &Change<Balances>) -> Answer<Reply> {
     let (t, balances) = (change.t, &change.values);
-    let Some(sheet) = about(change).await? else {
+    let Some(sheet) = about(change).await else {
         return change.ask(as_it_was(change).await?);
     };
     let mut mistakes = Mistakes::default();
@@ -267,13 +267,11 @@ async fn decide<T: Serialize + Sync>(
     change.post(&path(sheet.statement.id), said).await
 }
 
-/// The statement that somebody decides about. There is none while the API is away.
-async fn about(change: &Change<Balances>) -> Answer<Option<Sheet>> {
+/// The statement that somebody decides about. There is none while the API is away, and none that does not exist: the page
+/// that is shown in its place says which of the two it is.
+async fn about(change: &Change<Balances>) -> Option<Sheet> {
     let id = change.values.statement.unwrap_or_default();
-    match Sheet::read(change, id).await {
-        Err(failure) if !failure.kind.is_a_no() => Ok(None),
-        sheet => sheet.map(Some),
-    }
+    Sheet::read(change, id).await.ok()
 }
 
 /// The page with everything that was typed, when something it needs did not come. Nothing was recorded.

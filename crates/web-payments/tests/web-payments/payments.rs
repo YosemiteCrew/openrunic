@@ -6,7 +6,7 @@ use openrunic_database::Filter;
 use openrunic_database::tables::financial::{
     PaymentAllocation, PaymentMethod, PaymentSource, PaymentStatus,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::support::{Office, office, print_button, stand_in};
 
@@ -32,6 +32,7 @@ fn allocated(visitor: &Visitor) -> [String; 2] {
 async fn the_desk_opens_on_whoever_owes_the_most() {
     let visitor = office().await.at(PAYMENTS).await;
     visitor.find(Role::Heading.named("Payments"));
+    visitor.sees("Take a payment, apply it to the visits it pays for, and issue the receipt.");
     let patients = visitor.find("Patient");
     assert_eq!(patients.chosen(), "Stubbins, Dummonde $310.00");
     let names: Vec<_> = patients
@@ -614,7 +615,8 @@ async fn whoever_looks_at_a_receipt_does_not_turn_to_somebody_else() {
 
 #[tokio::test]
 async fn an_older_receipt_opens_over_what_is_typed_and_closes_without_losing_it() {
-    let mut visitor = office().await.at(PAYMENTS).await;
+    let office = office().await;
+    let mut visitor = office.at(PAYMENTS).await;
     visitor.choose("Payment method", "Check");
     visitor.fill("Amount", "50");
     visitor.press(OLDEST).await;
@@ -627,6 +629,10 @@ async fn an_older_receipt_opens_over_what_is_typed_and_closes_without_losing_it(
     visitor.press(receipt.as_str()).await;
     let there = visitor.find(Role::Dialog.named("Receipt RCP-70412"));
     there.says("Tess Patientsson");
+    // Whoever takes that one back comes to the account they were at.
+    let void = visitor.find("Void payment");
+    let payer = format!("account={}", office.statement(31_000).await.patient_id);
+    assert!(void.attribute("href").unwrap().contains(&payer));
     visitor.press("Close").await;
     visitor.finds_no(Role::Dialog);
     assert_eq!(visitor.find("Amount").value(), "50");
@@ -639,4 +645,69 @@ async fn an_older_receipt_opens_over_what_is_typed_and_closes_without_losing_it(
         .await;
     visitor.press("Close").await;
     assert_eq!(visitor.find("Amount").value(), "50");
+}
+
+/// To choose how somebody pays is something to lose as well.
+#[tokio::test]
+async fn an_older_receipt_opens_over_the_method_that_was_chosen() {
+    let mut visitor = office().await.at(PAYMENTS).await;
+    visitor.choose("Payment method", "Cash");
+    visitor.leave("Cash").await;
+    let buttons = visitor.all(Role::Button).into_iter();
+    let mut names = buttons.map(|button| button.name());
+    let receipt = names.find(|name| name.contains("RCP-70412")).unwrap();
+    visitor.press(receipt.as_str()).await;
+    visitor.press("Close").await;
+    assert!(visitor.find("Cash").is_on());
+}
+
+/// A visit can have several charges. None of them gets more than is open on it, and the receipt has the visit once.
+#[tokio::test]
+async fn the_charges_of_a_visit_are_paid_one_after_the_other() {
+    let office = office().await;
+    let lines = path::statement_lines(office.statement(31_000).await.id);
+    let there = office.demo.signed_in_as("biller").get(&lines).await.text();
+    let mut there: Value = serde_json::from_str(&there).unwrap();
+    let open = there.pointer_mut("/data/0/open").unwrap();
+    let mut parts = [open[0].clone(), open[0].clone()];
+    parts[0]["outstandingCents"] = json!(10_000);
+    parts[1]["outstandingCents"] = json!(11_400);
+    *open = json!(parts);
+    office.api.answers("GET", &lines, &there);
+
+    let mut visitor = office.at(PAYMENTS).await;
+    visitor.fill("Amount", "150");
+    visitor.press(OLDEST).await;
+    visitor.press(TAKE).await;
+    let done = "Deep cleaning of a wound, Deep cleaning of a wound";
+    let once = format!("Applied 14 Apr 2026 {done} 150.00 US dollars Void");
+    visitor.find(Role::Dialog).says(&once);
+    let payment = office.payments().await.pop().unwrap();
+    let parts = Filter::default().is("paymentId", payment.id);
+    let parts = office.demo.rows::<PaymentAllocation>(&parts).await.unwrap();
+    let mut cents: Vec<_> = parts.iter().map(|part| part.amount_cents).collect();
+    cents.sort_unstable();
+    assert_eq!(cents, [5_000, 10_000]);
+}
+
+/// Somebody whose statement comes to nothing owes nothing.
+#[tokio::test]
+async fn nobody_is_asked_for_nothing() {
+    let office = office().await;
+    let there = office.demo.signed_in_as("biller").get(path::WORKLIST).await;
+    let mut there: Value = serde_json::from_str(&there.text()).unwrap();
+    for paid in ["Fakeley", "Everybody"] {
+        for entry in there["items"].as_array_mut().unwrap() {
+            if paid == "Everybody" || entry["balanceCents"] == 3_300 {
+                entry["balanceCents"] = json!(0);
+            }
+        }
+        office.api.answers("GET", path::WORKLIST, &there);
+        let visitor = office.at(PAYMENTS).await;
+        if paid == "Everybody" {
+            visitor.sees("No balances to collect");
+        } else {
+            assert_eq!(visitor.find("Patient").all(Role::Option).len(), 8);
+        }
+    }
 }

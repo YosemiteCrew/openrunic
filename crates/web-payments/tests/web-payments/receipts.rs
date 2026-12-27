@@ -6,7 +6,7 @@ use openrunic_database::Filter;
 use openrunic_database::tables::financial::{PaymentAllocation, PaymentStatus};
 use serde_json::json;
 
-use crate::support::{NOBODY, Office, office, page, print_button, stand_in};
+use crate::support::{NOBODY, Office, markup, office, page, print_button, stand_in};
 
 const PAYMENTS: &str = "/billing/payments";
 
@@ -267,6 +267,14 @@ async fn a_receipt_that_does_not_exist_has_no_page() {
     let office = office().await;
     let visitor = office.at(&format!("{PAYMENTS}?receipt={NOBODY}")).await;
     assert_eq!(visitor.status(), 404);
+    // Nor has one that is gone when somebody takes it back.
+    let payment = path::payment(office.receipt("RCP-70412").await.id);
+    let mut visitor = reading(&office, "RCP-70412").await;
+    visitor.press("Void payment").await;
+    visitor.fill("Why it is void", "Returned by the bank");
+    office.api.says("GET", &payment, 404, &json!({}));
+    visitor.press("Void payment").await;
+    assert_eq!(visitor.status(), 404);
 }
 
 fn taken(method: &str, status: &str, cents: i32) -> serde_json::Value {
@@ -308,6 +316,62 @@ async fn the_day_is_summed_up_by_the_way_it_was_paid() {
     assert!(day.contains("source=PATIENT"), "{day}");
     assert!(day.contains("from=2026-08-12T00%3A00%3A00.000Z"), "{day}");
     assert!(day.contains("to=2026-08-13T00%3A00%3A00.000Z"), "{day}");
+    let recent = asked.iter().find(|address| address.contains("order=desc"));
+    assert!(recent.unwrap().contains("pageSize=50"), "{recent:?}");
+    // The last sum stands out.
+    assert_eq!(
+        markup(&mut visitor)
+            .await
+            .matches("or-money--total")
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_payment_says_what_it_was_and_how_it_was_paid() {
+    let (api, _, mut visitor) = stand_in().await;
+    let with = |mut payment: serde_json::Value, reference: &str| {
+        payment["reference"] = json!(reference);
+        payment
+    };
+    let payments = [
+        with(taken("CHECK", "POSTED", 1_000), "10442"),
+        with(taken("CARD", "POSTED", 2_000), "AUTH-99"),
+        taken("CASH", "POSTED", -500),
+    ];
+    api.answers("GET", path::PAYMENTS, &page(&payments));
+    visitor.open(PAYMENTS).await;
+    let recent = visitor.find(Role::Region.named("Recent")).text();
+    for says in [
+        "10.00 US dollars 12 Aug Check 10442",
+        "20.00 US dollars 12 Aug Card",
+        "5.00 US dollars refund 12 Aug Cash",
+    ] {
+        assert!(recent.contains(says), "{recent}");
+    }
+}
+
+/// Two people take the same payment back, each for a reason of their own.
+#[tokio::test]
+async fn whoever_comes_second_is_not_told_that_their_reason_was_recorded() {
+    let office = office().await;
+    let mut both = [
+        reading(&office, "RCP-70399").await,
+        reading(&office, "RCP-70399").await,
+    ];
+    for (visitor, why) in both.iter_mut().zip(["Returned by the bank", "Typed twice"]) {
+        visitor.press("Void payment").await;
+        visitor.fill("Why it is void", why);
+    }
+    let [first, second] = &mut both;
+    first.press("Void payment").await;
+    first.sees("$45.00 voided");
+    second.press("Void payment").await;
+    second.does_not_see("$45.00 voided");
+    assert_eq!(second.status(), 422);
+    let note = office.receipt("RCP-70399").await.note.unwrap();
+    assert!(note.ends_with("Returned by the bank"), "{note}");
 }
 
 #[tokio::test]

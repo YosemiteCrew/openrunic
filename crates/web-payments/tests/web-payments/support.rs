@@ -129,10 +129,15 @@ pub async fn stand_in() -> (StandIn, Server, Visitor) {
     (api, server, visitor)
 }
 
+/// The page that somebody is on, as it comes from the server. What only the eye sees, such as a colour, is in it.
+pub async fn markup(visitor: &mut Visitor) -> String {
+    let page = Request::get(visitor.address()).body(String::new()).unwrap();
+    String::from_utf8(visitor.send(page).await.into_body()).unwrap()
+}
+
 /// The button that prints. It is hidden until the program in the browser brings it to light, because nothing else can print.
 pub async fn print_button(visitor: &mut Visitor) -> String {
-    let page = Request::get(visitor.address()).body(String::new()).unwrap();
-    let page = String::from_utf8(visitor.send(page).await.into_body()).unwrap();
+    let page = markup(visitor).await;
     let mut buttons = page.split("<button").skip(1);
     let button = buttons.find(|button| button.contains("data-print"));
     let button = button.unwrap().split("</button>").next().unwrap();

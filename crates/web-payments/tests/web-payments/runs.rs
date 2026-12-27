@@ -3,7 +3,7 @@
 use openrunic_api_payments::path;
 use openrunic_app_core::testing::{Role, Visitor};
 use openrunic_database::tables::financial::{StatementDelivery, StatementStatus};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::support::{Office, office, office_today};
 
@@ -190,4 +190,26 @@ async fn a_balance_on_hold_is_left_out_of_a_run() {
     let visitor = previewing(&office, &[NEW, NOT_DUE]).await;
     let run = visitor.find(Role::Dialog.named(RUN));
     run.says("Nothing is due for the accounts you selected.");
+}
+
+/// The API has sent everything, and only its answer got lost.
+#[tokio::test]
+async fn a_run_is_over_when_nothing_is_left_of_it() {
+    let office = office_today().await;
+    let notice = path::send_notice(office.statement(1_400).await.id);
+    let biller = office.demo.signed_in_as("biller");
+    let mut visitor = previewing(&office, &[NEW, NOT_DUE]).await;
+    let before = biller.get(path::WORKLIST).await.text();
+    let before: Value = serde_json::from_str(&before).unwrap();
+    let sent = biller
+        .post(&notice, &json!({ "deliveredVia": "PORTAL" }))
+        .await;
+    assert_eq!(sent.status, 200, "{sent}");
+    office.api.answers_once("GET", path::WORKLIST, &before);
+    office.api.is_silent("POST", &notice);
+    visitor.press(SEND).await;
+    visitor.sees("1 statement sent");
+    // The page starts anew, with nothing ticked any more.
+    assert_eq!(visitor.status(), 200);
+    visitor.finds_no(Role::Dialog);
 }

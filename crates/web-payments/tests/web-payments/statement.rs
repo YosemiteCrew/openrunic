@@ -5,7 +5,7 @@ use openrunic_app_core::testing::{Role, Visitor};
 use openrunic_database::tables::financial::{Statement, StatementDelivery, StatementStatus};
 use serde_json::{Value, json};
 
-use crate::support::{NOBODY, Office, office, office_today, print_button, written};
+use crate::support::{NOBODY, Office, markup, office, office_today, print_button, written};
 
 const STATEMENTS: &str = "/billing/statements";
 const SEND: &str = "Send statement";
@@ -176,6 +176,10 @@ async fn a_balance_is_put_on_hold_until_a_day_and_for_a_reason() {
         send.description(),
         format!("This balance is on hold until {day}.")
     );
+    // When that day begins it is over.
+    office.server.is_at(*held.hold_until.unwrap());
+    let visitor = reading(&office, &statement).await;
+    visitor.does_not_see("On hold Until");
 }
 
 #[tokio::test]
@@ -207,15 +211,13 @@ async fn a_balance_is_given_up_with_a_reason_and_leaves_the_list() {
     );
 
     // It can still be read, and nothing can be done about it any more.
-    visitor
-        .open(&format!(
-            "{STATEMENTS}?statement={}&step=ask-write-off",
-            statement.id
-        ))
-        .await;
-    visitor.finds_no(Role::AlertDialog);
-    assert_eq!(visitor.find(SEND).description(), "This statement is closed");
-    visitor.finds_no("Put on hold");
+    for step in ["ask-write-off", "ask-hold"] {
+        let there = format!("{STATEMENTS}?statement={}&step={step}", statement.id);
+        visitor.open(&there).await;
+        visitor.finds_no(Role::AlertDialog);
+        assert_eq!(visitor.find(SEND).description(), "This statement is closed");
+        visitor.finds_no("Put on hold");
+    }
 }
 
 #[tokio::test]
@@ -349,28 +351,59 @@ async fn what_was_typed_is_still_there_when_something_did_not_come() {
     }
 }
 
+/// What they decided is the same in one way or the other, and still not the same.
 #[tokio::test]
 async fn somebody_elses_hold_is_not_replaced_without_a_word() {
-    let office = office_today().await;
-    let statement = office.statement(3_800).await;
-    let mut first = holding(&office, &statement, 10, "Pays on Friday").await;
-    let mut second = holding(&office, &statement, 20, "Waiting for the second insurer").await;
-    first.press("Put on hold").await;
-    second.press("Put on hold").await;
-    assert_eq!(second.status(), 422);
-    let question = second.find(Role::AlertDialog.named("Put this balance on hold?"));
-    question.says("Somebody has changed this statement since you opened it.");
-    let day = written(office.day(10));
-    question.says(&format!("On hold Until {day}: Pays on Friday"));
-    let reason = async || office.now(statement.id).await.hold_reason;
-    assert_eq!(reason().await.as_deref(), Some("Pays on Friday"));
-    // They have seen it now, and what they typed is still there.
-    second.press("Put on hold").await;
-    second.sees(&format!("On hold until {}", written(office.day(20))));
-    assert_eq!(
-        reason().await.as_deref(),
-        Some("Waiting for the second insurer")
-    );
+    for (days, why) in [
+        (20, "Pays on Friday"),
+        (10, "Waiting for the second insurer"),
+    ] {
+        let office = office_today().await;
+        let statement = office.statement(3_800).await;
+        let mut first = holding(&office, &statement, 10, "Pays on Friday").await;
+        let mut second = holding(&office, &statement, days, why).await;
+        first.press("Put on hold").await;
+        second.press("Put on hold").await;
+        assert_eq!(second.status(), 422);
+        let question = second.find(Role::AlertDialog.named("Put this balance on hold?"));
+        question.says("Somebody has changed this statement since you opened it.");
+        let day = written(office.day(10));
+        question.says(&format!("On hold Until {day}: Pays on Friday"));
+        let held = async || {
+            let now = office.now(statement.id).await;
+            (now.hold_until.unwrap().day(), now.hold_reason.unwrap())
+        };
+        assert_eq!(
+            held().await,
+            (office.day(10).into(), "Pays on Friday".to_owned())
+        );
+        // They have seen it now, and what they typed is still there.
+        second.press("Put on hold").await;
+        second.sees(&format!("On hold until {}", written(office.day(days))));
+        assert_eq!(held().await, (office.day(days).into(), why.to_owned()));
+    }
+}
+
+#[tokio::test]
+async fn whoever_writes_off_second_is_not_told_that_their_reason_was_recorded() {
+    let office = office().await;
+    let statement = office.statement(31_000).await;
+    let mut both = [
+        reading(&office, &statement).await,
+        reading(&office, &statement).await,
+    ];
+    for (visitor, why) in both.iter_mut().zip(["Agreed with the manager", "Too old"]) {
+        visitor.press("Write off").await;
+        visitor.fill("Why it is written off", why);
+    }
+    let [first, second] = &mut both;
+    first.press("Write off").await;
+    first.sees("$310.00 written off");
+    second.press("Write off").await;
+    second.does_not_see("$310.00 written off");
+    second.sees("Somebody has changed this statement since you opened it.");
+    let reason = office.now(statement.id).await.closed_reason;
+    assert_eq!(reason.as_deref(), Some("Agreed with the manager"));
 }
 
 #[tokio::test]
@@ -395,6 +428,34 @@ async fn a_statement_that_does_not_exist_has_no_page() {
     let office = office().await;
     let visitor = office.at(&format!("{STATEMENTS}?statement={NOBODY}")).await;
     assert_eq!(visitor.status(), 404);
+    // Nor has one that is gone when somebody decides about it.
+    let statement = office.statement(31_000).await;
+    let mut visitor = reading(&office, &statement).await;
+    visitor.press("Write off").await;
+    visitor.fill("Why it is written off", "Too old");
+    let address = path::statement(statement.id);
+    office.api.says("GET", &address, 404, &json!({}));
+    visitor.press("Write off").await;
+    assert_eq!(visitor.status(), 404);
+}
+
+/// The worklist has only what something is owed on.
+#[tokio::test]
+async fn a_statement_that_is_settled_says_so() {
+    let office = office().await;
+    let nothing = json!({ "items": [], "total": 0 });
+    office.api.answers("GET", path::WORKLIST, &nothing);
+    let mut visitor = reading(&office, &office.statement(31_000).await).await;
+    let says = "Nothing is owed on this statement.";
+    assert_eq!(visitor.find(SEND).description(), says);
+    // What is due stands out among the sums.
+    assert_eq!(
+        markup(&mut visitor)
+            .await
+            .matches("or-money--total")
+            .count(),
+        1
+    );
 }
 
 #[tokio::test]

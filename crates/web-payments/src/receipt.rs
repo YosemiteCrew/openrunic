@@ -268,7 +268,11 @@ impl Receipt {
     /// are not what it paid, and are left out here.
     fn paid(&self) -> Vec<Paid> {
         let mut paid: Vec<Paid> = Vec::new();
-        for part in self.parts.iter().filter(|part| part.amount_cents > 0) {
+        for part in self
+            .parts
+            .iter()
+            .filter(|part| part.amount_cents.is_positive())
+        {
             let same =
                 |known: &&mut Paid| known.visit.is_some() && known.visit == part.encounter_id;
             if let Some(known) = paid.iter_mut().find(same) {

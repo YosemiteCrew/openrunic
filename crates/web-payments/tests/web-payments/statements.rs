@@ -6,7 +6,7 @@ use openrunic_app_core::testing::{Role, Visitor};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::support::{Office, office, office_today, page, stand_in};
+use crate::support::{Office, markup, office, office_today, page, stand_in};
 
 const STATEMENTS: &str = "/billing/statements";
 const BALANCES: Role = Role::Table;
@@ -60,7 +60,18 @@ async fn the_ageing_stands_above_the_balances_it_explains() {
 #[tokio::test]
 async fn every_balance_says_how_old_it_is_and_what_has_happened_to_it() {
     let office = office_today().await;
-    let visitor = office.at(STATEMENTS).await;
+    let mut visitor = office.at(STATEMENTS).await;
+    let page = markup(&mut visitor).await;
+    for (tone, age) in [
+        ("success", "0 to 30 days"),
+        ("neutral", "31 to 60 days"),
+        ("danger", "91 days and over"),
+    ] {
+        let mut badges = page.split("or-badge--").skip(1);
+        let is_so = |badge: &str| badge.starts_with(tone) && badge.contains(age);
+        let badge = badges.find(|badge| is_so(badge.split("</span>").next().unwrap()));
+        assert!(badge.is_some(), "{age}");
+    }
     let rows = visitor.find(BALANCES.named("Patient balances")).rows();
     assert_eq!(rows.len(), 11);
     let of = |balance: &str| {
@@ -374,6 +385,13 @@ async fn the_pages_of_a_search_keep_its_words() {
     // The words went to the API, for a hundred people at once at most, and into no address of ours.
     assert_eq!(visitor.address(), STATEMENTS);
     let asked = office.api.asked();
-    let searches = asked.iter().filter(|asked| asked.address.contains("q=ex"));
-    assert_eq!(searches.count(), 4);
+    let searches = asked.iter().map(|asked| asked.address.as_str());
+    let searches: Vec<_> = searches.filter(|asked| asked.contains("q=ex")).collect();
+    assert_eq!(searches.len(), 4);
+    for search in searches {
+        assert!(
+            search.contains("ids=") && search.contains("pageSize=100"),
+            "{search}"
+        );
+    }
 }

@@ -214,7 +214,7 @@ Before declaring a task finished, run and pass, scoped to what you changed:
 - **No colour literals in CSS.** Colour reaches a component through a design token, never as a hex
   value or a named colour; `cargo xtask css` enforces this for every property that is not a custom
   property definition. If a value seems to need a new colour, propose a token in
-  `crates/ui/src/styles/tokens/colors.css` in the pull request rather than inlining it.
+  `crates/ui/styles/tokens/colors.css` in the pull request rather than inlining it.
 - Keep files formatted (the pre-commit hook formats staged files; do not fight or bypass it). CI checks
   this independently, so a `--no-verify` commit does not get past it.
 - Workflows, Dependabot config, and CI files are governance-sensitive; do not modify them unless

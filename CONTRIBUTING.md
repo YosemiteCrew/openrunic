@@ -226,7 +226,7 @@ CSS:
 
 - **No colour literals.** A hex value or a named colour is rejected in any property that is not a
   custom property definition. Colour reaches a component through a token. If you need a colour that
-  no token provides, propose the token in `crates/ui/src/styles/tokens/colors.css` as part of your
+  no token provides, propose the token in `crates/ui/styles/tokens/colors.css` as part of your
   PR rather than writing the value where it is used.
 - **BEM class names**: `block`, `block__element`, `block--modifier`, kebab-case within each part.
 

@@ -635,6 +635,20 @@ async fn a_version_is_drawn_up_then_published_then_retired_and_never_goes_back()
     }
 }
 
+/// Whoever publishes a form hands over what was made of it.
+#[tokio::test]
+async fn a_form_is_not_published_without_what_was_compiled() {
+    let demo = practice().await;
+    let clinician = demo.signed_in_as("clinician");
+    let id = form(&demo, json!({ "key": "sleep-diary" })).await.id;
+    let publication = json!({ "formDefinitionId": id });
+    let answer = clinician
+        .post(&path::publish_definition(id), &publication)
+        .await;
+    let expected = "compiled: Invalid input: expected record, received undefined";
+    assert_eq!(wrong(&answer), [expected]);
+}
+
 #[tokio::test]
 async fn only_the_form_in_the_address_is_published() {
     let demo = practice().await;

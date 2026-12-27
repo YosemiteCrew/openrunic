@@ -114,6 +114,46 @@ async fn the_statement_lists_what_is_served_in_its_order() {
     assert_eq!(patient["interaction"], expected);
 }
 
+/// The statement is made from the routes, so it would follow a parameter that was taken away by mistake. What other
+/// programs count on is written down here once more, the parameters US Core wants for a patient among it.
+#[tokio::test]
+async fn what_other_programs_count_on_can_be_searched_for() {
+    const NOT_BY_PATIENT: [&str; 7] = [
+        "Patient",
+        "Practitioner",
+        "PractitionerRole",
+        "Organization",
+        "Location",
+        "Questionnaire",
+        "Provenance",
+    ];
+    let demo = demo().await;
+    let statement = get(&demo.stranger(), path::METADATA).await;
+    let resources = statement["rest"][0]["resource"].as_array().unwrap();
+    for said in resources {
+        let kind = said["type"].as_str().unwrap();
+        let parameters = said["searchParam"].as_array().unwrap();
+        let has = |name: &str| parameters.iter().any(|said| said["name"] == name);
+        assert_eq!(has("patient"), !NOT_BY_PATIENT.contains(&kind), "{kind}");
+    }
+    let patient = resources[0]["searchParam"].as_array().unwrap();
+    for name in [
+        "identifier",
+        "name",
+        "family",
+        "given",
+        "birthdate",
+        "gender",
+    ] {
+        assert!(patient.iter().any(|said| said["name"] == name), "{name}");
+    }
+    assert!(
+        !resources
+            .iter()
+            .any(|said| said["type"] == "NutritionOrder")
+    );
+}
+
 /// It is asked the way a program would: with nothing but what the statement says.
 #[tokio::test]
 async fn whatever_the_statement_lists_is_answered() {

@@ -55,6 +55,11 @@ async fn a_code_is_loaded_with_all_that_is_known_about_it() {
         [format!("The code HTN is already loaded from {SYSTEM}.")]
     );
 
+    let empty = json!({ "system": SYSTEM, "code": "", "display": "Raised blood pressure" });
+    let answer = admin.post(path::TERMINOLOGY, &empty).await;
+    let expected = "code: Too small: expected string to have >=1 characters";
+    assert_eq!(refused(&answer, 422)[1..], [expected]);
+
     // The same code in another release is another one, and one without a release has an empty one.
     let bare = json!({ "system": SYSTEM, "code": "HTN", "display": "Raised blood pressure" });
     let bare: TerminologyCodeAnswer = told(&admin.post(path::TERMINOLOGY, &bare).await, 201);
@@ -76,6 +81,23 @@ async fn a_code_is_loaded_with_all_that_is_known_about_it() {
     assert_eq!(told::<TerminologyCodeAnswer>(&read, 200), changed);
     let answer = admin.patch(&address, &json!({ "code": "BP" })).await;
     assert_eq!(refused(&answer, 422)[1..], [": Unrecognized key: \"code\""]);
+}
+
+/// The column takes any JSON, and the answer promises an object.
+#[tokio::test]
+async fn properties_that_are_no_object_are_left_out() {
+    let demo = practice().await;
+    let row = json!({
+        "system": SYSTEM,
+        "code": "LIST",
+        "display": "Kept as a list",
+        "properties": ["chapter", 9],
+    });
+    let row = demo.insert::<TerminologyCode>(&row).await.unwrap();
+    let clinician = demo.signed_in_as("clinician");
+    let answer = clinician.get(&path::terminology_code(row.id)).await;
+    let code: TerminologyCodeAnswer = told(&answer, 200);
+    assert_eq!((code.code.as_str(), code.properties), ("LIST", None));
 }
 
 #[tokio::test]

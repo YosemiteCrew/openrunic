@@ -155,6 +155,24 @@ async fn only_a_published_form_is_filled_in() {
     assert_eq!(wrong(&answer), [why]);
 }
 
+/// Every answer belongs to a field, so a list of them says nothing.
+#[tokio::test]
+async fn answers_have_the_name_of_their_field() {
+    let demo = practice().await;
+    let testina = testina(&demo).await;
+    let clinician = demo.signed_in_as("clinician");
+    let id = submission(&demo, testina, json!({})).await.id;
+    let list = json!({ "values": [1, 2] });
+    let new = with(new_submission(&demo, testina).await, list.clone());
+    for answer in [
+        clinician.post(path::SUBMISSIONS, &new).await,
+        clinician.patch(&path::submission(id), &list).await,
+    ] {
+        let expected = "values: Invalid input: expected record, received array";
+        assert_eq!(wrong(&answer), [expected]);
+    }
+}
+
 #[tokio::test]
 async fn a_form_says_who_finished_it_and_when() {
     let demo = practice().await;

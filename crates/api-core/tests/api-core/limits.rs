@@ -1,7 +1,7 @@
 //! The list of how far each table is within reach, held against the tables themselves.
 
 use openrunic_api_core::{
-    limits::{Chart, Kept, PartOf, Site},
+    limits::{Chart, Kept, Limits, PartOf, Site},
     testing::Demo,
 };
 use openrunic_database::{
@@ -491,4 +491,16 @@ async fn an_entry_about_the_practice_says_which_one_is_meant() {
     ] {
         assert_eq!(said, expected);
     }
+}
+
+/// What nobody has said anything about is in a chart, and nobody but its patient and those who look after them
+/// can read it there.
+#[test]
+fn a_row_is_in_a_chart_unless_somebody_has_said_otherwise() {
+    let one = Limits::<Task>::of_a_patient("task", "task");
+    assert_eq!((one.chart, one.site), (Chart::Of("patientId"), Site::None));
+    assert_eq!((one.one, one.action, one.taken), ("task", "task", None));
+    assert_eq!(Limits::<Task>::shared("task", "task").chart, Chart::Shared);
+    let staff = Limits::<Task>::for_staff("task", "task");
+    assert_eq!(staff.chart, Chart::Staff);
 }

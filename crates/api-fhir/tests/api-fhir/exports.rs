@@ -806,11 +806,11 @@ impl Source for Odd {
 }
 
 impl Resource for Odd {
-    const KIND: &'static str = "Basic";
-    const PROFILE: Option<&'static str> = None;
+    const KIND: &str = "Basic";
+    const PROFILE: Option<&str> = None;
     const NEEDS: Permission = Permission::PatientRead;
-    const PARAMETERS: &'static [Parameter] = &[];
-    const ORDER: &'static [Order] = &[];
+    const PARAMETERS: &[Parameter] = &[];
+    const ORDER: &[Order] = &[];
     type Parts = ();
 
     fn write(&self, (): &()) -> Result<Value, String> {

@@ -26,10 +26,10 @@ use crate::{
 };
 
 impl Resource for Patient {
-    const KIND: &'static str = "Patient";
-    const PROFILE: Option<&'static str> = Some("us-core-patient");
+    const KIND: &str = "Patient";
+    const PROFILE: Option<&str> = Some("us-core-patient");
     const NEEDS: Permission = Permission::PatientRead;
-    const PARAMETERS: &'static [Parameter] = &[
+    const PARAMETERS: &[Parameter] = &[
         Parameter::id(),
         Parameter::token(
             "identifier",
@@ -51,7 +51,7 @@ impl Resource for Patient {
             "not an administrative gender",
         ),
     ];
-    const ORDER: &'static [Order] = &[Order::Rising("familyName"), Order::Rising("givenName")];
+    const ORDER: &[Order] = &[Order::Rising("familyName"), Order::Rising("givenName")];
     type Parts = ();
 
     /// Somebody who looks for a name, a date of birth or a gender goes through the index. Somebody who

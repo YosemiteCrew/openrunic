@@ -31,6 +31,36 @@ pub struct NewPatient {
 
 impl Rules for NewPatient {}
 
+/// An address, of a person or of a facility.
+#[derive(Clone, Debug, Default, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddressDetails {
+    /// The first line of the address.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = 256))]
+    pub address_line1: Option<String>,
+    /// The second line of the address.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = 256))]
+    pub address_line2: Option<String>,
+    /// The city.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = 128))]
+    pub city: Option<String>,
+    /// The state.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = 64))]
+    pub state: Option<String>,
+    /// The postal code.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = 16))]
+    pub postal_code: Option<String>,
+    /// The country, in two letters. It is the United States unless something else is said.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(equal = 2))]
+    pub country: Option<String>,
+}
+
 /// What there may be to say about a patient besides the name and the date of birth.
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -96,30 +126,9 @@ pub struct PatientDetails {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 3, max = 32))]
     pub phone_home: Option<String>,
-    /// The first line of the address.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 256))]
-    pub address_line1: Option<String>,
-    /// The second line of the address.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 256))]
-    pub address_line2: Option<String>,
-    /// The city.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 128))]
-    pub city: Option<String>,
-    /// The state.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 64))]
-    pub state: Option<String>,
-    /// The postal code.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 16))]
-    pub postal_code: Option<String>,
-    /// The country, in two letters.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(equal = 2))]
-    pub country: Option<String>,
+    /// Where they live.
+    #[serde(flatten)]
+    pub address: AddressDetails,
     /// How closely the chart is guarded.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sensitivity_class: Option<SensitivityClass>,

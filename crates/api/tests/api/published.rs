@@ -28,10 +28,9 @@ async fn every_route_is_published_with_what_it_asks_for() {
         let method = route.method().as_str().to_lowercase();
         let operation = &document["paths"][route.path()][method];
         let name = format!("{} {}", route.method(), route.path());
-        assert!(
-            operation["summary"].is_string() && operation["responses"]["401"].is_object(),
-            "{name}"
-        );
+        let summary = operation["summary"].as_str().unwrap_or_default();
+        assert!(!summary.is_empty(), "{name} has no summary");
+        assert!(operation["responses"]["401"].is_object(), "{name}");
         let needs_none = route.permissions().is_none_or(<[Permission]>::is_empty);
         assert_eq!(
             operation["x-openrunic-permission"].is_null(),

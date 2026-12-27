@@ -15,16 +15,16 @@ use crate::{
 };
 
 impl Resource for FormDefinition {
-    const KIND: &'static str = "Questionnaire";
-    const PROFILE: Option<&'static str> = None;
+    const KIND: &str = "Questionnaire";
+    const PROFILE: Option<&str> = None;
     const NEEDS: Permission = Permission::FormRead;
-    const PARAMETERS: &'static [Parameter] = &[Parameter::by(
+    const PARAMETERS: &[Parameter] = &[Parameter::by(
         "name",
         Kind::String,
         "The form's stable key, for example `intake`.",
         name,
     )];
-    const ORDER: &'static [Order] = &[Order::Falling("version")];
+    const ORDER: &[Order] = &[Order::Falling("version")];
     type Parts = Address;
 
     /// A draft can still change under whoever has its address. Once a form is published it cannot.

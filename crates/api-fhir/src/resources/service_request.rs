@@ -8,14 +8,14 @@ use serde_json::Value;
 use crate::{parameter::Parameter, resource::Resource};
 
 impl Resource for ServiceRequest {
-    const KIND: &'static str = "ServiceRequest";
-    const PROFILE: Option<&'static str> = Some("us-core-servicerequest");
+    const KIND: &str = "ServiceRequest";
+    const PROFILE: Option<&str> = Some("us-core-servicerequest");
     const NEEDS: Permission = Permission::OrderRead;
-    const PARAMETERS: &'static [Parameter] = &[
+    const PARAMETERS: &[Parameter] = &[
         Parameter::patient(),
         Parameter::date("authored", "When the order was placed.", "requestedAt"),
     ];
-    const ORDER: &'static [Order] = &[Order::Falling("requestedAt")];
+    const ORDER: &[Order] = &[Order::Falling("requestedAt")];
     type Parts = ();
 
     fn write(&self, (): &()) -> Result<Value, String> {

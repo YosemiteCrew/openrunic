@@ -32,22 +32,22 @@ use crate::{Installation, parameter::Parameter, search::Search, serve};
 /// A kind of resource, written for the rows it is made of.
 pub trait Resource: Source {
     /// What FHIR calls it.
-    const KIND: &'static str;
+    const KIND: &str;
 
     /// The profile of US Core that it follows, by the end of its address.
-    const PROFILE: Option<&'static str>;
+    const PROFILE: Option<&str>;
 
     /// What there is to know about it that no parameter says, for the capability statement.
-    const DOCUMENTATION: Option<&'static str> = None;
+    const DOCUMENTATION: Option<&str> = None;
 
     /// What somebody needs to search for it and to read it.
     const NEEDS: Permission;
 
     /// What a search can be narrowed by, in the order the capability statement names it.
-    const PARAMETERS: &'static [Parameter];
+    const PARAMETERS: &[Parameter];
 
     /// The order of what is found. Rows that are the same in it come in the order of their identifiers.
-    const ORDER: &'static [Order];
+    const ORDER: &[Order];
 
     /// What it takes to write a page of them besides the rows themselves: nothing, `()`, or a type of its
     /// own that says in [`Parts`] how it is read.

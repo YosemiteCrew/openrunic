@@ -11,12 +11,12 @@ use serde_json::Value;
 use crate::{parameter::Parameter, resource::Resource};
 
 impl Resource for Organisation {
-    const KIND: &'static str = "Organization";
-    const PROFILE: Option<&'static str> = Some("us-core-organization");
+    const KIND: &str = "Organization";
+    const PROFILE: Option<&str> = Some("us-core-organization");
     const NEEDS: Permission = Permission::FacilityRead;
-    const PARAMETERS: &'static [Parameter] =
+    const PARAMETERS: &[Parameter] =
         &[Parameter::contains("name", "Organisation name.", &["name"])];
-    const ORDER: &'static [Order] = &[Order::Rising("name")];
+    const ORDER: &[Order] = &[Order::Rising("name")];
     type Parts = ();
 
     fn write(&self, (): &()) -> Result<Value, String> {

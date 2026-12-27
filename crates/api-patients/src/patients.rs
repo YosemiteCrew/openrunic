@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 // Other programs register patients as well, as FHIR, so what can be said about one is in the foundation.
-pub use openrunic_api_core::{NewPatient, PatientDetails};
+pub use openrunic_api_core::{AddressDetails, NewPatient, PatientDetails};
 
 use crate::path;
 

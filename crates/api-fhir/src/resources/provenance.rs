@@ -36,11 +36,11 @@ impl Source for Entry {
 }
 
 impl Resource for Entry {
-    const KIND: &'static str = "Provenance";
-    const PROFILE: Option<&'static str> = Some("us-core-provenance");
+    const KIND: &str = "Provenance";
+    const PROFILE: Option<&str> = Some("us-core-provenance");
     /// A program that may read a chart does not learn from it who else has.
     const NEEDS: Permission = Permission::AuditRead;
-    const PARAMETERS: &'static [Parameter] = &[
+    const PARAMETERS: &[Parameter] = &[
         Parameter::by(
             "target",
             Kind::Reference,
@@ -50,7 +50,7 @@ impl Resource for Entry {
         Parameter::date("recorded", "When the action was recorded.", "occurredAt"),
         Parameter::by("agent", Kind::Reference, "Who acted.", agent),
     ];
-    const ORDER: &'static [Order] = &[Order::Falling("occurredAt")];
+    const ORDER: &[Order] = &[Order::Falling("occurredAt")];
     type Parts = ();
 
     fn write(&self, (): &()) -> Result<Value, String> {

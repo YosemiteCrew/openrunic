@@ -11,10 +11,10 @@ use crate::{
 };
 
 impl Resource for User {
-    const KIND: &'static str = "Practitioner";
-    const PROFILE: Option<&'static str> = Some("us-core-practitioner");
+    const KIND: &str = "Practitioner";
+    const PROFILE: Option<&str> = Some("us-core-practitioner");
     const NEEDS: Permission = Permission::UserRead;
-    const PARAMETERS: &'static [Parameter] = &[
+    const PARAMETERS: &[Parameter] = &[
         Parameter::token(
             "identifier",
             "NPI, DEA or any other practitioner identifier.",
@@ -29,7 +29,7 @@ impl Resource for User {
             &["givenName", "familyName", "email"],
         ),
     ];
-    const ORDER: &'static [Order] = &[Order::Rising("familyName")];
+    const ORDER: &[Order] = &[Order::Rising("familyName")];
     type Parts = ();
 
     fn write(&self, (): &()) -> Result<Value, String> {

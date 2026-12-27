@@ -14,10 +14,10 @@ use crate::{
 };
 
 impl Resource for Device {
-    const KIND: &'static str = "Device";
-    const PROFILE: Option<&'static str> = Some("us-core-implantable-device");
+    const KIND: &str = "Device";
+    const PROFILE: Option<&str> = Some("us-core-implantable-device");
     const NEEDS: Permission = Permission::EncounterRead;
-    const PARAMETERS: &'static [Parameter] = &[
+    const PARAMETERS: &[Parameter] = &[
         Parameter::patient(),
         // Whoever recalls a device names this number, and the practice has to know who has one. It is
         // never looked for in what was scanned: the lot and the serial number are in there too, and
@@ -35,7 +35,7 @@ impl Resource for Device {
         ),
         Parameter::status::<DeviceStatus>("Whether the record is in force."),
     ];
-    const ORDER: &'static [Order] = &[Order::Falling("createdAt")];
+    const ORDER: &[Order] = &[Order::Falling("createdAt")];
     type Parts = ();
 
     fn write(&self, (): &()) -> Result<Value, String> {

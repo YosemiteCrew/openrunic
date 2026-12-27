@@ -11,10 +11,10 @@ use crate::{
 };
 
 impl Resource for ImagingStudy {
-    const KIND: &'static str = "ImagingStudy";
-    const PROFILE: Option<&'static str> = None;
+    const KIND: &str = "ImagingStudy";
+    const PROFILE: Option<&str> = None;
     const NEEDS: Permission = Permission::ResultRead;
-    const PARAMETERS: &'static [Parameter] = &[
+    const PARAMETERS: &[Parameter] = &[
         Parameter::patient(),
         Parameter::token(
             "accession",
@@ -24,7 +24,7 @@ impl Resource for ImagingStudy {
         ),
         Parameter::date("date", "When the study was started.", "startedAt"),
     ];
-    const ORDER: &'static [Order] = &[Order::Falling("startedAt")];
+    const ORDER: &[Order] = &[Order::Falling("startedAt")];
     type Parts = ();
 
     fn write(&self, (): &()) -> Result<Value, String> {

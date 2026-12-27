@@ -114,6 +114,23 @@ pub struct NewDocument {
 
 impl Rules for NewDocument {}
 
+/// What can be corrected about a document whose bytes stay as they are.
+#[derive(Clone, Debug, Default, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentDetails {
+    /// What kind of document it is, as a code.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = 64))]
+    pub category: Option<String>,
+    /// What it is called.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = 256))]
+    pub title: Option<String>,
+    /// How closely it is guarded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sensitivity_class: Option<SensitivityClass>,
+}
+
 /// What to correct about a document. What is not mentioned stays as it is.
 ///
 /// Its bytes are not something to correct. The key, the digest and the size describe what is stored,
@@ -127,17 +144,9 @@ pub struct DocumentChange {
     /// From which visit it is.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub encounter_id: Option<Uuid>,
-    /// What kind of document it is, as a code.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 64))]
-    pub category: Option<String>,
-    /// What it is called.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 256))]
-    pub title: Option<String>,
-    /// How closely it is guarded.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub sensitivity_class: Option<SensitivityClass>,
+    /// Whatever else there is to say about it.
+    #[serde(flatten)]
+    pub details: DocumentDetails,
     /// Until when it is of use.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<Instant>,
@@ -160,17 +169,9 @@ pub struct Filing {
     /// From which visit it is.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub encounter_id: Option<Uuid>,
-    /// What kind of document it is, as a code.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 64))]
-    pub category: Option<String>,
-    /// What it is called.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 256))]
-    pub title: Option<String>,
-    /// How closely it is guarded.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub sensitivity_class: Option<SensitivityClass>,
+    /// Whatever else there is to say about it.
+    #[serde(flatten)]
+    pub details: DocumentDetails,
 }
 
 impl Rules for Filing {}
@@ -206,6 +207,12 @@ pub struct DocumentAnswer {
     pub patient_id: Option<Uuid>,
     /// From which visit it is.
     pub encounter_id: Option<Uuid>,
+    /// How it came in.
+    pub source: DocumentSource,
+    /// What state it is in.
+    pub status: DocumentStatus,
+    /// How closely it is guarded.
+    pub sensitivity_class: SensitivityClass,
     /// What kind of document it is, as a code.
     pub category: String,
     /// What it is called.
@@ -218,12 +225,6 @@ pub struct DocumentAnswer {
     pub sha256: String,
     /// How many bytes there are.
     pub byte_size: i32,
-    /// How it came in.
-    pub source: DocumentSource,
-    /// What state it is in.
-    pub status: DocumentStatus,
-    /// How closely it is guarded.
-    pub sensitivity_class: SensitivityClass,
     /// When it was received.
     pub received_at: Instant,
     /// When it was put into a chart.

@@ -81,6 +81,29 @@ pub enum TaskSort {
     CreatedAt,
 }
 
+/// Who has to do a task, and until when.
+#[derive(Clone, Debug, Default, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskDetails {
+    /// The person.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assignee_user_id: Option<Uuid>,
+    /// The team.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = 64))]
+    pub assignee_team_key: Option<String>,
+    /// When it is due.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub due_at: Option<Instant>,
+    /// How it stands against the time it may take.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sla_state: Option<TaskSlaState>,
+    /// Until when it matters. That is for what somebody only has to know. It stays open after that until
+    /// somebody ends it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<Instant>,
+}
+
 /// Something to do.
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -116,23 +139,9 @@ pub struct NewTask {
     pub description: Option<String>,
     /// Whether a person or a team has to do it.
     pub assignee_type: TaskAssigneeType,
-    /// The person.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub assignee_user_id: Option<Uuid>,
-    /// The team.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 64))]
-    pub assignee_team_key: Option<String>,
-    /// When it is due.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub due_at: Option<Instant>,
-    /// How it stands against the time it may take.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub sla_state: Option<TaskSlaState>,
-    /// Until when it matters. That is for what somebody only has to know. It stays open after that until
-    /// somebody ends it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub expires_at: Option<Instant>,
+    /// Whatever else there is to say about it.
+    #[serde(flatten)]
+    pub details: TaskDetails,
     /// The event that it comes from. An event that arrives twice makes one task and not two.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1, max = 128))]
@@ -143,8 +152,8 @@ impl Rules for NewTask {
     /// A task for both, or for neither, would be in no inbox at all, and nobody would miss it.
     fn check(&self, broken: &mut Broken<'_>) {
         let given_to = (
-            self.assignee_user_id.is_some(),
-            self.assignee_team_key.is_some(),
+            self.details.assignee_user_id.is_some(),
+            self.details.assignee_team_key.is_some(),
         );
         let expected = match self.assignee_type {
             TaskAssigneeType::User => (true, false),
@@ -178,30 +187,17 @@ pub struct TaskChange {
     /// Whether a person or a team has to do it from now on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub assignee_type: Option<TaskAssigneeType>,
-    /// The person.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub assignee_user_id: Option<Uuid>,
-    /// The team.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 64))]
-    pub assignee_team_key: Option<String>,
-    /// When it is due.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub due_at: Option<Instant>,
-    /// How it stands against the time it may take.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub sla_state: Option<TaskSlaState>,
-    /// Until when it matters.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub expires_at: Option<Instant>,
+    /// Whatever else there is to say about it.
+    #[serde(flatten)]
+    pub details: TaskDetails,
 }
 
 impl Rules for TaskChange {
     fn check(&self, broken: &mut Broken<'_>) {
         let named = match self.assignee_type {
             None => true,
-            Some(TaskAssigneeType::User) => self.assignee_user_id.is_some(),
-            Some(TaskAssigneeType::Team) => self.assignee_team_key.is_some(),
+            Some(TaskAssigneeType::User) => self.details.assignee_user_id.is_some(),
+            Some(TaskAssigneeType::Team) => self.details.assignee_team_key.is_some(),
         };
         let message = "reassigning must name the assignee the new type uses";
         broken.unless(named, "", message);
@@ -459,8 +455,8 @@ async fn change(
     seen.is_current(&task)?;
     // It is for one or the other. Whoever had it before would otherwise still have it in their inbox.
     let beside = match task.assignee_type {
-        TaskAssigneeType::User => change.assignee_team_key.is_some(),
-        TaskAssigneeType::Team => change.assignee_user_id.is_some(),
+        TaskAssigneeType::User => change.details.assignee_team_key.is_some(),
+        TaskAssigneeType::Team => change.details.assignee_user_id.is_some(),
     };
     match change.assignee_type {
         Some(TaskAssigneeType::User) => task = task.emptying("assigneeTeamKey"),
@@ -475,8 +471,8 @@ async fn change(
         None => {}
     }
     // Whoever gives it to somebody else answers for that, and not whoever gave it the last time.
-    let by = change.assignee_user_id.and(caller.staff());
-    if change.assignee_user_id.is_some() && by.is_none() {
+    let by = change.details.assignee_user_id.and(caller.staff());
+    if change.details.assignee_user_id.is_some() && by.is_none() {
         task = task.emptying("assignedById");
     }
     let given = Given {

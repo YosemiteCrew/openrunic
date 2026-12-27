@@ -8,12 +8,12 @@ use serde_json::Value;
 use crate::{parameter::Parameter, resource::Resource};
 
 impl Resource for RelatedPerson {
-    const KIND: &'static str = "RelatedPerson";
-    const PROFILE: Option<&'static str> = Some("us-core-relatedperson");
+    const KIND: &str = "RelatedPerson";
+    const PROFILE: Option<&str> = Some("us-core-relatedperson");
     /// Whoever may open a chart has to see whom to call in an emergency.
     const NEEDS: Permission = Permission::PatientRead;
-    const PARAMETERS: &'static [Parameter] = &[Parameter::patient()];
-    const ORDER: &'static [Order] = &[Order::Rising("familyName")];
+    const PARAMETERS: &[Parameter] = &[Parameter::patient()];
+    const ORDER: &[Order] = &[Order::Rising("familyName")];
     type Parts = ();
 
     fn write(&self, (): &()) -> Result<Value, String> {

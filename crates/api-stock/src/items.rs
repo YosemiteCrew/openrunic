@@ -75,22 +75,10 @@ pub enum StockItemSort {
     CreatedAt,
 }
 
-/// Something the practice begins to keep.
-#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
+/// What there may be to say about an item, when the practice begins to keep it and later.
+#[derive(Clone, Debug, Default, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct NewStockItem {
-    /// The practice's own code for it, which is what it orders by. It stays what it is.
-    #[serde(deserialize_with = "trimmed")]
-    #[schemars(length(min = 1, max = 64))]
-    pub sku: String,
-    /// What it is called.
-    #[serde(deserialize_with = "trimmed")]
-    #[schemars(length(min = 1, max = 200))]
-    pub name: String,
-    /// What it is counted in, and handed out in. It stays what it is, because it says what every
-    /// quantity in the ledger means.
-    #[schemars(schema_with = "unit")]
-    pub unit: StockUnit,
+pub struct StockItemDetails {
     /// The RxNorm code, for a medicine.
     #[serde(default, deserialize_with = "maybe_trimmed")]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -106,7 +94,8 @@ pub struct NewStockItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1, max = 16))]
     pub cvx_code: Option<String>,
-    /// How many units are in one pack of the supplier. Without this a delivery cannot be booked in packs.
+    /// How many units are in one pack of the supplier. Without this a delivery cannot be booked in packs. A
+    /// change counts from then on: what was booked in before stays as it was.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(extend("exclusiveMinimum" = 0), range(max = MOST))]
     pub pack_size: Option<f64>,
@@ -123,9 +112,31 @@ pub struct NewStockItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1, max = 8))]
     pub controlled_schedule: Option<String>,
-    /// Whether the practice still keeps it. It does unless something else is said.
+    /// Whether the practice still keeps it. It does unless something else is said. One it does not keep
+    /// stays in the catalogue, because what was done with it stays in the ledger.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub active: Option<bool>,
+}
+
+/// Something the practice begins to keep.
+#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewStockItem {
+    /// The practice's own code for it, which is what it orders by. It stays what it is.
+    #[serde(deserialize_with = "trimmed")]
+    #[schemars(length(min = 1, max = 64))]
+    pub sku: String,
+    /// What it is called.
+    #[serde(deserialize_with = "trimmed")]
+    #[schemars(length(min = 1, max = 200))]
+    pub name: String,
+    /// What it is counted in, and handed out in. It stays what it is, because it says what every
+    /// quantity in the ledger means.
+    #[schemars(schema_with = "unit")]
+    pub unit: StockUnit,
+    /// Whatever else there is to say about it.
+    #[serde(flatten)]
+    pub details: StockItemDetails,
 }
 
 /// The highest level the column has room for.
@@ -136,13 +147,16 @@ impl Rules for NewStockItem {
         let texts = [
             ("sku", Some(&self.sku)),
             ("name", Some(&self.name)),
-            ("rxnormCode", self.rxnorm_code.as_ref()),
-            ("ndcCode", self.ndc_code.as_ref()),
-            ("cvxCode", self.cvx_code.as_ref()),
-            ("controlledSchedule", self.controlled_schedule.as_ref()),
+            ("rxnormCode", self.details.rxnorm_code.as_ref()),
+            ("ndcCode", self.details.ndc_code.as_ref()),
+            ("cvxCode", self.details.cvx_code.as_ref()),
+            (
+                "controlledSchedule",
+                self.details.controlled_schedule.as_ref(),
+            ),
         ];
         not_blank(broken, texts);
-        if let Some(pack_size) = self.pack_size {
+        if let Some(pack_size) = self.details.pack_size {
             kept_exactly(broken, "packSize", pack_size);
         }
     }
@@ -161,54 +175,25 @@ pub struct StockItemChange {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1, max = 200))]
     pub name: Option<String>,
-    /// The RxNorm code, for a medicine.
-    #[serde(default, deserialize_with = "maybe_trimmed")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 32))]
-    pub rxnorm_code: Option<String>,
-    /// The NDC code, which names one package of it.
-    #[serde(default, deserialize_with = "maybe_trimmed")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 32))]
-    pub ndc_code: Option<String>,
-    /// The CVX code, for a vaccine.
-    #[serde(default, deserialize_with = "maybe_trimmed")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 16))]
-    pub cvx_code: Option<String>,
-    /// How many units are in one pack of the supplier. What was booked in before stays as it was.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(extend("exclusiveMinimum" = 0), range(max = MOST))]
-    pub pack_size: Option<f64>,
-    /// How little of it is left when it is time to order more.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(range(min = 0, max = HIGHEST_LEVEL))]
-    pub reorder_level: Option<f64>,
-    /// Whether it is a controlled substance.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub controlled: Option<bool>,
-    /// The schedule, when it is a controlled substance.
-    #[serde(default, deserialize_with = "maybe_trimmed")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 8))]
-    pub controlled_schedule: Option<String>,
-    /// Whether the practice still keeps it. One it does not keep stays in the catalogue, because what
-    /// was done with it stays in the ledger.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub active: Option<bool>,
+    /// Whatever else there is to say about it.
+    #[serde(flatten)]
+    pub details: StockItemDetails,
 }
 
 impl Rules for StockItemChange {
     fn check(&self, broken: &mut Broken<'_>) {
         let texts = [
             ("name", self.name.as_ref()),
-            ("rxnormCode", self.rxnorm_code.as_ref()),
-            ("ndcCode", self.ndc_code.as_ref()),
-            ("cvxCode", self.cvx_code.as_ref()),
-            ("controlledSchedule", self.controlled_schedule.as_ref()),
+            ("rxnormCode", self.details.rxnorm_code.as_ref()),
+            ("ndcCode", self.details.ndc_code.as_ref()),
+            ("cvxCode", self.details.cvx_code.as_ref()),
+            (
+                "controlledSchedule",
+                self.details.controlled_schedule.as_ref(),
+            ),
         ];
         not_blank(broken, texts);
-        if let Some(pack_size) = self.pack_size {
+        if let Some(pack_size) = self.details.pack_size {
             kept_exactly(broken, "packSize", pack_size);
         }
     }

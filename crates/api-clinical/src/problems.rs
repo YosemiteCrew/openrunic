@@ -54,6 +54,27 @@ pub enum ProblemSort {
     CreatedAt,
 }
 
+/// What there may be to say about a problem, when it is recorded and later.
+#[derive(Clone, Debug, Default, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProblemDetails {
+    /// The day it was over.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub abatement_date: Option<Day>,
+    /// The code of how bad it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = 64))]
+    pub severity_code: Option<String>,
+    /// The code of the part of the body.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = 64))]
+    pub body_site_code: Option<String>,
+    /// Whatever else there is to say about it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = 20_000))]
+    pub note: Option<String>,
+}
+
 /// A problem to record.
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -89,28 +110,16 @@ pub struct NewProblem {
     /// The day it began.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub onset_date: Option<Day>,
-    /// The day it was over.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub abatement_date: Option<Day>,
-    /// The code of how bad it is.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 64))]
-    pub severity_code: Option<String>,
-    /// The code of the part of the body.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 64))]
-    pub body_site_code: Option<String>,
     /// Whatever else there is to say about it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 20_000))]
-    pub note: Option<String>,
+    #[serde(flatten)]
+    pub details: ProblemDetails,
 }
 
 impl Rules for NewProblem {
     fn check(&self, broken: &mut Broken<'_>) {
         let in_order = self.onset_date.is_none()
-            || self.abatement_date.is_none()
-            || self.abatement_date >= self.onset_date;
+            || self.details.abatement_date.is_none()
+            || self.details.abatement_date >= self.onset_date;
         broken.unless(in_order, "abatementDate", OVER_AFTER_IT_BEGAN);
     }
 }
@@ -136,21 +145,9 @@ pub struct ProblemChange {
     /// How sure it is.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub verification_status: Option<ConditionVerificationStatus>,
-    /// The day it was over.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub abatement_date: Option<Day>,
-    /// The code of how bad it is.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 64))]
-    pub severity_code: Option<String>,
-    /// The code of the part of the body.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 64))]
-    pub body_site_code: Option<String>,
     /// Whatever else there is to say about it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 20_000))]
-    pub note: Option<String>,
+    #[serde(flatten)]
+    pub details: ProblemDetails,
 }
 
 impl Rules for ProblemChange {}
@@ -288,7 +285,7 @@ async fn change(
 ) -> Result<Json<ProblemAnswer>, Problem> {
     let problem = caller.hold::<Condition>(id).await?;
     // The day it began cannot be changed, so the day it was over has to fit the one that is there.
-    let both = change.abatement_date.zip(problem.onset_date);
+    let both = change.details.abatement_date.zip(problem.onset_date);
     if both.is_some_and(|(over, began)| over < began) {
         return Err(Problem::invalid("abatementDate", OVER_AFTER_IT_BEGAN));
     }

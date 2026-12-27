@@ -57,6 +57,43 @@ pub enum ObservationSort {
     CreatedAt,
 }
 
+/// What came out, and what it means.
+#[derive(Clone, Debug, Default, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Outcome {
+    /// What came out, as a number.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value_number: Option<f64>,
+    /// What came out, in words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = 256))]
+    pub value_text: Option<String>,
+    /// What came out, as a code.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = 64))]
+    pub value_code: Option<String>,
+    /// What came out, as a yes or a no.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value_boolean: Option<bool>,
+    /// The unit of the number, in UCUM.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = 32))]
+    pub unit: Option<String>,
+    /// Where what is usual begins.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reference_low: Option<f64>,
+    /// Where what is usual ends.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reference_high: Option<f64>,
+    /// The code of what it means: high, low, abnormal.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = 64))]
+    pub interpretation_code: Option<String>,
+    /// When it was made known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub issued_at: Option<Instant>,
+}
+
 /// An observation to record.
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -86,43 +123,15 @@ pub struct NewObservation {
     /// What that is called.
     #[schemars(length(min = 1, max = 512))]
     pub display: String,
-    /// What came out, as a number.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub value_number: Option<f64>,
-    /// What came out, in words.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 256))]
-    pub value_text: Option<String>,
-    /// What came out, as a code.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 64))]
-    pub value_code: Option<String>,
-    /// What came out, as a yes or a no.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub value_boolean: Option<bool>,
-    /// The unit of the number, in UCUM.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 32))]
-    pub unit: Option<String>,
-    /// Where what is usual begins.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reference_low: Option<f64>,
-    /// Where what is usual ends.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reference_high: Option<f64>,
-    /// The code of what it means: high, low, abnormal.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 64))]
-    pub interpretation_code: Option<String>,
+    /// What came out.
+    #[serde(flatten)]
+    pub outcome: Outcome,
     /// The code of the part of the body.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1, max = 64))]
     pub body_site_code: Option<String>,
     /// When it was made.
     pub effective_at: Instant,
-    /// When it was made known.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub issued_at: Option<Instant>,
     /// Who made it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub performer_id: Option<Uuid>,
@@ -133,25 +142,25 @@ pub struct NewObservation {
 
 impl Rules for NewObservation {
     fn check(&self, broken: &mut Broken<'_>) {
-        let has_a_value = self.value_number.is_some()
-            || self.value_text.is_some()
-            || self.value_code.is_some()
-            || self.value_boolean.is_some();
+        let has_a_value = self.outcome.value_number.is_some()
+            || self.outcome.value_text.is_some()
+            || self.outcome.value_code.is_some()
+            || self.outcome.value_boolean.is_some();
         broken.unless(
             has_a_value,
             "valueNumber",
             "an observation must carry a value",
         );
         broken.unless(
-            self.value_number.is_none() || self.unit.is_some(),
+            self.outcome.value_number.is_none() || self.outcome.unit.is_some(),
             "unit",
             A_NUMBER_HAS_A_UNIT,
         );
-        let in_order = in_order(self.reference_low, self.reference_high);
+        let in_order = in_order(self.outcome.reference_low, self.outcome.reference_high);
         broken.unless(in_order, "referenceHigh", HIGH_IS_NOT_BELOW_LOW);
-        within_reach(self.value_number, "valueNumber", broken);
-        within_reach(self.reference_low, "referenceLow", broken);
-        within_reach(self.reference_high, "referenceHigh", broken);
+        within_reach(self.outcome.value_number, "valueNumber", broken);
+        within_reach(self.outcome.reference_low, "referenceLow", broken);
+        within_reach(self.outcome.reference_high, "referenceHigh", broken);
     }
 }
 
@@ -180,46 +189,18 @@ pub struct ObservationChange {
     /// What state it is in now.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<ObservationStatus>,
-    /// What came out, as a number.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub value_number: Option<f64>,
-    /// What came out, in words.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 256))]
-    pub value_text: Option<String>,
-    /// What came out, as a code.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 64))]
-    pub value_code: Option<String>,
-    /// What came out, as a yes or a no.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub value_boolean: Option<bool>,
-    /// The unit of the number, in UCUM.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 32))]
-    pub unit: Option<String>,
-    /// Where what is usual begins.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reference_low: Option<f64>,
-    /// Where what is usual ends.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reference_high: Option<f64>,
-    /// The code of what it means: high, low, abnormal.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 64))]
-    pub interpretation_code: Option<String>,
-    /// When it was made known.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub issued_at: Option<Instant>,
+    /// What came out.
+    #[serde(flatten)]
+    pub outcome: Outcome,
 }
 
 impl Rules for ObservationChange {
     fn check(&self, broken: &mut Broken<'_>) {
-        let in_order = in_order(self.reference_low, self.reference_high);
+        let in_order = in_order(self.outcome.reference_low, self.outcome.reference_high);
         broken.unless(in_order, "referenceHigh", HIGH_IS_NOT_BELOW_LOW);
-        within_reach(self.value_number, "valueNumber", broken);
-        within_reach(self.reference_low, "referenceLow", broken);
-        within_reach(self.reference_high, "referenceHigh", broken);
+        within_reach(self.outcome.value_number, "valueNumber", broken);
+        within_reach(self.outcome.reference_low, "referenceLow", broken);
+        within_reach(self.outcome.reference_high, "referenceHigh", broken);
     }
 }
 
@@ -371,12 +352,15 @@ async fn change(
     Change(change): Change<ObservationChange>,
 ) -> Result<Json<ObservationAnswer>, Problem> {
     let observed = caller.hold::<Observation>(id).await?;
-    if change.value_number.is_some() && change.unit.is_none() && observed.unit.is_none() {
+    if change.outcome.value_number.is_some()
+        && change.outcome.unit.is_none()
+        && observed.unit.is_none()
+    {
         return Err(Problem::invalid("unit", A_NUMBER_HAS_A_UNIT));
     }
-    let low = change.reference_low.or(observed.reference_low);
-    let high = change.reference_high.or(observed.reference_high);
-    let moves = change.reference_low.is_some() || change.reference_high.is_some();
+    let low = change.outcome.reference_low.or(observed.reference_low);
+    let high = change.outcome.reference_high.or(observed.reference_high);
+    let moves = change.outcome.reference_low.is_some() || change.outcome.reference_high.is_some();
     if moves && !in_order(low, high) {
         return Err(Problem::invalid("referenceHigh", HIGH_IS_NOT_BELOW_LOW));
     }

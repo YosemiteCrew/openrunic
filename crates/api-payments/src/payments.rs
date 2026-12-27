@@ -66,6 +66,27 @@ pub enum PaymentSort {
     CreatedAt,
 }
 
+/// What there may be to say about a payment, when it is recorded and later.
+#[derive(Clone, Debug, Default, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PaymentDetails {
+    /// The number of the cheque or of the transfer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = 64))]
+    pub reference: Option<String>,
+    /// What the service that took the money calls it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = 128))]
+    pub adapter_ref: Option<String>,
+    /// When it came in. That is now unless something else is said.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub received_at: Option<Instant>,
+    /// Anything else there is to say about it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = 256))]
+    pub note: Option<String>,
+}
+
 /// A payment to record.
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -96,21 +117,9 @@ pub struct NewPayment {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(equal = 3))]
     pub currency: Option<String>,
-    /// The number of the cheque or of the transfer.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 64))]
-    pub reference: Option<String>,
-    /// What the service that took the money calls it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 128))]
-    pub adapter_ref: Option<String>,
-    /// When it came in. That is now unless something else is said.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub received_at: Option<Instant>,
-    /// Anything else there is to say about it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 256))]
-    pub note: Option<String>,
+    /// Whatever else there is to say about it.
+    #[serde(flatten)]
+    pub details: PaymentDetails,
     /// What it is applied to. It may be less than the payment, and the rest is applied to nothing yet.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(max = 500))]
@@ -221,21 +230,9 @@ pub struct PaymentChange {
     /// How it was paid.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub method: Option<PaymentMethod>,
-    /// The number of the cheque or of the transfer.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 64))]
-    pub reference: Option<String>,
-    /// What the service that took the money calls it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 128))]
-    pub adapter_ref: Option<String>,
-    /// When it came in.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub received_at: Option<Instant>,
-    /// Anything else there is to say about it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 256))]
-    pub note: Option<String>,
+    /// Whatever else there is to say about it.
+    #[serde(flatten)]
+    pub details: PaymentDetails,
 }
 
 impl Rules for PaymentChange {}

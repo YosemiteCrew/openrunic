@@ -11,10 +11,10 @@ use serde_json::Value;
 use crate::{parameter::Parameter, resource::Resource};
 
 impl Resource for Goal {
-    const KIND: &'static str = "Goal";
-    const PROFILE: Option<&'static str> = Some("us-core-goal");
+    const KIND: &str = "Goal";
+    const PROFILE: Option<&str> = Some("us-core-goal");
     const NEEDS: Permission = Permission::EncounterRead;
-    const PARAMETERS: &'static [Parameter] = &[
+    const PARAMETERS: &[Parameter] = &[
         Parameter::patient(),
         Parameter::date(
             "target-date",
@@ -30,7 +30,7 @@ impl Resource for Goal {
         ),
     ];
     /// Those without a day are first. At the end of the list nobody would ever give them one.
-    const ORDER: &'static [Order] = &[Order::EmptyThenRising("dueDate")];
+    const ORDER: &[Order] = &[Order::EmptyThenRising("dueDate")];
     type Parts = ();
 
     fn write(&self, (): &()) -> Result<Value, String> {

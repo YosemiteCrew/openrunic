@@ -232,7 +232,7 @@ async fn whoever_is_being_served_when_it_is_told_to_stop_still_gets_an_answer() 
     });
     let line = format!("PATCH /bff/v0/patients/{}", patient.unwrap());
     let waits = ask(port, &line, &a_clinician(), r#"{"preferredName":"Tess"}"#);
-    sleep(Duration::from_millis(300));
+    tokio::time::sleep(Duration::from_millis(300)).await;
 
     running.stop();
     let mut said = BufReader::new(running.0.stdout.as_mut().unwrap()).lines();

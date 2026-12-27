@@ -147,18 +147,18 @@ pub trait Kept: Table + Serialize + Send + Sync {
 )]
 pub trait PartOf<Whole: Kept>: Table + Serialize + Send + Sync {
     /// The column that names the row it belongs to.
-    const COLUMN: &'static str;
+    const COLUMN: &str;
 
     /// Columns that say the same in both. They are filled in from the row it belongs to, so the result
     /// of one patient cannot end up in the report of another.
-    const COMMON: &'static [&'static str] = &[];
+    const COMMON: &[&str] = &[];
 
     /// What an entry in the audit trail is called that one of them has to itself, as in
     /// `note.addendum.created`.
     ///
     /// Only what is added later to something that is there already has one, such as the correction of a
     /// signed note. The entry about a new claim covers its lines.
-    const ACTION: Option<&'static str> = None;
+    const ACTION: Option<&str> = None;
 }
 
 /// A table with rows that rows of another one name, and that belong to what those say: the product and the
@@ -172,7 +172,7 @@ pub trait PartOf<Whole: Kept>: Table + Serialize + Send + Sync {
 )]
 pub trait NamedBy<Row>: Table + Serialize + Send + Sync {
     /// The column of the other table that names it.
-    const COLUMN: &'static str;
+    const COLUMN: &str;
 }
 
 /// The status and more when a row is new, and from where to where when it moved.
@@ -205,11 +205,11 @@ impl Kept for Patient {
 }
 
 impl PartOf<Patient> for PatientIdentifier {
-    const COLUMN: &'static str = "patientId";
+    const COLUMN: &str = "patientId";
 }
 
 impl PartOf<Patient> for ConsentGrant {
-    const COLUMN: &'static str = "patientId";
+    const COLUMN: &str = "patientId";
 }
 
 impl Kept for RelatedPerson {
@@ -235,7 +235,7 @@ impl Kept for Appointment {
 }
 
 impl PartOf<Appointment> for AppointmentStatusHistory {
-    const COLUMN: &'static str = "appointmentId";
+    const COLUMN: &str = "appointmentId";
 }
 
 impl Kept for TelehealthVisit {
@@ -280,8 +280,8 @@ impl Kept for ClinicalNote {
 }
 
 impl PartOf<ClinicalNote> for NoteAddendum {
-    const COLUMN: &'static str = "noteId";
-    const ACTION: Option<&'static str> = Some("note.addendum");
+    const COLUMN: &str = "noteId";
+    const ACTION: Option<&str> = Some("note.addendum");
 }
 
 impl Kept for Condition {
@@ -383,8 +383,8 @@ impl Kept for ResultObservation {
 }
 
 impl PartOf<DiagnosticReport> for ResultObservation {
-    const COLUMN: &'static str = "diagnosticReportId";
-    const COMMON: &'static [&'static str] = &["patientId"];
+    const COLUMN: &str = "diagnosticReportId";
+    const COMMON: &[&str] = &["patientId"];
 }
 
 impl Kept for ImagingStudy {
@@ -473,12 +473,12 @@ impl Kept for Claim {
 }
 
 impl PartOf<Claim> for ClaimLine {
-    const COLUMN: &'static str = "claimId";
+    const COLUMN: &str = "claimId";
 }
 
 impl PartOf<Claim> for ClaimStatusHistory {
-    const COLUMN: &'static str = "claimId";
-    const ACTION: Option<&'static str> = Some("claimStatus");
+    const COLUMN: &str = "claimId";
+    const ACTION: Option<&str> = Some("claimStatus");
 }
 
 impl Kept for Payment {
@@ -500,7 +500,7 @@ impl Kept for PaymentAllocation {
 
 /// An insurer pays for many patients at once, so an allocation says itself whose it is.
 impl PartOf<Payment> for PaymentAllocation {
-    const COLUMN: &'static str = "paymentId";
+    const COLUMN: &str = "paymentId";
 }
 
 impl Kept for Remittance {
@@ -514,7 +514,7 @@ impl Kept for Remittance {
 }
 
 impl PartOf<Remittance> for RemittanceLine {
-    const COLUMN: &'static str = "remittanceId";
+    const COLUMN: &str = "remittanceId";
 }
 
 impl Kept for Statement {
@@ -552,7 +552,7 @@ impl Kept for StockLot {
 }
 
 impl PartOf<StockLot> for StockLotStatusChange {
-    const COLUMN: &'static str = "lotId";
+    const COLUMN: &str = "lotId";
 }
 
 impl Kept for StockPosting {
@@ -572,21 +572,21 @@ impl Kept for StockMovement {
 }
 
 impl PartOf<StockPosting> for StockMovement {
-    const COLUMN: &'static str = "postingId";
-    const COMMON: &'static [&'static str] = &["facilityId"];
+    const COLUMN: &str = "postingId";
+    const COMMON: &[&str] = &["facilityId"];
 }
 
 impl NamedBy<StockMovement> for StockItem {
-    const COLUMN: &'static str = "itemId";
+    const COLUMN: &str = "itemId";
 }
 
 impl NamedBy<StockMovement> for StockLot {
-    const COLUMN: &'static str = "lotId";
+    const COLUMN: &str = "lotId";
 }
 
 impl PartOf<StockPosting> for PrescriptionFill {
-    const COLUMN: &'static str = "stockPostingId";
-    const COMMON: &'static [&'static str] = &["patientId"];
+    const COLUMN: &str = "stockPostingId";
+    const COMMON: &[&str] = &["patientId"];
 }
 
 // Forms.
@@ -613,8 +613,8 @@ impl Kept for FormSubmission {
 }
 
 impl PartOf<FormSubmission> for FormPromotedValue {
-    const COLUMN: &'static str = "formSubmissionId";
-    const COMMON: &'static [&'static str] = &["patientId", "formDefinitionId"];
+    const COLUMN: &str = "formSubmissionId";
+    const COMMON: &[&str] = &["patientId", "formDefinitionId"];
 }
 
 // The practice.
@@ -652,7 +652,7 @@ impl Kept for Permission {
 }
 
 impl PartOf<Role> for RolePermission {
-    const COLUMN: &'static str = "roleId";
+    const COLUMN: &str = "roleId";
 }
 
 impl Kept for RoleAssignment {

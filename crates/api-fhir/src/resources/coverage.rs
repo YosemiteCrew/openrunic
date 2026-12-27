@@ -8,12 +8,12 @@ use serde_json::Value;
 use crate::{parameter::Parameter, resource::Resource};
 
 impl Resource for Coverage {
-    const KIND: &'static str = "Coverage";
-    const PROFILE: Option<&'static str> = Some("us-core-coverage");
+    const KIND: &str = "Coverage";
+    const PROFILE: Option<&str> = Some("us-core-coverage");
     const NEEDS: Permission = Permission::CoverageRead;
-    const PARAMETERS: &'static [Parameter] = &[Parameter::patient()];
+    const PARAMETERS: &[Parameter] = &[Parameter::patient()];
     // The one that pays first comes first.
-    const ORDER: &'static [Order] = &[Order::Rising("rank")];
+    const ORDER: &[Order] = &[Order::Rising("rank")];
     type Parts = ();
 
     fn write(&self, (): &()) -> Result<Value, String> {

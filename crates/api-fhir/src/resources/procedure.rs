@@ -8,10 +8,10 @@ use serde_json::Value;
 use crate::{parameter::Parameter, resource::Resource};
 
 impl Resource for Procedure {
-    const KIND: &'static str = "Procedure";
-    const PROFILE: Option<&'static str> = Some("us-core-procedure");
+    const KIND: &str = "Procedure";
+    const PROFILE: Option<&str> = Some("us-core-procedure");
     const NEEDS: Permission = Permission::EncounterRead;
-    const PARAMETERS: &'static [Parameter] = &[
+    const PARAMETERS: &[Parameter] = &[
         Parameter::patient(),
         Parameter::date(
             "date",
@@ -19,7 +19,7 @@ impl Resource for Procedure {
             "performedStart",
         ),
     ];
-    const ORDER: &'static [Order] = &[Order::Falling("performedStart")];
+    const ORDER: &[Order] = &[Order::Falling("performedStart")];
     type Parts = ();
 
     fn write(&self, (): &()) -> Result<Value, String> {

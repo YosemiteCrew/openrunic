@@ -11,10 +11,10 @@ use crate::{
 };
 
 impl Resource for Condition {
-    const KIND: &'static str = "Condition";
-    const PROFILE: Option<&'static str> = Some("us-core-condition-problems-health-concerns");
+    const KIND: &str = "Condition";
+    const PROFILE: Option<&str> = Some("us-core-condition-problems-health-concerns");
     const NEEDS: Permission = Permission::EncounterRead;
-    const PARAMETERS: &'static [Parameter] = &[
+    const PARAMETERS: &[Parameter] = &[
         Parameter::patient(),
         Parameter::token(
             "code",
@@ -25,7 +25,7 @@ impl Resource for Condition {
             ],
         ),
     ];
-    const ORDER: &'static [Order] = &[Order::Falling("recordedAt")];
+    const ORDER: &[Order] = &[Order::Falling("recordedAt")];
     type Parts = ();
 
     fn write(&self, (): &()) -> Result<Value, String> {

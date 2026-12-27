@@ -28,7 +28,7 @@ use crate::support::{complaints, get, ids, newcomer, sites, somebody_with_every_
 struct Allergy(AllergyIntolerance);
 
 impl Table for Allergy {
-    const NAME: &'static str = AllergyIntolerance::NAME;
+    const NAME: &str = AllergyIntolerance::NAME;
 }
 
 impl Kept for Allergy {
@@ -36,11 +36,11 @@ impl Kept for Allergy {
 }
 
 impl Resource for Allergy {
-    const KIND: &'static str = "AllergyIntolerance";
-    const PROFILE: Option<&'static str> = None;
+    const KIND: &str = "AllergyIntolerance";
+    const PROFILE: Option<&str> = None;
     const NEEDS: Permission = Permission::EncounterRead;
-    const PARAMETERS: &'static [Parameter] = &[Parameter::patient()];
-    const ORDER: &'static [Order] = &[Order::Rising("substanceDisplay")];
+    const PARAMETERS: &[Parameter] = &[Parameter::patient()];
+    const ORDER: &[Order] = &[Order::Rising("substanceDisplay")];
     type Parts = Numbers;
 
     fn only() -> Filter {

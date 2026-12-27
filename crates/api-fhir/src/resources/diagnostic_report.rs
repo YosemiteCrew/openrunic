@@ -14,12 +14,12 @@ use crate::{
 };
 
 impl Resource for DiagnosticReport {
-    const KIND: &'static str = "DiagnosticReport";
-    const PROFILE: Option<&'static str> = Some("us-core-diagnosticreport-lab");
+    const KIND: &str = "DiagnosticReport";
+    const PROFILE: Option<&str> = Some("us-core-diagnosticreport-lab");
     const NEEDS: Permission = Permission::ResultRead;
     /// Not every report says when it is about. The others are found by when they were issued, or nobody who
     /// looks for the results of a day would hear of them.
-    const PARAMETERS: &'static [Parameter] = &[
+    const PARAMETERS: &[Parameter] = &[
         Parameter::patient(),
         Parameter::date_or(
             "date",
@@ -28,7 +28,7 @@ impl Resource for DiagnosticReport {
             "issuedAt",
         ),
     ];
-    const ORDER: &'static [Order] = &[Order::Falling("issuedAt")];
+    const ORDER: &[Order] = &[Order::Falling("issuedAt")];
     type Parts = Reported;
 
     fn write(&self, reported: &Reported) -> Result<Value, String> {

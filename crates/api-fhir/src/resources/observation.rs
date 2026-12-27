@@ -14,16 +14,16 @@ use crate::{
 };
 
 impl Resource for Observation {
-    const KIND: &'static str = "Observation";
-    const PROFILE: Option<&'static str> = Some("us-core-observation-lab");
+    const KIND: &str = "Observation";
+    const PROFILE: Option<&str> = Some("us-core-observation-lab");
     const NEEDS: Permission = Permission::EncounterRead;
-    const PARAMETERS: &'static [Parameter] = &[
+    const PARAMETERS: &[Parameter] = &[
         Parameter::patient(),
         Parameter::token("code", "LOINC code.", &[("code", System::In("codeSystem"))]),
         Parameter::date("date", "Clinically effective instant.", "effectiveAt"),
         Parameter::status::<ObservationStatus>("Observation status."),
     ];
-    const ORDER: &'static [Order] = &[Order::Falling("effectiveAt")];
+    const ORDER: &[Order] = &[Order::Falling("effectiveAt")];
     type Parts = ();
 
     fn write(&self, (): &()) -> Result<Value, String> {

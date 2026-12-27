@@ -8,11 +8,11 @@ use serde_json::Value;
 use crate::{parameter::Parameter, resource::Resource};
 
 impl Resource for MedicationStatement {
-    const KIND: &'static str = "MedicationStatement";
-    const PROFILE: Option<&'static str> = None;
+    const KIND: &str = "MedicationStatement";
+    const PROFILE: Option<&str> = None;
     const NEEDS: Permission = Permission::EncounterRead;
-    const PARAMETERS: &'static [Parameter] = &[Parameter::patient()];
-    const ORDER: &'static [Order] = &[Order::Falling("reportedAt")];
+    const PARAMETERS: &[Parameter] = &[Parameter::patient()];
+    const ORDER: &[Order] = &[Order::Falling("reportedAt")];
     type Parts = ();
 
     fn write(&self, (): &()) -> Result<Value, String> {

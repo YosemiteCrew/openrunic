@@ -15,13 +15,13 @@ use crate::{
 
 /// The prescription says what somebody was meant to have, and only the stock ledger what they were given.
 impl Resource for StockPosting {
-    const KIND: &'static str = "MedicationDispense";
-    const PROFILE: Option<&'static str> = Some("us-core-medicationdispense");
+    const KIND: &str = "MedicationDispense";
+    const PROFILE: Option<&str> = Some("us-core-medicationdispense");
     /// What the prescription needs as well. Whoever may read what they were prescribed, a patient in the
     /// portal among them, may read what they collected.
     const NEEDS: Permission = Permission::EncounterRead;
-    const PARAMETERS: &'static [Parameter] = &[Parameter::patient()];
-    const ORDER: &'static [Order] = &[Order::Falling("occurredOn")];
+    const PARAMETERS: &[Parameter] = &[Parameter::patient()];
+    const ORDER: &[Order] = &[Order::Falling("occurredOn")];
     type Parts = Taken;
 
     /// Deliveries, counts and waste stand in the same ledger and are nobody's medicine. Neither is what was

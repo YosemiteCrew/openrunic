@@ -8,11 +8,11 @@ use serde_json::Value;
 use crate::{parameter::Parameter, resource::Resource};
 
 impl Resource for Task {
-    const KIND: &'static str = "Task";
-    const PROFILE: Option<&'static str> = None;
+    const KIND: &str = "Task";
+    const PROFILE: Option<&str> = None;
     const NEEDS: Permission = Permission::TaskRead;
-    const PARAMETERS: &'static [Parameter] = &[Parameter::patient()];
-    const ORDER: &'static [Order] = &[Order::Rising("dueAt")];
+    const PARAMETERS: &[Parameter] = &[Parameter::patient()];
+    const ORDER: &[Order] = &[Order::Rising("dueAt")];
     type Parts = ();
 
     fn write(&self, (): &()) -> Result<Value, String> {

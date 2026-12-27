@@ -148,13 +148,6 @@ pub struct NewAnalyte {
     /// Its place in the report. No other analyte of the report has it.
     #[schemars(range(min = 0))]
     pub sequence: i32,
-    /// How certain it is. It is final unless something else is said.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub status: Option<ObservationStatus>,
-    /// Its LOINC code, when the laboratory uses codes of its own.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 64))]
-    pub loinc_code: Option<String>,
     /// The code of what was measured.
     #[schemars(length(min = 1, max = 64))]
     pub code: String,
@@ -165,6 +158,13 @@ pub struct NewAnalyte {
     /// What was measured, in words.
     #[schemars(length(min = 1, max = 512))]
     pub display: String,
+    /// Its LOINC code, when the laboratory uses codes of its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = 64))]
+    pub loinc_code: Option<String>,
+    /// How certain it is. It is final unless something else is said.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<ObservationStatus>,
     /// What came out, as a number.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub value_number: Option<f64>,

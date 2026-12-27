@@ -14,14 +14,14 @@ use crate::{
 };
 
 impl Resource for CareTeam {
-    const KIND: &'static str = "CareTeam";
-    const PROFILE: Option<&'static str> = Some("us-core-careteam");
+    const KIND: &str = "CareTeam";
+    const PROFILE: Option<&str> = Some("us-core-careteam");
     const NEEDS: Permission = Permission::PatientRead;
-    const PARAMETERS: &'static [Parameter] = &[
+    const PARAMETERS: &[Parameter] = &[
         Parameter::patient(),
         Parameter::status::<CareTeamStatus>("The state of the team."),
     ];
-    const ORDER: &'static [Order] = &[Order::Falling("createdAt")];
+    const ORDER: &[Order] = &[Order::Falling("createdAt")];
     type Parts = Members;
 
     fn write(&self, Members(members): &Members) -> Result<Value, String> {

@@ -20,13 +20,13 @@ use crate::{
 };
 
 impl Resource for RoleAssignment {
-    const KIND: &'static str = "PractitionerRole";
-    const PROFILE: Option<&'static str> = Some("us-core-practitionerrole");
-    const DOCUMENTATION: Option<&'static str> = Some(ROLES_ARE_NOT_ENFORCED);
+    const KIND: &str = "PractitionerRole";
+    const PROFILE: Option<&str> = Some("us-core-practitionerrole");
+    const DOCUMENTATION: Option<&str> = Some(ROLES_ARE_NOT_ENFORCED);
     // Not the permission for the people who work here: this says who holds which role, and most who may
     // look up a colleague may not see that.
     const NEEDS: Permission = Permission::RoleRead;
-    const PARAMETERS: &'static [Parameter] = &[
+    const PARAMETERS: &[Parameter] = &[
         Parameter::reference(
             "practitioner",
             "The clinician holding the role.",
@@ -40,7 +40,7 @@ impl Resource for RoleAssignment {
             has_specialty,
         ),
     ];
-    const ORDER: &'static [Order] = &[Order::Rising("createdAt")];
+    const ORDER: &[Order] = &[Order::Rising("createdAt")];
     type Parts = Staff;
 
     fn write(&self, staff: &Staff) -> Result<Value, String> {

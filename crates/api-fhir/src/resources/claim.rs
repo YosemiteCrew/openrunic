@@ -17,15 +17,15 @@ use crate::{
 };
 
 impl Resource for Claim {
-    const KIND: &'static str = "Claim";
-    const PROFILE: Option<&'static str> = None;
+    const KIND: &str = "Claim";
+    const PROFILE: Option<&str> = None;
     const NEEDS: Permission = Permission::ClaimRead;
-    const PARAMETERS: &'static [Parameter] = &[
+    const PARAMETERS: &[Parameter] = &[
         Parameter::patient(),
         Parameter::status::<ClaimStatus>("Claim status."),
         Parameter::date("created", "When the claim was created.", "createdAt"),
     ];
-    const ORDER: &'static [Order] = &[Order::Falling("createdAt")];
+    const ORDER: &[Order] = &[Order::Falling("createdAt")];
     type Parts = Billed;
 
     fn write(&self, billed: &Billed) -> Result<Value, String> {

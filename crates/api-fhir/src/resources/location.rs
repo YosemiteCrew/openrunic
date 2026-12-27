@@ -8,15 +8,15 @@ use serde_json::Value;
 use crate::{parameter::Parameter, resource::Resource};
 
 impl Resource for Facility {
-    const KIND: &'static str = "Location";
-    const PROFILE: Option<&'static str> = Some("us-core-location");
+    const KIND: &str = "Location";
+    const PROFILE: Option<&str> = Some("us-core-location");
     const NEEDS: Permission = Permission::FacilityRead;
-    const PARAMETERS: &'static [Parameter] = &[Parameter::contains(
+    const PARAMETERS: &[Parameter] = &[Parameter::contains(
         "name",
         "Facility name.",
         &["name", "code"],
     )];
-    const ORDER: &'static [Order] = &[Order::Rising("name")];
+    const ORDER: &[Order] = &[Order::Rising("name")];
     type Parts = ();
 
     fn write(&self, (): &()) -> Result<Value, String> {

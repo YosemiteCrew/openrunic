@@ -19,11 +19,11 @@ use crate::{
 };
 
 impl Resource for FormSubmission {
-    const KIND: &'static str = "QuestionnaireResponse";
-    const PROFILE: Option<&'static str> = Some("us-core-questionnaireresponse");
+    const KIND: &str = "QuestionnaireResponse";
+    const PROFILE: Option<&str> = Some("us-core-questionnaireresponse");
     const NEEDS: Permission = Permission::FormRead;
-    const PARAMETERS: &'static [Parameter] = &[Parameter::patient()];
-    const ORDER: &'static [Order] = &[Order::Falling("effectiveAt")];
+    const PARAMETERS: &[Parameter] = &[Parameter::patient()];
+    const ORDER: &[Order] = &[Order::Falling("effectiveAt")];
     type Parts = Forms;
 
     fn write(&self, forms: &Forms) -> Result<Value, String> {

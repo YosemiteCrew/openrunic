@@ -52,6 +52,31 @@ pub enum ImmunisationSort {
     CreatedAt,
 }
 
+/// What there may be to say about an immunisation, when it is recorded and later.
+#[derive(Clone, Debug, Default, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImmunisationDetails {
+    /// The number of the lot it is from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = 64))]
+    pub lot_number: Option<String>,
+    /// The day until which that lot is good.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expiration_date: Option<Day>,
+    /// The code of where on the body it was given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = 64))]
+    pub site_code: Option<String>,
+    /// The code of how it was given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = 64))]
+    pub route_code: Option<String>,
+    /// The code of why they did not get it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = 64))]
+    pub refusal_reason_code: Option<String>,
+}
+
 /// An immunisation to record.
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -78,21 +103,9 @@ pub struct NewImmunisation {
     /// What the vaccine is called.
     #[schemars(length(min = 1, max = 512))]
     pub display: String,
-    /// The number of the lot it is from.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 64))]
-    pub lot_number: Option<String>,
-    /// The day until which that lot is good.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub expiration_date: Option<Day>,
-    /// The code of where on the body it was given.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 64))]
-    pub site_code: Option<String>,
-    /// The code of how it was given.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 64))]
-    pub route_code: Option<String>,
+    /// Whatever else there is to say about it.
+    #[serde(flatten)]
+    pub details: ImmunisationDetails,
     /// How much of it.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(extend("exclusiveMinimum" = 0))]
@@ -109,10 +122,6 @@ pub struct NewImmunisation {
     /// The day the leaflet they were handed was published.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vis_date: Option<Day>,
-    /// The code of why they did not get it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 64))]
-    pub refusal_reason_code: Option<String>,
 }
 
 impl Rules for NewImmunisation {
@@ -140,25 +149,9 @@ pub struct ImmunisationChange {
     /// Whether they did get it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<ImmunizationStatus>,
-    /// The number of the lot it is from.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 64))]
-    pub lot_number: Option<String>,
-    /// The day until which that lot is good.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub expiration_date: Option<Day>,
-    /// The code of where on the body it was given.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 64))]
-    pub site_code: Option<String>,
-    /// The code of how it was given.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 64))]
-    pub route_code: Option<String>,
-    /// The code of why they did not get it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 64))]
-    pub refusal_reason_code: Option<String>,
+    /// Whatever else there is to say about it.
+    #[serde(flatten)]
+    pub details: ImmunisationDetails,
     /// When the registry was told.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reported_to_registry_at: Option<Instant>,

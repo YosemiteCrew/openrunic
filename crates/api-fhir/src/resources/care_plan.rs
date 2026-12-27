@@ -14,10 +14,10 @@ use crate::{
 };
 
 impl Resource for CarePlan {
-    const KIND: &'static str = "CarePlan";
-    const PROFILE: Option<&'static str> = Some("us-core-careplan");
+    const KIND: &str = "CarePlan";
+    const PROFILE: Option<&str> = Some("us-core-careplan");
     const NEEDS: Permission = Permission::EncounterRead;
-    const PARAMETERS: &'static [Parameter] = &[
+    const PARAMETERS: &[Parameter] = &[
         Parameter::patient(),
         Parameter::by(
             "category",
@@ -27,7 +27,7 @@ impl Resource for CarePlan {
         ),
         Parameter::status::<CarePlanStatus>("The state of the plan."),
     ];
-    const ORDER: &'static [Order] = &[Order::Falling("createdAt")];
+    const ORDER: &[Order] = &[Order::Falling("createdAt")];
     type Parts = Goals;
 
     fn write(&self, Goals(goals): &Goals) -> Result<Value, String> {

@@ -11,10 +11,10 @@ use crate::{
 };
 
 impl Resource for Document {
-    const KIND: &'static str = "DocumentReference";
-    const PROFILE: Option<&'static str> = Some("us-core-documentreference");
+    const KIND: &str = "DocumentReference";
+    const PROFILE: Option<&str> = Some("us-core-documentreference");
     const NEEDS: Permission = Permission::DocumentRead;
-    const PARAMETERS: &'static [Parameter] = &[
+    const PARAMETERS: &[Parameter] = &[
         Parameter::patient(),
         // The resource has it as its `type`, and says there which list it is from.
         Parameter::token(
@@ -24,7 +24,7 @@ impl Resource for Document {
         ),
         Parameter::date("date", "When the document was received.", "receivedAt"),
     ];
-    const ORDER: &'static [Order] = &[Order::Falling("receivedAt")];
+    const ORDER: &[Order] = &[Order::Falling("receivedAt")];
     type Parts = ();
 
     fn write(&self, (): &()) -> Result<Value, String> {

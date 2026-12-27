@@ -168,7 +168,7 @@ pub use input::{
     with_query,
 };
 pub use page::{Direction, Flag, Page, Pages, Paging};
-pub use patient::{NewPatient, PatientDetails};
+pub use patient::{AddressDetails, NewPatient, PatientDetails};
 pub use payment::{AdjustmentGroup, PaymentAnswer};
 pub use permission::Permission;
 pub use principal::{Actor, Principal};

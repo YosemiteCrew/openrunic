@@ -263,6 +263,7 @@ impl Ledger {
             ledger: self,
             practice,
             day,
+            is_spent: false,
         })
     }
 
@@ -282,16 +283,21 @@ struct Taken<'a> {
     ledger: &'a Ledger,
     practice: Uuid,
     day: Date,
+    /// Whether the credential has gone out.
+    is_spent: bool,
 }
 
 impl Taken<'_> {
-    fn spend(self) {
-        std::mem::forget(self);
+    fn spend(mut self) {
+        self.is_spent = true;
     }
 }
 
 impl Drop for Taken<'_> {
     fn drop(&mut self) {
+        if self.is_spent {
+            return;
+        }
         self.ledger.count(self.practice, |begun| {
             // One that was taken yesterday is not a part of today's.
             if begun.0 == self.day {

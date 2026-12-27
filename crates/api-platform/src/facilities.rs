@@ -1,5 +1,6 @@
 //! Facilities: the places where a practice sees patients.
 
+pub use openrunic_api_core::AddressDetails;
 use openrunic_api_core::{
     Body, Caller, Change, Created, Direction, Flag, Id, Json, Page, Paging, Permission, Problem,
     Query, Resource, Route, time_zone,
@@ -103,30 +104,9 @@ pub struct FacilityDetails {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1, max = 64))]
     pub timezone: Option<String>,
-    /// The first line of the address.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 256))]
-    pub address_line1: Option<String>,
-    /// The second line of the address.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 256))]
-    pub address_line2: Option<String>,
-    /// The city.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 128))]
-    pub city: Option<String>,
-    /// The state.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 64))]
-    pub state: Option<String>,
-    /// The postal code.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 16))]
-    pub postal_code: Option<String>,
-    /// The country, in two letters. It is the United States unless something else is said.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(equal = 2))]
-    pub country: Option<String>,
+    /// Where it is.
+    #[serde(flatten)]
+    pub address: AddressDetails,
     /// The number to call.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 3, max = 32))]

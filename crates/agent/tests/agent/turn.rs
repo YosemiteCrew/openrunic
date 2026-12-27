@@ -24,7 +24,7 @@ use super::support::{
     proposal, run, shows_a_row, turn, until,
 };
 
-/// What a clinician books. The date is far away, because the tool looks at the real clock.
+/// What a clinician books. The date is far away, so that it is ahead on whatever day this runs.
 fn booking(kind: &str) -> Value {
     json!({
         "mode": "book",

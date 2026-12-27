@@ -250,6 +250,30 @@ async fn what_is_ticked_is_still_ticked_when_the_balances_come_back() {
     assert!(visitor.find("Select Fakeley, Syntheta").is_on());
 }
 
+/// Until when a balance is on hold is in no address, and neither is why. So whichever of them was typed is sent once
+/// more with everything else.
+#[tokio::test]
+async fn what_is_typed_into_a_question_is_still_there_when_the_balances_come_back() {
+    let office = office().await;
+    let there = office.demo.signed_in_as("biller").get(WORKLIST).await;
+    let there: Value = serde_json::from_str(&there.text()).unwrap();
+    let statement = office.statement(3_800).await.id;
+    for (field, typed) in [("Until", "2027-01-31"), ("Why it is on hold", "Waiting")] {
+        let mut visitor = office.at(STATEMENTS).await;
+        visitor
+            .open(&format!("{STATEMENTS}?statement={statement}&step=ask-hold"))
+            .await;
+        visitor.fill(field, typed);
+        office.api.is_silent("GET", WORKLIST);
+        // The other one is missing, so nothing is put on hold.
+        visitor.press("Put on hold").await;
+        assert_eq!(visitor.status(), 422, "{field}");
+        office.api.answers("GET", WORKLIST, &there);
+        visitor.press(Role::Button.named("Try again")).await;
+        assert_eq!(visitor.find(field).value(), typed);
+    }
+}
+
 #[tokio::test]
 async fn everything_that_is_listed_can_be_ticked_at_once_and_nothing_else() {
     let office = office_today().await;

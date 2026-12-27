@@ -205,6 +205,7 @@ pub(crate) fn drawer(t: Language, balances: &Balances, batch: &Batch) -> Html {
                 label: say!(t, "billing.statementDrawer.cancel"),
                 variant: ButtonVariant::Ghost,
                 press: step("close"),
+                closes: true,
                 ..Button::default()
             })
             @if is_due {

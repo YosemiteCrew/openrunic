@@ -1,9 +1,11 @@
 //! What must not stand in the source of any page: a text that is not in the catalogue, a form that is not
 //! checked, HTML that nobody has escaped, and what a browser refuses to run.
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use openrunic_i18n::TEXTS as CATALOGUE_TEXTS;
 use proc_macro2::{Delimiter, Group, TokenStream, TokenTree};
 
 /// The crates whose pages people read, and this one.
@@ -543,6 +545,32 @@ fn what_a_browser_must_not_be_given_is_found() {
         assert!(found[0].contains(what), "{found:?}");
     }
     assert!(found(r#"html! { form method="get" action="/patients" {} }"#).is_empty());
+}
+
+/// Everything that stands in quotes in a source. A remark is not a part of it.
+fn quoted(tokens: TokenStream, found: &mut HashSet<String>) {
+    for token in tokens {
+        match &token {
+            TokenTree::Group(group) => quoted(group.stream(), found),
+            token => found.extend(literal(token)),
+        }
+    }
+}
+
+/// The compiler refuses the name of a text that does not exist. It does not notice a text that no page says any more,
+/// and somebody would go on translating it.
+#[test]
+fn every_text_is_said_by_a_page() {
+    let all = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let mut said = HashSet::new();
+    for folder in fs::read_dir(all).unwrap() {
+        for (_, source) in sources(&folder.unwrap().path().join("src")) {
+            quoted(source.parse().unwrap(), &mut said);
+        }
+    }
+    let names = CATALOGUE_TEXTS.iter().map(|text| text.name);
+    let silent: Vec<_> = names.filter(|name| !said.contains(*name)).collect();
+    assert!(silent.is_empty(), "no page says {silent:#?}");
 }
 
 /// The names that a stylesheet uses and nobody defines.

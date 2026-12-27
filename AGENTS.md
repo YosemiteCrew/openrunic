@@ -117,7 +117,9 @@ nor left out there with a written reason, so a new gate cannot be added to CI an
 
 `cargo xtask roadmap --check` catches the one most people meet first: `docs/roadmap.md` is made from
 `docs/emr-capabilities.md`, the FHIR modules the API serves and the texts of the apps, so adding,
-removing or splitting a text makes the committed page stale. `cargo xtask roadmap` writes it again.
+removing or splitting a text makes the committed page stale. `docs/feature-map.md` is made from the
+capability map and `docs/planned-features.md`: a feature that ships moves from the second to the first.
+`cargo xtask roadmap` writes both again.
 
 ## The bar
 

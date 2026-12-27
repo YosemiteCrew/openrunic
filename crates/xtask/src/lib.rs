@@ -14,6 +14,7 @@ pub mod css;
 pub mod curl;
 pub mod empty_files;
 pub mod exceptions;
+mod feature_map;
 pub mod fold_traffic;
 pub mod forbidden_terms;
 pub mod format;
@@ -83,7 +84,7 @@ pub const TASKS: &[Task] = &[
     },
     Task {
         name: "roadmap",
-        about: "Makes docs/roadmap.md from the repository. --check says whether it is current.",
+        about: "Makes docs/roadmap.md and docs/feature-map.md. --check says whether they are current.",
         run: roadmap::run,
     },
     Task {

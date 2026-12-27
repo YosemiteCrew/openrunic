@@ -82,6 +82,8 @@ Each task is a function in the library with a line in `TASKS`. To add one, write
 - **`fold-traffic` replaces a day and never adds to it.** Two snapshots have most of their days in common.
 - **`roadmap` lays its tables out like `format` does**, so that the two agree about the page. The functions under
   `Where the other figures are kept` are the only ones that know which files the figures come from.
+- **`roadmap` draws the feature map too.** `feature_map.rs` takes the capability map and the page of what is planned, and
+  refuses a row that it could not show: one that is for no pillar, or a plan that nothing describes.
 - **A placeholder that nothing names any more is a finding.** `PLACEHOLDERS` in `advisories.rs` says which documents
   name an identifier that is made up.
 

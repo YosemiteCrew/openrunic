@@ -117,6 +117,9 @@ The project is organized around three pillars, mirroring Yosemite Crew:
 - **Patients** - patient-facing access to appointments, records, and communication.
 - **Developers** - a clean FHIR R4 API surface and typed crates so others can build on top.
 
+[`docs/feature-map.md`](docs/feature-map.md) draws every feature that is there and every one that is
+planned, and shows which of the pillars each is for.
+
 ## What we're building first
 
 A modern, fast, lightweight EMR:
@@ -185,7 +188,7 @@ somebody of the demo practice, and what they change is gone when it is started a
 ```text
 openrunic/
 ├── crates/        # Everything that runs, grouped below. Each crate has a README
-├── docs/          # ADRs, the capability map, self-hosting, the demo, and the gate documentation
+├── docs/          # ADRs, the feature and capability maps, self-hosting, the demo, and the gates
 ├── ops/           # What the database container runs when it is made
 └── .github/       # The pipelines
 ```

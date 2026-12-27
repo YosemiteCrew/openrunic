@@ -14,47 +14,56 @@ fn a_capability_is_a_row_with_a_bold_state() {
 | Before any heading | **Done** |
 ## Clinical core
 
-| Capability | State | Note |
-| ---------- | ----- | ---- |
-| Patient registration | **Done** | Plus identifiers |
-| **Referral management** | **Done** | A row that was added lately |
-| Formulary check | **Seam only** |  |
+| Capability | State | For | Note |
+| ---------- | ----- | --- | ---- |
+| Patient registration | **Done** | Hospitals, Patients | Plus identifiers |
+| **Referral management** | **Done** | Hospitals | A row that was added lately |
+| Formulary check | **Seam only** |  | |
 | this is not a capability row |
 | neither is this | Done | |
 | nor this | **** | |
 Some words | **Done** | in a sentence
 ### Still the same section
-| Lab orders | **Done (library)** | One | column more |
+| Lab orders | **Done (library)** | All | One | column more |
 ##Not a heading
 ##
 ## Prescribing \t
 | Refills | ** Missing** |
 ";
-    let row = |section: &str, name: &str, state: &str, note: &str| Capability {
+    let row = |section: &str, name: &str, state: &str, pillars: &str, note: &str| Capability {
         section: section.into(),
         name: name.into(),
         state: state.into(),
+        pillars: pillars.into(),
         note: note.into(),
     };
     assert_eq!(
         capabilities(map),
         [
-            row("", "Before any heading", "Done", ""),
+            row("", "Before any heading", "Done", "", ""),
             row(
                 "Clinical core",
                 "Patient registration",
                 "Done",
+                "Hospitals, Patients",
                 "Plus identifiers"
             ),
             row(
                 "Clinical core",
                 "Referral management",
                 "Done",
+                "Hospitals",
                 "A row that was added lately"
             ),
-            row("Clinical core", "Formulary check", "Seam only", ""),
-            row("Clinical core", "Lab orders", "Done (library)", "One"),
-            row("Prescribing", "Refills", " Missing", ""),
+            row("Clinical core", "Formulary check", "Seam only", "", ""),
+            row(
+                "Clinical core",
+                "Lab orders",
+                "Done (library)",
+                "All",
+                "One"
+            ),
+            row("Prescribing", "Refills", " Missing", "", ""),
         ]
     );
 }
@@ -144,30 +153,46 @@ fn a_crate_is_named_by_its_package_table() {
 
 const LANGUAGES: &str = "crates/i18n/languages";
 
-/// A small repository with everything in it that the page is counted from.
-fn repository() -> Repository {
+/// A small repository with everything in it that the two pages are counted from.
+pub fn repository() -> Repository {
     let map = "\
 # What it can do
 
 ## Clinical core
 
-| Capability | State | Note |
-| --- | --- | --- |
-| Patient registration | **Done** | |
-| **Immunisations** | **Done** | |
-| Pictures | **Seam only** | A viewer |
+| Capability | State | For | Note |
+| --- | --- | --- | --- |
+| Patient registration | **Done** | Hospitals | |
+| **Immunisations** | **Done** | Hospitals, Patients | |
+| Pictures | **Seam only** | Hospitals | A viewer |
 
 ## Prescribing
 
-| Capability | State | Note |
-| --- | --- | --- |
-| Refills | **Done (library)** | |
-| EPCS | **Not startable** | _Needs certification_ |
-| A second viewer | **Seam only** | |
+| Capability | State | For | Note |
+| --- | --- | --- | --- |
+| Refills | **Done (library)** | Hospitals | |
+| EPCS | **Not startable** | Hospitals | _Needs certification_ |
+| A second viewer | **Seam only** | Developers | |
 
 ## Clinical core
 
-| Allergies | **Done** | |
+| Allergies | **Done** | All | |
+";
+    let planned = "\
+# What is planned
+
+## Clinical core
+
+| Feature | State | For | Described in |
+| --- | --- | --- | --- |
+| Goals in the `chart` | **Planned** | Hospitals,Patients | [#7](https://example.org/7) |
+| Guided \"workflows\" | **Planned** | Hospitals, Patients, Developers | [#8](https://example.org/8) |
+
+## Studies at sites
+
+| Feature | State | For | Described in |
+| --- | --- | --- | --- |
+| Consent | **Planned** | Patients, Medicines | [#9](https://example.org/9) |
 ";
     let messages = |count: usize| {
         let lines = (0..count).map(|place| format!("key.{place} = It is: {place}\n"));
@@ -183,6 +208,7 @@ fn repository() -> Repository {
             "[workspace]\nmembers = [\"crates/*\"]\n\n[workspace.package]\nversion = \"1.2.3\"\n",
         ),
         ("docs/emr-capabilities.md", map),
+        ("docs/planned-features.md", planned),
         ("crates/api-fhir/src/resources.rs", SERVED),
         ("crates/api-fhir/src/resources/kinds.rs", KINDS),
         (
@@ -230,7 +256,7 @@ fn repository() -> Repository {
 }
 
 /// Git does not have to know a file for it to be on the page.
-fn write(made: &Repository, file: &str, contents: &str) {
+pub fn write(made: &Repository, file: &str, contents: &str) {
     let file = made.path().join(file);
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(file, contents).unwrap();
@@ -246,7 +272,8 @@ Everything below is counted from this repository at version **1.2.3**, not maint
 If a capability ships, the table changes on the next commit, because the table is generated from the \
 same file the capability map lives in.
 
-**4 available now. 2 next. 1 later.** 3 FHIR R4 resource types served at the boundary. 3 languages.
+**4 available now. 2 next. 1 later.** 3 FHIR R4 resource types served at the boundary. 3 languages. \
+The [feature map](feature-map.md) shows them by the pillars of the product, with what is planned.
 
 ## Available now
 
@@ -328,9 +355,11 @@ fn the_page_is_counted_from_the_repository_and_checked_against_it() {
     // Checking does not write, not even a page that is missing.
     assert_eq!(run(&["--check"]), stale);
     assert!(!page.exists());
-    assert_eq!(run(&[]), fine("wrote docs/roadmap.md\n"));
+    let wrote = "wrote docs/roadmap.md\nwrote docs/feature-map.md\n";
+    assert_eq!(run(&[]), fine(wrote));
     assert_eq!(fs::read_to_string(&page).unwrap(), PAGE);
-    assert_eq!(run(&["--check"]), fine("docs/roadmap.md is current.\n"));
+    let current = "docs/roadmap.md is current.\ndocs/feature-map.md is current.\n";
+    assert_eq!(run(&["--check"]), fine(current));
 
     let made = made.with(
         "crates/hl7v2/Cargo.toml",
@@ -355,6 +384,7 @@ fn a_file_that_cannot_be_read_stops_the_page() {
         ),
         ("Cargo.toml", None, gone),
         ("docs/emr-capabilities.md", None, gone),
+        ("docs/planned-features.md", None, gone),
         (
             "crates/api-fhir/src/resources.rs",
             Some("// moved"),

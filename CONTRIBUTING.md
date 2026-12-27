@@ -198,7 +198,9 @@ is missing would report clean without having looked:
 
 **`docs/roadmap.md` is the one most people meet first.** It is made from
 `docs/emr-capabilities.md`, the FHIR modules the API serves and the texts of the apps, so a text that is
-added or removed makes the committed page out of date. `cargo xtask roadmap` writes it again.
+added or removed makes the committed page out of date. `cargo xtask roadmap` writes it again, together
+with `docs/feature-map.md`, which shows what there is and what is planned for each pillar of the product.
+When you finish a planned feature, move its row from `docs/planned-features.md` to the capability map.
 
 **The hooks do a part of this earlier.** Before a commit they format what is staged and look for
 secrets in it, and before a push they run Clippy. Do not go round them: CI asks for the same, so a

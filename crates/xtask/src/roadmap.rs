@@ -1,22 +1,25 @@
-//! `roadmap`: makes `docs/roadmap.md` from the repository, or says that it is out of date.
+//! `roadmap`: makes `docs/roadmap.md` and `docs/feature-map.md` from the repository, or says that they are out of date.
 //!
 //! A roadmap that is kept by hand goes wrong on the day a capability ships, and nobody notices. So
-//! nothing on that page is written down twice: every figure is counted from the file that owns it.
+//! nothing on these pages is written down twice: every figure is counted from the file that owns it. What is planned is
+//! on a page of its own, `docs/planned-features.md`, until its row moves to the capability map.
 //!
 //! No service is asked. The state of the issues would need a token, and then nobody could make the
 //! page on their own machine or review it in a pull request.
 //!
-//! The page comes out the way the formatter of this repository leaves it. Otherwise the formatter
-//! would change it, and `--check` would find a page out of date that has just been formatted.
+//! The pages come out the way the formatter of this repository leaves them. Otherwise the formatter
+//! would change them, and `--check` would find a page out of date that has just been formatted.
 
-use crate::Failure;
+use crate::{Failure, feature_map};
 use regex::{Captures, Regex};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::{fs, iter};
 
 const PAGE: &str = "docs/roadmap.md";
-const CAPABILITIES: &str = "docs/emr-capabilities.md";
+const MAP: &str = "docs/feature-map.md";
+pub(crate) const CAPABILITIES: &str = "docs/emr-capabilities.md";
+pub(crate) const PLANNED: &str = "docs/planned-features.md";
 
 /// How many blocks show how far an area is translated.
 const BAR: usize = 18;
@@ -28,6 +31,8 @@ pub struct Facts {
     pub version: String,
     /// The rows of the capability map.
     pub capabilities: Vec<Capability>,
+    /// The rows of the page about what is planned, which are written in the same way.
+    pub planned: Vec<Capability>,
     /// The FHIR resource types that are served.
     pub resources: Vec<String>,
     /// How far the languages are.
@@ -45,6 +50,8 @@ pub struct Capability {
     pub name: String,
     /// How far that is, in the words of the map.
     pub state: String,
+    /// The pillars of the product it is for, in the words of the map.
+    pub pillars: String,
     /// What there is to say about it.
     pub note: String,
 }
@@ -89,6 +96,7 @@ pub fn facts(root: &Path) -> Result<Facts, Failure> {
     Ok(Facts {
         version: version(root)?,
         capabilities: capabilities(&read(root, CAPABILITIES)?),
+        planned: capabilities(&read(root, PLANNED)?),
         resources: resources(&read(root, SERVED)?, &kinds(root)?)?,
         languages: languages(root)?,
         crates: crates(root)?,
@@ -98,7 +106,7 @@ pub fn facts(root: &Path) -> Result<Facts, Failure> {
 /// The rows of the capability map.
 ///
 /// A row is told by the bold state in its second cell and not by its place, so that a table with one
-/// column more or less still counts.
+/// column more or less still counts. The pillars it is for stand in the third, and the note in the fourth.
 pub fn capabilities(map: &str) -> Vec<Capability> {
     let mut section = "";
     let mut rows = Vec::new();
@@ -128,6 +136,7 @@ pub fn capabilities(map: &str) -> Vec<Capability> {
             // A row that was added lately has its name in bold, which is not part of it.
             name: name.replace("**", "").trim().to_owned(),
             state: state.to_owned(),
+            pillars: cells.next().unwrap_or_default().trim().to_owned(),
             note: cells.next().unwrap_or_default().trim().to_owned(),
         });
     }
@@ -277,7 +286,7 @@ fn listed(root: &Path, folder: &str) -> Result<Vec<String>, Failure> {
     Ok(names.into_iter().collect())
 }
 
-fn refused(file: &str, why: &str) -> Failure {
+pub(crate) fn refused(file: &str, why: &str) -> Failure {
     Failure::CouldNotRun(format!("{file}: {why}"))
 }
 
@@ -286,6 +295,7 @@ pub fn page(facts: &Facts) -> String {
     let Facts {
         version,
         capabilities,
+        planned: _,
         resources,
         languages,
         crates,
@@ -322,7 +332,8 @@ it. If a capability ships, the table changes on the next commit, because the tab
 the same file the capability map lives in.
 
 **{now} available now. {next} next. {later} later.** {served} FHIR R4 resource types served at the \
-boundary. {language_count} languages.
+boundary. {language_count} languages. The [feature map](feature-map.md) shows them by the pillars of the product, \
+with what is planned.
 
 ## Available now
 
@@ -433,7 +444,11 @@ fn share(done: usize, all: usize, parts: usize) -> usize {
 }
 
 /// A column of a table, as wide as its widest cell and at least three. Figures stand to the right.
-fn column(title: &str, is_figure: bool, cells: impl Iterator<Item = String>) -> Vec<String> {
+pub(crate) fn column(
+    title: &str,
+    is_figure: bool,
+    cells: impl Iterator<Item = String>,
+) -> Vec<String> {
     let cells: Vec<_> = iter::once(title.to_owned()).chain(cells).collect();
     let width = cells
         .iter()
@@ -452,7 +467,7 @@ fn column(title: &str, is_figure: bool, cells: impl Iterator<Item = String>) -> 
     column
 }
 
-fn table(columns: Vec<Vec<String>>) -> String {
+pub(crate) fn table(columns: Vec<Vec<String>>) -> String {
     let mut columns: Vec<_> = columns.into_iter().map(Vec::into_iter).collect();
     let rows = iter::from_fn(|| {
         let row: Option<Vec<_>> = columns.iter_mut().map(Iterator::next).collect();
@@ -462,18 +477,24 @@ fn table(columns: Vec<Vec<String>>) -> String {
         .collect()
 }
 
-/// The task. It writes the page, or with `--check` compares it with the one that is there.
+/// The task. It writes both pages, or with `--check` compares them with those that are there.
 pub fn run(root: &Path, arguments: &[String]) -> Result<(), Failure> {
-    let page = page(&facts(root)?);
+    let facts = facts(root)?;
+    let map = feature_map::page(&facts.capabilities, &facts.planned)?;
+    let pages = [(PAGE, page(&facts)), (MAP, map)];
     if !arguments.iter().any(|argument| argument == "--check") {
-        fs::write(root.join(PAGE), page).map_err(|error| refused(PAGE, &error.to_string()))?;
-        println!("wrote {PAGE}");
+        for (file, page) in pages {
+            fs::write(root.join(file), page).map_err(|error| refused(file, &error.to_string()))?;
+            println!("wrote {file}");
+        }
         return Ok(());
     }
-    if !fs::read(root.join(PAGE)).is_ok_and(|current| current == page.as_bytes()) {
-        let why = "is out of date. Run `cargo xtask roadmap` and commit it.";
-        return Err(Failure::Found(format!("{PAGE} {why}")));
+    for (file, page) in pages {
+        if !fs::read(root.join(file)).is_ok_and(|current| current == page.as_bytes()) {
+            let why = "is out of date. Run `cargo xtask roadmap` and commit it.";
+            return Err(Failure::Found(format!("{file} {why}")));
+        }
+        println!("{file} is current.");
     }
-    println!("{PAGE} is current.");
     Ok(())
 }

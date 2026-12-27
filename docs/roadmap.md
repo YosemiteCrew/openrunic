@@ -5,7 +5,7 @@
 
 Everything below is counted from this repository at version **0.5.0**, not maintained alongside it. If a capability ships, the table changes on the next commit, because the table is generated from the same file the capability map lives in.
 
-**45 available now. 5 next. 3 later.** 31 FHIR R4 resource types served at the boundary. 2 languages.
+**45 available now. 5 next. 3 later.** 31 FHIR R4 resource types served at the boundary. 2 languages. The [feature map](feature-map.md) shows them by the pillars of the product, with what is planned.
 
 ## Available now
 

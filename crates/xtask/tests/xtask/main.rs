@@ -27,6 +27,8 @@ mod empty_files;
 #[cfg(test)]
 mod exceptions;
 #[cfg(test)]
+mod feature_map;
+#[cfg(test)]
 mod fold_traffic;
 #[cfg(test)]
 mod forbidden_terms;

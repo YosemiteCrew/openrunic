@@ -126,9 +126,9 @@ jobs:
         if: ${{ !cancelled() }}
         run: xtask gallery
 
-      # The page is committed, so that people can read it and a reviewer sees what a change does to it.
-      # This keeps it from falling behind what it is made from.
-      - name: The roadmap is current
+      # Both pages are committed, so that people can read them and a reviewer sees what a change does to
+      # them. This keeps them from falling behind what they are made from.
+      - name: The roadmap and the feature map are current
         if: ${{ !cancelled() }}
         run: xtask roadmap --check
 

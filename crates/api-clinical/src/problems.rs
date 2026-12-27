@@ -1,0 +1,296 @@
+//! Problems: what a patient has or had, and what a visit found.
+
+use openrunic_api_core::{
+    Body, Caller, Change, Created, Direction, Id, Json, Page, Paging, Permission, Problem, Query,
+    Resource, Route,
+};
+use openrunic_database::{
+    Filter,
+    tables::clinical::{
+        Condition, ConditionCategory, ConditionClinicalStatus, ConditionVerificationStatus,
+    },
+};
+use openrunic_schema::{Broken, Day, Instant, Rules};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::path;
+
+/// Which problems to list.
+#[derive(Clone, Debug, Default, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProblemQuery {
+    /// Which page.
+    #[serde(flatten)]
+    pub paging: Paging,
+    /// Of this patient.
+    pub patient_id: Option<Uuid>,
+    /// Found at this visit.
+    pub encounter_id: Option<Uuid>,
+    /// Of this kind.
+    pub category: Option<ConditionCategory>,
+    /// In this state.
+    pub clinical_status: Option<ConditionClinicalStatus>,
+    /// With this code.
+    #[schemars(length(min = 1, max = 64))]
+    pub code: Option<String>,
+    /// What to sort by.
+    #[serde(default)]
+    pub sort: ProblemSort,
+    /// Which way.
+    #[serde(default)]
+    pub order: Direction,
+}
+
+/// What a list of problems can be sorted by.
+#[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ProblemSort {
+    /// By when somebody wrote them down.
+    #[default]
+    RecordedAt,
+    /// By when they were recorded here.
+    CreatedAt,
+}
+
+/// A problem to record.
+#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewProblem {
+    /// Who has it.
+    pub patient_id: Uuid,
+    /// The visit it was found at.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub encounter_id: Option<Uuid>,
+    /// Of what kind it is. It goes on the problem list unless something else is said.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category: Option<ConditionCategory>,
+    /// Its code.
+    #[schemars(length(min = 1, max = 64))]
+    pub code: String,
+    /// Where the code is from. That is ICD-10-CM unless something else is said.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = 255))]
+    pub code_system: Option<String>,
+    /// What it is called.
+    #[schemars(length(min = 1, max = 512))]
+    pub display: String,
+    /// The same in SNOMED CT.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = 64))]
+    pub snomed_code: Option<String>,
+    /// What state it is in. It is active unless something else is said.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clinical_status: Option<ConditionClinicalStatus>,
+    /// How sure it is. It is confirmed unless something else is said.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verification_status: Option<ConditionVerificationStatus>,
+    /// The day it began.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub onset_date: Option<Day>,
+    /// The day it was over.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub abatement_date: Option<Day>,
+    /// The code of how bad it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = 64))]
+    pub severity_code: Option<String>,
+    /// The code of the part of the body.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = 64))]
+    pub body_site_code: Option<String>,
+    /// Whatever else there is to say about it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = 20_000))]
+    pub note: Option<String>,
+}
+
+impl Rules for NewProblem {
+    fn check(&self, broken: &mut Broken<'_>) {
+        let in_order = self.onset_date.is_none()
+            || self.abatement_date.is_none()
+            || self.abatement_date >= self.onset_date;
+        broken.unless(in_order, "abatementDate", OVER_AFTER_IT_BEGAN);
+    }
+}
+
+const OVER_AFTER_IT_BEGAN: &str = "abatementDate must not precede onsetDate";
+
+/// What to change about a problem. What is not mentioned stays as it is.
+///
+/// The patient, the visit and the code cannot be changed. Another code is another problem.
+#[derive(Clone, Debug, Default, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProblemChange {
+    /// Of what kind it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category: Option<ConditionCategory>,
+    /// What it is called.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = 512))]
+    pub display: Option<String>,
+    /// What state it is in now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clinical_status: Option<ConditionClinicalStatus>,
+    /// How sure it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verification_status: Option<ConditionVerificationStatus>,
+    /// The day it was over.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub abatement_date: Option<Day>,
+    /// The code of how bad it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = 64))]
+    pub severity_code: Option<String>,
+    /// The code of the part of the body.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = 64))]
+    pub body_site_code: Option<String>,
+    /// Whatever else there is to say about it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = 20_000))]
+    pub note: Option<String>,
+}
+
+impl Rules for ProblemChange {}
+
+/// A problem, or a diagnosis that was made at a visit.
+#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProblemAnswer {
+    /// Which one.
+    pub id: Uuid,
+    /// Who has it.
+    pub patient_id: Uuid,
+    /// The visit it was found at.
+    pub encounter_id: Option<Uuid>,
+    /// Of what kind it is.
+    pub category: ConditionCategory,
+    /// Its code.
+    pub code: String,
+    /// Where the code is from.
+    pub code_system: String,
+    /// What it is called.
+    pub display: String,
+    /// The same in SNOMED CT.
+    pub snomed_code: Option<String>,
+    /// What state it is in.
+    pub clinical_status: ConditionClinicalStatus,
+    /// How sure it is.
+    pub verification_status: ConditionVerificationStatus,
+    /// The day it began.
+    pub onset_date: Option<Day>,
+    /// The day it was over.
+    pub abatement_date: Option<Day>,
+    /// The code of how bad it is.
+    pub severity_code: Option<String>,
+    /// The code of the part of the body.
+    pub body_site_code: Option<String>,
+    /// Whatever else there is to say about it.
+    pub note: Option<String>,
+    /// When somebody wrote it down.
+    pub recorded_at: Instant,
+    /// Who did.
+    pub recorded_by_id: Option<Uuid>,
+    /// When it was recorded here.
+    pub created_at: Instant,
+    /// When anything about it was changed last.
+    pub updated_at: Instant,
+}
+
+impl From<Condition> for ProblemAnswer {
+    fn from(row: Condition) -> Self {
+        Self {
+            id: row.id,
+            patient_id: row.patient_id,
+            encounter_id: row.encounter_id,
+            category: row.category,
+            code: row.code,
+            code_system: row.code_system,
+            display: row.display,
+            snomed_code: row.snomed_code,
+            clinical_status: row.clinical_status,
+            verification_status: row.verification_status,
+            onset_date: row.onset_date,
+            abatement_date: row.abatement_date,
+            severity_code: row.severity_code,
+            body_site_code: row.body_site_code,
+            note: row.note,
+            recorded_at: row.recorded_at,
+            recorded_by_id: row.recorded_by_id,
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+        }
+    }
+}
+
+const PROBLEMS: Resource = Resource {
+    path: path::PROBLEMS,
+    one: "problem",
+    many: "problems",
+    operation: "Problem",
+    tag: "problems",
+    read: Permission::EncounterRead,
+    write: Permission::EncounterWrite,
+};
+
+pub(crate) fn routes() -> Vec<Route> {
+    vec![
+        PROBLEMS.list(list).describe(
+            "The problem list is `patientId` plus `clinicalStatus=ACTIVE`; a visit's diagnoses are \
+             `patientId` plus `category=ENCOUNTER_DIAGNOSIS`.",
+        ),
+        PROBLEMS.create(record),
+        PROBLEMS.read(read),
+        PROBLEMS.update(change),
+    ]
+}
+
+async fn list(
+    caller: &mut Caller,
+    Query(query): Query<ProblemQuery>,
+) -> Result<Json<Page<ProblemAnswer>>, Problem> {
+    let filter = Filter::default()
+        .maybe_is("patientId", query.patient_id)
+        .maybe_is("encounterId", query.encounter_id)
+        .maybe_is("category", query.category)
+        .maybe_is("clinicalStatus", query.clinical_status)
+        .maybe_is("code", query.code);
+    let order = match query.sort {
+        ProblemSort::RecordedAt => query.order.of("recordedAt"),
+        ProblemSort::CreatedAt => query.order.of("createdAt"),
+    };
+    let page = caller
+        .list::<Condition>(&filter, &[order], query.paging)
+        .await?;
+    Ok(Json(page.map(ProblemAnswer::from)))
+}
+
+async fn read(caller: &mut Caller, Id(id): Id) -> Result<Json<ProblemAnswer>, Problem> {
+    Ok(Json(caller.read::<Condition>(id).await?.into()))
+}
+
+/// Who wrote it down stays empty, and is in the audit trail. Whoever sends it may be a program that brings
+/// in what somebody else wrote down years ago, and its name in that column would be wrong.
+async fn record(
+    caller: &mut Caller,
+    Body(new): Body<NewProblem>,
+) -> Result<Created<ProblemAnswer>, Problem> {
+    let problem: Condition = caller.insert(&new).await?;
+    Ok(Created::at(path::problem(problem.id), problem.into()))
+}
+
+async fn change(
+    caller: &mut Caller,
+    Id(id): Id,
+    Change(change): Change<ProblemChange>,
+) -> Result<Json<ProblemAnswer>, Problem> {
+    let problem = caller.hold::<Condition>(id).await?;
+    // The day it began cannot be changed, so the day it was over has to fit the one that is there.
+    let both = change.abatement_date.zip(problem.onset_date);
+    if both.is_some_and(|(over, began)| over < began) {
+        return Err(Problem::invalid("abatementDate", OVER_AFTER_IT_BEGAN));
+    }
+    Ok(Json(caller.update(problem, &change).await?.into()))
+}

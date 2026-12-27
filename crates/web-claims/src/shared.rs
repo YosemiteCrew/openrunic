@@ -4,8 +4,11 @@
 //! Statements and payments are screens of another crate, which takes all of this from here. The rules for it are the first
 //! part of [`STYLES`](crate::STYLES).
 
+use std::collections::BTreeMap;
+
 use maud::{Html, html};
 use openrunic_api_patients::patients::PatientAnswer;
+use openrunic_api_payments::worklist::WorklistEntry;
 use openrunic_app_core::format::{self, Money};
 use openrunic_app_core::{Answer, FailureKind};
 use openrunic_i18n::{Language, Number, say};
@@ -26,6 +29,32 @@ pub fn dollars(t: Language, cents: impl Into<i64>) -> Money<'static> {
 #[must_use]
 pub fn sum(cents: impl IntoIterator<Item = i32>) -> i64 {
     cents.into_iter().map(i64::from).sum()
+}
+
+/// What these balances come to. There is one amount for each currency, because nobody here knows what one of them is
+/// worth in another. Where nobody owes anything that is one amount as well, of nothing.
+#[must_use]
+pub fn owed<'a>(
+    t: Language,
+    balances: impl IntoIterator<Item = &'a WorklistEntry>,
+) -> Vec<Money<'a>> {
+    let mut sums: BTreeMap<&str, i64> = BTreeMap::new();
+    for balance in balances {
+        *sums.entry(&balance.currency).or_default() += i64::from(balance.balance_cents);
+    }
+    if sums.is_empty() {
+        return vec![dollars(t, 0)];
+    }
+    let sums = sums.into_iter();
+    sums.map(|(currency, cents)| Money::new(t, cents, currency))
+        .collect()
+}
+
+/// These amounts beside each other.
+#[must_use]
+pub fn beside(amounts: &[Money<'_>]) -> String {
+    let amounts: Vec<_> = amounts.iter().map(Money::text).collect();
+    amounts.join(" + ")
 }
 
 /// The readouts at the top of a page: how much money is where.

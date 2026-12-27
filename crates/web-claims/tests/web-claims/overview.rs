@@ -111,7 +111,25 @@ async fn what_is_paid_is_not_owed_however_old_it_is() {
     );
     visitor.open(BILLING).await;
     visitor.sees("Some of it is over 90 days");
-    visitor.sees("is over 90 days old, on 1 account.");
+    visitor.sees("40.00 US dollars is over 90 days old, on 1 account.");
+    visitor.sees("Work these first");
+
+    // A practice in Europe, where somebody has paid part of it in pounds.
+    let mut others = [
+        entry(5_000, "90+", "write-off"),
+        entry(1_250, "1-30", "wait"),
+    ];
+    let mut pounds = entry(300, "90+", "write-off");
+    for entry in &mut others {
+        entry["currency"] = json!("EUR");
+    }
+    pounds["currency"] = json!("GBP");
+    let [old, new] = others;
+    api.answers("GET", worklist, &list(&[old, pounds, new]));
+    visitor.open(BILLING).await;
+    let strip = visitor.find(Role::Region.named("Today's revenue cycle"));
+    strip.says("Patient AR€62.50 + £3.00");
+    visitor.sees("50.00 euros 3.00 British pounds is over 90 days old across 2 accounts.");
 }
 
 #[tokio::test]

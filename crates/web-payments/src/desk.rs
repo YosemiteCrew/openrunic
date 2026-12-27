@@ -1,5 +1,7 @@
 //! Taking a payment: who is paying, how, and which visits it pays. Beside it what was taken today, and the last receipts.
 
+use std::collections::BTreeSet;
+
 use maud::{Html, html};
 use openrunic_api_core::{Direction, Page as Rows, Paging, PaymentAnswer};
 use openrunic_api_payments::path;
@@ -349,7 +351,9 @@ impl Desk {
                 |place| owing.remove(place),
             )
         });
-        owing.retain(|account| account.balance() > 0);
+        // Whoever owes in two currencies pays the larger amount first, and is asked for the other one after that.
+        let mut listed = BTreeSet::from_iter(chosen);
+        owing.retain(|account| account.balance() > 0 && listed.insert(account.patient));
         let named = owing.iter().chain(&account).map(|account| account.patient);
         let people = People::of(visit, named).await;
         let visits = match &account {

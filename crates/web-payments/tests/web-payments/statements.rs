@@ -58,6 +58,19 @@ async fn the_ageing_stands_above_the_balances_it_explains() {
 }
 
 #[tokio::test]
+async fn balances_in_two_currencies_are_two_amounts() {
+    let office = office_today().await;
+    office
+        .writes_in("EUR", office.statement(3_800).await.id)
+        .await;
+    let visitor = office.at(STATEMENTS).await;
+    let strip = visitor.find(Role::Region.named("Accounts receivable by age"));
+    let in_euros = strip.text().matches('€').count();
+    assert_eq!(in_euros, 1, "{}", strip.text());
+    strip.says("€38.00 + $");
+}
+
+#[tokio::test]
 async fn every_balance_says_how_old_it_is_and_what_has_happened_to_it() {
     let office = office_today().await;
     let mut visitor = office.at(STATEMENTS).await;

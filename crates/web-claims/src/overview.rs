@@ -16,7 +16,7 @@ use openrunic_ui::{
     Badge, BadgeTone, Button, ButtonVariant, Card, Icon, Press, Size, StatusTone, VitalStat,
 };
 
-use crate::shared::{dollars, known, strip, sum};
+use crate::shared::{self, beside, dollars, known, strip, sum};
 use crate::{charges, queue, remittances};
 
 /// A page of billing, with what it is called and what it is for.
@@ -167,9 +167,8 @@ fn readouts(t: Language, today: &Today) -> Html {
             );
             (StatusTone::Neutral, words)
         };
-        let amount = sum(owed.iter().map(|entry| entry.balance_cents));
         let label = say!(t, "billing.home.patientAr");
-        (label, dollars(t, amount).text(), state, words)
+        (label, beside(&shared::owed(t, owed)), state, words)
     });
     let known: Vec<_> = [ready, denied, exceptions, owed]
         .into_iter()
@@ -245,14 +244,14 @@ fn areas(t: Language) -> Html {
 
 /// The money that has waited longest, because the chance to get it falls with every month.
 fn aged(t: Language, owed: &[WorklistEntry]) -> Html {
-    let amount = sum(over_90(owed).map(|entry| entry.balance_cents));
+    let accounts = accounts(over_90(owed));
     let sentence = counted!(
         t,
         "billing.home.agedSentence.one",
         "billing.home.agedSentence.other",
-        accounts(over_90(owed)),
+        accounts,
     );
-    let (label, tone) = if amount > 0 {
+    let (label, tone) = if accounts > 0 {
         (say!(t, "billing.home.workTheseFirst"), BadgeTone::Danger)
     } else {
         (say!(t, "billing.home.nothingAged"), BadgeTone::Success)
@@ -263,7 +262,10 @@ fn aged(t: Language, owed: &[WorklistEntry]) -> Html {
             title: say!(t, "billing.home.agedBalances"),
             body: html! {
                 p class="or-body" {
-                    (Money { is_total: true, ..dollars(t, amount) }) " " (sentence) " "
+                    @for amount in shared::owed(t, over_90(owed)) {
+                        (Money { is_total: true, ..amount }) " "
+                    }
+                    (sentence) " "
                     (Badge { label, tone, ..Badge::default() })
                 }
                 (Button {

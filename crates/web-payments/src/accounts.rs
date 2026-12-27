@@ -34,7 +34,7 @@ pub(crate) fn outstanding(lines: &[StatementLineAnswer]) -> i64 {
     lines.iter().map(|line| line.outstanding_cents).sum()
 }
 
-/// Somebody, with all the statements they have not paid yet.
+/// Somebody, with all the statements in one currency that they have not paid yet.
 pub(crate) struct Account {
     pub(crate) patient: Uuid,
     pub(crate) statements: Vec<WorklistEntry>,
@@ -54,18 +54,17 @@ impl Account {
     }
 }
 
-/// The same statements, person by person, with whoever owes the most first.
+/// The same statements, person by person, with whoever owes the most first. Somebody who owes in two currencies is there
+/// twice, because one payment cannot be for both.
 pub(crate) fn accounts(statements: Vec<WorklistEntry>) -> Vec<Account> {
-    let mut by_patient: BTreeMap<Uuid, Vec<WorklistEntry>> = BTreeMap::new();
+    let mut accounts: BTreeMap<(Uuid, String), Vec<WorklistEntry>> = BTreeMap::new();
     for statement in statements {
-        by_patient
-            .entry(statement.patient_id)
-            .or_default()
-            .push(statement);
+        let whose = (statement.patient_id, statement.currency.clone());
+        accounts.entry(whose).or_default().push(statement);
     }
-    let accounts = by_patient.into_iter();
+    let accounts = accounts.into_iter();
     let mut accounts: Vec<_> = accounts
-        .map(|(patient, statements)| Account {
+        .map(|((patient, _), statements)| Account {
             patient,
             statements,
         })

@@ -11,10 +11,11 @@ use openrunic_i18n::{Language, counted, say};
 use openrunic_ui::{
     Badge, Button, ButtonVariant, Column, Control, Drawer, DrawerWidth, Icon, Table,
 };
+use openrunic_web_claims::shared::{beside, owed};
 use uuid::Uuid;
 
 use crate::accounts::{People, worklist};
-use crate::statements::{self, Balances, List, STATEMENTS, Step, age, stage, step, sum};
+use crate::statements::{self, Balances, List, STATEMENTS, Step, age, stage, step};
 
 /// The id of the form around the drawer.
 const RUN: &str = "run";
@@ -161,7 +162,7 @@ fn went_wrong(t: Language, went: usize, left: usize) -> String {
 pub(crate) fn drawer(t: Language, balances: &Balances, batch: &Batch) -> Html {
     let form = Form::new(balances).named(RUN);
     let count = batch.due.len();
-    let total = sum(t, &batch.due).text();
+    let total = beside(&owed(t, &batch.due));
     let comes_to = counted!(
         t,
         "billing.statementDrawer.runSubtitle.one",

@@ -80,6 +80,15 @@ impl Office {
         practice.commit().await.unwrap();
     }
 
+    /// Has this statement been written in another currency.
+    pub async fn writes_in(&self, currency: &str, statement: Uuid) {
+        let practice = self.demo.open().await.unwrap();
+        let this = Filter::default().is("id", statement);
+        let change = json!({ "currency": currency });
+        practice.update::<Statement>(&this, &change).await.unwrap();
+        practice.commit().await.unwrap();
+    }
+
     /// The payments of the practice, with the one that was recorded last at the end.
     pub async fn payments(&self) -> Vec<Payment> {
         let mut payments = self.demo.rows::<Payment>(&Filter::default()).await.unwrap();

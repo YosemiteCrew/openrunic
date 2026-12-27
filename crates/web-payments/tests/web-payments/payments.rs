@@ -234,6 +234,41 @@ async fn two_statements_of_one_patient_are_paid_together() {
     assert_eq!(office.now(newer.id).await.balance_cents, 2_250);
 }
 
+/// Nobody here knows what a dollar is worth in euros, so one payment is never for both.
+#[tokio::test]
+async fn what_somebody_owes_in_two_currencies_is_paid_one_after_the_other() {
+    let office = office().await;
+    let (dollars, euros) = (office.statement(8_450).await, office.statement(3_800).await);
+    office.writes_in("EUR", euros.id).await;
+    let mut visitor = office.at(PAYMENTS).await;
+    let hers = |visitor: &Visitor| -> Vec<String> {
+        let names = visitor.find("Patient").all(Role::Option).into_iter();
+        let names = names.map(|option| option.name());
+        names
+            .filter(|name| name.starts_with("Patientsson"))
+            .collect()
+    };
+    assert_eq!(hers(&visitor), ["Patientsson, Tess $84.50"]);
+    choose(&mut visitor, "Patientsson, Tess $84.50").await;
+    visitor.sees("Balance $84.50");
+    visitor.fill("Amount", "84.50");
+    visitor.press(OLDEST).await;
+    visitor.press(TAKE).await;
+    visitor.find(Role::Dialog).says("84.50 US dollars");
+    assert_eq!(office.now(dollars.id).await.balance_cents, 0);
+    assert_eq!(office.now(euros.id).await.balance_cents, 3_800);
+
+    visitor.press(Role::Link.named("Close")).await;
+    assert_eq!(hers(&visitor), ["Patientsson, Tess €38.00"]);
+    visitor.sees("Balance €38.00");
+    visitor.fill("Amount", "38");
+    visitor.press(OLDEST).await;
+    visitor.press(TAKE).await;
+    visitor.find(Role::Dialog).says("38.00 euros");
+    assert_eq!(office.payments().await.last().unwrap().currency, "EUR");
+    assert_eq!(office.now(euros.id).await.balance_cents, 0);
+}
+
 #[tokio::test]
 async fn another_patient_clears_the_amounts_and_keeps_the_method() {
     let mut visitor = office().await.at(PAYMENTS).await;

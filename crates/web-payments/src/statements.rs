@@ -17,7 +17,7 @@ use openrunic_ui::{
     Align, Badge, BadgeTone, Button, ButtonVariant, Card, Checkbox, Column, EmptyState, Icon,
     Input, InputKind, Press, Size, StatusTone, Table, VitalStat,
 };
-use openrunic_web_claims::shared::{Chip, action, chips, strip, who};
+use openrunic_web_claims::shared::{Chip, action, beside, chips, owed, strip, who};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -341,21 +341,8 @@ impl List {
             .every
             .iter()
             .filter(|entry| Bucket::of(entry) == bucket);
-        sum(t, inside).text()
+        beside(&owed(t, inside))
     }
-}
-
-/// What these come to.
-pub(crate) fn sum<'a>(
-    t: Language,
-    entries: impl IntoIterator<Item = &'a WorklistEntry>,
-) -> Money<'a> {
-    let (mut cents, mut currency) = (0, "USD");
-    for entry in entries {
-        cents += i64::from(entry.balance_cents);
-        currency = &entry.currency;
-    }
-    Money::new(t, cents, currency)
 }
 
 pub(crate) async fn show(visit: Visit, Asked(shown): Asked<Shown>) -> Answer {

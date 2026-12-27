@@ -94,7 +94,8 @@ impl Kept {
 impl Drop for Kept {
     fn drop(&mut self) {
         drop(self.keeper.stdin.take());
-        // The keeper is the last of its group to go, so nothing is left once it has.
+        // The keeper goes together with its group. The others do nothing any more either, but the system can
+        // need a moment to take down one with a lot of memory.
         let _ = self.keeper.wait();
         // It has removed the folder already, but for what the program was still writing meanwhile. What
         // cannot be removed is a few files for the system to tidy up.

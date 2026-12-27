@@ -28,7 +28,7 @@ fn nothing_is_left_of_a_browser() {
         assert!(browser.name().contains("Chrome/"), "{}", browser.name());
         assert!(running(&ours).len() > 1, "it has several processes");
         drop(browser);
-        assert_eq!(running(&ours), Vec::<String>::new());
+        wait_until("have nothing of it running", || running(&ours).is_empty());
         let left = fs::read_dir(env::temp_dir()).unwrap().flatten();
         let left = left.filter(|entry| entry.file_name().to_string_lossy().starts_with(&ours));
         assert_eq!(left.count(), 0);

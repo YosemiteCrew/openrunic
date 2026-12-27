@@ -20,6 +20,8 @@ use std::thread;
 /// Linux can write down the memory of a program that crashes, and nobody learns of the crash until it
 /// has. For a page in a browser, which sets aside a great deal of memory, that is longer than a test
 /// waits. So nothing is written down of what is started here.
+///
+/// Some shells say what became of what they started. Only the program is heard here, not the shell.
 const KEEPER: &str = r#"
 grace=$1; folder=$2; shift 2
 [ ! -w /proc/self/coredump_filter ] || echo 0 > /proc/self/coredump_filter
@@ -30,7 +32,8 @@ stop() {
   kill -KILL 0
 }
 trap : TERM
-{ cat; stop; } | { "$@" 3<&0 4>&1 </dev/null >&2; stop; }
+exec 5>&2 2>/dev/null
+{ cat; stop; } | { "$@" 3<&0 4>&1 </dev/null >&5 2>&5 5>&-; stop; }
 "#;
 
 /// A program that runs until this is dropped.

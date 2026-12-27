@@ -7,6 +7,7 @@
 mod asking;
 mod change;
 mod connection;
+mod controls;
 mod dialogs;
 mod dictation;
 mod fields;

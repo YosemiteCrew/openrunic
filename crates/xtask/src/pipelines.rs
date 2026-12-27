@@ -124,11 +124,11 @@ fn part(pattern: &Regex, text: &str) -> Option<String> {
 /// A check that the rules of a branch ask for stands for every job of its file. One that is left out
 /// counts as passed, so it also has to run when another job has failed, and on no other condition.
 pub fn aggregates(files: &[File]) -> Result<Vec<String>, Failure> {
-    let job = Regex::new(r"(?m)^  ([\w-]+):\n")?;
-    let title = Regex::new(r"(?m)^    name:.*?(\w[\w ]* Required)\b")?;
-    let needs = Regex::new(r"(?ms)^    needs:(.*?)^    \w")?;
+    let job = Regex::new(r"(?m)^ {2}([\w-]+):\n")?;
+    let title = Regex::new(r"(?m)^ {4}name:.*?(\w[\w ]* Required)\b")?;
+    let needs = Regex::new(r"(?ms)^ {4}needs:(.*?)^ {4}\w")?;
     // Whatever stands where the name of a job does. Each has to be one in the form above.
-    let entry = Regex::new(r"(?m)^  [^ #\n].*$")?;
+    let entry = Regex::new(r"(?m)^ {2}[^ #\n].*$")?;
 
     let (mut found, mut problems) = (false, Vec::new());
     for (path, text) in files {
@@ -179,8 +179,8 @@ pub fn aggregates(files: &[File]) -> Result<Vec<String>, Failure> {
 
 /// What a job takes over from another is there for as long as somebody can run it again.
 pub fn artifacts(files: &[File]) -> Result<Vec<String>, Failure> {
-    let name = Regex::new(r"(?m)^          name: (.+)$")?;
-    let days = Regex::new(r"(?m)^          retention-days: (\d+)$")?;
+    let name = Regex::new(r"(?m)^ {10}name: (.+)$")?;
+    let days = Regex::new(r"(?m)^ {10}retention-days: (\d+)$")?;
     let mut problems = Vec::new();
     for (path, text) in files {
         let steps = |action: &'static str| {

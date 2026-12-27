@@ -246,6 +246,31 @@ fn numbers(numbers: impl Iterator<Item = usize>) -> Option<String> {
     (!numbers.is_empty()).then(|| numbers.join(", "))
 }
 
+/// Where a surface has one of the names in it.
+fn named_in(names: &Names, surface: &str, text: &str) -> Result<Vec<String>, Failure> {
+    if surface != "diff" {
+        return Ok(places(surface, text, |text| names.are_in(text)).collect());
+    }
+    let lines = added(text)?.into_iter();
+    let lines = lines.filter(|(_, _, text)| names.are_in(text));
+    let found = lines.map(|(file, line, _)| {
+        // The file may be called by one of the names, and then that is not printed either.
+        let file = match names.are_in(file) {
+            true => "(named after one)",
+            false => file,
+        };
+        format!("  [{surface}] {file}:{line}\n")
+    });
+    Ok(found.collect())
+}
+
+/// The lines of a surface for which this is so.
+fn places(surface: &str, text: &str, is_so: impl Fn(&str) -> bool) -> impl Iterator<Item = String> {
+    let lines = (1..).zip(text.split('\n'));
+    let lines = lines.filter(move |(_, text)| is_so(text));
+    lines.map(move |(line, _)| format!("  [{surface}] entry {line}\n"))
+}
+
 /// Looks for the names in every surface, and in the messages for a line that credits an assistant.
 pub fn scan(pattern: &str, folder: &Path) -> Result<(), Failure> {
     let refused = |why| Err(Failure::CouldNotRun(why));
@@ -272,28 +297,9 @@ pub fn scan(pattern: &str, folder: &Path) -> Result<(), Failure> {
     let (mut named, mut credited) = (Vec::new(), Vec::new());
     for surface in SURFACES {
         let text = read(&folder, surface)?;
-        if surface == "diff" {
-            for (file, line, text) in added(&text)? {
-                if names.are_in(text) {
-                    // The file may be called by one of the names, and then that is not printed either.
-                    let file = if names.are_in(file) {
-                        "(named after one)"
-                    } else {
-                        file
-                    };
-                    named.push(format!("  [{surface}] {file}:{line}\n"));
-                }
-            }
-        } else {
-            for (line, text) in (1..).zip(text.split('\n')) {
-                let place = format!("  [{surface}] entry {line}\n");
-                if surface == MESSAGES && credit.is_match(text) {
-                    credited.push(place.clone());
-                }
-                if names.are_in(text) {
-                    named.push(place);
-                }
-            }
+        named.extend(named_in(&names, surface, &text)?);
+        if surface == MESSAGES {
+            credited.extend(places(surface, &text, |text| credit.is_match(text)));
         }
     }
 

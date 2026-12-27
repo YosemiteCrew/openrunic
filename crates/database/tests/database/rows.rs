@@ -325,7 +325,7 @@ struct Mistaken {
 }
 
 impl Table for Mistaken {
-    const NAME: &'static str = "Patient";
+    const NAME: &str = "Patient";
 }
 
 #[tokio::test]

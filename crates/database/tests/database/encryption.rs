@@ -1,6 +1,11 @@
 //! A connection that is encrypted, to a server that can prove who it is and to some that cannot.
 
-use std::{env, fs, path::PathBuf, process::Command, sync::Arc};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::Arc,
+};
 
 use openrunic_database::{Database, testing};
 use tokio::{
@@ -24,29 +29,33 @@ struct Encrypted {
     folder: PathBuf,
 }
 
+/// A certificate for this name with its key, made in this folder.
+fn certificate(folder: &Path, name: &str) -> (CertificateDer<'static>, PrivateKeyDer<'static>) {
+    let request = format!(
+        "[req]\nprompt = no\ndistinguished_name = who\nx509_extensions = what\n\
+         [who]\nCN = {name}\n[what]\nsubjectAltName = DNS:{name}\n"
+    );
+    fs::write(folder.join("request"), request).unwrap();
+    let made = Command::new("openssl")
+        .args("req -x509 -config request -newkey rsa:2048 -nodes -days 1".split(' '))
+        .args(["-keyout", "key", "-out", "certificate"])
+        .current_dir(folder)
+        .output()
+        .expect("this test makes its certificates with the openssl command");
+    let said = String::from_utf8_lossy(&made.stderr);
+    assert!(made.status.success(), "{said}");
+    (
+        CertificateDer::from_pem_file(folder.join("certificate")).unwrap(),
+        PrivateKeyDer::from_pem_file(folder.join("key")).unwrap(),
+    )
+}
+
 impl Encrypted {
     /// Starts one that shows a certificate for this name.
     async fn named(name: &str) -> Self {
         let folder = env::temp_dir().join(format!("openrunic {}", Uuid::now_v7()));
         fs::create_dir(&folder).unwrap();
-        let request = format!(
-            "[req]\nprompt = no\ndistinguished_name = who\nx509_extensions = what\n\
-             [who]\nCN = {name}\n[what]\nsubjectAltName = DNS:{name}\n"
-        );
-        fs::write(folder.join("request"), request).unwrap();
-        let made = Command::new("openssl")
-            .args("req -x509 -config request -newkey rsa:2048 -nodes -days 1".split(' '))
-            .args(["-keyout", "key", "-out", "certificate"])
-            .current_dir(&folder)
-            .output()
-            .expect("this test makes its certificates with the openssl command");
-        assert!(
-            made.status.success(),
-            "{}",
-            String::from_utf8_lossy(&made.stderr)
-        );
-        let certificate = CertificateDer::from_pem_file(folder.join("certificate")).unwrap();
-        let key = PrivateKeyDer::from_pem_file(folder.join("key")).unwrap();
+        let (certificate, key) = certificate(&folder, name);
         let config = ServerConfig::builder_with_provider(Arc::new(default_provider()))
             .with_safe_default_protocol_versions()
             .unwrap()

@@ -461,7 +461,7 @@ async fn a_database_that_is_late_is_waited_for() {
     let first = lines.next().unwrap().unwrap();
     assert!(first.ends_with("  waiting for the database"), "{first}");
     // Long enough for the first attempt to have come to nothing.
-    thread::sleep(Duration::from_millis(1500));
+    tokio::time::sleep(Duration::from_millis(1500)).await;
     let show = format!("ALTER DATABASE {name}_late RENAME TO {name}");
     administrator.batch_execute(&show).await.unwrap();
     let next = lines.next().unwrap().unwrap();

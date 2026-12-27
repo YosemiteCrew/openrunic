@@ -16,6 +16,8 @@ use uuid::Uuid;
 pub struct TerminologyCode {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     /// Canonical system URI, e.g. `http://loinc.org`. Deliberately a string and
     /// not an enum: a new system must be loadable without a migration.
     pub system: String,
@@ -26,8 +28,6 @@ pub struct TerminologyCode {
     pub parent_code: Option<String>,
     pub is_active: bool,
     pub properties: Option<Value>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 /// A named set of codes, as the deployment defined it.
@@ -47,6 +47,8 @@ pub struct TerminologyCode {
 pub struct ValueSet {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     /// Canonical identifier. What a measure names, and what a caller passes.
     pub url: String,
     pub name: Option<String>,
@@ -55,8 +57,6 @@ pub struct ValueSet {
     /// because the shape is that crate's to define, and a column per rule field
     /// would have to migrate every time it gained one.
     pub definition: Value,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, JsonSchema, PartialEq, Serialize)]
@@ -87,6 +87,8 @@ pub enum ConsentScope {
 pub struct ConsentGrant {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub patient_id: Uuid,
     pub scope: ConsentScope,
     pub status: ConsentStatus,
@@ -102,8 +104,6 @@ pub struct ConsentGrant {
     pub revoked_at: Option<Instant>,
     pub revoked_reason: Option<String>,
     pub recorded_by_id: Option<Uuid>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 /// Deliberate access to a chart the reader has no relationship with.
@@ -132,6 +132,8 @@ pub struct ConsentGrant {
 pub struct BreakGlassGrant {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub user_id: Uuid,
     pub patient_id: Uuid,
     /// Why. Free text on purpose: the value is that a person wrote it and their
@@ -142,8 +144,6 @@ pub struct BreakGlassGrant {
     /// window that outlived the emergency would be an ordinary grant with a
     /// dramatic name.
     pub expires_at: Instant,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 /// Append-only, hash-chained audit log. Every security-relevant action lands
@@ -158,6 +158,8 @@ pub struct BreakGlassGrant {
 pub struct AuditEvent {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     /// Monotonic per tenant, starting at 1. A gap means events were lost.
     pub seq: i64,
     pub occurred_at: Instant,
@@ -181,6 +183,4 @@ pub struct AuditEvent {
     pub metadata: Option<Value>,
     pub prev_hash: String,
     pub hash: String,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }

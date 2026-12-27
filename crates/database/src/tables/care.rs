@@ -33,6 +33,8 @@ pub enum CareTeamStatus {
 pub struct CareTeam {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub patient_id: Uuid,
     pub status: CareTeamStatus,
     /// What the practice calls this team, e.g. "Diabetes care". Optional because
@@ -42,8 +44,6 @@ pub struct CareTeam {
     /// standing team, which has no start anybody recorded.
     pub period_start: Option<Instant>,
     pub period_end: Option<Instant>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 /// Which kind of person a participant is, and so which member column is set.
@@ -83,6 +83,8 @@ pub enum CareTeamMemberType {
 pub struct CareTeamParticipant {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub care_team_id: Uuid,
     /// The patient whose team this is, copied from the team.
     ///
@@ -115,8 +117,6 @@ pub struct CareTeamParticipant {
     /// the question asked after something went wrong.
     pub period_start: Option<Instant>,
     pub period_end: Option<Instant>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 /// FHIR's request-status value set, as this schema spells it.
@@ -168,6 +168,8 @@ pub enum CarePlanIntent {
 pub struct CarePlan {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub patient_id: Uuid,
     /// The visit it was written at, when there was one. Null for a plan revised
     /// between visits, which is most of chronic care.
@@ -182,8 +184,6 @@ pub struct CarePlan {
     pub period_start: Option<Instant>,
     pub period_end: Option<Instant>,
     pub author_id: Option<Uuid>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 /// Where the goal is in its life, from FHIR's goal-status value set.
@@ -253,6 +253,8 @@ pub enum GoalPriority {
 pub struct Goal {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub patient_id: Uuid,
     /// The plan this goal belongs to, when it belongs to one. Standing goals
     /// outlive any single plan, so this is nullable rather than the parent.
@@ -287,8 +289,6 @@ pub struct Goal {
     /// lifecycle status says so.
     pub status_reason: Option<String>,
     pub expressed_by_user_id: Option<Uuid>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 /// FHIR's device-status value set, which says whether the record is in force
@@ -341,6 +341,8 @@ pub enum DeviceStatus {
 pub struct Device {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub patient_id: Uuid,
     pub status: DeviceStatus,
     /// SNOMED CT code for the kind of device. Coded, so a string.
@@ -362,6 +364,4 @@ pub struct Device {
     pub model_number: Option<String>,
     pub manufacture_date: Option<Day>,
     pub expiration_date: Option<Day>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }

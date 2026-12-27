@@ -43,9 +43,9 @@ pub mod stock;
 /// A row of one table.
 pub trait Table: DeserializeOwned {
     /// What the table is called.
-    const NAME: &'static str;
+    const NAME: &str;
     /// The column that says which practice a row belongs to.
-    const PRACTICE: &'static str = "tenantId";
+    const PRACTICE: &str = "tenantId";
 }
 
 /// The columns, each after its table, that get the time at which a row is written when nothing is said
@@ -79,8 +79,8 @@ fn list<'de, D: Deserializer<'de>, T: Deserialize<'de>>(column: D) -> Result<Vec
 
 /// A practice belongs to itself.
 impl Table for practice::Organisation {
-    const NAME: &'static str = "Organisation";
-    const PRACTICE: &'static str = "id";
+    const NAME: &str = "Organisation";
+    const PRACTICE: &str = "id";
 }
 
 /// Names each table after the struct that describes its rows.

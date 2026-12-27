@@ -105,12 +105,12 @@ const INVENTED: &[&str] = &[
 /// Files that are not read, because they are generated or come from elsewhere.
 const SKIPPED: &str = r"(?x)
     (?: ^ | / ) (?: node_modules | dist | build | \.next | coverage | \.turbo | out ) /
-  | ^ pnpm-lock\.yaml $
-  | ^ packages/database/src/generated/
-  | ^ security/sbom/
+  | (?: ^ pnpm-lock\.yaml $ )
+  | (?: ^ packages/database/src/generated/ )
+  | (?: ^ security/sbom/ )
     # These two hold everything this check looks for, and numbers that are valid on purpose.
     # Revisit when they are gone. Then this can go.
-  | ^ scripts/ci/phi-guard (?: \.test )? \.mjs $
+  | (?: ^ scripts/ci/phi-guard (?: \.test )? \.mjs $ )
 ";
 
 /// Files that are not read, because there is no text in them.
@@ -126,10 +126,10 @@ const BINARY: &[&str] = &[
 const FIXTURES: &str = r"(?x)
     (?: ^ | / ) (?: seeds? | __fixtures__ | fixtures? | __tests__ | tests | __mocks__ | mocks?
                   | __snapshots__ | test-?data | screenshots? ) /
-  | (?: \.test | \.spec | \.stories | fixtures? ) \. [cm]? [jt] sx? $
-  | \.snap $
-  | ^ docs/
-  | ^ [^/]+ \.md $
+  | (?: (?: \.test | \.spec | \.stories | fixtures? ) \. [cm]? [jt] sx? $ )
+  | (?: \.snap $ )
+  | (?: ^ docs/ )
+  | (?: ^ [^/]+ \.md $ )
 ";
 
 /// Files in which what stands behind the name of a field is the value of that field.

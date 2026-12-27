@@ -28,6 +28,8 @@ use uuid::Uuid;
 pub struct StockItem {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     /// The practice's own catalogue code, and the natural key. Theirs rather than
     /// a terminology's: two suppliers' packages of the same drug are one line on
     /// the order sheet and two NDCs.
@@ -56,8 +58,6 @@ pub struct StockItem {
     pub controlled_schedule: Option<String>,
     /// A discontinued item stays, because its ledger does.
     pub active: bool,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 /// Where a lot stands. Recalled stock reading as available is the one mistake
@@ -102,6 +102,8 @@ pub enum StockLotStatus {
 pub struct StockLot {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub item_id: Uuid,
     pub facility_id: Uuid,
     /// The number printed on the carton, which is what a recall notice names. Not
@@ -125,8 +127,6 @@ pub struct StockLot {
     /// The day it landed. Also FEFO's tie-break and the "not yet on the shelf"
     /// gate, so it is not nullable.
     pub received_on: Day,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 /// Every status a lot has held, and the day each took effect.
@@ -159,6 +159,8 @@ pub struct StockLot {
 pub struct StockLotStatusChange {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub lot_id: Uuid,
     pub status: StockLotStatus,
     /// The first day this status was in force, inclusive.
@@ -172,8 +174,6 @@ pub struct StockLotStatusChange {
     /// is nobody to name for them. Inventing one would be a fact the record never
     /// stated.
     pub actor_id: Option<Uuid>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 /// The business event a set of movements records.
@@ -222,6 +222,8 @@ pub enum StockPostingKind {
 pub struct StockPosting {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub kind: StockPostingKind,
     pub facility_id: Uuid,
     /// Null on a receipt and on a count. Present on anything that left the shelf
@@ -245,8 +247,6 @@ pub struct StockPosting {
     /// because it is whatever the piece of paper says.
     pub reference: Option<String>,
     pub note: Option<String>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 /// What a movement did to the shelf: the nine kinds `openrunic-inventory` knows,
@@ -300,6 +300,10 @@ pub enum StockMovementKind {
 pub struct StockMovement {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    /// Carried because every model carries it. It never changes: the application
+    /// role holds no UPDATE privilege on this table.
+    pub updated_at: Instant,
     /// The business event this line belongs to. Restrict, because a line that
     /// outlived its posting would be stock nobody can account for.
     pub posting_id: Uuid,
@@ -333,8 +337,4 @@ pub struct StockMovement {
     /// computed from a snapshot, and the sequence derived from that snapshot is an
     /// assertion that nothing has touched the lot since it looked.
     pub lot_seq: i32,
-    pub created_at: Instant,
-    /// Carried because every model carries it. It never changes: the application
-    /// role holds no UPDATE privilege on this table.
-    pub updated_at: Instant,
 }

@@ -13,6 +13,7 @@ use web_sys::{
     SpeechSynthesisVoice, Url,
 };
 
+use super::controls::{forget_all_but, with};
 use super::dictation::Speech;
 use super::page::{
     Listener, all, around, attempt, begin, children, document, first, is, mark, named, part, says,
@@ -22,7 +23,6 @@ use crate::language::speaks;
 use crate::reading_aloud::{Answer, Ending, Reading, Voice};
 
 struct Control {
-    element: HtmlElement,
     /// Whose record it is about.
     record: String,
     speech: Speech,
@@ -33,34 +33,21 @@ struct Control {
 }
 
 thread_local! {
-    static CONTROLS: RefCell<Vec<Control>> = const { RefCell::new(Vec::new()) };
+    static CONTROLS: RefCell<Vec<(HtmlElement, Control)>> = const { RefCell::new(Vec::new()) };
     static IS_LISTENING: Cell<bool> = const { Cell::new(false) };
-}
-
-fn with<T>(element: &HtmlElement, act: impl FnOnce(&mut Control) -> T) -> Option<T> {
-    CONTROLS.with_borrow_mut(|controls| {
-        let mut controls = controls.iter_mut();
-        controls
-            .find(|control| control.element == *element)
-            .map(act)
-    })
 }
 
 /// Looks at which controls there are now, and what for, and offers them the answers on the page.
 pub fn settle() {
     let elements = all(&document(), "[data-read-aloud]");
-    let gone = CONTROLS.with_borrow_mut(|controls| {
-        let gone = controls.extract_if(.., |control| !elements.contains(&control.element));
-        gone.collect::<Vec<_>>()
-    });
-    drop(gone);
+    forget_all_but(&CONTROLS, &elements);
     if !elements.is_empty() {
         listen_for_voices();
     }
     for element in elements {
         let record = says(&element, "data-for");
         let speech = Speech::of(&element);
-        let is_same = with(&element, |control| {
+        let is_same = with(&CONTROLS, &element, |control| {
             let is_same = control.speech == speech;
             if !is_same || control.record != record {
                 control.reading.revoke();
@@ -71,14 +58,16 @@ pub fn settle() {
         });
         if is_same.is_none() {
             CONTROLS.with_borrow_mut(|controls| {
-                controls.push(Control {
-                    element: element.clone(),
-                    record,
-                    speech: speech.clone(),
-                    voice: Voice::Missing,
-                    reading: Reading::default(),
-                    playing: None,
-                });
+                controls.push((
+                    element.clone(),
+                    Control {
+                        record,
+                        speech: speech.clone(),
+                        voice: Voice::Missing,
+                        reading: Reading::default(),
+                        playing: None,
+                    },
+                ));
             });
         }
         if is_same != Some(true) {
@@ -106,7 +95,7 @@ fn listen_for_voices() {
 }
 
 fn find_voice(element: &HtmlElement) {
-    let speech = with(element, |control| control.speech.clone());
+    let speech = with(&CONTROLS, element, |control| control.speech.clone());
     let Some(speech) = speech else { return };
     let voice = match &speech.service {
         Some(service) => Voice::of(Some(&service.languages), &speech.language),
@@ -119,7 +108,7 @@ fn find_voice(element: &HtmlElement) {
             Voice::of(languages.as_deref(), &speech.language)
         }
     };
-    with(element, |control| {
+    with(&CONTROLS, element, |control| {
         control.voice = voice;
         control.reading.silence(voice);
     });
@@ -140,7 +129,7 @@ fn offer(element: &HtmlElement) {
             first(&turn, "[data-answer]")
         };
         if let Some(answer) = answer.filter(|_| !turn.id().is_empty()) {
-            with(element, |control| {
+            with(&CONTROLS, element, |control| {
                 control.reading.offer(&turn.id(), || answer.inner_text());
             });
         }
@@ -150,9 +139,9 @@ fn offer(element: &HtmlElement) {
 /// Silences everything and forgets that anybody wanted to be read to.
 pub fn stop_everything() {
     let elements = CONTROLS.with_borrow_mut(|controls| {
-        let silence = |control: &mut Control| {
+        let silence = |(element, control): &mut (HtmlElement, Control)| {
             control.reading.revoke();
-            control.element.clone()
+            element.clone()
         };
         controls.iter_mut().map(silence).collect::<Vec<_>>()
     });
@@ -168,7 +157,7 @@ pub fn switch(target: &Element) {
     let element = around(target, "[data-read-aloud]");
     if let Some(element) = element.filter(|_| is(target, "[data-part=switch]")) {
         let is_on = target.unchecked_ref::<HtmlInputElement>().checked();
-        with(&element, |control| control.reading.switch(is_on));
+        with(&CONTROLS, &element, |control| control.reading.switch(is_on));
         draw(&element);
     }
 }
@@ -178,7 +167,7 @@ pub fn click(target: &Element) -> bool {
     let stop = around(target, "[data-read-aloud] [data-part=stop]");
     let element = stop.and_then(|stop| around(&stop, "[data-read-aloud]"));
     if let Some(element) = &element {
-        with(element, |control| control.reading.interrupt());
+        with(&CONTROLS, element, |control| control.reading.interrupt());
         draw(element);
     }
     element.is_some()
@@ -186,7 +175,7 @@ pub fn click(target: &Element) -> bool {
 
 /// Makes the sound that belongs to what is being read.
 fn play(element: &HtmlElement) {
-    let changed = with(element, |control| {
+    let changed = with(&CONTROLS, element, |control| {
         let wanted = control.reading.speaking().cloned();
         let playing = control.playing.as_ref().map(|(id, _)| id);
         let is_same = playing == wanted.as_ref().map(|answer| &answer.id);
@@ -202,10 +191,12 @@ fn play(element: &HtmlElement) {
     let control = element.clone();
     let read = id.clone();
     let playing = Playing::of(&speech, &text, move |ending| {
-        with(&control, |control| control.reading.ended(&read, ending));
+        with(&CONTROLS, &control, |control| {
+            control.reading.ended(&read, ending)
+        });
         draw(&control);
     });
-    with(element, |control| match playing {
+    with(&CONTROLS, element, |control| match playing {
         Some(playing) => control.playing = Some((id, playing)),
         None => control.reading.ended(&id, Ending::Failed),
     });
@@ -215,7 +206,7 @@ fn play(element: &HtmlElement) {
 fn draw(element: &HtmlElement) {
     play(element);
     let last = turns(element).pop().map(|last| last.id());
-    let drawn = with(element, |control| {
+    let drawn = with(&CONTROLS, element, |control| {
         (
             control.voice,
             control.reading.is_on(),

@@ -76,9 +76,9 @@ pub trait Seam: Adapter {
     /// Which seam it is.
     const CAPABILITY: Capability;
     /// The version of the contract. It is not the version of anything that a vendor sells.
-    const CONTRACT_VERSION: &'static str;
+    const CONTRACT_VERSION: &str;
     /// Everything optional about it.
-    const FEATURES: &'static [Feature];
+    const FEATURES: &[Feature];
 }
 
 /// Something that a partner can be asked to do. The type says what, and with that also how the
@@ -89,7 +89,7 @@ pub trait Operation: DeserializeOwned + JsonSchema + Serialize + Send + 'static 
     /// What the partner answers.
     type Answer: DeserializeOwned + JsonSchema + Serialize + Send + 'static;
     /// What it is called in a call record and in an error.
-    const NAME: &'static str;
+    const NAME: &str;
 
     /// The feature without which a vendor cannot do this, when there is one.
     fn needs(&self) -> Option<Feature> {

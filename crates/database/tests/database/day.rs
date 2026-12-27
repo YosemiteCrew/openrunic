@@ -451,24 +451,32 @@ async fn every_state_comes_with_what_makes_it_one() {
 }
 
 #[tokio::test]
-async fn every_amount_adds_up() {
+async fn every_charge_is_its_price_times_its_units() {
     let day = known().await;
     for charge in day.all("ChargeItem") {
         let price = charge["unitPriceCents"].as_f64().unwrap() * charge["units"].as_f64().unwrap();
         assert_eq!(charge["totalPriceCents"].as_f64(), Some(price), "{charge}");
     }
+}
 
-    // An allocation with a reason is what the payer struck off, and nobody paid that.
-    let allocations: Vec<&Value> = day
-        .whose("PaymentAllocation", "adjustmentGroupCode", &Value::Null)
-        .into_iter()
-        .filter(|part| day.one("Payment", &part["paymentId"])["status"] == "POSTED")
-        .collect();
-    let paid_on = |column: &str, id: &Value| {
-        let parts = allocations.iter().copied();
-        sum(parts.filter(|part| part[column] == *id), "amountCents")
-    };
+/// What was given out of the payments that are posted. An allocation with a reason is what the payer struck off, and
+/// nobody paid that.
+fn allocations(day: &Day) -> Vec<&Value> {
+    let parts = day.whose("PaymentAllocation", "adjustmentGroupCode", &Value::Null);
+    let parts = parts.into_iter();
+    let is_posted = |part: &&Value| day.one("Payment", &part["paymentId"])["status"] == "POSTED";
+    parts.filter(is_posted).collect()
+}
 
+fn paid_on(parts: &[&Value], column: &str, id: &Value) -> i64 {
+    let parts = parts.iter().copied();
+    sum(parts.filter(|part| part[column] == *id), "amountCents")
+}
+
+#[tokio::test]
+async fn every_claim_adds_up_to_its_lines_and_to_what_was_paid() {
+    let day = known().await;
+    let paid = allocations(day);
     for claim in day.all("Claim") {
         let lines = day.whose("ClaimLine", "claimId", &claim["id"]);
         assert!(!lines.is_empty(), "{claim}");
@@ -498,9 +506,9 @@ async fn every_amount_adds_up() {
             }
         }
 
-        let paid = sum([claim], "totalPaidCents");
+        let by_payer = sum([claim], "totalPaidCents");
         let share = sum([claim], "patientResponsibilityCents");
-        let settled = paid + share + sum([claim], "totalAdjustedCents");
+        let settled = by_payer + share + sum([claim], "totalAdjustedCents");
         if ["PAID", "DENIED"].contains(&text(&claim["status"])) {
             assert_eq!(settled, sum([claim], "totalChargedCents"), "{claim}");
             // The money is here, or it is on a remittance that nobody has posted yet. A claim that
@@ -511,11 +519,11 @@ async fn every_amount_adds_up() {
                 let is_open = line["matched"] == true && remittance["status"] != "POSTED";
                 is_open && claim["status"] == "PAID"
             });
-            let received = paid_on("claimId", &claim["id"]) + sum(coming, "paidCents");
-            assert_eq!(paid, received, "{claim}");
+            let received = paid_on(&paid, "claimId", &claim["id"]) + sum(coming, "paidCents");
+            assert_eq!(by_payer, received, "{claim}");
         } else {
             assert_eq!(
-                (settled, paid_on("claimId", &claim["id"])),
+                (settled, paid_on(&paid, "claimId", &claim["id"])),
                 (0, 0),
                 "{claim}"
             );
@@ -524,7 +532,11 @@ async fn every_amount_adds_up() {
         assert_eq!(coverage["payerId"], claim["payerId"], "{claim}");
         assert_eq!(coverage["patientId"], claim["patientId"], "{claim}");
     }
+}
 
+#[tokio::test]
+async fn every_remittance_adds_up_to_its_lines_and_to_its_payment() {
+    let day = known().await;
     for remittance in day.all("Remittance") {
         let lines = day.whose("RemittanceLine", "remittanceId", &remittance["id"]);
         let unmatched = lines.iter().filter(|line| line["matched"] == false).count();
@@ -540,12 +552,22 @@ async fn every_amount_adds_up() {
             assert!(payments.is_empty(), "{remittance}");
         }
     }
+}
 
+#[tokio::test]
+async fn no_payment_is_given_out_twice() {
+    let day = known().await;
+    let paid = allocations(day);
     for payment in day.all("Payment") {
-        let spent = paid_on("paymentId", &payment["id"]);
+        let spent = paid_on(&paid, "paymentId", &payment["id"]);
         assert!(spent <= sum([payment], "amountCents"), "{payment}");
     }
+}
 
+#[tokio::test]
+async fn every_statement_says_what_is_left_to_pay() {
+    let day = known().await;
+    let paid = allocations(day);
     for statement in day.all("Statement") {
         let is_in = |row: &Value, column: &str| {
             let on = &text(&row[column])[..10];
@@ -564,8 +586,8 @@ async fn every_amount_adds_up() {
                         let claim = day.one("Claim", &line["claimId"]);
                         sum([claim], "patientResponsibilityCents")
                     }
-                } - paid_on("chargeItemId", &charge["id"])
-                    + paid_by_payers(day, &allocations, charge);
+                } - paid_on(&paid, "chargeItemId", &charge["id"])
+                    + paid_by_payers(day, &paid, charge);
             }
         }
         for credit in day.whose("Payment", "source", &"ADJUSTMENT".into()) {

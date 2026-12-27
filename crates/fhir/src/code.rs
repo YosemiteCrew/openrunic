@@ -30,7 +30,7 @@ use serde::Serialize;
 /// resource then also says which of them it was.
 pub trait Coded: Copy + PartialEq + Serialize + 'static {
     /// Every value. Of several with one code, the first is what the code means by itself.
-    const ALL: &'static [Self];
+    const ALL: &[Self];
 
     /// The code FHIR has for it.
     fn code(self) -> &'static str;

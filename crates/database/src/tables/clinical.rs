@@ -34,6 +34,8 @@ pub enum EncounterStatus {
 pub struct Encounter {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub facility_id: Uuid,
     pub patient_id: Uuid,
     pub provider_id: Uuid,
@@ -47,8 +49,6 @@ pub struct Encounter {
     pub ended_at: Option<Instant>,
     pub signed_at: Option<Instant>,
     pub signed_by_id: Option<Uuid>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 /// AI_DRAFT_REVIEW is first class: a machine-produced draft is never
@@ -75,6 +75,8 @@ pub enum NoteState {
 pub struct ClinicalNote {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub patient_id: Uuid,
     pub encounter_id: Uuid,
     pub author_id: Uuid,
@@ -86,8 +88,6 @@ pub struct ClinicalNote {
     pub signed_at: Option<Instant>,
     pub signed_by_id: Option<Uuid>,
     pub locked_at: Option<Instant>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 /// A signed note is immutable. Later corrections are addenda, never edits.
@@ -96,13 +96,13 @@ pub struct ClinicalNote {
 pub struct NoteAddendum {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub note_id: Uuid,
     pub author_id: Uuid,
     pub blocks: Value,
     pub reason: Option<String>,
     pub signed_at: Option<Instant>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, JsonSchema, PartialEq, Serialize)]
@@ -143,8 +143,12 @@ pub enum ConditionVerificationStatus {
 pub struct Condition {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub patient_id: Uuid,
     pub encounter_id: Option<Uuid>,
+    pub clinical_status: ConditionClinicalStatus,
+    pub verification_status: ConditionVerificationStatus,
     pub category: ConditionCategory,
     /// Primary code, normally ICD-10-CM. Coded, so a string plus its system.
     pub code: String,
@@ -152,8 +156,6 @@ pub struct Condition {
     pub display: String,
     /// Optional SNOMED CT equivalent for interop.
     pub snomed_code: Option<String>,
-    pub clinical_status: ConditionClinicalStatus,
-    pub verification_status: ConditionVerificationStatus,
     pub onset_date: Option<Day>,
     pub abatement_date: Option<Day>,
     pub severity_code: Option<String>,
@@ -161,8 +163,6 @@ pub struct Condition {
     pub note: Option<String>,
     pub recorded_at: Instant,
     pub recorded_by_id: Option<Uuid>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 /// What happened to a procedure, from the FHIR event-status value set.
@@ -201,6 +201,8 @@ pub enum ProcedureStatus {
 pub struct Procedure {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub patient_id: Uuid,
     pub encounter_id: Option<Uuid>,
     /// Primary code, normally CPT. Coded, so a string plus its system.
@@ -223,8 +225,6 @@ pub struct Procedure {
     pub performed_by_id: Option<Uuid>,
     pub recorded_at: Instant,
     pub recorded_by_id: Option<Uuid>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, JsonSchema, PartialEq, Serialize)]
@@ -255,6 +255,8 @@ pub enum MedicationSource {
 pub struct MedicationStatement {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub patient_id: Uuid,
     pub encounter_id: Option<Uuid>,
     /// RxNorm concept id. Coded, so a string.
@@ -267,8 +269,6 @@ pub struct MedicationStatement {
     pub effective_end: Option<Day>,
     pub reported_at: Instant,
     pub note: Option<String>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 /// Prescription lifecycle. PENDED / SIGNED / TRANSMITTED are ours; the rest
@@ -305,6 +305,8 @@ pub enum MedicationRequestIntent {
 pub struct MedicationRequest {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub patient_id: Uuid,
     pub encounter_id: Option<Uuid>,
     pub prescriber_id: Uuid,
@@ -330,8 +332,6 @@ pub struct MedicationRequest {
     pub erx_ref: Option<String>,
     pub written_at: Instant,
     pub transmitted_at: Option<Instant>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 /// One completed fill against a prescription.
@@ -345,12 +345,12 @@ pub struct MedicationRequest {
 pub struct PrescriptionFill {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub patient_id: Uuid,
     pub prescription_id: Uuid,
     pub stock_posting_id: Uuid,
     pub filled_on: Day,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, JsonSchema, PartialEq, Serialize)]
@@ -398,6 +398,8 @@ pub enum ReactionSeverity {
 pub struct AllergyIntolerance {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub patient_id: Uuid,
     pub r#type: AllergyType,
     pub category: AllergyCategory,
@@ -416,8 +418,6 @@ pub struct AllergyIntolerance {
     pub note: Option<String>,
     pub recorded_at: Instant,
     pub recorded_by_id: Option<Uuid>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, JsonSchema, PartialEq, Serialize)]
@@ -433,8 +433,12 @@ pub enum ImmunizationStatus {
 pub struct Immunization {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub patient_id: Uuid,
     pub encounter_id: Option<Uuid>,
+    pub administered_at: Instant,
+    pub administered_by_id: Option<Uuid>,
     pub status: ImmunizationStatus,
     /// CDC CVX vaccine code. Coded.
     pub cvx_code: String,
@@ -448,14 +452,10 @@ pub struct Immunization {
     pub route_code: Option<String>,
     pub dose_quantity: Option<f64>,
     pub dose_unit: Option<String>,
-    pub administered_at: Instant,
-    pub administered_by_id: Option<Uuid>,
     /// Vaccine Information Statement publication date, required for reporting.
     pub vis_date: Option<Day>,
     pub refusal_reason_code: Option<String>,
     pub reported_to_registry_at: Option<Instant>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, JsonSchema, PartialEq, Serialize)]
@@ -498,8 +498,13 @@ pub enum ObservationStatus {
 pub struct Observation {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub patient_id: Uuid,
     pub encounter_id: Option<Uuid>,
+    pub effective_at: Instant,
+    pub issued_at: Option<Instant>,
+    pub performer_id: Option<Uuid>,
     pub category: ObservationCategory,
     pub status: ObservationStatus,
     /// LOINC code where one exists. Coded, so a string plus its system.
@@ -507,6 +512,7 @@ pub struct Observation {
     pub code: String,
     pub code_system: String,
     pub display: String,
+    pub body_site_code: Option<String>,
     pub value_number: Option<f64>,
     pub value_text: Option<String>,
     pub value_code: Option<String>,
@@ -517,12 +523,6 @@ pub struct Observation {
     pub reference_high: Option<f64>,
     /// HL7 ObservationInterpretation code, e.g. "H", "L", "A". Coded.
     pub interpretation_code: Option<String>,
-    pub body_site_code: Option<String>,
-    pub effective_at: Instant,
-    pub issued_at: Option<Instant>,
-    pub performer_id: Option<Uuid>,
     /// Set when the value was promoted out of a form submission.
     pub form_submission_id: Option<Uuid>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }

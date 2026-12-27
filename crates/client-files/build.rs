@@ -23,17 +23,23 @@ const PROFILE: [(&str, &str); 6] = [
     ("CARGO_PROFILE_RELEASE_STRIP", "debuginfo"),
 ];
 
-/// What the cargo that runs this script sets for its own compilers. A linter that takes the place
-/// of the compiler, flags that measure coverage or a different target folder have no meaning for
-/// the browser, and some of them would stop the build.
-const NOT_FOR_THE_BROWSER: [&str; 7] = [
-    "RUSTFLAGS",
-    "RUSTC_",
-    "CARGO_ENCODED_RUSTFLAGS",
-    "CARGO_BUILD_",
+/// What the cargo that runs this script sets for its own compilers. A linter that takes the place of the compiler or
+/// checks for overflow have no meaning for the browser, and some of them would stop the build. Flags and the folder are
+/// not among these, because [`compile`] says both itself.
+const NOT_FOR_THE_BROWSER: [&str; 13] = [
+    "CARGO_BUILD_INCREMENTAL",
+    "CARGO_BUILD_RUSTC",
+    "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER",
+    "CARGO_BUILD_RUSTC_WRAPPER",
+    "CARGO_BUILD_TARGET",
     "CARGO_INCREMENTAL",
-    "CARGO_PROFILE_",
-    "CARGO_TARGET_",
+    "CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS",
+    "CARGO_PROFILE_RELEASE_INCREMENTAL",
+    "CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS",
+    "RUSTC",
+    "RUSTC_LINKER",
+    "RUSTC_WORKSPACE_WRAPPER",
+    "RUSTC_WRAPPER",
 ];
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -84,14 +90,8 @@ fn variable(name: &str) -> Result<OsString, String> {
 fn compile(workspace: &Path, client: &Path, out: &Path) -> Result<PathBuf, Box<dyn Error>> {
     let folder = out.join("browser");
     let mut cargo = Command::new(variable("CARGO")?);
-    for (name, _) in env::vars_os() {
-        if name.to_str().is_some_and(|name| {
-            NOT_FOR_THE_BROWSER
-                .iter()
-                .any(|start| name.starts_with(start))
-        }) {
-            cargo.env_remove(name);
-        }
+    for name in NOT_FOR_THE_BROWSER {
+        cargo.env_remove(name);
     }
     let succeeded = cargo
         .args([

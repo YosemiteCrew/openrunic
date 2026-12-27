@@ -11,11 +11,11 @@ use crate::{Context, Effect, Error, Request};
 /// A kind of case, and where the API has it.
 pub(super) trait Stored: DeserializeOwned + JsonSchema {
     /// What such a record is called where something is cited from it.
-    const KIND: &'static str;
+    const KIND: &str;
     /// The same with its article, for a message.
-    const WHAT: &'static str;
+    const WHAT: &str;
     /// The path all of them are under.
-    const PATH: &'static str;
+    const PATH: &str;
 }
 
 /// What is known about a form that asks a payer for permission. Any of it can be missing.
@@ -35,9 +35,9 @@ pub(super) struct Form {
 }
 
 impl Stored for Form {
-    const KIND: &'static str = "Form";
-    const WHAT: &'static str = "a form";
-    const PATH: &'static str = "/bff/v0/forms";
+    const KIND: &str = "Form";
+    const WHAT: &str = "a form";
+    const PATH: &str = "/bff/v0/forms";
 }
 
 /// What is known about a claim that was denied. Any of it can be missing.
@@ -52,9 +52,9 @@ pub(super) struct Claim {
 }
 
 impl Stored for Claim {
-    const KIND: &'static str = "Claim";
-    const WHAT: &'static str = "a claim";
-    const PATH: &'static str = "/bff/v0/claims";
+    const KIND: &str = "Claim";
+    const WHAT: &str = "a claim";
+    const PATH: &str = "/bff/v0/claims";
 }
 
 /// A case, and what its payer asks for.

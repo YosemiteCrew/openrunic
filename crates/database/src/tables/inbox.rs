@@ -64,6 +64,8 @@ pub enum TaskSlaState {
 pub struct Task {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub r#type: TaskType,
     pub status: TaskStatus,
     pub priority: TaskPriority,
@@ -94,8 +96,6 @@ pub struct Task {
     pub completed_at: Option<Instant>,
     pub completed_by_id: Option<Uuid>,
     pub outcome: Option<String>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, JsonSchema, PartialEq, Serialize)]
@@ -112,13 +112,13 @@ pub enum ThreadKind {
 pub struct MessageThread {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub kind: ThreadKind,
     pub patient_id: Option<Uuid>,
     pub subject: String,
     pub last_message_at: Option<Instant>,
     pub closed_at: Option<Instant>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, JsonSchema, PartialEq, Serialize)]
@@ -135,6 +135,8 @@ pub enum MessageSenderType {
 pub struct Message {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub thread_id: Uuid,
     pub patient_id: Option<Uuid>,
     pub sender_type: MessageSenderType,
@@ -143,6 +145,4 @@ pub struct Message {
     pub body: String,
     pub sent_at: Instant,
     pub read_at: Option<Instant>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }

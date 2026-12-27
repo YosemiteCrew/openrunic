@@ -49,6 +49,8 @@ pub enum AppointmentCreatedVia {
 pub struct Appointment {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub facility_id: Uuid,
     pub patient_id: Option<Uuid>,
     pub provider_id: Uuid,
@@ -68,8 +70,6 @@ pub struct Appointment {
     pub cancel_reason: Option<String>,
     pub checked_in_at: Option<Instant>,
     pub created_by_id: Option<Uuid>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 /// Append-only status trail. Flow Board wait timers derive from it, so the
@@ -79,14 +79,14 @@ pub struct Appointment {
 pub struct AppointmentStatusHistory {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub appointment_id: Uuid,
     pub status: AppointmentStatus,
     pub occurred_at: Instant,
     pub by_user_id: Option<Uuid>,
     pub room: Option<String>,
     pub note: Option<String>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, JsonSchema, PartialEq, Serialize)]
@@ -114,6 +114,8 @@ pub enum TelehealthVisitStatus {
 pub struct TelehealthVisit {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     /// One room per appointment. A second room for the same visit is two waiting
     /// rooms, and half the participants end up in the wrong one.
     pub appointment_id: Uuid,
@@ -132,6 +134,4 @@ pub struct TelehealthVisit {
     /// Wall-clock length the vendor reported, which billing uses as one input to
     /// visit duration. Null until the visit ends.
     pub duration_seconds: Option<i32>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }

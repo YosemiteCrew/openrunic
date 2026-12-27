@@ -36,6 +36,8 @@ pub enum FormBinding {
 pub struct FormDefinition {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub key: String,
     pub version: i32,
     pub status: FormStatus,
@@ -48,8 +50,6 @@ pub struct FormDefinition {
     pub published_at: Option<Instant>,
     pub published_by_id: Option<Uuid>,
     pub retired_at: Option<Instant>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, JsonSchema, PartialEq, Serialize)]
@@ -79,6 +79,8 @@ pub enum FormCompletedByType {
 pub struct FormSubmission {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub form_definition_id: Uuid,
     pub patient_id: Uuid,
     pub encounter_id: Option<Uuid>,
@@ -92,8 +94,6 @@ pub struct FormSubmission {
     /// Clinically effective instant, which is what promoted values are graphed
     /// against; it may differ from when the form was keyed in.
     pub effective_at: Instant,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 /// Promoted values: the indexed, queryable projection of selected form fields.
@@ -123,6 +123,8 @@ pub struct FormSubmission {
 pub struct FormPromotedValue {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub form_submission_id: Uuid,
     pub form_definition_id: Uuid,
     pub patient_id: Uuid,
@@ -140,6 +142,4 @@ pub struct FormPromotedValue {
     pub value_quantity: Option<f64>,
     pub value_unit: Option<String>,
     pub effective_at: Instant,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }

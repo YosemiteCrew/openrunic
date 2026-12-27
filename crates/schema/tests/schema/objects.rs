@@ -251,7 +251,8 @@ enum Either {
     Named(Address),
     Count(#[schemars(range(max = 9))] u32),
     Word(#[schemars(length(min = 2))] String),
-    Letters(#[schemars(length(max = 0))] String),
+    /// Text as well, in another type: two of the same type could not be told apart by it.
+    Letters(#[schemars(length(max = 0))] Box<str>),
 }
 
 #[derive(Debug, Deserialize, JsonSchema, PartialEq)]
@@ -372,7 +373,7 @@ fn a_field_every_shape_has_does_not_tell_them_apart() {
 #[serde(untagged)]
 enum Dose {
     Few(#[schemars(range(max = 10))] u32),
-    Many(#[schemars(range(min = 100))] u32),
+    Many(#[schemars(range(min = 100))] f64),
 }
 
 #[derive(Debug, Deserialize, JsonSchema, PartialEq)]

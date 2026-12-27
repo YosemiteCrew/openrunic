@@ -153,6 +153,31 @@ fn unreadable(what: &str) -> String {
 
 type Findings = Vec<(Severity, &'static str, String)>;
 
+/// What an entry of `ports` says about a datastore that every host interface can reach, or nothing when it cannot be
+/// read.
+fn open_datastores(entry: &Value) -> Option<Vec<String>> {
+    let (ports, host) = published(entry)?;
+    let open = DATASTORE_PORTS
+        .iter()
+        .filter(|(port, _)| is_public(&host) && ports.contains(port));
+    let said = open.map(|(port, what)| {
+        format!(
+            "publishes {what} port {port} to every host interface. Bind it to 127.0.0.1, or drop \
+             the mapping and let the application reach it over the Compose network."
+        )
+    });
+    Some(said.collect())
+}
+
+/// The names of the credentials that stand in the file itself, or nothing when it cannot be read.
+fn secrets(environment: &Value) -> Option<Vec<String>> {
+    let variables = variables(environment)?.into_iter();
+    let secrets = variables.filter(|(key, value)| {
+        is_secret(key) && value.as_ref().is_some_and(|value| !is_placeholder(value))
+    });
+    Some(secrets.map(|(key, _)| key.to_string()).collect())
+}
+
 fn check_service(name: &str, service: &Value) -> Result<Findings, String> {
     let service = match service {
         Value::Null => return Ok(Vec::new()),
@@ -219,15 +244,7 @@ fn check_service(name: &str, service: &Value) -> Result<Findings, String> {
         }
     }
     for entry in list("ports")? {
-        let (ports, host) = published(entry).ok_or_else(|| refused("ports"))?;
-        let datastores = DATASTORE_PORTS
-            .iter()
-            .filter(|(port, _)| ports.contains(port));
-        for (port, what) in datastores.filter(|_| is_public(&host)) {
-            let message = format!(
-                "publishes {what} port {port} to every host interface. Bind it to 127.0.0.1, or \
-                 drop the mapping and let the application reach it over the Compose network."
-            );
+        for message in open_datastores(entry).ok_or_else(|| refused("ports"))? {
             found(Severity::High, "datastore-port-published", &message);
         }
     }
@@ -259,14 +276,12 @@ fn check_service(name: &str, service: &Value) -> Result<Findings, String> {
         found(Severity::High, "root-user", "runs as root.");
     }
     if let Some(environment) = set(service, "environment") {
-        for (key, value) in variables(environment).ok_or_else(|| refused("environment"))? {
-            if is_secret(&key) && value.is_some_and(|value| !is_placeholder(&value)) {
-                let message = format!(
-                    "has a literal value for {key}. Credentials belong in an env file or a Compose \
-                     secret, never in a file that ships in the repository."
-                );
-                found(Severity::Critical, "secret-in-environment", &message);
-            }
+        for key in secrets(environment).ok_or_else(|| refused("environment"))? {
+            let message = format!(
+                "has a literal value for {key}. Credentials belong in an env file or a Compose \
+                 secret, never in a file that ships in the repository."
+            );
+            found(Severity::Critical, "secret-in-environment", &message);
         }
     }
     if !flag("read_only")? {
@@ -277,11 +292,13 @@ fn check_service(name: &str, service: &Value) -> Result<Findings, String> {
              mutable makes a foothold much harder to keep.",
         );
     }
-    let mut is_confined = false;
-    for option in list("security_opt")? {
-        let option = text("security_opt", option)?.to_ascii_lowercase();
-        is_confined |= option.split_whitespace().collect::<String>() == "no-new-privileges:true";
-    }
+    let options = list("security_opt")?.iter();
+    let options = options.map(|option| text("security_opt", option));
+    let options = options.collect::<Result<Vec<_>, _>>()?;
+    let is_confined = options.iter().any(|option| {
+        let option = option.to_ascii_lowercase();
+        option.split_whitespace().collect::<String>() == "no-new-privileges:true"
+    });
     if !is_confined {
         found(
             Severity::Low,

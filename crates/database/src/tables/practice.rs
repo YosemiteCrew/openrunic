@@ -28,6 +28,8 @@ pub enum OrganisationStatus {
 #[serde(rename_all = "camelCase")]
 pub struct Organisation {
     pub id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub slug: String,
     pub name: String,
     pub mode: OrganisationMode,
@@ -35,8 +37,6 @@ pub struct Organisation {
     pub timezone: String,
     /// Per-tenant feature flags; also the canary-rollout switch on SaaS.
     pub flags: Value,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 /// A place of service. Unlimited per organisation; scheduling, encounters and
@@ -46,6 +46,8 @@ pub struct Organisation {
 pub struct Facility {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub name: String,
     /// Short code used in the UI and on printed documents.
     pub code: String,
@@ -61,8 +63,6 @@ pub struct Facility {
     pub country: String,
     pub phone: Option<String>,
     pub active: bool,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, JsonSchema, PartialEq, Serialize)]
@@ -82,6 +82,8 @@ pub enum UserStatus {
 pub struct User {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub email: String,
     pub given_name: String,
     pub family_name: String,
@@ -95,8 +97,6 @@ pub struct User {
     pub locale: String,
     pub status: UserStatus,
     pub last_login_at: Option<Instant>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 /// Facility grants. The policy layer intersects these with role permissions.
@@ -105,11 +105,11 @@ pub struct User {
 pub struct UserFacility {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub user_id: Uuid,
     pub facility_id: Uuid,
     pub is_primary: bool,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 /// A named bundle of permissions. Seeded system roles are per tenant so a
@@ -119,12 +119,12 @@ pub struct UserFacility {
 pub struct Role {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub key: String,
     pub name: String,
     pub description: Option<String>,
     pub is_system: bool,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 /// One atomic capability, e.g. `patient.read`, `claim.submit`. The permission
@@ -134,10 +134,10 @@ pub struct Role {
 pub struct Permission {
     pub id: Uuid,
     pub tenant_id: Uuid,
-    pub key: String,
-    pub description: Option<String>,
     pub created_at: Instant,
     pub updated_at: Instant,
+    pub key: String,
+    pub description: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -145,10 +145,10 @@ pub struct Permission {
 pub struct RolePermission {
     pub id: Uuid,
     pub tenant_id: Uuid,
-    pub role_id: Uuid,
-    pub permission_id: Uuid,
     pub created_at: Instant,
     pub updated_at: Instant,
+    pub role_id: Uuid,
+    pub permission_id: Uuid,
 }
 
 /// Binds a user to a role, optionally narrowed to one facility. A NULL
@@ -160,9 +160,9 @@ pub struct RolePermission {
 pub struct RoleAssignment {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub user_id: Uuid,
     pub role_id: Uuid,
     pub facility_id: Option<Uuid>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }

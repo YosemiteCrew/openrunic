@@ -23,6 +23,8 @@ pub enum ChargeItemStatus {
 pub struct ChargeItem {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub facility_id: Uuid,
     pub encounter_id: Uuid,
     pub patient_id: Uuid,
@@ -45,8 +47,6 @@ pub struct ChargeItem {
     pub status: ChargeItemStatus,
     pub void_reason: Option<String>,
     pub voided_by_id: Option<Uuid>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, JsonSchema, PartialEq, Serialize)]
@@ -85,6 +85,8 @@ pub enum ClaimFrequency {
 pub struct Claim {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub patient_id: Uuid,
     pub encounter_id: Uuid,
     pub coverage_id: Uuid,
@@ -109,8 +111,6 @@ pub struct Claim {
     pub submitted_at: Option<Instant>,
     pub acknowledged_at: Option<Instant>,
     pub adjudicated_at: Option<Instant>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -118,6 +118,8 @@ pub struct Claim {
 pub struct ClaimLine {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub claim_id: Uuid,
     pub charge_item_id: Uuid,
     pub sequence: i32,
@@ -135,8 +137,6 @@ pub struct ClaimLine {
     pub service_date_from: Day,
     pub service_date_to: Option<Day>,
     pub status_reason: Option<String>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 /// Every claim transition, whatever produced it. This replaces the separate
@@ -146,6 +146,8 @@ pub struct ClaimLine {
 pub struct ClaimStatusHistory {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub claim_id: Uuid,
     pub status: ClaimStatus,
     pub occurred_at: Instant,
@@ -153,8 +155,6 @@ pub struct ClaimStatusHistory {
     pub source: String,
     pub detail: Option<Value>,
     pub by_user_id: Option<Uuid>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, JsonSchema, PartialEq, Serialize)]
@@ -194,6 +194,8 @@ pub enum PaymentStatus {
 pub struct Payment {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub patient_id: Option<Uuid>,
     pub payer_id: Option<Uuid>,
     pub remittance_id: Option<Uuid>,
@@ -210,8 +212,6 @@ pub struct Payment {
     pub posted_at: Option<Instant>,
     pub posted_by_id: Option<Uuid>,
     pub note: Option<String>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 /// Applies part of a Payment to a claim, claim line or charge. The signed
@@ -222,6 +222,8 @@ pub struct Payment {
 pub struct PaymentAllocation {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub payment_id: Uuid,
     pub patient_id: Uuid,
     pub claim_id: Option<Uuid>,
@@ -234,8 +236,6 @@ pub struct PaymentAllocation {
     pub adjustment_reason_code: Option<String>,
     pub applied_at: Instant,
     pub note: Option<String>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, JsonSchema, PartialEq, Serialize)]
@@ -254,6 +254,8 @@ pub enum RemittanceStatus {
 pub struct Remittance {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub payer_id: Uuid,
     pub status: RemittanceStatus,
     pub check_or_eft_number: Option<String>,
@@ -266,8 +268,6 @@ pub struct Remittance {
     pub exception_count: i32,
     pub posted_at: Option<Instant>,
     pub posted_by_id: Option<Uuid>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 /// One service line within an 835. Unmatched lines become exception Tasks
@@ -277,6 +277,8 @@ pub struct Remittance {
 pub struct RemittanceLine {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub remittance_id: Uuid,
     pub claim_id: Option<Uuid>,
     pub claim_line_id: Option<Uuid>,
@@ -295,8 +297,6 @@ pub struct RemittanceLine {
     pub remark_codes: Vec<String>,
     pub service_date_from: Option<Day>,
     pub matched: bool,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, JsonSchema, PartialEq, Serialize)]
@@ -329,6 +329,8 @@ pub enum StatementDelivery {
 pub struct Statement {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub patient_id: Uuid,
     pub status: StatementStatus,
     pub balance_cents: i32,
@@ -353,6 +355,4 @@ pub struct Statement {
     pub pay_link_token: Option<String>,
     pub pay_link_expires_at: Option<Instant>,
     pub paid_at: Option<Instant>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }

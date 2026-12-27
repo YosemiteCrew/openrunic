@@ -61,6 +61,8 @@ pub enum ServiceRequestIntent {
 pub struct ServiceRequest {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub patient_id: Uuid,
     pub encounter_id: Option<Uuid>,
     pub ordered_by_id: Uuid,
@@ -86,8 +88,6 @@ pub struct ServiceRequest {
     pub requested_at: Instant,
     pub scheduled_for: Option<Instant>,
     pub transmitted_at: Option<Instant>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, JsonSchema, PartialEq, Serialize)]
@@ -104,8 +104,13 @@ pub enum SpecimenStatus {
 pub struct Specimen {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub patient_id: Uuid,
     pub service_request_id: Option<Uuid>,
+    pub collected_at: Option<Instant>,
+    pub collected_by_id: Option<Uuid>,
+    pub received_at: Option<Instant>,
     pub status: SpecimenStatus,
     pub accession_number: Option<String>,
     /// SNOMED CT specimen type. Coded.
@@ -113,16 +118,11 @@ pub struct Specimen {
     pub type_display: String,
     pub collection_method_code: Option<String>,
     pub body_site_code: Option<String>,
-    pub collected_at: Option<Instant>,
-    pub collected_by_id: Option<Uuid>,
-    pub received_at: Option<Instant>,
     pub container_type: Option<String>,
     pub volume_value: Option<f64>,
     pub volume_unit: Option<String>,
     pub rejection_reason: Option<String>,
     pub note: Option<String>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 /// Report-level and result-level triage flag. This is a product concept with
@@ -162,10 +162,16 @@ pub enum DiagnosticReportStatus {
 pub struct DiagnosticReport {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub patient_id: Uuid,
     pub encounter_id: Option<Uuid>,
     pub service_request_id: Option<Uuid>,
     pub specimen_id: Option<Uuid>,
+    pub effective_at: Option<Instant>,
+    pub issued_at: Instant,
+    pub reviewed_by_id: Option<Uuid>,
+    pub reviewed_at: Option<Instant>,
     pub status: DiagnosticReportStatus,
     pub category: ServiceRequestCategory,
     /// LOINC panel code. Coded.
@@ -177,12 +183,6 @@ pub struct DiagnosticReport {
     pub narrative: Option<String>,
     /// Object-storage key for the original HL7 or PDF payload.
     pub raw_storage_key: Option<String>,
-    pub effective_at: Option<Instant>,
-    pub issued_at: Instant,
-    pub reviewed_by_id: Option<Uuid>,
-    pub reviewed_at: Option<Instant>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 /// One discrete analyte within a DiagnosticReport.
@@ -191,8 +191,13 @@ pub struct DiagnosticReport {
 pub struct ResultObservation {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub diagnostic_report_id: Uuid,
     pub patient_id: Uuid,
+    pub effective_at: Instant,
+    pub abnormal_flag: AbnormalFlag,
+    pub interpretation_code: Option<String>,
     pub status: ObservationStatus,
     pub sequence: i32,
     pub loinc_code: Option<String>,
@@ -206,11 +211,6 @@ pub struct ResultObservation {
     pub reference_low: Option<f64>,
     pub reference_high: Option<f64>,
     pub reference_range_text: Option<String>,
-    pub interpretation_code: Option<String>,
-    pub abnormal_flag: AbnormalFlag,
-    pub effective_at: Instant,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, JsonSchema, PartialEq, Serialize)]
@@ -250,6 +250,8 @@ pub enum ImagingStudyStatus {
 pub struct ImagingStudy {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub patient_id: Uuid,
     pub encounter_id: Option<Uuid>,
     /// The order that asked for it, when there was one. Null for an outside study.
@@ -271,8 +273,6 @@ pub struct ImagingStudy {
     /// Where a viewer retrieves the study, normally a DICOMweb WADO-RS study URL.
     /// Null when the deployment's viewer resolves studies by UID on its own.
     pub retrieve_url: Option<String>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 /// Where a referral has got to. The loop is not closed until a report comes back.
@@ -324,6 +324,8 @@ pub enum ReferralPriority {
 pub struct Referral {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub patient_id: Uuid,
     pub encounter_id: Option<Uuid>,
     /// The clinician making the referral, who owns the loop until it closes.
@@ -356,6 +358,4 @@ pub struct Referral {
     pub report_document_id: Option<Uuid>,
     /// Why the receiving practice declined, when they did.
     pub declined_reason: Option<String>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }

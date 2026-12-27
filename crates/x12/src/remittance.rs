@@ -270,34 +270,16 @@ fn map(transaction: &Transaction, control_numbers: ControlNumberEcho) -> Result<
                 let Some(date) = current.date(2)? else {
                     continue;
                 };
-                let qualifier = current.simple(1);
                 match claim {
-                    Some(claim) => match line_of(claim, inside) {
-                        Some(line) if matches!(qualifier, "472" | "150") => {
-                            line.service_date = Some(date);
-                        }
-                        Some(_) => {}
-                        None => claim.dates.push(QualifiedDate {
-                            qualifier: qualifier.to_owned(),
-                            date,
-                        }),
-                    },
-                    None if qualifier == "405" => production_date = Some(date),
+                    Some(claim) => date_in(claim, inside, current.simple(1), date),
+                    None if current.simple(1) == "405" => production_date = Some(date),
                     None => {}
                 }
             }
             "AMT" => {
                 let amount = current.required_amount(2)?;
-                let qualifier = current.simple(1);
                 if let Some(claim) = claim {
-                    match line_of(claim, inside) {
-                        Some(line) if qualifier == "B6" => line.allowed = Some(amount),
-                        Some(_) => {}
-                        None => claim.amounts.push(QualifiedAmount {
-                            qualifier: qualifier.to_owned(),
-                            amount,
-                        }),
-                    }
+                    amount_in(claim, inside, current.simple(1), amount);
                 }
             }
             "NM1" => {
@@ -344,6 +326,30 @@ fn map(transaction: &Transaction, control_numbers: ControlNumberEcho) -> Result<
 
 fn line_of(claim: &mut Claim, inside: Loop) -> Option<&mut ServiceLine> {
     claim.lines.last_mut().filter(|_| inside == Loop::Line)
+}
+
+/// A date on a line is the one of the service. All the others belong to the claim.
+fn date_in(claim: &mut Claim, inside: Loop, qualifier: &str, date: Date) {
+    match line_of(claim, inside) {
+        Some(line) if matches!(qualifier, "472" | "150") => line.service_date = Some(date),
+        Some(_) => {}
+        None => claim.dates.push(QualifiedDate {
+            qualifier: qualifier.to_owned(),
+            date,
+        }),
+    }
+}
+
+/// An amount on a line is what the payer allows for it. All the others belong to the claim.
+fn amount_in(claim: &mut Claim, inside: Loop, qualifier: &str, amount: Cents) {
+    match line_of(claim, inside) {
+        Some(line) if qualifier == "B6" => line.allowed = Some(amount),
+        Some(_) => {}
+        None => claim.amounts.push(QualifiedAmount {
+            qualifier: qualifier.to_owned(),
+            amount,
+        }),
+    }
 }
 
 fn read_claim(current: Placed<'_>) -> Result<Claim, Error> {

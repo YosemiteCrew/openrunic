@@ -35,6 +35,8 @@ pub enum AdministrativeGender {
 pub struct Patient {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     /// Human-facing medical record number. Unique per organisation.
     pub mrn: String,
     pub primary_facility_id: Option<Uuid>,
@@ -69,8 +71,6 @@ pub struct Patient {
     pub sensitivity_class: SensitivityClass,
     pub portal_enabled: bool,
     pub active: bool,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 /// FHIR R4 identifier use, a closed value set.
@@ -91,6 +91,8 @@ pub enum IdentifierUse {
 pub struct PatientIdentifier {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub patient_id: Uuid,
     pub r#use: IdentifierUse,
     /// Namespace URI, e.g. `http://hl7.org/fhir/sid/us-ssn`. Coded, so a string.
@@ -101,8 +103,6 @@ pub struct PatientIdentifier {
     pub assigner: Option<String>,
     pub period_start: Option<Instant>,
     pub period_end: Option<Instant>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 /// FHIR RelatedPerson: guardians, emergency contacts, portal proxies.
@@ -111,6 +111,8 @@ pub struct PatientIdentifier {
 pub struct RelatedPerson {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub patient_id: Uuid,
     /// HL7 v3 RoleCode relationship, e.g. "MTH", "GUARD". Coded, so a string.
     pub relationship_code: String,
@@ -128,8 +130,6 @@ pub struct RelatedPerson {
     pub is_emergency_contact: bool,
     pub is_portal_proxy: bool,
     pub active: bool,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 /// An insurance company. X12 payer administration lives here.
@@ -138,6 +138,8 @@ pub struct RelatedPerson {
 pub struct Payer {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub name: String,
     /// Trading-partner payer id used in the 837 NM109. Coded, so a string.
     pub x12_payer_id: Option<String>,
@@ -151,8 +153,6 @@ pub struct Payer {
     pub country: String,
     pub phone: Option<String>,
     pub active: bool,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 /// Coordination-of-benefits position. Three slots means three Coverage rows.
@@ -179,6 +179,8 @@ pub enum CoverageStatus {
 pub struct Coverage {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub patient_id: Uuid,
     pub payer_id: Uuid,
     pub rank: CoverageRank,
@@ -197,8 +199,6 @@ pub struct Coverage {
     pub copay_cents: Option<i32>,
     pub deductible_cents: Option<i32>,
     pub accept_assignment: bool,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, JsonSchema, PartialEq, Serialize)]
@@ -233,6 +233,8 @@ pub enum DocumentStatus {
 pub struct Document {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub created_at: Instant,
+    pub updated_at: Instant,
     pub patient_id: Option<Uuid>,
     pub encounter_id: Option<Uuid>,
     /// Document category code (LOINC document type where one exists). Coded.
@@ -257,6 +259,4 @@ pub struct Document {
     /// trail records who and when but not what they saw.
     pub error_reason: Option<String>,
     pub expires_at: Option<Instant>,
-    pub created_at: Instant,
-    pub updated_at: Instant,
 }

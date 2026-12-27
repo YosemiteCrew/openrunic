@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use wasm_bindgen::prelude::*;
 use web_sys::{Element, HtmlElement};
 
+use super::controls::{forget_all_but, with};
 use super::fields::Field;
 use super::microphone::{self, Microphone};
 use super::page::{all, around, attempt, begin, document, first, is, mark, named, says, write};
@@ -42,7 +43,6 @@ impl Speech {
 }
 
 struct Control {
-    element: HtmlElement,
     /// Whose record it is about.
     record: String,
     speech: Speech,
@@ -52,32 +52,18 @@ struct Control {
 }
 
 thread_local! {
-    static CONTROLS: RefCell<Vec<Control>> = const { RefCell::new(Vec::new()) };
+    static CONTROLS: RefCell<Vec<(HtmlElement, Control)>> = const { RefCell::new(Vec::new()) };
 }
 
-fn with<T>(element: &HtmlElement, act: impl FnOnce(&mut Control) -> T) -> Option<T> {
-    CONTROLS.with_borrow_mut(|controls| {
-        let mut controls = controls.iter_mut();
-        controls
-            .find(|control| control.element == *element)
-            .map(act)
-    })
-}
-
-/// Looks at which controls there are now, and what for. Whatever hears or speaks calls into the
-/// browser when it is dropped, so that never happens while the controls are borrowed.
+/// Looks at which controls there are now, and what for.
 pub fn settle() {
     let elements = all(&document(), "[data-dictate]");
-    let gone = CONTROLS.with_borrow_mut(|controls| {
-        let gone = controls.extract_if(.., |control| !elements.contains(&control.element));
-        gone.collect::<Vec<_>>()
-    });
-    drop(gone);
+    forget_all_but(&CONTROLS, &elements);
     for element in elements {
         let record = says(&element, "data-for");
         let mut speech = Speech::of(&element);
         speech.service = speech.service.filter(microphone::can_reach);
-        let known = with(&element, |control| {
+        let known = with(&CONTROLS, &element, |control| {
             let same = (control.record == record, control.speech == speech);
             // Another record, or another ear: nothing that was allowed for the one before counts.
             let open = (same != (true, true)).then(|| {
@@ -95,14 +81,16 @@ pub fn settle() {
             }
             None => {
                 CONTROLS.with_borrow_mut(|controls| {
-                    controls.push(Control {
-                        element: element.clone(),
-                        record,
-                        speech: speech.clone(),
-                        hearing: Hearing::Missing,
-                        state: Dictation::default(),
-                        microphone: None,
-                    });
+                    controls.push((
+                        element.clone(),
+                        Control {
+                            record,
+                            speech: speech.clone(),
+                            hearing: Hearing::Missing,
+                            state: Dictation::default(),
+                            microphone: None,
+                        },
+                    ));
                 });
                 (false, false)
             }
@@ -117,7 +105,7 @@ pub fn settle() {
 
 async fn ask_what_it_hears(element: HtmlElement, speech: Speech) {
     let hearing = microphone::hearing(&speech).await;
-    with(&element, |control| {
+    with(&CONTROLS, &element, |control| {
         // An answer about another language says nothing about this one.
         if control.speech == speech {
             control.hearing = hearing;
@@ -129,9 +117,9 @@ async fn ask_what_it_hears(element: HtmlElement, speech: Speech) {
 /// Closes every microphone. Nothing opens one again but a press.
 pub fn stop_everything() {
     let open = CONTROLS.with_borrow_mut(|controls| {
-        let close = |control: &mut Control| {
+        let close = |(element, control): &mut (HtmlElement, Control)| {
             control.state.revoke();
-            (control.element.clone(), control.microphone.take())
+            (element.clone(), control.microphone.take())
         };
         controls.iter_mut().map(close).collect::<Vec<_>>()
     });
@@ -150,7 +138,7 @@ pub fn click(target: &Element) -> bool {
         ask(&element);
     } else if around(target, "[data-part=stop]").is_some() {
         // What was said before the press still counts, so this ends when the last word is there.
-        let open = with(&element, |control| {
+        let open = with(&CONTROLS, &element, |control| {
             control.microphone.as_ref().map(Microphone::stop)
         });
         if let Some(stop) = open.flatten() {
@@ -163,7 +151,7 @@ pub fn click(target: &Element) -> bool {
 }
 
 fn ask(element: &HtmlElement) {
-    let asked = with(element, |control| {
+    let asked = with(&CONTROLS, element, |control| {
         let is_ready = control.hearing == Hearing::Ready;
         let session = is_ready.then(|| control.state.ask()).flatten()?;
         Some((session, control.speech.clone()))
@@ -175,7 +163,7 @@ fn ask(element: &HtmlElement) {
     let control = element.clone();
     let microphone = Microphone::open(&speech, move |report| hear(&control, session, report));
     // It may have said already that it cannot be opened.
-    let left_over = with(element, |control| {
+    let left_over = with(&CONTROLS, element, |control| {
         if control.state.is_open() {
             control.microphone.replace(microphone)
         } else {
@@ -186,7 +174,7 @@ fn ask(element: &HtmlElement) {
 }
 
 fn hear(element: &HtmlElement, session: u32, report: Report) {
-    let heard = with(element, |control| {
+    let heard = with(&CONTROLS, element, |control| {
         let words = control.state.report(session, report);
         let is_over = !control.state.is_open();
         (words, is_over.then(|| control.microphone.take()).flatten())
@@ -211,7 +199,7 @@ fn write_down(control: &HtmlElement, words: &str) {
 }
 
 fn draw(element: &HtmlElement) {
-    let drawn = with(element, |control| {
+    let drawn = with(&CONTROLS, element, |control| {
         (
             note(control.hearing, control.speech.service.is_some()),
             control.hearing == Hearing::Ready,

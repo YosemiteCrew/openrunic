@@ -109,6 +109,7 @@ async fn a_room_is_opened_for_an_appointment_and_remembered() {
     assert_eq!(written.target_type, "TelehealthVisit");
     assert_eq!(written.target_id, Some(opened.id.to_string()));
     assert_eq!(written.patient_id, Some(patient));
+    assert_eq!(written.metadata.unwrap()["roomRef"], opened.room_ref);
 }
 
 /// A whole day can be blocked for somebody, and a room cannot be asked for that long.

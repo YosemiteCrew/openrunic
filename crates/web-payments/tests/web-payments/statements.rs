@@ -288,6 +288,7 @@ async fn everything_that_is_listed_can_be_ticked_at_once_and_nothing_else() {
 async fn nothing_is_owed_says_so() {
     let (_, _, mut visitor) = stand_in().await;
     visitor.open(STATEMENTS).await;
+    visitor.sees("Patient balances, how old they are, and how to collect them.");
     visitor.sees("No balances Patient responsibility arrives here from remittance advice.");
     let on = visitor.find(Role::Link.named("Go to remittance"));
     assert_eq!(on.attribute("href"), Some("/billing/remittance"));
@@ -327,8 +328,8 @@ fn balance(number: u32) -> Value {
 #[tokio::test]
 async fn more_than_a_hundred_balances_have_several_pages() {
     let (api, _, mut visitor) = stand_in().await;
-    let balances: Vec<_> = (1..=130).map(balance).collect();
-    api.answers("GET", WORKLIST, &json!({ "items": balances, "total": 130 }));
+    let balances: Vec<_> = (1..=230).map(balance).collect();
+    api.answers("GET", WORKLIST, &json!({ "items": balances, "total": 230 }));
     visitor.open(STATEMENTS).await;
     let rows = |visitor: &Visitor| {
         visitor
@@ -337,10 +338,13 @@ async fn more_than_a_hundred_balances_have_several_pages() {
             .len()
     };
     assert_eq!(rows(&visitor), 100);
-    visitor.sees("100 of 130 balances");
+    visitor.sees("100 of 230 balances");
     visitor.finds_no("Previous page");
     visitor.press("Next page").await;
     assert_eq!(visitor.address(), "/billing/statements?page=2");
+    assert_eq!(rows(&visitor), 100);
+    visitor.press("Next page").await;
+    assert_eq!(visitor.address(), "/billing/statements?page=3");
     assert_eq!(rows(&visitor), 30);
     visitor.finds_no("Next page");
     visitor.press("Previous page").await;
@@ -354,7 +358,7 @@ async fn more_than_a_hundred_balances_have_several_pages() {
         .iter()
         .filter(|asked| asked.address.starts_with(PATIENTS))
         .count();
-    assert_eq!(names, 4);
+    assert_eq!(names, 5);
 }
 
 #[tokio::test]

@@ -52,8 +52,6 @@ const TWICE: Device = ("twice-720", (720, 450));
 pub struct Stage<'a> {
     /// The accessibility rules every screen is held against.
     pub rules: &'a Rules,
-    /// Where the servers of its practice run.
-    runtime: &'a Runtime,
 }
 
 impl Stage<'_> {
@@ -66,7 +64,7 @@ impl Stage<'_> {
 
     /// Opens a practice with these settings.
     pub fn practice_with(&self, settings: &[(&str, &str)]) -> Result<Practice, Failure> {
-        Practice::new(self.runtime, settings)
+        Practice::new(settings)
     }
 }
 
@@ -89,11 +87,7 @@ fn run(words: &[String]) -> Result<(), Failure> {
 
     let browser = Browser::installed()?;
     let rules = Rules::fetch(&target.join("accessibility-rules"))?;
-    let runtime = Runtime::new().map_err(|why| Failure::CouldNotRun(why.to_string()))?;
-    let stage = Stage {
-        rules: &rules,
-        runtime: &runtime,
-    };
+    let stage = Stage { rules: &rules };
     let api = StandIn::start(|_| Answer::json(404, &Value::Null))?;
     let switches = [
         // Without this, a browser on Linux does not ask the computer for voices.
@@ -136,6 +130,7 @@ fn run(words: &[String]) -> Result<(), Failure> {
     for suites in [&mut of_staff, &mut of_patients, &mut of_components] {
         select(suites, words);
     }
+    let runtime = Runtime::new().map_err(|why| Failure::CouldNotRun(why.to_string()))?;
     if !of_patients.is_empty() {
         let (address, cookies) = apps::portal(&runtime, &api.address())?;
         for suite in &mut of_patients {

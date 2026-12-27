@@ -83,7 +83,8 @@ fn a_callback_without_the_partners_signature_is_refused_whatever_is_wrong_with_i
         Some(&format!("{right}00")),
         Some(&format!(" {right}")),
         Some(&format!("{shorter}+1")),
-        Some(&right.replace('0', "o")),
+        // The letter in the place of a digit.
+        Some(&format!("o{}", &right[1..])),
         Some(&right.to_uppercase()),
         Some(&somebody_elses),
         Some(&of_another_body),

@@ -161,19 +161,37 @@ fn the_clinician_opens_the_chart(page: &mut Page<'_>, stage: &Stage<'_>) -> Resu
             let place = page.area_of(&table)?;
             page.sees(&drug)?;
 
-            let length = |page: &mut Page<'_>, name| -> Result<f64, Failure> {
-                Ok(page.property_of(&table, name)?.as_f64().unwrap_or_default())
+            // How far it has been moved, and how far that is possible.
+            let moved = |page: &mut Page<'_>| -> Result<(f64, f64), Failure> {
+                let mut length = |name| -> Result<f64, Failure> {
+                    Ok(page.property_of(&table, name)?.as_f64().unwrap_or_default())
+                };
+                let hidden = length("scrollWidth")? - length("clientWidth")?;
+                Ok((length("scrollLeft")?, hidden))
             };
-            let hidden = length(page, "scrollWidth")? - length(page, "clientWidth")?;
             // A table that fits says nothing about what happens when it is moved.
-            if hidden <= 0.0 {
+            if moved(page)?.1 <= 0.0 {
                 return Err(Failure::Found(
                     "the table of medications fits, so nothing moves".into(),
                 ));
             }
-            page.scroll(&table, hidden, 0.0)?;
-            page.wait_until("have moved the table to its end", |page| {
-                Ok(length(page, "scrollLeft")? >= hidden - 1.0)
+            // The letters of a page can come after its words, and with them the table has another width.
+            let mut last = (0.0, 0.0);
+            let went = page.wait_until("have moved the table to its end", |page| {
+                last = moved(page)?;
+                let (done, hidden) = last;
+                if done >= hidden - 1.0 {
+                    return Ok(true);
+                }
+                page.scroll(&table, hidden - done, 0.0)?;
+                Ok(false)
+            });
+            went.map_err(|failure| match failure {
+                Failure::Found(what) => {
+                    let (done, hidden) = last;
+                    Failure::Found(format!("{what}, but to {done} of {hidden} pixels"))
+                }
+                other => other,
             })?;
             // How wide anything is may change. The name of the drug stays at the edge whatever that is.
             let after = page.area_of(&drug)?;

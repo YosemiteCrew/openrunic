@@ -23,11 +23,15 @@ pub struct Practice {
     /// The app, whose clock a test can turn.
     pub app: Server,
     address: String,
+    /// Where both run. They end with the practice, and so do their connections to the database, which has only
+    /// so many of them for all the scenes of a day.
+    _runtime: Runtime,
 }
 
 impl Practice {
     /// Opens one. Both programs are given these settings, and each takes what it knows.
-    pub fn new(runtime: &Runtime, settings: &[(&str, &str)]) -> Result<Self, Failure> {
+    pub fn new(settings: &[(&str, &str)]) -> Result<Self, Failure> {
+        let runtime = Runtime::new().map_err(|why| Failure::CouldNotRun(why.to_string()))?;
         let given = |name: &str| {
             let (_, value) = settings.iter().find(|(known, _)| *known == name)?;
             Some((*value).to_owned())
@@ -40,8 +44,13 @@ impl Practice {
         let (api, behind) = api.map_err(|why: Box<dyn Error + Send + Sync>| {
             Failure::CouldNotRun(format!("no practice could be opened: {why}"))
         })?;
-        let (app, address) = served(runtime, openrunic_web::app(), &behind, settings)?;
-        Ok(Self { api, app, address })
+        let (app, address) = served(&runtime, openrunic_web::app(), &behind, settings)?;
+        Ok(Self {
+            api,
+            app,
+            address,
+            _runtime: runtime,
+        })
     }
 
     /// Plays an act. When it fails, it says besides what the API was asked for last and how it went.

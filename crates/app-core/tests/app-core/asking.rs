@@ -584,6 +584,8 @@ async fn an_answer_that_comes_bit_by_bit_is_written_bit_by_bit() {
     let request = Request::post("/ask")
         .header("sec-fetch-site", "same-origin")
         .header("content-type", "application/x-www-form-urlencoded")
+        // Packed, the first piece would wait for the last one.
+        .header("accept-encoding", "gzip")
         .header(stream[0].0, stream[0].1);
     let answer = visitor
         .send(request.body("question=Why".to_owned()).unwrap())

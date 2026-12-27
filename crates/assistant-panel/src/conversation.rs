@@ -38,7 +38,8 @@ const TOO_EARLY: &str = "One turn at a time. The previous one is still running."
 pub struct Question {
     /// What somebody wants to know.
     pub question: String,
-    /// The chart that the answer has to stay in. The portal has none: there the API knows whose record it is.
+    /// The chart that the answer has to stay in. In the portal that is the record of whoever has signed in, and the
+    /// API answers about no other there.
     pub chart: Option<Uuid>,
     /// How many questions came before. [`Conversation::transcript`] has the field for it.
     pub turn: u32,

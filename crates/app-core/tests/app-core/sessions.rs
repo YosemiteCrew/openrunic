@@ -244,6 +244,24 @@ async fn a_name_in_any_alphabet_survives_the_cookie() {
     visitor.sees("Signed in as Zoë Łukasiewicz-山田");
 }
 
+/// That one comes over the network, and to this computer without `https`.
+#[tokio::test]
+async fn a_real_browser_is_let_in_with_what_it_is_given_to_hold() {
+    let (server, _) = server().await;
+    let address = server.serve().await.unwrap();
+    let arrives = async |held: Vec<(String, String)>| {
+        let held = held.iter().map(|(name, value)| format!("{name}={value}"));
+        let held = held.collect::<Vec<_>>().join("; ");
+        let browser = reqwest::Client::new().get(format!("{address}/people"));
+        let answer = browser.header("cookie", held).send().await.unwrap();
+        (answer.url().path().to_owned(), answer.text().await.unwrap())
+    };
+    let (path, page) = arrives(server.cookies(person("Exampla Newcomer"), "a-token")).await;
+    assert_eq!(path, "/people");
+    assert!(page.contains("Signed in as Exampla Newcomer"), "{page}");
+    assert_eq!(arrives(vec![]).await.0, "/sign-in");
+}
+
 #[tokio::test]
 async fn nobody_gets_in_with_a_cookie_that_this_server_has_not_written() {
     let (server, api) = server().await;

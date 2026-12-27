@@ -416,11 +416,6 @@
   margin-bottom: var(--space-5);
 }
 
-/* What is wrong stands above the form, and not on its edge. */
-.or-mistakes + .or-card:has(.or-chart-form) {
-  margin-top: var(--space-5);
-}
-
 /* What was looked for, below what was found. */
 .or-chart-list + .or-caption {
   margin-top: var(--space-3);

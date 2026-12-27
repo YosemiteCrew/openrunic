@@ -256,6 +256,7 @@ fn composer(t: Language, chart: Option<Uuid>, dictation: &Html, takes_focus: boo
         (PostForm {
             class: "or-assistant__composer",
             stream: true,
+            kept: true,
             ..PostForm::new(t, &form, ASSISTANT, body)
         })
     }

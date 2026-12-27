@@ -14,5 +14,5 @@ workspace = true
 wasm-bindgen-cli-support = "0.2"
 
 [dev-dependencies]
-openrunic-browser-tests.workspace = true
+openrunic-browser-tests = { workspace = true, default-features = false }
 serde_json.workspace = true

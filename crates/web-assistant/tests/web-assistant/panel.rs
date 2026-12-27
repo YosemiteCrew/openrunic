@@ -19,6 +19,30 @@ fn the_panel() -> Named<'static> {
     Role::Complementary.named("Assistant")
 }
 
+/// A question can be a long one, and nobody writes it twice because they had to sign in first.
+#[tokio::test]
+async fn a_question_outlives_the_session_it_was_typed_in() {
+    const WORDS: &str = "Which of her medicines are new since the last visit?";
+    let (api, server) = practice().await;
+    let mut visitor = beside_a_page(&server, "/day").await;
+    let over = json!({ "title": "Unauthorized", "status": 401 });
+    api.says("GET", TOOLS, 401, &over);
+    api.says("POST", TURNS, 401, &over);
+    visitor.fill(QUESTION, WORDS);
+    visitor.press("Ask").await;
+    visitor.sees("What you typed is still here and is not shown.");
+    visitor.does_not_see(WORDS);
+    // They sign in again in another tab.
+    api.answers("GET", TOOLS, &tools(json!({})));
+    says(&api, &answered());
+    for (name, value) in server.signed_in("clinician").cookies() {
+        visitor.plant(&name, &value);
+    }
+    visitor.press("Send it again").await;
+    assert_eq!(api.took("POST", TURNS).json()["message"], WORDS);
+    visitor.sees(WORDS);
+}
+
 /// The one in the top bar.
 fn the_button() -> Named<'static> {
     Role::Button.named("Assistant")

@@ -13,7 +13,7 @@ use axum::http::header::{
     CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, LOCATION, REFERRER_POLICY, SET_COOKIE,
     STRICT_TRANSPORT_SECURITY, X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS,
 };
-use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
+use axum::http::{Extensions, HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Version};
 use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -23,6 +23,8 @@ use openrunic_i18n::Language;
 use openrunic_ui::FOLDER;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
+use tower_http::compression::CompressionLayer;
+use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate};
 
 use crate::address::{Reason, SIGN_IN, for_header, sign_in, tidied};
 use crate::api::Api;
@@ -189,7 +191,21 @@ impl Server {
             .route(signing::HEALTH, get(signing::health))
             .merge(self.app.pages.clone())
             .layer(from_fn_with_state(self, serve))
+            .layer(CompressionLayer::new().compress_when(gets_smaller()))
     }
+}
+
+/// Which answers travel compressed: pages, styles and programs, which are a fraction of their size then.
+///
+/// Pictures and fonts are compressed already. An answer that comes in pieces is left as it is, because its
+/// pieces would wait here for one another.
+fn gets_smaller() -> impl Predicate {
+    let comes_at_once = |_: StatusCode, _: Version, headers: &HeaderMap, _: &Extensions| {
+        !headers.contains_key(STREAM)
+    };
+    DefaultPredicate::new()
+        .and(NotForContentType::const_new("font/"))
+        .and(comes_at_once)
 }
 
 /// Every request goes through here, and nothing is served beside it.

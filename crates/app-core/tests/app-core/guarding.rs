@@ -1,6 +1,7 @@
 //! Who gets to which address, and what every answer has with it.
 
 use std::convert::Infallible;
+use std::io::Read;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::Duration;
@@ -9,6 +10,7 @@ use axum::Router;
 use axum::body::{Body, Bytes};
 use axum::http::{Method, Request};
 use axum::routing::get;
+use flate2::read::GzDecoder;
 use futures_core::Stream;
 use openrunic_app_core::testing::{self, Server, StandIn, Visitor};
 use openrunic_app_core::{Answer, App, Change, Frame, Guest, Message, Reply};
@@ -505,6 +507,52 @@ async fn the_files_of_the_app_are_there_for_everybody_and_can_be_kept_for_good()
         assert_eq!(answer.headers()["x-content-type-options"], "nosniff");
         assert!(!answer.body().is_empty(), "{address}");
     }
+}
+
+#[tokio::test]
+async fn what_gets_smaller_travels_compressed_to_a_browser_that_can_unpack_it() {
+    let (server, _) = server().await;
+    let mut visitor = server.visitor();
+    let mut addresses = vec!["/about".to_owned()];
+    addresses.extend(
+        files(&mut visitor)
+            .await
+            .into_iter()
+            .map(|(address, _)| address),
+    );
+    for address in addresses {
+        let plain = visitor.send(made_up(Method::GET, &address, &[])).await;
+        assert!(
+            !plain.headers().contains_key("content-encoding"),
+            "{address}"
+        );
+        let request = made_up(Method::GET, &address, &[("accept-encoding", "br, gzip")]);
+        let packed = visitor.send(request).await;
+        assert_eq!(packed.headers()["content-encoding"], "gzip", "{address}");
+        // Or a cache on the way hands it to somebody who cannot read it.
+        assert_eq!(packed.headers()["vary"], "accept-encoding", "{address}");
+        assert!(packed.body().len() * 2 < plain.body().len(), "{address}");
+        let mut unpacked = Vec::new();
+        GzDecoder::new(packed.body().as_slice())
+            .read_to_end(&mut unpacked)
+            .unwrap();
+        assert_eq!(&unpacked, plain.body(), "{address}");
+    }
+
+    // A font is compressed already.
+    let font = openrunic_ui::files()
+        .find(|file| file.content_type == "font/woff2")
+        .unwrap();
+    let address = format!("{}{}", openrunic_ui::FOLDER, font.name);
+    let answer = visitor
+        .send(made_up(
+            Method::GET,
+            &address,
+            &[("accept-encoding", "gzip")],
+        ))
+        .await;
+    assert_eq!(answer.body().as_slice(), &*font.bytes);
+    assert!(!answer.headers().contains_key("content-encoding"));
 }
 
 /// The addresses in the head of the page, with what each has to be.

@@ -1,5 +1,7 @@
 //! An app on the desk of a test.
 
+use std::future::pending;
+use std::io;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use axum::Router;
@@ -7,6 +9,8 @@ use axum::http::HeaderMap;
 use axum::http::header::SET_COOKIE;
 use jiff::{SignedDuration, Timestamp, civil::date, tz::Offset};
 use maud::html;
+use openrunic_api_core::listen;
+use tokio::net::TcpListener;
 
 use super::stand_in::StandIn;
 use super::visitor::Visitor;
@@ -112,6 +116,46 @@ impl Server {
     #[must_use]
     #[track_caller]
     pub fn signed_in_as(&self, person: Person, token: &str) -> Visitor {
+        let mut visitor = self.visitor();
+        let cookies = self.session(person, token, true);
+        visitor.arrives_with(cookies.iter().map(String::as_str), token);
+        visitor
+    }
+
+    /// Serves it over the network, for a test that looks at it with a real browser, and says at which address.
+    /// It is there as long as the runtime.
+    ///
+    /// # Errors
+    ///
+    /// When there is no port for it.
+    pub async fn serve(&self) -> io::Result<String> {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+        let address = format!("http://{}", listener.local_addr()?);
+        tokio::spawn(listen(self.router.clone(), listener, pending()));
+        Ok(address)
+    }
+
+    /// What a real browser holds at that address once this person has signed in: names and values.
+    ///
+    /// # Panics
+    ///
+    /// When the token is longer than a browser keeps.
+    #[must_use]
+    #[track_caller]
+    pub fn cookies(&self, person: Person, token: &str) -> Vec<(String, String)> {
+        let cookies = self.session(person, token, false);
+        let cookies = cookies.iter().filter_map(|cookie| {
+            let (cookie, _) = cookie.split_once(';')?;
+            cookie.split_once('=')
+        });
+        cookies
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .collect()
+    }
+
+    /// The cookies of a session that begins now, as the server writes them to somebody who came by `https` or not.
+    #[track_caller]
+    fn session(&self, person: Person, token: &str, https: bool) -> Vec<String> {
         let now = self.now();
         let session = Session {
             number: crate::oidc::random().unwrap_or_default(),
@@ -121,25 +165,21 @@ impl Server {
             seen: now,
         };
         let way = Way {
-            https: true,
+            https,
             secure: true,
         };
         let mut answer = HeaderMap::new();
         let cookie = &self.inner.cookies.session;
-        let written = cookie.write(&mut answer, way, &session);
-        if written.is_none() {
+        if cookie.write(&mut answer, way, &session).is_none() {
             super::fail(
                 std::panic::Location::caller(),
                 "a browser does not keep a token as long as this one",
             );
         }
-        let cookies = answer
-            .get_all(SET_COOKIE)
-            .iter()
-            .filter_map(|value| value.to_str().ok());
-        let mut visitor = self.visitor();
-        visitor.arrives_with(cookies, token);
-        visitor
+        let cookies = answer.get_all(SET_COOKIE).iter();
+        cookies
+            .filter_map(|cookie| Some(cookie.to_str().ok()?.to_owned()))
+            .collect()
     }
 
     /// What time it is.

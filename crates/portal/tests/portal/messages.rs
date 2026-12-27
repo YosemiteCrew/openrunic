@@ -1,5 +1,6 @@
 //! The conversations of a patient with their care team.
 
+use openrunic_api_inbox::path::read_message;
 use openrunic_api_portal::messages::{Author, MessageAnswer, ThreadAnswer};
 use openrunic_api_portal::path;
 use openrunic_app_core::IDLE;
@@ -12,13 +13,17 @@ const BOX: &str = "Your message";
 const SEND: &str = "Send message";
 const QUESTION: &str = "Do I have to come in for it?\nI am at work until five.";
 
+/// The same conversation when the patient has not read yet what the practice has said in it.
+fn new(mut thread: ThreadAnswer) -> ThreadAnswer {
+    thread.unread = true;
+    thread.messages[0].unread = true;
+    thread
+}
+
 /// Two conversations, the newest first.
 fn two() -> [ThreadAnswer; 2] {
     [
-        ThreadAnswer {
-            unread: true,
-            ..thread(7, "Your results")
-        },
+        new(thread(7, "Your results")),
         ThreadAnswer {
             correspondent: Some("Dr. Ada Okafor".to_owned()),
             ..thread(8, "A repeat prescription")
@@ -31,6 +36,12 @@ async fn opened(threads: &[ThreadAnswer], address: &str) -> (Visitor, StandIn) {
     api.answers("GET", path::MESSAGES, &threads);
     visitor.open(address).await;
     (visitor, api)
+}
+
+/// Whether the API was given an answer to the newest conversation.
+fn was_sent(api: &StandIn) -> bool {
+    let replies = path::replies(id(7));
+    api.asked().iter().any(|asked| asked.address == replies)
 }
 
 /// The conversations with one of them marked as the one that is open.
@@ -49,7 +60,7 @@ async fn the_newest_conversation_is_open_until_somebody_opens_another() {
     visitor.sees(
         "Read what your care team has written and reply. This is not the way to get help quickly.",
     );
-    let first = "Your results Unread Care team, Tuesday, August 11, 2026 at 15:05";
+    let first = "Your results Care team, Tuesday, August 11, 2026 at 15:05";
     let second = "A repeat prescription Dr. Ada Okafor, Tuesday, August 11, 2026 at 15:05";
     assert_eq!(
         listed(&visitor),
@@ -59,6 +70,8 @@ async fn the_newest_conversation_is_open_until_somebody_opens_another() {
 
     visitor.press(second).await;
     assert_eq!(visitor.address(), format!("/messages/{}", id(8)));
+    // This API was told that the first one was read, and says once more that it is new.
+    let first = "Your results Unread Care team, Tuesday, August 11, 2026 at 15:05";
     assert_eq!(
         listed(&visitor),
         [(first.to_owned(), false), (second.to_owned(), true)]
@@ -67,6 +80,41 @@ async fn the_newest_conversation_is_open_until_somebody_opens_another() {
         .find(Role::Region.named("A repeat prescription"))
         .says("Conversation");
     visitor.finds_no(Role::Region.named("Your results"));
+}
+
+#[tokio::test]
+async fn what_the_practice_has_said_is_read_once_its_conversation_was_open() {
+    let mut letters = new(thread(9, "Two letters"));
+    let mut another = letters.messages[0].clone();
+    another.id = id(77);
+    letters.messages.push(another);
+    let threads = [
+        new(thread(7, "Your results")),
+        letters,
+        thread(8, "All read"),
+    ];
+    let (mut visitor, api) = signed_in().await;
+    api.answers("GET", path::MESSAGES, &threads);
+    let told = |api: &StandIn| -> Vec<String> {
+        let asked = api.asked().into_iter();
+        let told = asked.filter(|asked| asked.method == "POST");
+        told.map(|asked| asked.address).collect()
+    };
+    // The first one is open without anybody having asked for it.
+    let mut expected = vec![read_message(id(700))];
+    visitor.open("/messages").await;
+    assert_eq!(told(&api), expected);
+
+    // Two of the practice are new in this one, and what the patient has said is not among them.
+    expected.extend([read_message(id(900)), read_message(id(77))]);
+    visitor.open(&format!("/messages/{}", id(9))).await;
+    assert_eq!(told(&api), expected);
+    // The API did not take any of them here, and that is nothing the patient has to know.
+    assert_eq!(visitor.status(), 200);
+    visitor.find(Role::Region.named("Two letters"));
+
+    visitor.open(&format!("/messages/{}", id(8))).await;
+    assert_eq!(told(&api), expected);
 }
 
 #[tokio::test]
@@ -110,6 +158,7 @@ async fn an_answer_is_sent_and_stands_at_the_end_of_the_conversation() {
         author_name: Some("Testina Patientsson".to_owned()),
         sent_at: "2026-08-12T10:20:00Z".parse().unwrap(),
         body: QUESTION.to_owned(),
+        unread: false,
     };
     api.says("POST", &path::replies(id(8)), 201, &sent);
     let mut later = two();
@@ -240,7 +289,7 @@ async fn a_message_that_says_nothing_is_not_sent() {
         );
         assert_eq!(visitor.focus().unwrap().name(), BOX);
     }
-    assert!(api.asked().iter().all(|asked| asked.method == "GET"));
+    assert!(!was_sent(&api));
 }
 
 #[tokio::test]
@@ -327,7 +376,7 @@ async fn what_was_written_outlives_the_visit() {
     visitor.press(SEND).await;
     visitor.sees("What you typed is still here and is not shown.");
     visitor.does_not_see("Do I have to come in");
-    assert!(api.asked().iter().all(|asked| asked.method == "GET"));
+    assert!(!was_sent(&api));
 }
 
 #[tokio::test]

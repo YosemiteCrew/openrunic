@@ -6,7 +6,10 @@ use openrunic_api_portal::{
     appointments::{AppointmentAnswer, AppointmentsAnswer, VisitMode},
     path, routes,
 };
-use openrunic_database::tables::{practice::Facility, scheduling::TelehealthVisit};
+use openrunic_database::tables::{
+    practice::Facility,
+    scheduling::{Appointment, TelehealthVisit},
+};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -83,23 +86,58 @@ async fn what_is_over_or_cancelled_is_past_and_what_was_a_mistake_is_nowhere() {
     assert_eq!(reason, Some("The clinic is closed"));
 }
 
+/// Opens the room of a video visit, which nobody gets into any more from this moment on.
+async fn room(demo: &Demo, booked: &Appointment, name: &str, status: &str, until: SignedDuration) {
+    let row = json!({
+        "appointmentId": booked.id,
+        "vendorId": "demo-video",
+        "roomRef": name,
+        "joinUrl": format!("https://video.example.org/{name}"),
+        "status": status,
+        "scheduledStart": booked.start,
+        "expiresAt": moment(until),
+    });
+    demo.insert::<TelehealthVisit>(&row).await.unwrap();
+}
+
+/// The clinic is running late, or the patient is. In both cases somebody looks for it after it has begun.
+#[tokio::test]
+async fn an_appointment_is_to_come_until_it_is_over() {
+    let demo = Demo::new(routes()).await.unwrap();
+    let (id, own) = patient(&demo).await;
+    let minutes = SignedDuration::from_mins;
+    // Each of them takes half an hour.
+    let begun = book(&demo, id, minutes(-29), json!({})).await;
+    let over = book(&demo, id, minutes(-31), json!({})).await;
+    let mut done = Vec::new();
+    for status in ["CHECKED_OUT", "FULFILLED", "NOSHOW", "CANCELLED"] {
+        done.push(book(&demo, id, minutes(-10), json!({ "status": status })).await);
+    }
+    let takes_longer = book(&demo, id, minutes(-50), json!({})).await;
+    room(&demo, &takes_longer, "open", "OPEN", minutes(40)).await;
+    let closed = book(&demo, id, minutes(-120), json!({})).await;
+    room(&demo, &closed, "closed", "OPEN", minutes(-30)).await;
+
+    let answer: AppointmentsAnswer = own.get(path::APPOINTMENTS).await.json().unwrap();
+    let ids = |rows: &[AppointmentAnswer]| -> Vec<Uuid> { rows.iter().map(|row| row.id).collect() };
+    assert_eq!(ids(&answer.upcoming), [takes_longer.id, begun.id]);
+    let way_in = answer.upcoming[0].join_url.as_deref();
+    assert_eq!(way_in, Some("https://video.example.org/open"));
+    let past = ids(&answer.past);
+    assert_eq!(past.len(), 2 + done.len());
+    assert_eq!(past[..2], [closed.id, over.id]);
+    // Nobody gets into that room any more.
+    assert_eq!(answer.past[0].join_url, None);
+}
+
 #[tokio::test]
 async fn a_video_visit_can_be_joined_while_it_is_open() {
     let demo = Demo::new(routes()).await.unwrap();
     let (id, own) = patient(&demo).await;
-    let visits = [("OPEN", 1), ("ENDED", 2), ("EXPIRED", 3)];
-    for (status, hour) in visits {
-        let booked = book(&demo, id, SignedDuration::from_hours(hour), json!({})).await;
-        let row = json!({
-            "appointmentId": booked.id,
-            "vendorId": "demo-video",
-            "roomRef": format!("room-{hour}"),
-            "joinUrl": format!("https://video.example.org/room-{hour}"),
-            "status": status,
-            "scheduledStart": booked.start,
-            "expiresAt": moment(SignedDuration::from_hours(24)),
-        });
-        demo.insert::<TelehealthVisit>(&row).await.unwrap();
+    let hours = SignedDuration::from_hours;
+    for (status, hour) in [("OPEN", 1), ("ENDED", 2), ("EXPIRED", 3)] {
+        let booked = book(&demo, id, hours(hour), json!({})).await;
+        room(&demo, &booked, &format!("room-{hour}"), status, hours(24)).await;
     }
     let answer: AppointmentsAnswer = own.get(path::APPOINTMENTS).await.json().unwrap();
     let how = answer.upcoming.iter();

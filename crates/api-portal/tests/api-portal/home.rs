@@ -42,10 +42,11 @@ async fn the_first_page_says_what_is_next_what_is_owed_and_what_is_unread() {
     assert_eq!(empty.balance, nothing);
 
     fill(&demo, id).await;
-    let sooner = book(&demo, id, SignedDuration::from_mins(20), json!({})).await;
+    let minutes = SignedDuration::from_mins;
+    let sooner = book(&demo, id, minutes(20), json!({})).await;
     let cancelled = json!({ "status": "CANCELLED" });
-    book(&demo, id, SignedDuration::from_mins(10), cancelled).await;
-    book(&demo, id, SignedDuration::from_mins(-10), json!({})).await;
+    book(&demo, id, minutes(10), cancelled).await;
+    book(&demo, id, minutes(-31), json!({})).await;
     let read = thread(&demo, id, "PATIENT", 1).await;
     said(&demo, &read, true).await;
     let page = home(&own).await;
@@ -57,6 +58,15 @@ async fn the_first_page_says_what_is_next_what_is_owed_and_what_is_unread() {
         statement_count: 1,
     };
     assert_eq!(page.balance, owed);
+
+    // Whoever is late still finds the one that has begun.
+    let under_way = book(&demo, id, minutes(-10), json!({})).await;
+    // The page counts messages, and these are two in one conversation.
+    said(&demo, &read, false).await;
+    said(&demo, &read, false).await;
+    let page = home(&own).await;
+    assert_eq!(page.next_appointment.unwrap().id, under_way.id);
+    assert_eq!(page.unread_messages, 3);
 }
 
 /// A statement that was paid still says what was on it.

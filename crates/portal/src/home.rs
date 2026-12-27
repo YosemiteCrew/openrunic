@@ -54,7 +54,7 @@ fn next_appointment(t: Language, home: &HomeAnswer) -> Html {
             overline,
             title: &appointment.reason,
             body: html! {
-                (appointments::facts(t, appointment, say!(t, "portal.home.appointment.videoLocation")))
+                (appointments::facts(t, appointment))
                 div class="portal-actions" {
                     @if let Some(ways) = appointments::ways_there(t, appointment) { (ways) }
                     (leads_to(APPOINTMENTS, say!(t, "portal.home.appointment.seeAll"), None))

@@ -5,7 +5,7 @@ use openrunic_api_core::{
 };
 use openrunic_database::{
     Filter, Order,
-    tables::inbox::{Message, MessageSenderType, MessageThread, ThreadKind},
+    tables::inbox::{Message, MessageSenderType, MessageThread},
 };
 use openrunic_schema::{Broken, Instant, Rules};
 use schemars::JsonSchema;
@@ -52,6 +52,8 @@ pub struct MessageAnswer {
     pub sent_at: Instant,
     /// What.
     pub body: String,
+    /// Whether the practice said it, and nobody has read it yet.
+    pub unread: bool,
 }
 
 /// Who said something.
@@ -129,32 +131,23 @@ pub(crate) async fn theirs(
     caller: &mut Caller,
     patient: &PatientAnswer,
 ) -> Result<Vec<ThreadAnswer>, Problem> {
-    let with_them = Filter::default().is("kind", ThreadKind::Patient);
     let latest = [Order::Falling("lastMessageAt")];
-    let threads: Vec<MessageThread> = caller.all(&with_them, &latest).await?;
+    let threads: Vec<MessageThread> = caller.all(&Filter::default(), &latest).await?;
     let in_these = threads.iter().map(|thread| thread.id);
     let in_these = Filter::default().is_one_of("threadId", in_these);
     let said: Vec<Message> = caller.all(&in_these, &[Order::Rising("sentAt")]).await?;
 
     let answers = threads.into_iter().map(|thread| {
-        let said: Vec<_> = said
-            .iter()
-            .filter(|message| message.thread_id == thread.id)
-            .collect();
-        let is_unread = |message: &&Message| {
-            message.sender_type != MessageSenderType::Patient && message.read_at.is_none()
-        };
+        let in_this = said.iter().filter(|message| message.thread_id == thread.id);
+        let messages: Vec<_> = in_this.map(|message| answer(message, patient)).collect();
         ThreadAnswer {
             id: thread.id,
             subject: thread.subject,
             correspondent: None,
             last_message_at: thread.last_message_at.unwrap_or(thread.created_at),
-            unread: said.iter().any(is_unread),
+            unread: messages.iter().any(|message| message.unread),
             reply_supported: thread.closed_at.is_none(),
-            messages: said
-                .into_iter()
-                .map(|message| answer(message, patient))
-                .collect(),
+            messages,
         }
     });
     Ok(answers.collect())
@@ -172,6 +165,7 @@ fn answer(row: &Message, patient: &PatientAnswer) -> MessageAnswer {
         author_name: is_theirs.then(|| patient.name.clone()),
         sent_at: row.sent_at,
         body: row.body.clone(),
+        unread: !is_theirs && row.read_at.is_none(),
     }
 }
 
@@ -183,9 +177,7 @@ async fn reply(
     Body(new): Body<NewReply>,
 ) -> Result<Created<MessageAnswer>, Problem> {
     let patient = signed_in(caller).await?;
-    let this = Filter::default()
-        .is("id", thread)
-        .is("kind", ThreadKind::Patient);
+    let this = Filter::default().is("id", thread);
     let thread = caller.hold_all::<MessageThread>(&this).await?.pop();
     let thread = thread.ok_or_else(|| Problem::not_found("No such patient thread."))?;
     if thread.closed_at.is_some() {

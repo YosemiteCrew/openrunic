@@ -10,9 +10,9 @@ use openrunic_database::{
         clinical::{
             AllergyIntolerance, Condition, ConditionClinicalStatus, ConditionVerificationStatus,
             Immunization, ImmunizationStatus, MedicationStatement, MedicationStatementStatus,
-            Observation, ObservationStatus, ReactionSeverity,
+            Observation, ReactionSeverity,
         },
-        registration::{Document, DocumentStatus, SensitivityClass},
+        registration::Document,
     },
 };
 use openrunic_schema::{Day, Instant};
@@ -271,17 +271,10 @@ async fn read(caller: &mut Caller) -> Result<Json<HealthRecordAnswer>, Problem> 
     let latest = [Order::Falling("administeredAt")];
     let vaccines: Vec<Immunization> = caller.all(&given, &latest).await?;
 
-    // What is still in the inbox was looked at by nobody, and what is guarded more closely is for the
-    // practice to talk about.
-    let filed = any()
-        .is("status", DocumentStatus::Filed)
-        .is("sensitivityClass", SensitivityClass::Normal);
-    let documents: Vec<Document> = caller.all(&filed, &[Order::Falling("receivedAt")]).await?;
+    let latest = [Order::Falling("receivedAt")];
+    let documents: Vec<Document> = caller.all(&any(), &latest).await?;
 
-    let measured = any()
-        .is_none_of("status", [ObservationStatus::EnteredInError])
-        .is_set("valueNumber", true)
-        .is_set("unit", true);
+    let measured = any().is_set("valueNumber", true).is_set("unit", true);
     let results: Vec<Observation> = caller
         .all(&measured, &[Order::Falling("effectiveAt")])
         .await?;

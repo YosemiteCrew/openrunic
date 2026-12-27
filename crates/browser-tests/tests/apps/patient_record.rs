@@ -294,6 +294,7 @@ fn messages() -> Value {
                 "body": "Your thyroid result is a little above the usual range. Your dose may need a \
                          small change. Bring any symptoms you have noticed to the review on 3 \
                          September.",
+                "unread": true,
             }],
         },
         {
@@ -311,6 +312,7 @@ fn messages() -> Value {
                     "sentAt": "2026-05-27T09:12:00.000Z",
                     "body": "I have two weeks of amlodipine left. Can the repeat be sent to the \
                              pharmacy on Elm Row?",
+                    "unread": false,
                 },
                 {
                     "id": id(73),
@@ -319,6 +321,7 @@ fn messages() -> Value {
                     "sentAt": "2026-05-28T15:40:00.000Z",
                     "body": "The repeat has gone to the pharmacy on Elm Row. It is usually ready two \
                              working days later.",
+                    "unread": false,
                 },
             ],
         },

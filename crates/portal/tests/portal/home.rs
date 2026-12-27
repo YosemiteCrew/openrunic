@@ -50,7 +50,7 @@ async fn the_next_appointment_stands_first_and_in_full() {
     card.says("Thursday, September 3, 2026 at 09:30, 20 minutes");
     card.says("Dr. Ada Okafor, Family medicine");
     // The room of a video call helps nobody.
-    card.says("A video call. The link opens in this browser.");
+    card.says("A video call. The practice sends you your own link to get in.");
     visitor.does_not_see("Room 4");
 }
 

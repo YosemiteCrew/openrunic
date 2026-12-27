@@ -50,7 +50,8 @@ pub struct AppointmentAnswer {
     pub mode: Option<VisitMode>,
     /// The room and the address.
     pub location: Option<String>,
-    /// Where the video visit is, while it is open.
+    /// Where the video visit is, while it is open. Nobody gets in with the address alone: the practice sends each
+    /// person their own link.
     pub join_url: Option<String>,
     /// How to get there.
     pub directions_url: Option<String>,
@@ -96,19 +97,31 @@ async fn list(caller: &mut Caller) -> Result<Json<AppointmentsAnswer>, Problem> 
 pub(crate) async fn theirs(caller: &mut Caller) -> Result<AppointmentsAnswer, Problem> {
     let real = Filter::default().is_none_of("status", [AppointmentStatus::EnteredInError]);
     let rows: Vec<Appointment> = caller.all(&real, &[Order::Rising("start")]).await?;
+    let now = caller.now();
     let ids = rows.iter().map(|row| row.id);
     let open = Filter::default()
         .is_one_of("appointmentId", ids)
-        .is("status", TelehealthVisitStatus::Open);
+        .is("status", TelehealthVisitStatus::Open)
+        .after("expiresAt", now);
     let earliest = [Order::Rising("scheduledStart")];
     let visits: Vec<TelehealthVisit> = caller.all(&open, &earliest).await?;
     let sites = rows.iter().map(|row| row.facility_id);
     let sites = Filter::default().is_one_of("id", sites);
     let sites: Vec<Facility> = caller.all(&sites, &[]).await?;
 
-    let now = caller.now();
-    let is_to_come =
-        |row: &Appointment| row.status != AppointmentStatus::Cancelled && row.start >= now;
+    // Whoever is a little late has to find it as well. So it is to come until its time is over, and a video visit for
+    // as long as its room is open.
+    let is_to_come = |row: &Appointment| {
+        let is_over = matches!(
+            row.status,
+            AppointmentStatus::Cancelled
+                | AppointmentStatus::CheckedOut
+                | AppointmentStatus::Fulfilled
+                | AppointmentStatus::Noshow
+        );
+        let has_a_room = visits.iter().any(|visit| visit.appointment_id == row.id);
+        !is_over && (row.end > now || has_a_room)
+    };
     let (upcoming, past): (Vec<_>, Vec<_>) = rows.into_iter().partition(is_to_come);
     let shown = |rows: Vec<Appointment>| -> Vec<AppointmentAnswer> {
         let shown = rows.into_iter().map(|row| {

@@ -97,15 +97,10 @@ async fn list(caller: &mut Caller) -> Result<Json<Vec<StatementAnswer>>, Problem
     Ok(Json(theirs(caller).await?))
 }
 
-/// The statements of whoever has signed in, the latest first.
-///
-/// One that was not sent yet is the practice's own business, and so is one that was taken back or written
-/// off: nobody has told the patient about it.
+/// The statements of whoever has signed in, the latest first: those that the practice has sent them.
 pub(crate) async fn theirs(caller: &mut Caller) -> Result<Vec<StatementAnswer>, Problem> {
-    let sent = [StatementStatus::Sent, StatementStatus::Paid];
-    let sent = Filter::default().is_one_of("status", sent);
     let latest = [Order::Falling("generatedAt")];
-    let rows: Vec<Statement> = caller.all(&sent, &latest).await?;
+    let rows: Vec<Statement> = caller.all(&Filter::default(), &latest).await?;
     Ok(rows.into_iter().map(StatementAnswer::from).collect())
 }
 

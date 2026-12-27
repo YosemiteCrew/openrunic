@@ -13,7 +13,7 @@ use jiff::Timestamp;
 use maud::Html;
 use openrunic_i18n::{Language, say};
 use reqwest::Method;
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::{Deserialize, Serialize};
 use tokio::time::timeout;
 use uuid::Uuid;
@@ -35,7 +35,8 @@ use crate::{draw, oidc};
 /// Somebody who is signed in looks at something.
 ///
 /// A page asks for this and there is no other way to the API, so there is no page that forgot to find out
-/// who is there. It cannot change anything: that takes a [`Change`].
+/// who is there. It cannot change anything: that takes a [`Change`]. All it can tell the API is that somebody was
+/// shown something: [`Visit::seen`].
 ///
 /// ```
 /// use axum::{Router, routing::get};
@@ -116,6 +117,14 @@ impl Visit {
         filter: &(impl Serialize + Sync),
     ) -> Answer<T> {
         self.get(&address(path, filter)).await
+    }
+
+    /// Tells the API that they are shown something, such as a message: `visit.seen(&path::read_message(id)).await`. It
+    /// is for an address that takes this for true once and changes nothing when it is told again.
+    ///
+    /// The page stands whether the API takes it or not. What it did not take is new to them again the next time.
+    pub async fn seen(&self, path: &str) {
+        let _: Answer<IgnoredAny> = self.call(Method::POST, path, None::<&()>).await;
     }
 
     /// Asks the API for everything that fits, page after page: `visit.all::<MedicationAnswer>(path, &filter)`.

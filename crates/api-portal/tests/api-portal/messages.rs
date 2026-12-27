@@ -73,6 +73,7 @@ async fn a_patient_reads_their_conversations_with_the_practice() {
                     author_name: None,
                     sent_at: first.sent_at,
                     body: text("Your results are ready to discuss."),
+                    unread: false,
                 },
                 MessageAnswer {
                     id: second.id,
@@ -80,11 +81,14 @@ async fn a_patient_reads_their_conversations_with_the_practice() {
                     author_name: Some(text("Exampla Newcomer")),
                     sent_at: second.sent_at,
                     body: text("Thank you."),
+                    // Their own words are nothing to read for them, whether the practice has read them or not.
+                    unread: false,
                 },
             ],
         }
     );
-    assert!(find(later.id).unread);
+    let later = find(later.id);
+    assert_eq!((later.unread, later.messages[0].unread), (true, true));
     let closed = find(closed.id);
     assert_eq!((closed.reply_supported, closed.unread), (false, false));
     let began: Instant = "2026-01-02T03:04:05.678Z".parse().unwrap();

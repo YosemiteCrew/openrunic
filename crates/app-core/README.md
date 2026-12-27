@@ -124,6 +124,9 @@ When the rest of the page is worth something without it, only that part fails:
 A list that did not come never looks like an empty one, because there is nothing to draw until there is
 an answer.
 
+To look at a page changes nothing. All that a page can tell the API is that somebody was shown something, such as a
+message: `visit.seen(&read_message(id)).await`. The page stands without an answer to it.
+
 ## A list with pages
 
 The number of the page stands in the address. The API says how many there are.

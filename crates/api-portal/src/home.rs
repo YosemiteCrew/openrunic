@@ -82,6 +82,7 @@ async fn read(caller: &mut Caller) -> Result<Json<HomeAnswer>, Problem> {
     let appointments = appointments::theirs(caller).await?;
     let threads = messages::theirs(caller, &patient).await?;
     let statements = statements::theirs(caller).await?;
+    let messages = threads.iter().flat_map(|thread| &thread.messages);
     Ok(Json(HomeAnswer {
         patient,
         next_appointment: appointments.upcoming.into_iter().next(),
@@ -90,7 +91,7 @@ async fn read(caller: &mut Caller) -> Result<Json<HomeAnswer>, Problem> {
             due_on: None,
             statement_count: statements.len(),
         },
-        unread_messages: threads.iter().filter(|thread| thread.unread).count(),
+        unread_messages: messages.filter(|message| message.unread).count(),
         action_items: Vec::new(),
         appointment_requests_supported: false,
     }))

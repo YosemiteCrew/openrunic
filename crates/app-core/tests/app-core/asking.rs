@@ -21,6 +21,7 @@ use crate::support::{complaint_of, says};
 const NUMBERS: &str = "/bff/v0/numbers";
 const NAMES: &str = "/bff/v0/names";
 const CHECK: &str = "/bff/v0/check";
+const SEEN: &str = "/bff/v0/numbers/seen";
 const TURNS: &str = "/bff/v0/agent/turns";
 
 /// What a page asks for.
@@ -95,6 +96,12 @@ async fn named(visit: Visit, Asked(asked): Asked<Many>) -> Answer {
         .map(|number| Uuid::from_u128(number.into()));
     let names: Vec<String> = visit.named(NAMES, ids).await;
     Ok(Page::new("Named", html! { p { (names.join(" and ")) } }))
+}
+
+/// A page with something new on it.
+async fn news(visit: Visit) -> Answer {
+    visit.seen(SEEN).await;
+    Ok(Page::new("News", html! { p { "Something new." } }))
 }
 
 async fn change(change: Change<()>) -> Answer<Reply> {
@@ -208,6 +215,7 @@ fn with(api: &str) -> Server {
         .route("/one/{id}", get(one))
         .route("/all", get(all))
         .route("/named", get(named))
+        .route("/news", get(news))
         .route("/change", post(change))
         .route("/check", post(check))
         .route("/ask", get(conversation).post(ask))
@@ -511,6 +519,29 @@ async fn a_change_can_be_answered_with_nothing_but_that_it_is_made() {
             .1
             .contains("It is not done.")
     );
+}
+
+#[tokio::test]
+async fn the_api_is_told_what_was_shown_and_the_page_stands_without_its_answer() {
+    let (api, server) = server().await;
+    let mut visitor = server.signed_in("patient-portal");
+    let steps: [fn(&StandIn); 4] = [
+        |api| api.answers("POST", SEEN, &json!({ "readAt": "2026-08-12T10:20:00Z" })),
+        |api| api.says_text("POST", SEEN, 204, ""),
+        |api| api.says("POST", SEEN, 409, &json!({ "title": "Conflict" })),
+        |api| api.is_silent("POST", SEEN),
+    ];
+    for (told, step) in (1..).zip(steps) {
+        step(&api);
+        visitor.open("/news").await;
+        assert_eq!(visitor.status(), 200);
+        visitor.sees("Something new.");
+        let asked = api.asked();
+        assert_eq!(asked.len(), told);
+        let last = &asked[told - 1];
+        assert_eq!((&*last.method, &*last.address), ("POST", SEEN));
+        assert_eq!(last.body, "");
+    }
 }
 
 #[tokio::test]

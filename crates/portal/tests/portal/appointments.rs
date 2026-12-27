@@ -60,7 +60,7 @@ async fn an_appointment_says_when_who_with_and_where() {
     card.says("Video call");
     card.says("When Thursday, September 3, 2026 at 09:30, 20 minutes");
     card.says("Who with Dr. Ada Okafor, Family medicine");
-    card.says("Where A video call");
+    card.says("Where A video call. The practice sends you your own link to get in.");
 }
 
 #[tokio::test]

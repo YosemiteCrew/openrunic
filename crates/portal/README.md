@@ -107,8 +107,12 @@ the practice are not written here, and without one that can be opened there is n
 **The box says that it is not for emergencies above itself,** where somebody reads it before they write, and the last lines
 of every page with the navigation say it as well.
 
-**A conversation is unread until the API says otherwise.** Opening it here changes nothing, because the API has no way to
-be told.
+**What the practice has said is read once its conversation was open.** The page tells the API, and stands also when the
+API does not take it: then the message is new again the next time. The conversation that is open has no mark, because
+somebody is reading it.
+
+**The button into a video call does not let anybody in by itself.** Each person has a link of their own, which the
+practice sends them, and that stands beside it.
 
 **There is one navigation for every width.** On a phone the same links stand at the lower edge. Two of them would be read
 out twice. What appears at that edge, such as the message about something that was done, stays above it:

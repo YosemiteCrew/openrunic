@@ -1,6 +1,7 @@
 //! The conversations of a patient with their care team, one of them open, and the box to answer in.
 
 use maud::{Html, html};
+use openrunic_api_inbox::path::read_message;
 use openrunic_api_portal::messages::{Author, MessageAnswer, NewReply, ThreadAnswer};
 use openrunic_api_portal::path;
 use openrunic_app_core::{
@@ -29,27 +30,32 @@ pub(crate) struct Draft {
 pub(crate) async fn show_first(visit: Visit) -> Answer {
     let t = visit.t;
     let threads: Vec<ThreadAnswer> = visit.get(path::MESSAGES).await?;
-    let body = match threads.first() {
-        Some(open) => conversations(t, &threads, open, &blank()),
-        None => html! {
-            (EmptyState {
-                title: say!(t, "portal.messages.empty.title"),
-                message: say!(t, "portal.messages.empty.message"),
-                icon: Some(Icon::Inbox),
-                action: None,
-            })
-        },
+    if let Some(open) = threads.first() {
+        return Ok(opened(&visit, &threads, open).await);
+    }
+    let nothing = html! {
+        (EmptyState {
+            title: say!(t, "portal.messages.empty.title"),
+            message: say!(t, "portal.messages.empty.message"),
+            icon: Some(Icon::Inbox),
+            action: None,
+        })
     };
-    Ok(page(t, body))
+    Ok(page(t, nothing))
 }
 
 pub(crate) async fn show(Id(id): Id, visit: Visit) -> Answer {
     let threads: Vec<ThreadAnswer> = visit.get(path::MESSAGES).await?;
     let open = find(&threads, id)?;
-    Ok(page(
-        visit.t,
-        conversations(visit.t, &threads, open, &blank()),
-    ))
+    Ok(opened(&visit, &threads, open).await)
+}
+
+/// The conversations with this one open. What the practice has said in it is read by that.
+async fn opened(visit: &Visit, threads: &[ThreadAnswer], open: &ThreadAnswer) -> Page {
+    for message in open.messages.iter().filter(|message| message.unread) {
+        visit.seen(&read_message(message.id)).await;
+    }
+    page(visit.t, conversations(visit.t, threads, open, &blank()))
 }
 
 pub(crate) async fn reply(Id(id): Id, change: Change<Draft>) -> Answer<Reply> {
@@ -169,7 +175,8 @@ fn line(t: Language, thread: &ThreadAnswer, is_open: bool) -> Html {
             aria-current=[is_open.then_some("true")] {
             span class="portal-thread-button__subject" {
                 (thread.subject)
-                @if thread.unread {
+                // Whoever looks at the one that is open is reading it.
+                @if thread.unread && !is_open {
                     " "
                     (Badge {
                         label: say!(t, "portal.messages.threads.unread"),

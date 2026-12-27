@@ -135,6 +135,7 @@ pub fn thread(number: u128, subject: &str) -> ThreadAnswer {
         author_name: name.map(str::to_owned),
         sent_at: sent_at.parse().unwrap(),
         body: body.to_owned(),
+        unread: false,
     };
     ThreadAnswer {
         id: id(number),

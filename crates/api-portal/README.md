@@ -31,6 +31,9 @@ An app uses the types and the addresses, and nothing else: what the server answe
 - **What nobody knows is `null` and never a guess.** An appointment that is not a video visit is not
   therefore in a room, a dose without its unit is no dose, and an explanation in everyday words is there
   when somebody has written one. Nobody has yet.
+- **What of a chart is meant for the patient is said in one place** for every way to it: in the list of tables of
+  [`openrunic-api-core`](../api-core/README.md). It leaves out what is not finished, what the staff write to each
+  other, and what is for a conversation first.
 - **What is not true is not shown.** A diagnosis that was ruled out, a medicine that nobody took, a
   vaccine that was not given and whatever was entered in error look like facts to somebody who reads
   them alone.

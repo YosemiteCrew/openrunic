@@ -16,6 +16,7 @@ jiff.workspace = true
 maud = "0.28"
 openrunic-api-assistant.workspace = true
 openrunic-api-core.workspace = true
+openrunic-api-inbox.workspace = true
 openrunic-api-portal.workspace = true
 openrunic-app-core.workspace = true
 openrunic-i18n.workspace = true

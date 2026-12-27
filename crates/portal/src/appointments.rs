@@ -94,7 +94,7 @@ fn card(t: Language, appointment: &AppointmentAnswer, overline: &str, rest: &Htm
             heading: Some(html! { (reason) }),
             level: HeadingLevel::H3,
             body: html! {
-                (facts(t, appointment, say!(t, "portal.appointment.videoDefault")))
+                (facts(t, appointment))
                 (rest)
             },
             id: &format!("appointment-{}", appointment.id),
@@ -103,8 +103,9 @@ fn card(t: Language, appointment: &AppointmentAnswer, overline: &str, rest: &Htm
     }
 }
 
-/// When it is, who it is with, and where. `video` is the place of one that takes place over a video call.
-pub(crate) fn facts(t: Language, appointment: &AppointmentAnswer, video: &str) -> Html {
+/// When it is, who it is with, and where. That of a video call says how somebody gets in, because the button that leads
+/// there does not let them in by itself.
+pub(crate) fn facts(t: Language, appointment: &AppointmentAnswer) -> Html {
     let who = match (&appointment.clinician, &appointment.department) {
         (Some(clinician), Some(department)) => say!(
             t,
@@ -116,7 +117,7 @@ pub(crate) fn facts(t: Language, appointment: &AppointmentAnswer, video: &str) -
         (None, None) => say!(t, "portal.appointment.careTeam").to_owned(),
     };
     let place = match (appointment.mode, &appointment.location) {
-        (Some(VisitMode::Video), _) => video,
+        (Some(VisitMode::Video), _) => say!(t, "portal.appointment.videoDefault"),
         (_, Some(location)) => location,
         (_, None) => say!(t, "portal.appointment.roomUnconfirmed"),
     };

@@ -131,7 +131,7 @@ fn differing<'a, T: PartialEq>(
 
 /// Writes a backup and deletes the ones that are too old.
 pub(crate) fn take(output: &mut Output) -> Result<bool, Error> {
-    output.line("Taking a backup")?;
+    output.line("Taking a backup");
     let started = Instant::now();
     let installation = Installation::open()?;
     let settings = &installation.settings;
@@ -165,21 +165,20 @@ pub(crate) fn take(output: &mut Output) -> Result<bool, Error> {
     output.line(format_args!(
         "  archive   {} ({size} MB)",
         archive.display()
-    ))?;
-    output.line(format_args!("  manifest  {}", path.display()))?;
+    ));
+    output.line(format_args!("  manifest  {}", path.display()));
     let tables = row_counts.len();
     output.line(format_args!(
         "  contents  {total_rows} rows across {tables} tables"
-    ))?;
-    output.line(format_args!("  took      {}", seconds(started.elapsed())))?;
+    ));
+    output.line(format_args!("  took      {}", seconds(started.elapsed())));
     if pruned > 0 {
         output.line(format_args!(
             "  pruned    {pruned} file(s) past the retention window"
-        ))?;
+        ));
     }
-    output.line("")?;
-    output
-        .line("A backup nobody has restored is a hypothesis. Run `openrunic-ops verify-backup`.")?;
+    output.line("");
+    output.line("A backup nobody has restored is a hypothesis. Run `openrunic-ops verify-backup`.");
     Ok(true)
 }
 
@@ -239,18 +238,18 @@ pub(crate) fn verify(arguments: &Arguments, output: &mut Output) -> Result<bool,
     if settings.database == SCRATCH {
         return Err(Error::ScratchInUse(SCRATCH));
     }
-    output.line(format_args!("Verifying {}", backup.path.display()))?;
-    output.line(format_args!("  taken {}", backup.manifest.created_at))?;
-    output.line("")?;
-    output.line("Restoring into a scratch database (the live one is not touched)")?;
+    output.line(format_args!("Verifying {}", backup.path.display()));
+    output.line(format_args!("  taken {}", backup.manifest.created_at));
+    output.line("");
+    output.line("Restoring into a scratch database (the live one is not touched)");
     let started = Instant::now();
     let checks = backup.verify(&installation)?;
-    output.line("")?;
+    output.line("");
     for check in &checks {
-        output.line(check.line("FAIL", 22))?;
+        output.line(check.line("FAIL", 22));
     }
-    output.line("")?;
-    output.line(format_args!("  verified in {}", seconds(started.elapsed())))?;
+    output.line("");
+    output.line(format_args!("  verified in {}", seconds(started.elapsed())));
     if checks.iter().all(|check| check.is_ok) {
         return Ok(true);
     }
@@ -258,7 +257,7 @@ pub(crate) fn verify(arguments: &Arguments, output: &mut Output) -> Result<bool,
         "\nThis backup is NOT restorable. Do not rely on it. Take a new one and\n\
          verify that instead; if it fails too, the problem is the database, not\n\
          the backup.",
-    )?;
+    );
     Ok(false)
 }
 
@@ -282,11 +281,11 @@ pub(crate) fn restore(arguments: &Arguments, output: &mut Output) -> Result<bool
              \n\
              Re-run with --yes when that is what you want, or use --into <database>\n\
              to restore alongside the live one instead."
-        ))?;
+        ));
         return Ok(false);
     }
-    output.line(format_args!("Restoring {}", backup.archive.display()))?;
-    output.line(format_args!("  into database {into}"))?;
+    output.line(format_args!("Restoring {}", backup.archive.display()));
+    output.line(format_args!("  into database {into}"));
     let started = Instant::now();
     // Whatever can be found out has to be found out before the data that is there now is gone.
     if !backup.is_unchanged()? {
@@ -305,10 +304,10 @@ pub(crate) fn restore(arguments: &Arguments, output: &mut Output) -> Result<bool
     let recorded = backup.manifest.total_rows;
     let is_complete = restored == recorded;
     let took = seconds(started.elapsed());
-    output.line(format_args!("\n  restored {restored} rows in {took}"))?;
-    output.line(format_args!("  manifest recorded {recorded} rows"))?;
+    output.line(format_args!("\n  restored {restored} rows in {took}"));
+    output.line(format_args!("  manifest recorded {recorded} rows"));
     if !is_complete {
-        output.line("\n  WARNING: the row count does not match the manifest.")?;
+        output.line("\n  WARNING: the row count does not match the manifest.");
     }
     if !is_live {
         return Ok(is_complete);
@@ -326,18 +325,18 @@ pub(crate) fn restore(arguments: &Arguments, output: &mut Output) -> Result<bool
              that the backup does not have, and none was applied. To go on with this release,\n\
              run `openrunic-ops upgrade`. To go back to an earlier one, check that out and run\n\
              `docker compose up --detach --build`."
-        ))?;
+        ));
         return Ok(false);
     }
-    output.line("\nPreparing the database for the API")?;
+    output.line("\nPreparing the database for the API");
     if !installation.migrate(output)? {
         output.line(
             "\nThe data is back, but the API cannot use it yet: preparing the database\n\
              failed. The output above says why. Then run `docker compose up --build migrate`.",
-        )?;
+        );
         return Ok(false);
     }
-    output.line("\nRestart the stack so the API reconnects: `docker compose restart api`.")?;
+    output.line("\nRestart the stack so the API reconnects: `docker compose restart api`.");
     Ok(is_complete)
 }
 

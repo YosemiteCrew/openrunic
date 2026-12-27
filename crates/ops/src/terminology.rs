@@ -23,18 +23,18 @@ pub(crate) fn terminology(arguments: &Arguments, output: &mut Output) -> Result<
     match arguments.first() {
         Some("verify") => {}
         first => {
-            output.line(USAGE)?;
+            output.line(USAGE);
             return Ok(matches!(first, None | Some("--help")));
         }
     }
     let (manifest, content) = (arguments.value("--manifest"), arguments.value("--content"));
     let (Some(manifest), Some(content)) = (manifest, content) else {
-        output.line("Both --manifest and --content are required.")?;
+        output.line("Both --manifest and --content are required.");
         return Ok(false);
     };
     let name = arguments.value("--format").unwrap_or("ndjson");
     let Ok(format) = Format::deserialize(Value::from(name)) else {
-        output.line(format_args!("Unknown format {name}. Use ndjson or tsv."))?;
+        output.line(format_args!("Unknown format {name}. Use ndjson or tsv."));
         return Ok(false);
     };
     let emit = arguments.value("--emit");
@@ -43,11 +43,11 @@ pub(crate) fn terminology(arguments: &Arguments, output: &mut Output) -> Result<
             if let Some(path) = emit {
                 write(&system, path)?;
             }
-            output.line(description(&system, emit))?;
+            output.line(description(&system, emit));
             Ok(true)
         }
         Err(refusal) => {
-            output.line(format_args!("Refused: {refusal}"))?;
+            output.line(format_args!("Refused: {refusal}"));
             Ok(false)
         }
     }

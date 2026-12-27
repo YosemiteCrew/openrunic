@@ -1,9 +1,9 @@
 //! Checking a code system before a row of it is written. Every code here is invented: a real one
 //! would put what is not allowed in this repository into it.
 
-use std::fs;
+use std::{fs, path::Path};
 
-use openrunic_ops::run;
+use openrunic_ops::{Error, run};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -150,6 +150,26 @@ fn the_rows_are_written_as_the_database_takes_them() {
         error,
         "~/out/rows.ndjson: No such file or directory (os error 2)\n"
     );
+}
+
+#[test]
+fn what_was_begun_is_finished_when_nobody_can_read_about_it_any_more() {
+    let folder = Folder::new();
+    let manifest = folder.write("manifest.json", manifest(CONTENT, &json!({})).to_string());
+    let content = folder.write("codes.ndjson", CONTENT);
+    let rows = folder.path().join("rows.ndjson");
+    let path = |path: &Path| path.to_str().unwrap().to_owned();
+    let words = ["terminology", "verify", "--manifest", "--content", "--emit"];
+    let [command, verify, by, of, to] = words.map(str::to_owned);
+    let (manifest, content, rows) = (path(&manifest), path(&content), path(&rows));
+    let arguments = [command, verify, by, manifest, of, content, to, rows];
+
+    // It says what it read before it writes a row, and already that finds no room.
+    let mut no_room: [u8; 0] = [];
+    let error = run(&arguments, &mut no_room.as_mut_slice()).unwrap_err();
+
+    assert!(matches!(error, Error::Output(_)), "{error}");
+    assert_eq!(folder.read("rows.ndjson").lines().count(), 2);
 }
 
 #[test]

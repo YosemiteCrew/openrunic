@@ -94,9 +94,9 @@ fn checks(installation: Option<&Path>) -> Result<[Check; 4], Error> {
 /// Says how each check went, and answers whether all is well.
 fn report(checks: &[Check], output: &mut Output) -> Result<bool, Error> {
     for check in checks {
-        output.line(check.line("FAIL", 20))?;
+        output.line(check.line("FAIL", 20));
         if let Some(fix) = check.fix.filter(|_| !check.is_ok) {
-            output.line(format_args!("        -> {fix}"))?;
+            output.line(format_args!("        -> {fix}"));
         }
     }
     Ok(checks.iter().all(|check| check.is_ok))
@@ -104,18 +104,18 @@ fn report(checks: &[Check], output: &mut Output) -> Result<bool, Error> {
 
 /// Says whether this machine has what an installation needs.
 pub(crate) fn doctor(output: &mut Output) -> Result<bool, Error> {
-    output.line("Checking prerequisites\n")?;
+    output.line("Checking prerequisites\n");
     report(&checks(find()?.as_deref())?, output)
 }
 
 /// Installs openrunic, from the checks to a practice that somebody can be booked into.
 pub(crate) fn setup(arguments: &Arguments, output: &mut Output) -> Result<bool, Error> {
     let started = Instant::now();
-    output.line("openrunic self-host install\n")?;
+    output.line("openrunic self-host install\n");
     let root = find()?;
     let is_all_well = report(&checks(root.as_deref())?, output)?;
     let Some(root) = root.filter(|_| is_all_well) else {
-        output.line("\nFix the failures above and run this again.")?;
+        output.line("\nFix the failures above and run this again.");
         return Ok(false);
     };
 
@@ -125,19 +125,19 @@ pub(crate) fn setup(arguments: &Arguments, output: &mut Output) -> Result<bool, 
         missing,
     } = prepare(&root)?;
     let found = if is_new { "created" } else { "found  " };
-    output.line(format_args!("\n  {found}  {}", root.join(".env").display()))?;
+    output.line(format_args!("\n  {found}  {}", root.join(".env").display()));
     if !generated.is_empty() {
         // Their names. What they are is in the file, which only its owner can read.
         output.line(format_args!(
             "  generated secrets for: {}",
             generated.join(", ")
-        ))?;
+        ));
     }
     if !missing.is_empty() {
         let missing = missing.join(", ");
         output.line(format_args!(
             "  note: .env is missing keys the template has: {missing}"
-        ))?;
+        ));
     }
 
     let builds = !arguments.has("--skip-build");
@@ -148,7 +148,7 @@ pub(crate) fn setup(arguments: &Arguments, output: &mut Output) -> Result<bool, 
     };
     output.line(format_args!(
         "\n{start}\n  (first run compiles the whole workspace; later runs reuse the layers)\n"
-    ))?;
+    ));
     let installation = Installation::at(root)?;
     let mut up = vec!["--detach", "--wait"];
     if builds {
@@ -158,12 +158,12 @@ pub(crate) fn setup(arguments: &Arguments, output: &mut Output) -> Result<bool, 
         output.line(
             "\nThe stack did not start. The output above names the failing container.\n\
              `docker compose logs migrate` is usually the informative one.",
-        )?;
+        );
         return Ok(false);
     }
 
     let settings = &installation.settings;
-    output.line("\nVerifying the install")?;
+    output.line("\nVerifying the install");
     let counts = installation.session(&settings.database)?.row_counts()?;
     let count = |table| counts.get(table).copied().unwrap_or_default();
     let (patients, appointments) = (count("Patient"), count("Appointment"));
@@ -173,7 +173,7 @@ pub(crate) fn setup(arguments: &Arguments, output: &mut Output) -> Result<bool, 
         detail: format!("{patients} patients, {appointments} appointments"),
         fix: None,
     };
-    output.line(practice.line("", 20))?;
+    output.line(practice.line("", 20));
     output.line(format_args!(
         "
   ------------------------------------------------------------
@@ -197,6 +197,6 @@ pub(crate) fn setup(arguments: &Arguments, output: &mut Output) -> Result<bool, 
         took = seconds(started.elapsed()),
         web = settings.web_port,
         api = settings.api_port,
-    ))?;
+    ));
     Ok(true)
 }

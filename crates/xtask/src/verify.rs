@@ -32,8 +32,8 @@ pub const STEPS: &[&str] = &[
     // What only a browser runs is left out of every other build.
     "cargo clippy --package openrunic-client --target wasm32-unknown-unknown --locked -- -D warnings",
     "cargo doc --workspace --no-deps --locked",
-    // What drives a browser has tests that need one.
-    "cargo test --workspace --exclude openrunic-browser-tests --locked",
+    // The tests of these two open pages in a browser.
+    "cargo test --workspace --exclude openrunic-browser-tests --exclude openrunic-client-files --locked",
 ];
 
 /// Everything else that CI runs with cargo or with this program, and every other task, by how the
@@ -68,6 +68,10 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     ),
     (
         "cargo run --locked --package openrunic-browser-tests",
+        "it needs a browser",
+    ),
+    (
+        "cargo test --locked --package openrunic-client-files",
         "it needs a browser",
     ),
     (

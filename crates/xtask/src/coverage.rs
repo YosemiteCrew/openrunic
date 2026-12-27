@@ -247,7 +247,7 @@ fn judge(root: &Path, files: &BTreeMap<String, Numbers>) -> Result<(), Failure> 
     }
     println!(
         "  {LEFT_OUT} is not held to the bar, because only a build for a browser has it. \
-         crates/browser-tests drives it there."
+         The tests of crates/client-files drive it there."
     );
     if problems.is_empty() {
         println!("coverage: every crate has at least {BAR}% of each.");

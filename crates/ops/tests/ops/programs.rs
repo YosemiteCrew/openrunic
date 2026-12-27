@@ -3,8 +3,8 @@
 
 use std::{
     fs,
-    io::{BufRead, BufReader, pipe},
-    process::{Command, Stdio},
+    io::{BufRead, BufReader, Read, pipe},
+    process::{Command, ExitStatus, Stdio},
     thread,
     time::{Duration, Instant},
 };
@@ -220,6 +220,21 @@ fn restoring(up: &str) -> (Installation, Database, std::process::Child) {
     (installation, database, child)
 }
 
+/// Waits until it has ended, and ends it after two minutes. One that waits for ever would keep every
+/// test after it waiting.
+fn end(child: &mut std::process::Child) -> ExitStatus {
+    let started = Instant::now();
+    loop {
+        if let Some(ended) = child.try_wait().unwrap() {
+            return ended;
+        }
+        if started.elapsed() > Duration::from_secs(120) {
+            child.kill().unwrap();
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
 #[test]
 fn what_containers_say_is_shown_while_they_say_it() {
     // It does not go on before somebody has read the first line, or gives up after ten seconds.
@@ -251,30 +266,27 @@ fn a_command_goes_on_when_nobody_reads_what_containers_complain_about() {
     let (_installation, _database, mut child) =
         restoring("head -c 1000000 /dev/zero >&2; echo containers are up");
     drop(child.stderr.take());
-    let started = Instant::now();
-    let ended = loop {
-        if let Some(ended) = child.try_wait().unwrap() {
-            break ended;
-        }
-        if started.elapsed() > Duration::from_secs(120) {
-            child.kill().unwrap();
-        }
-        thread::sleep(Duration::from_millis(50));
-    };
+    let ended = end(&mut child);
     assert!(ended.success(), "{ended}");
 }
 
 #[test]
-fn a_command_ends_when_nobody_reads_what_it_says_any_more() {
-    let (_installation, _database, mut child) = restoring("yes");
-    let mut lines = BufReader::new(child.stdout.take().unwrap())
-        .lines()
-        .map(Result::unwrap);
-    lines.find(|line| line == "y").unwrap();
-    drop(lines);
-    let output = child.wait_with_output().unwrap();
-    assert_eq!(output.status.code(), Some(1));
-    let error = String::from_utf8(output.stderr).unwrap();
+fn a_restore_is_finished_when_nobody_reads_about_it_any_more() {
+    // Stopped in the middle, it would leave a database behind that the API cannot use. What the
+    // container says is more than fits into a pipe, so it only ends when somebody takes it away.
+    let up = "head -c 1000000 /dev/zero; echo yes > \"${0%/*}/../prepared\"";
+    let (installation, _database, mut child) = restoring(up);
+    let mut output = child.stdout.take().unwrap();
+    output.read_exact(&mut [0; "Restoring".len()]).unwrap();
+    drop(output);
+
+    let ended = end(&mut child);
+
+    assert_eq!(installation.folder.read("prepared"), "yes\n");
+    // Something of what it said was lost, and whoever started it has to know.
+    assert_eq!(ended.code(), Some(1));
+    let mut error = String::new();
+    child.stderr.unwrap().read_to_string(&mut error).unwrap();
     assert!(
         error.starts_with("The output could not be written: "),
         "{error}"

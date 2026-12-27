@@ -98,7 +98,7 @@ impl Installation {
     pub(crate) fn up(&self, arguments: &[&str], output: &mut Output) -> Result<bool, Error> {
         let mut command = self.compose(&["up"]);
         command.args(arguments);
-        stream(command, output.0, &mut io::stderr(), Error::Output)
+        stream(command, output, &mut io::stderr(), Error::Output)
     }
 }
 

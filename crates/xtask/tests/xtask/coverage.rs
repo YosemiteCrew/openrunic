@@ -118,7 +118,7 @@ fn crates_that_reach_the_bar_are_listed_with_their_numbers() {
                   ledger                 95.00%   95.00%   97.00%\n  \
                   web-front              95.00%   95.00%  100.00%\n  \
                   crates/client/src/browser/ is not held to the bar, because only a build for a \
-                  browser has it. crates/browser-tests drives it there.\n\
+                  browser has it. The tests of crates/client-files drive it there.\n\
                   coverage: every crate has at least 95% of each.\n"
                 .to_owned(),
             err: String::new(),

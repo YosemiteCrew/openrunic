@@ -165,59 +165,58 @@ fn preflight(installation: &Installation) -> Result<(Plan, [Check; 4]), Error> {
 /// Says what an upgrade would do, and does it when told to.
 pub(crate) fn upgrade(arguments: &Arguments, output: &mut Output) -> Result<bool, Error> {
     let installation = Installation::open()?;
-    output.line("Upgrade pre-flight\n")?;
+    output.line("Upgrade pre-flight\n");
     let (plan, checks) = preflight(&installation)?;
     for check in &checks {
-        output.line(check.line("WARN", 22))?;
+        output.line(check.line("WARN", 22));
     }
     let path = if plan.needs_a_window() {
         "maintenance-window"
     } else {
         "zero-downtime"
     };
-    output.line(format_args!("\n  path: {path}\n  {}", plan.reason()))?;
+    output.line(format_args!("\n  path: {path}\n  {}", plan.reason()));
     if plan.needs_a_window() {
         output.line(
             "\n  Destructive migrations cannot be applied under live traffic. The\
              \n  procedure is in docs/ops-runbook.md, \"When the plan is destructive\".\
              \n  In short: take and verify a backup, stop the web and api containers,\
              \n  apply, restart.",
-        )?;
+        );
     }
 
     let failed: Vec<_> = checks.iter().filter(|check| !check.is_ok).collect();
     if !failed.is_empty() {
-        output.line("")?;
+        output.line("");
     }
     for check in &failed {
-        output.line(format_args!("  {} did not pass.", check.name))?;
+        output.line(format_args!("  {} did not pass.", check.name));
         if let Some(fix) = check.fix {
-            output.line(format_args!("    {fix}"))?;
+            output.line(format_args!("    {fix}"));
         }
     }
     let (apply, force) = (arguments.has("--apply"), arguments.has("--force"));
     match decide(failed.is_empty(), apply, force) {
         Decision::DryRun => {
-            output.line("\n  Dry run. Nothing has been applied.")?;
+            output.line("\n  Dry run. Nothing has been applied.");
             output.line(if failed.is_empty() {
                 "  Re-run with --apply to perform the upgrade."
             } else {
                 "  Clear the failures above, then re-run with --apply."
-            })?;
+            });
             return Ok(true);
         }
         Decision::Blocked => {
-            output
-                .line("\n  Nothing has been applied. Re-run with --apply --force to override.")?;
+            output.line("\n  Nothing has been applied. Re-run with --apply --force to override.");
             return Ok(false);
         }
         Decision::Apply { overridden: true } => {
-            output.line("\n  --force given: continuing anyway.")?;
+            output.line("\n  --force given: continuing anyway.");
         }
         Decision::Apply { overridden: false } => {}
     }
 
-    output.line("\nApplying")?;
+    output.line("\nApplying");
     let started = Instant::now();
     // The tables first and the containers after them. In this order the version that is running
     // never misses anything: it only does not know what is new.
@@ -225,16 +224,16 @@ pub(crate) fn upgrade(arguments: &Arguments, output: &mut Output) -> Result<bool
         output.line(
             "\nMigrations failed. The previous containers are still running and still\n\
              serving. Nothing has been replaced.",
-        )?;
+        );
         return Ok(false);
     }
     if !installation.up(&["--detach", "--build", "--wait", "api", "web"], output)? {
-        output.line("\nThe new containers did not become healthy. `docker compose logs api`.")?;
+        output.line("\nThe new containers did not become healthy. `docker compose logs api`.");
         return Ok(false);
     }
     output.line(format_args!(
         "\nUpgrade complete in {}.",
         seconds(started.elapsed())
-    ))?;
+    ));
     Ok(true)
 }

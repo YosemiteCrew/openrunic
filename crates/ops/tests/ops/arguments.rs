@@ -43,9 +43,10 @@ fn a_command_that_does_not_exist_is_a_mistake() {
 }
 
 #[test]
-fn an_output_nobody_reads_any_more_ends_the_command() {
+fn a_command_whose_output_was_lost_does_not_end_well() {
     let mut room = [0; 8];
     let error = run(&[], &mut room.as_mut_slice()).unwrap_err();
+    assert_eq!(&room, b"openruni");
     assert!(matches!(error, Error::Output(_)), "{error}");
     assert!(
         error

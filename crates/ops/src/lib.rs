@@ -18,7 +18,7 @@ pub mod upgrade;
 
 use std::{
     fmt::Display,
-    io::Write,
+    io::{self, Write},
     path::{Component, Path, PathBuf},
     time::Duration,
 };
@@ -46,15 +46,18 @@ const USAGE: &str = "openrunic-ops <command>
 ///
 /// # Errors
 ///
-/// When it had to stop.
+/// When it had to stop, and when it did not but something of what it said could not be written.
 pub fn run(arguments: &[String], output: &mut dyn Write) -> Result<bool, Error> {
-    let output = &mut Output(output);
+    let output = &mut Output {
+        to: output,
+        lost: None,
+    };
     let (command, rest) = match arguments {
         [command, rest @ ..] => (command.as_str(), rest),
         [] => ("--help", arguments),
     };
     let arguments = &Arguments(rest);
-    match command {
+    let done = match command {
         "doctor" => setup::doctor(output),
         "setup" => setup::setup(arguments, output),
         "backup" => backup::take(output),
@@ -64,10 +67,14 @@ pub fn run(arguments: &[String], output: &mut dyn Write) -> Result<bool, Error> 
         "lint-migrations" => lint_migrations(arguments, output),
         "terminology" => terminology::terminology(arguments, output),
         _ => {
-            output.line(USAGE)?;
+            output.line(USAGE);
             Ok(command == "--help")
         }
-    }
+    }?;
+    output
+        .lost
+        .take()
+        .map_or(Ok(done), |cause| Err(Error::Output(cause)))
 }
 
 /// Reports every migration that takes something away.
@@ -94,9 +101,9 @@ fn lint_migrations(arguments: &Arguments, output: &mut Output) -> Result<bool, E
         .iter()
         .all(|migration| migration.findings.is_empty());
     if arguments.has("--annotate") && !is_clean {
-        output.line(report.annotations(shown))?;
+        output.line(report.annotations(shown));
     }
-    output.line(report.describe(shown))?;
+    output.line(report.describe(shown));
     Ok(is_clean || !arguments.has("--strict"))
 }
 
@@ -134,11 +141,33 @@ impl Arguments<'_> {
 }
 
 /// Where a command says what it does.
-struct Output<'a>(&'a mut dyn Write);
+///
+/// What was begun is finished, whether or not anybody can read about it any more. A restore that
+/// stopped because its output has nowhere to go would leave a database behind that the API cannot
+/// use. So what cannot be written is lost, and how the command ends says that it was.
+struct Output<'a> {
+    to: &'a mut dyn Write,
+    /// Why the first of it could not be written.
+    lost: Option<io::Error>,
+}
 
 impl Output<'_> {
-    fn line(&mut self, text: impl Display) -> Result<(), Error> {
-        writeln!(self.0, "{text}").map_err(Error::Output)
+    fn line(&mut self, text: impl Display) {
+        // This is the one below, which takes everything.
+        let _ = writeln!(self, "{text}");
+    }
+}
+
+impl Write for Output<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if self.lost.is_none() {
+            self.lost = self.to.write_all(bytes).err();
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
     }
 }
 

@@ -21,7 +21,7 @@
 //! A row is read from the JSON that Postgres makes of it, so a field has the name and the kind of
 //! its column. A test compares the two for every table.
 
-#![allow(
+#![expect(
     missing_docs,
     reason = "a column whose name says what it holds has nothing to add"
 )]

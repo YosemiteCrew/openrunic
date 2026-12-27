@@ -501,7 +501,10 @@ fn a_type_with_a_rule_of_its_own_is_reported_where_it_is() {
 fn an_enum_without_a_tag_says_itself_what_it_takes() {
     #[derive(Debug, Deserialize, JsonSchema)]
     #[serde(untagged, expecting = "must be a quantity or a word")]
-    #[allow(dead_code)]
+    #[expect(
+        dead_code,
+        reason = "only whether it can be read is asked, and never what is in it"
+    )]
     enum Amount {
         Measured(Tenths),
         Said(String),

@@ -206,7 +206,10 @@ fn settle_number(
 
 /// The number, when it is a whole one. `2.0` is, to whoever wrote it and to JSON.
 pub(crate) fn whole(number: &Number) -> Option<i128> {
-    #[allow(clippy::cast_possible_truncation)]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a number too large for this becomes the largest there is, which no limit lets through"
+    )]
     let from_float = |float: f64| (float.fract() == 0.0).then_some(float as i128);
     number.as_i128().or_else(|| from_float(number.as_f64()?))
 }

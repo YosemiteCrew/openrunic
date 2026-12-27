@@ -607,3 +607,113 @@ async fn a_part_of_a_payment_says_which_visit_it_was_for() {
         assert_eq!(part.services, services);
     }
 }
+
+/// So much for one charge on a statement, the way an app sends it, unless this says something else.
+fn paid_towards(statement: &Statement, charge: Uuid, cents: i32, except: &Value) -> Value {
+    let part = json!({
+        "patientId": statement.patient_id, "chargeItemId": charge, "amountCents": cents,
+    });
+    let payment = json!({
+        "id": Uuid::now_v7(), "patientId": statement.patient_id, "source": "PATIENT",
+        "method": "CASH", "status": "POSTED", "amountCents": cents, "allocations": [part],
+        "settles": true,
+    });
+    with(payment, except)
+}
+
+/// The statement about 25 dollars, and the charge on it that is open.
+async fn twenty_five_dollars(demo: &Demo) -> (Statement, Uuid) {
+    let statement = owed(demo, 2_500).await;
+    let open = line(demo, &statement).await.open;
+    (statement, open[0].charge_item_id.unwrap())
+}
+
+#[tokio::test]
+async fn a_statement_moves_with_a_payment_when_that_is_said() {
+    let demo = clinic_day().await;
+    let (bill, charge) = twenty_five_dollars(&demo).await;
+    let biller = demo.signed_in_as("biller");
+    let says = async || row::<Statement>(&demo, bill.id).await.balance_cents;
+    let record = async |except: Value| {
+        let payment = paid_towards(&bill, charge, 500, &except);
+        let answer = biller.post(path::PAYMENTS, &payment).await;
+        assert_eq!(answer.status, 201, "{answer}");
+        answer.json::<PaymentAnswer>().unwrap().id
+    };
+    let becomes = async |address: String, said: Value| {
+        let answer = biller.post(&address, &said).await;
+        assert_eq!(answer.status, 200, "{answer}");
+    };
+    let settles = || json!({ "settles": true });
+
+    let apart = record(json!({ "settles": false })).await;
+    assert_eq!(says().await, 2_500);
+    // It says 5 dollars more than its visit from now on, and moves by what is paid all the same.
+    let first = record(json!({})).await;
+    assert_eq!(says().await, 2_000);
+    let pending = record(json!({ "status": "PENDING" })).await;
+    assert_eq!(says().await, 2_000);
+    becomes(path::post_payment(pending), settles()).await;
+    assert_eq!(says().await, 1_500);
+
+    becomes(path::void_payment(pending), settles()).await;
+    assert_eq!(says().await, 2_000);
+    becomes(path::refund_payment(first), settles()).await;
+    assert_eq!(says().await, 2_500);
+    becomes(path::void_payment(apart), json!({})).await;
+    assert_eq!(says().await, 2_500);
+    assert_eq!(line(&demo, &bill).await.outstanding_cents, 2_500);
+}
+
+/// Nobody asks for the money any more, so what the statement said last is what was given up.
+#[tokio::test]
+async fn a_statement_that_was_given_up_stays_as_it_was_written_down() {
+    let demo = clinic_day().await;
+    let (bill, charge) = twenty_five_dollars(&demo).await;
+    let this = Filter::default().is("id", bill.id);
+    alter::<Statement>(&demo, &this, json!({ "status": "WRITTEN_OFF" })).await;
+    let payment = paid_towards(&bill, charge, 500, &json!({}));
+    let answer = demo
+        .signed_in_as("biller")
+        .post(path::PAYMENTS, &payment)
+        .await;
+    assert_eq!(answer.status, 201, "{answer}");
+    assert_eq!(row::<Statement>(&demo, bill.id).await.balance_cents, 2_500);
+}
+
+#[tokio::test]
+async fn two_people_who_take_a_payment_at_the_same_moment_are_both_on_the_statement() {
+    let demo = clinic_day().await;
+    let (bill, charge) = twenty_five_dollars(&demo).await;
+    let (one, other) = (demo.signed_in_as("biller"), demo.signed_in_as("biller"));
+    let pays = |cents| paid_towards(&bill, charge, cents, &json!({}));
+    let (first, second) = (pays(300), pays(400));
+    let (first, second) = tokio::join!(
+        one.post(path::PAYMENTS, &first),
+        other.post(path::PAYMENTS, &second)
+    );
+    assert_eq!([first.status, second.status], [201; 2], "{first}\n{second}");
+    let bill: Statement = row(&demo, bill.id).await;
+    assert_eq!(bill.balance_cents, 1_800);
+}
+
+#[tokio::test]
+async fn a_payment_that_is_sent_twice_is_recorded_once() {
+    let demo = clinic_day().await;
+    let (bill, charge) = twenty_five_dollars(&demo).await;
+    let (one, other) = (demo.signed_in_as("biller"), demo.signed_in_as("biller"));
+    let payment = paid_towards(&bill, charge, 500, &json!({}));
+    let (first, second) = tokio::join!(
+        one.post(path::PAYMENTS, &payment),
+        other.post(path::PAYMENTS, &payment)
+    );
+    let mut statuses = [first.status, second.status];
+    statuses.sort_unstable();
+    assert_eq!(statuses, [201, 409], "{first}\n{second}");
+    let later = one.post(path::PAYMENTS, &payment).await;
+    assert_eq!(later.status, 409, "{later}");
+    let bill_now = line(&demo, &bill).await;
+    assert_eq!(bill_now.outstanding_cents, 2_000);
+    let bill: Statement = row(&demo, bill.id).await;
+    assert_eq!(bill.balance_cents, 2_000);
+}

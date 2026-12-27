@@ -406,6 +406,31 @@ async fn a_task_leaves_the_inbox_it_was_in_when_somebody_else_is_given_it() {
     assert_eq!(wrong(&nobody), ["assigneeUserId: there is no such record"]);
 }
 
+/// Two colleagues take the same task from their team. The second must not take it from the first without a word.
+#[tokio::test]
+async fn a_change_can_ask_that_the_task_is_still_the_one_that_was_seen() {
+    let demo = practice().await;
+    let (clinician, colleague) = (demo.signed_in_as("clinician"), colleague(&demo).await);
+    let read = task(&demo, for_a_team()).await;
+    let seen = |task: &Task| format!("{}?unchangedSince={}", path::task(task.id), task.updated_at);
+    let mine = for_a_person(clinician.user);
+    let taken = clinician.patch(&seen(&read), &mine).await;
+    assert_eq!(taken.status, 200, "{taken}");
+    let taken = row::<Task>(&demo, read.id).await;
+
+    let theirs = for_a_person(colleague.user);
+    let sentence = "Somebody has changed this task since it was read. Read it again first.";
+    let answer = colleague.patch(&seen(&read), &theirs).await;
+    assert_eq!(refused(&answer, 409), sentence);
+    assert_eq!(row::<Task>(&demo, read.id).await, taken);
+
+    // Whoever has seen that it is taken can still give it to somebody else.
+    let given = colleague.patch(&seen(&taken), &theirs).await;
+    assert_eq!(given.status, 200, "{given}");
+    let given = row::<Task>(&demo, read.id).await;
+    assert_eq!(given.assignee_user_id, Some(colleague.user));
+}
+
 #[tokio::test]
 async fn nobody_is_given_a_task_beside_whoever_has_it() {
     let demo = practice().await;

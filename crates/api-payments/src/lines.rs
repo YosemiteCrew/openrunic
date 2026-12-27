@@ -8,7 +8,7 @@
 use std::{collections::BTreeMap, iter::successors};
 
 use openrunic_api_core::{
-    About, Caller, Id, Json, Method, Page, Permission, Problem, Route, needs,
+    About, Caller, Held, Id, Json, Method, Page, Permission, Problem, Route, needs,
 };
 use openrunic_database::{
     Filter, Order,
@@ -20,9 +20,10 @@ use openrunic_database::{
 use openrunic_schema::Day;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use uuid::Uuid;
 
-use crate::path;
+use crate::{path, statements::SCHEDULED};
 
 /// What a patient owes for one visit.
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
@@ -92,6 +93,57 @@ async fn lines(
     let statement: Statement = caller.read(id).await?;
     let ledger = Ledger::of(caller, &statement).await?;
     Ok(Json(Page::whole(ledger.lines(), 500)))
+}
+
+/// Statements that somebody still has to pay, with what was open on their visits before a payment moved.
+/// Nobody else can change one of them until this request is over.
+pub(crate) struct Owed(Vec<(Held<Statement>, i64)>);
+
+impl Owed {
+    /// The statements of these patients, or none of them when they are to stay as they are.
+    pub(crate) async fn of(
+        caller: &mut Caller,
+        settles: Option<bool>,
+        patients: impl Iterator<Item = Uuid>,
+    ) -> Result<Self, Problem> {
+        let patients = patients.filter(|_| settles == Some(true));
+        let theirs = Filter::default()
+            .is_one_of("patientId", patients)
+            .is_one_of("status", SCHEDULED);
+        // Everybody takes them in the same order. So of two payments for one patient one waits, and never both.
+        let found: Vec<Statement> = caller.all(&theirs, &[Order::Rising("id")]).await?;
+        let mut owed = Vec::new();
+        for statement in found {
+            let statement = caller.hold::<Statement>(statement.id).await?;
+            if SCHEDULED.contains(&statement.status) {
+                let open = outstanding(caller, &statement).await?;
+                owed.push((statement, open));
+            }
+        }
+        Ok(Self(owed))
+    }
+
+    /// Moves each balance by as much as its visits have moved.
+    ///
+    /// It is not set to what they come to. Whoever has no grant for a site does not see the visits there, and
+    /// a balance that another program brought along has no visits at all.
+    pub(crate) async fn settle(self, caller: &mut Caller) -> Result<(), Problem> {
+        for (statement, before) in self.0 {
+            let moved = outstanding(caller, &statement).await? - before;
+            if moved != 0 {
+                let balance = i64::from(statement.balance_cents) + moved;
+                let settled = json!({ "balanceCents": balance });
+                caller.update(statement, &settled).await?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// What the visits of a statement come to.
+async fn outstanding(caller: &mut Caller, statement: &Statement) -> Result<i64, Problem> {
+    let lines = Ledger::of(caller, statement).await?.lines();
+    Ok(lines.iter().map(|line| line.outstanding_cents).sum())
 }
 
 /// Whose money an allocation is about.

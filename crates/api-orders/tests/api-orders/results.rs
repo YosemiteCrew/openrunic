@@ -49,6 +49,7 @@ async fn a_report_gets_the_usual_where_nothing_is_said() {
         "reviewedById": null,
         "reviewedAt": null,
         "analyteCount": 0,
+        "unsettledCount": 0,
         "mostAbnormal": null,
         "createdAt": report.created_at,
         "updatedAt": report.updated_at,
@@ -501,6 +502,35 @@ async fn a_report_says_which_of_its_values_is_furthest_from_normal() {
 }
 
 #[tokio::test]
+async fn a_report_says_how_many_of_its_values_are_not_final() {
+    let clinic = Clinic::open().await;
+    let doctor = clinic.doctor();
+    let in_state = |sequence, status| potassium(sequence, 4.2, json!({ "status": status }));
+    let without_a_number = |sequence, more| {
+        let mut analyte = potassium(sequence, 4.2, more);
+        analyte.as_object_mut().unwrap().remove("valueNumber");
+        analyte
+    };
+    let results = json!([
+        in_state(0, "FINAL"),
+        in_state(1, "AMENDED"),
+        in_state(2, "CORRECTED"),
+        without_a_number(3, json!({ "valueText": "none seen" })),
+        // Five without a value that stays, and the last of them is final all the same.
+        in_state(4, "REGISTERED"),
+        in_state(5, "PRELIMINARY"),
+        in_state(6, "CANCELLED"),
+        in_state(7, "ENTERED_IN_ERROR"),
+        without_a_number(8, json!({})),
+    ]);
+    let new = with(clinic.testina.new_report(), json!({ "results": results }));
+    let expected = json!({ "analyteCount": 9, "unsettledCount": 5, "mostAbnormal": null });
+    let answer = doctor.post(path::RESULTS, &new).await;
+    says(&answer, 201, &expected);
+    says(&doctor.get(answer.header("location")).await, 200, &expected);
+}
+
+#[tokio::test]
 async fn an_analyte_comes_with_what_it_was_the_last_times() {
     let clinic = Clinic::open().await;
     let doctor = clinic.doctor();
@@ -629,6 +659,33 @@ async fn a_report_is_signed_off_once() {
     let task: Task = clinic.row(task.id).await;
     assert_eq!(task.completed_by_id, report.reviewed_by_id);
     assert_eq!(task.completed_at, report.reviewed_at);
+}
+
+/// The laboratory corrects a report while somebody reads it. Nobody's name may stand under what they have not seen.
+#[tokio::test]
+async fn a_signature_can_ask_that_the_report_is_still_the_one_that_was_read() {
+    let clinic = Clinic::open().await;
+    let doctor = clinic.doctor();
+    let read = report(&clinic, json!({})).await;
+    let step = path::review_result(read.id);
+    let seen = |report: &DiagnosticReport| format!("{step}?unchangedSince={}", report.updated_at);
+    let correction = json!({ "status": "CORRECTED", "abnormalFlag": "CRITICAL" });
+    changes_only(&doctor, &path::result(read.id), &correction).await;
+    let corrected: DiagnosticReport = clinic.row(read.id).await;
+
+    let problem = refused(&just(&doctor, &seen(&read)).await, 409);
+    let expected = "Somebody has changed this report since it was read. Read it again first.";
+    assert_eq!(
+        (problem.kind, problem.detail.as_str()),
+        (Kind::Conflict, expected)
+    );
+    assert_eq!(clinic.row::<DiagnosticReport>(read.id).await, corrected);
+
+    // Whoever has read it again signs it, and hears after that what everybody hears.
+    let signed: ReportAnswer = told(&just(&doctor, &seen(&corrected)).await, 200);
+    assert_eq!(signed.reviewed_by_id, Some(doctor.user));
+    let again = refused(&just(&doctor, &seen(&corrected)).await, 409);
+    assert_eq!(again.detail, "That result has already been reviewed.");
 }
 
 #[tokio::test]

@@ -26,7 +26,7 @@ fn what_an_app_writes_is_what_the_server_reads() {
     let id = Uuid::now_v7();
     let at = "2026-08-12T10:00:00.000Z";
     there_and_back::<NewPayment>(&json!({
-        "patientId": id, "payerId": id, "remittanceId": id, "source": "PAYER_ERA",
+        "id": id, "patientId": id, "payerId": id, "remittanceId": id, "source": "PAYER_ERA",
         "method": "EFT", "status": "POSTED", "amountCents": 5_000, "currency": "USD",
         "reference": "CHK-1042", "adapterRef": "test-reference", "receivedAt": at,
         "note": "By post",
@@ -35,6 +35,7 @@ fn what_an_app_writes_is_what_the_server_reads() {
             "amountCents": -100, "adjustmentGroupCode": "CO", "adjustmentReasonCode": "45",
             "appliedAt": at, "note": "Contract.",
         }],
+        "settles": true,
     }))
     .unwrap();
     there_and_back::<PaymentChange>(&json!({
@@ -43,7 +44,7 @@ fn what_an_app_writes_is_what_the_server_reads() {
         "note": "By post",
     }))
     .unwrap();
-    there_and_back::<PaymentMove>(&json!({ "note": "Paid twice" })).unwrap();
+    there_and_back::<PaymentMove>(&json!({ "note": "Paid twice", "settles": true })).unwrap();
     there_and_back::<NewStatement>(&json!({
         "patientId": id, "status": "SENT", "balanceCents": 14_500, "currency": "USD",
         "dunningCycle": 1, "lastNoticeAt": at, "holdUntil": at, "holdReason": "Disputed.",

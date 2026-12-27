@@ -63,7 +63,14 @@ let found: Page<StatementAnswer> = /* what the server answers to GET address */;
   how much of it is for the patient, and what is on no claim is for the patient as a whole. A claim that
   waits for its insurer asks the patient for nothing, and so does one that is to be billed once more. It
   stops counting when it is void or another one has taken its place. A payment counts as long as it is
-  posted. The balance on the statement stays what the patient was told, until somebody corrects it.
+  posted. The balance on the statement stays what the patient was told, until somebody
+  corrects it.
+- **A payment can move the balance of its statements as well.** Whoever records, voids or refunds one with
+  `settles` gets both in one step or neither. The balance moves by as much as the visits have moved. It is
+  not set to what they come to, because a balance from another program has no visits, and a visit at a site
+  that is closed to the caller is not in their sum. A statement that was given up stays as it is.
+- **The caller can name a payment.** Under an `id` that is taken nothing is recorded, so a request that is sent
+  twice pays once.
 - **Nobody is asked twice for the same money.** What a patient paid for a claim or a charge that is gone
   by now has paid for the rest of that visit, and too much for one charge is there for the others. An
   insurer gets back what it paid for a claim that is void, so that counts for nothing.

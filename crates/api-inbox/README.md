@@ -52,6 +52,9 @@ The results that a task asks somebody to look at are in [`openrunic-api-orders`]
   stored, and a digest that can be changed proves nothing.
 - **A task is for a person or for a team, and never for both.** It would be in two inboxes, and each would
   leave it to the other. So a change that gives it to the other kind has to name the kind.
+- **Whoever changes a task can say which version they have seen.** With `unchangedSince`, the `updatedAt` of the
+  task, it is refused when somebody has changed it since then. Without it, of two colleagues who take the same
+  task from their team the second takes it from the first, and neither is told.
 - **A task from somebody else opens the chart of the patient it is about.** So who gave it is written down by
   the server and refused in a body, a task that somebody gave to themselves opens nothing, and handing one on
   makes whoever does that answer for it.

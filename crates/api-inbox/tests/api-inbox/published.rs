@@ -15,7 +15,7 @@ use openrunic_api_inbox::{
         MessageAnswer, MessageQuery, NewMessage, NewThread, ThreadAnswer, ThreadChange, ThreadQuery,
     },
     path, routes,
-    tasks::{Completion, NewTask, TaskAnswer, TaskChange, TaskQuery},
+    tasks::{Completion, NewTask, Seen, TaskAnswer, TaskChange, TaskQuery},
     worklist::{Worklist, WorklistQuery},
 };
 use serde_json::json;
@@ -90,6 +90,7 @@ fn what_an_app_writes_is_what_the_server_reads() {
     .unwrap();
     query_there_and_back::<MessageQuery>(&format!("{page}&sort=createdAt")).unwrap();
     query_there_and_back::<WorklistQuery>(&format!("page=2&pageSize=10&{when}")).unwrap();
+    query_there_and_back::<Seen>(&format!("unchangedSince={at}")).unwrap();
 }
 
 #[tokio::test]

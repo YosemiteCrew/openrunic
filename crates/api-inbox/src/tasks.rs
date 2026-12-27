@@ -208,6 +208,29 @@ impl Rules for TaskChange {
     }
 }
 
+/// Which version of a task somebody has seen before they change it.
+///
+/// Two colleagues can take the same task from their team at the same moment. Without this the second of them would take
+/// it from the first, and nobody would tell either.
+#[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Seen {
+    /// The `updatedAt` of the task as it was read. When it was changed since then, nothing is done.
+    pub unchanged_since: Option<Instant>,
+}
+
+impl Seen {
+    fn is_current(self, task: &Task) -> Result<(), Problem> {
+        match self.unchanged_since {
+            Some(at) if at != task.updated_at => {
+                let why = "Somebody has changed this task since it was read. Read it again first.";
+                Err(Problem::conflict(why))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
 /// What came of a task that is done.
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -320,7 +343,11 @@ pub(crate) fn routes() -> Vec<Route> {
         ),
         TASKS.create(give).says(409, there_already),
         TASKS.read(read),
-        TASKS.update(change).says(409, there_already),
+        TASKS.update(change).says(
+            409,
+            "A task of that type already exists for that source event, or this one was changed after \
+             `unchangedSince`.",
+        ),
     ];
     let moved = &[(200, "The task after the move.")];
     let steps = [
@@ -425,9 +452,11 @@ async fn give(
 async fn change(
     caller: &mut Caller,
     Id(id): Id,
+    Query(seen): Query<Seen>,
     Change(change): Change<TaskChange>,
 ) -> Result<Json<TaskAnswer>, Problem> {
     let mut task = caller.hold::<Task>(id).await?;
+    seen.is_current(&task)?;
     // It is for one or the other. Whoever had it before would otherwise still have it in their inbox.
     let beside = match task.assignee_type {
         TaskAssigneeType::User => change.assignee_team_key.is_some(),

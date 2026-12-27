@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::{WRONG_STATE, path};
+use crate::path;
 
 /// Which result reports to list.
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema, PartialEq, Serialize)]
@@ -329,6 +329,10 @@ pub struct ReportAnswer {
     pub reviewed_at: Option<Instant>,
     /// How many things were measured one by one.
     pub analyte_count: usize,
+    /// How many of them have no final value: it is still to come, is preliminary, was taken back or is not there.
+    /// Whoever writes an answer down by hand, as a test does, may leave this out.
+    #[serde(default)]
+    pub unsettled_count: usize,
     /// The one of them that is furthest from normal, and the first of those that are equally far. One that was
     /// taken back does not count. There is none when everything is within its limits.
     pub most_abnormal: Option<Finding>,
@@ -363,6 +367,7 @@ impl ReportAnswer {
             reviewed_by_id: row.reviewed_by_id,
             reviewed_at: row.reviewed_at,
             analyte_count: analytes.len(),
+            unsettled_count: analytes.iter().filter(|it| !is_settled(it)).count(),
             most_abnormal: worst.map(|analyte| Finding::from(*analyte)),
             created_at: row.created_at,
             updated_at: row.updated_at,
@@ -375,6 +380,16 @@ const TAKEN_BACK: [ObservationStatus; 2] = [
     ObservationStatus::Cancelled,
     ObservationStatus::EnteredInError,
 ];
+
+/// Whether something came out, and the laboratory stands by it.
+fn is_settled(analyte: &ResultObservation) -> bool {
+    let is_final = matches!(
+        analyte.status,
+        ObservationStatus::Final | ObservationStatus::Amended | ObservationStatus::Corrected
+    );
+    let words = analyte.value_text.as_ref().or(analyte.value_code.as_ref());
+    is_final && (analyte.value_number.is_some() || words.is_some())
+}
 
 /// How far from normal a value is. A number outside its limits is at least abnormal: a laboratory that sends no
 /// flag has not said that the value is normal. What was taken back is not far from anything.
@@ -536,6 +551,30 @@ impl From<ResultObservation> for EarlierValue {
     }
 }
 
+/// Which version of a report somebody has read before they sign it off.
+///
+/// The laboratory corrects a report while somebody has it open. Without this their name would stand under values that
+/// they have never seen.
+#[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Seen {
+    /// The `updatedAt` of the report as it was read. When it was changed since then, nothing is done.
+    pub unchanged_since: Option<Instant>,
+}
+
+impl Seen {
+    fn is_current(self, report: &DiagnosticReport) -> Result<(), Problem> {
+        match self.unchanged_since {
+            Some(at) if at != report.updated_at => {
+                let why =
+                    "Somebody has changed this report since it was read. Read it again first.";
+                Err(Problem::conflict(why))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
 const RESULTS: Resource = Resource {
     path: path::RESULTS,
     one: "result report",
@@ -581,12 +620,16 @@ pub(crate) fn routes() -> Vec<Route> {
                 tag: RESULTS.tag,
                 summary: "Sign off a result report.",
                 description: "Stamps `reviewedAt` and `reviewedById` from the acting principal. \
-                    Reviewing twice is refused, and only a signed-in user may review.",
+                    Reviewing twice is refused, and only a signed-in user may review. A report that \
+                    was changed after `unchangedSince` is not signed off either.",
                 answers: &[(200, "The result report after the move.")],
             },
         )
         .id_is(id)
-        .says(409, WRONG_STATE),
+        .says(
+            409,
+            "The report has been reviewed already, or was changed after `unchangedSince`.",
+        ),
     ]
 }
 
@@ -727,6 +770,7 @@ async fn previous(
 async fn review(
     caller: &mut Caller,
     Id(id): Id,
+    Query(seen): Query<Seen>,
     MaybeBody(review): MaybeBody<Review>,
 ) -> Result<Json<ReportAnswer>, Problem> {
     let user = caller.user()?;
@@ -735,6 +779,7 @@ async fn review(
         // Somebody has acted on it already, and a second signature would take the place of their name.
         return Err(Problem::conflict("That result has already been reviewed."));
     }
+    seen.is_current(&report)?;
     let signed = json!({
         "reviewedAt": caller.now(),
         "reviewedById": user,

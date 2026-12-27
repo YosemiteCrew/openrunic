@@ -51,13 +51,17 @@ report are listed in `openrunic-api-inbox`.
   whole one. For the same reason there is no route that changes a single analyte.
 - **A report says how many things were measured, and which of them is furthest from normal.** Whoever has a list
   of reports can see which one cannot wait. A number outside its limits counts as abnormal also when the
-  laboratory has sent no flag, and a value that was cancelled or entered by mistake does not count.
+  laboratory has sent no flag, and a value that was cancelled or entered by mistake does not count. It says as well
+  how many have no final value: a report can be final and have a gap, because a tube has clotted.
 - **What was measured comes with what it was the last three times,** in whichever report that was. A value that
   was taken back is left out, and so is one from a report that was taken back.
 - **A number that the table cannot keep is refused.** It has room for so many digits and decimals, and a trace of
   something must not be read back as nothing.
 - **A report is signed off once, and by a person.** The name and the time come from whoever is signed in and never
   from the request. Of two people who do it at the same moment one is told that it was done.
+- **Whoever signs a report off can say which version they have read.** With `unchangedSince`, the `updatedAt` of
+  the report, it is refused when the laboratory has corrected it since then. Without it a name can stand under
+  values that its owner has never seen.
 - **Signing a report off ends every task that asks for it,** also those of a colleague or of a team, in the same
   transaction. Otherwise it stays in an inbox after somebody has acted on it, and is acted on again. A task
   about it in the chart of somebody else is a mistake that those who look after that patient have to see, and

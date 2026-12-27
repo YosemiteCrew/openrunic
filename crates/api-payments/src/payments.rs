@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::path;
+use crate::{lines::Owed, path};
 
 pub use openrunic_api_core::{AdjustmentGroup, PaymentAnswer};
 
@@ -70,6 +70,10 @@ pub enum PaymentSort {
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NewPayment {
+    /// Its identifier, when whoever sends it has given it one. Nothing is recorded twice under the same one,
+    /// so whoever got no answer can send the same payment once more.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<Uuid>,
     /// The patient it is from, or whose account it is for.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub patient_id: Option<Uuid>,
@@ -111,6 +115,10 @@ pub struct NewPayment {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(max = 500))]
     pub allocations: Option<Vec<NewAllocation>>,
+    /// Whether the statements about what it pays ask for that much less. They stay as they are unless this
+    /// is said.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub settles: Option<bool>,
 }
 
 impl Rules for NewPayment {
@@ -240,6 +248,9 @@ pub struct PaymentMove {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1, max = 256))]
     pub note: Option<String>,
+    /// Whether the statements about what it paid move by as much. They stay as they are unless this is said.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub settles: Option<bool>,
 }
 
 impl Rules for PaymentMove {}
@@ -324,7 +335,7 @@ pub(crate) fn routes() -> Vec<Route> {
         PAYMENTS.list(list).describe(
             "Money in, from a patient or from a payer. Allocations supplied on the create are \
              written in the same transaction, so a payment never exists without knowing what it was \
-             applied to.",
+             applied to. With `settles` the balances of the statements move in it as well.",
         ),
         PAYMENTS.create(record),
         PAYMENTS.read(read),
@@ -431,6 +442,8 @@ async fn record(
     Body(mut payment): Body<NewPayment>,
 ) -> Result<Created<PaymentAnswer>, Problem> {
     let allocations = payment.allocations.take().unwrap_or_default();
+    let patients = allocations.iter().map(|part| part.patient_id);
+    let owed = Owed::of(caller, payment.settles.take(), patients).await?;
     let is_posted = payment.status == Some(PaymentStatus::Posted);
     let recorded = Recorded {
         payment,
@@ -441,6 +454,7 @@ async fn record(
     caller
         .insert_parts::<_, PaymentAllocation>(&payment, allocations)
         .await?;
+    owed.settle(caller).await?;
     Ok(Created::at(path::payment(payment.id), payment.into()))
 }
 
@@ -476,13 +490,16 @@ async fn post(
     MaybeBody(said): MaybeBody<PaymentMove>,
 ) -> Result<Json<PaymentAnswer>, Problem> {
     let payment = ready(caller, id, PaymentStatus::Posted).await?;
+    let (_, owed) = paid(caller, id, &said).await?;
     let posted = json!({
         "status": PaymentStatus::Posted,
         "note": said.note,
         "postedAt": caller.now(),
         "postedById": caller.user()?,
     });
-    Ok(Json(caller.update(payment, &posted).await?.into()))
+    let payment = caller.update(payment, &posted).await?;
+    owed.settle(caller).await?;
+    Ok(Json(payment.into()))
 }
 
 async fn void(
@@ -516,9 +533,10 @@ async fn undo(
     said: PaymentMove,
 ) -> Result<Json<PaymentAnswer>, Problem> {
     let payment = ready(caller, id, to).await?;
+    let (parts, owed) = paid(caller, id, &said).await?;
     let undone = json!({ "status": to, "note": said.note });
     let payment = caller.update(payment, &undone).await?;
-    for part in applied(caller, id).await? {
+    for part in parts {
         let counterpart = json!({
             "paymentId": part.payment_id,
             "patientId": part.patient_id,
@@ -535,7 +553,20 @@ async fn undo(
         });
         caller.insert::<PaymentAllocation>(&counterpart).await?;
     }
+    owed.settle(caller).await?;
     Ok(Json(payment.into()))
+}
+
+/// What a payment was applied to, and what the statements about that say before the payment moves.
+async fn paid(
+    caller: &mut Caller,
+    id: Uuid,
+    said: &PaymentMove,
+) -> Result<(Vec<PaymentAllocation>, Owed), Problem> {
+    let parts = applied(caller, id).await?;
+    let patients = parts.iter().map(|part| part.patient_id);
+    let owed = Owed::of(caller, said.settles, patients).await?;
+    Ok((parts, owed))
 }
 
 /// What a payment was applied to, from the oldest to the newest.

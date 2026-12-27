@@ -1,0 +1,85 @@
+# `openrunic-api-medications`
+
+What a patient takes, prescriptions from the first draft to the pharmacy, what was handed out for them,
+and the check of a medicine against the chart before it is prescribed.
+
+How a group of routes is written, checked and tested is in the README of
+[`openrunic-api-core`](../api-core/README.md). This one only says what is particular here.
+
+| Route                                                          | What it does                                     | Permission        |
+| -------------------------------------------------------------- | ------------------------------------------------ | ----------------- |
+| `GET /bff/v0/medications/statements`                           | What patients take                               | `encounter.read`  |
+| `POST /bff/v0/medications/statements`                          | Records that somebody takes something            | `encounter.write` |
+| `GET /bff/v0/medications/statements/{id}`                      | Reads one                                        | `encounter.read`  |
+| `PATCH /bff/v0/medications/statements/{id}`                    | Corrects one, or says that it is over            | `encounter.write` |
+| `GET /bff/v0/medications/prescriptions`                        | The prescriptions                                | `encounter.read`  |
+| `POST /bff/v0/medications/prescriptions`                       | Writes one                                       | `encounter.write` |
+| `GET /bff/v0/medications/prescriptions/{id}`                   | Reads one                                        | `encounter.read`  |
+| `PATCH /bff/v0/medications/prescriptions/{id}`                 | Changes what is on one                           | `encounter.write` |
+| `POST /bff/v0/medications/prescriptions/{id}/sign`             | Signs one                                        | `encounter.write` |
+| `POST /bff/v0/medications/prescriptions/{id}/transmit`         | Sends one, or asks what became of one            | `encounter.write` |
+| `POST /bff/v0/medications/prescriptions/{id}/cancel`           | Cancels one, and takes it back from the pharmacy | `encounter.write` |
+| `GET /bff/v0/medications/prescriptions/{id}/refills-remaining` | How often it can still be repeated               | `encounter.read`  |
+| `GET /bff/v0/medications/prescription-fills`                   | What was handed out                              | `encounter.read`  |
+| `GET /bff/v0/medications/prescription-fills/{id}`              | Reads one                                        | `encounter.read`  |
+| `POST /bff/v0/medications/screen`                              | Holds a medicine against the chart               | `encounter.write` |
+
+An installation that has a prescribing network hands it to the server. Without one everything here works
+except sending:
+
+```rust
+let server = Server::new(database, sign_in, routes()).with(Arc::new(Network::from(partner)));
+```
+
+## Decisions
+
+- **A prescription is sent once.** Whoever asks for it again asks the network what became of it, because a
+  second one is a second bag at the pharmacy. The reference that the network gave is what tells the two apart,
+  and it is kept even when the prescription was cancelled in the meantime. Without it nobody could take it
+  back.
+- **Sending and cancelling one prescription take turns,** also while the network is being asked. Two people who
+  send it at the same moment would both find that it was not sent yet. Somebody who cancels it at that moment
+  would find that there is nothing to take back. When the network does not say whether it has the prescription,
+  whoever waited is told to find out first, because they asked before anybody could know. The turns are known to
+  one program only, so an installation must not start a second one that serves the API.
+- **What the network says is applied to the prescription as it is when the answer comes,** which can be minutes
+  later. A prescription that was cancelled in between stays cancelled.
+- **What the network has done is written down with more patience than anything else.** It cannot be undone here,
+  so when somebody holds the row or the database does not answer, it is tried again for half a minute. If that is
+  of no use, whoever sent the prescription is told that the network has it, and the log has the reference.
+- **`TRANSMITTED` means that the network has passed it on.** One that waits there is still `SIGNED`, and the
+  time it was sent is the one that the network gives. It is written once and stays, also when the prescription
+  is cancelled.
+- **An answer says whether the network can have the prescription.** After an error it is not there. After no
+  answer nobody knows, so whoever sent it is told to ask the pharmacy before they send it again or cancel it: the
+  network could not be told which one to take back. What exactly went wrong is in the log.
+- **The pharmacy is told before the chart says cancelled.** If the network does not confirm it, or confirms
+  another one, nothing changes here, and cancelling again takes it back again. A network that cannot do that, or
+  none at all, does not keep anybody from recording that the patient must not have it.
+- **A controlled substance needs a network that carries them and a practice that is enrolled.** That is looked
+  at before anything is sent, so nobody reads that a network failed when it was never asked.
+- **Signing, sending and cancelling are no fields of a change.** `status` is refused there, or one word would do
+  what the three steps are careful about.
+- **The first time a medicine is handed out is no repetition.** Two refills are three bags altogether. Every
+  fill counts, however many there are.
+- **A fill is written by the counter that hands it out,** together with what leaves the shelf. Here it can only
+  be read.
+- **The answer of a check says what was looked at and what was not.** Nobody compares two medicines with each
+  other here, or looks at a dose or a pregnancy, and an empty list must not be read as if somebody had. It also
+  says whether a prescriber has to confirm that they saw the findings, so that no screen decides it on its own.
+- **A medicine is held against everything on the chart,** and not against a first page of it. Allergies that are
+  over, and those to something else than a medicine, are left out: a warning that is wrong too often is not read
+  any more.
+- **Writing something down does not take a reason to open the chart.** The first prescription of a new patient
+  comes before anybody looks after them. Reading or changing it takes one, and so does every step to the
+  pharmacy.
+
+## Tests
+
+They need the Postgres that the README of [`openrunic-database`](../database/README.md) describes. Each
+one has a copy of the demo practice to itself. The network is one that says what a test tells it, and once
+the one for trying things out.
+
+```sh
+cargo test -p openrunic-api-medications
+```

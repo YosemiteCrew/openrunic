@@ -91,7 +91,7 @@ impl Demo {
     ) -> Result<Self, Failed> {
         let database = testing::database().await?;
         let practice = testing::demo(&database).await?;
-        Self::of(database, practice, routes, equip).await
+        Self::of(database.clone(), database, practice, routes, equip).await
     }
 
     /// The same routes on the practice in the middle of the clinic day that is given: some wait, some sit in a
@@ -105,11 +105,26 @@ impl Demo {
     pub async fn on(today: Day, routes: Vec<Route>) -> Result<Self, Failed> {
         let database = testing::database().await?;
         let practice = testing::demonstration(&database, today).await?;
-        Self::of(database, practice, routes, |server| server).await
+        Self::of(database.clone(), database, practice, routes, |server| {
+            server
+        })
+        .await
+    }
+
+    /// The same practice once more, with a server that finds the database at another address, such as one
+    /// that a test can take away. What the test reads by itself comes from where it was.
+    ///
+    /// # Errors
+    ///
+    /// When this is no address of a database.
+    pub async fn reaching(&self, address: &str, routes: Vec<Route>) -> Result<Self, Failed> {
+        let (database, reached) = (self.database.clone(), Database::at(address)?);
+        Self::of(database, reached, self.practice, routes, |server| server).await
     }
 
     async fn of(
         database: Database,
+        reached: Database,
         practice: Uuid,
         routes: Vec<Route>,
         equip: impl FnOnce(Server) -> Server,
@@ -143,7 +158,7 @@ impl Demo {
             lines.push(line.to_owned());
         };
         let sign_in = SignIn::Demo(Arc::clone(&tokens));
-        let server = Server::new(database.clone(), sign_in, routes);
+        let server = Server::new(reached, sign_in, routes);
         let router = equip(server.logging_to(Arc::new(write))).router()?;
         Ok(Self {
             database,

@@ -10,6 +10,8 @@ mod compose;
 #[cfg(test)]
 mod gates;
 #[cfg(test)]
+mod lost;
+#[cfg(test)]
 mod odd;
 #[cfg(test)]
 mod partners;

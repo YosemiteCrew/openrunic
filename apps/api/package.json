@@ -30,7 +30,7 @@
     "@openrunic/inventory": "workspace:*",
     "@openrunic/quality": "workspace:*",
     "@openrunic/terminology": "workspace:*",
-    "hono": "^4.13.28",
+    "hono": "^5.0.2",
     "zod": "^4.6.7"
   },
   "devDependencies": {

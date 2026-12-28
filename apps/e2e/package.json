@@ -11,11 +11,11 @@
     "drill": "node scripts/run-drill.mjs"
   },
   "devDependencies": {
-    "@axe-core/playwright": "^4.13.0",
+    "@axe-core/playwright": "^4.14.1",
     "@eslint/js": "^9.39.5",
-    "@playwright/test": "^1.63.0",
-    "@types/node": "^22.20.4",
-    "axe-core": "^4.11.2",
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^22.20.8",
+    "axe-core": "^4.14.1",
     "eslint": "^9.39.5",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.77.0"

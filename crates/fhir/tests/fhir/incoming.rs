@@ -259,7 +259,7 @@ fn the_sex_at_birth_is_the_one_that_was_said_to_be_it() {
         columns.get("sexAtBirth").cloned()
     };
 
-    for (gender, birth_sex, expected) in [
+    let cases = [
         ("female", "M", Some("MALE")),
         ("male", "F", Some("FEMALE")),
         ("female", "OTH", Some("OTHER")),
@@ -275,9 +275,10 @@ fn the_sex_at_birth_is_the_one_that_was_said_to_be_it() {
         // Neither of them says anything that we have a word for.
         ("nonbinary", "X", None),
         ("", "", None),
-    ] {
+    ];
+    for (line, (gender, birth_sex, expected)) in (1..).zip(cases) {
         let expected = expected.map(|sex| json!(sex));
-        assert_eq!(sex(gender, birth_sex), expected, "{gender} {birth_sex}");
+        assert_eq!(sex(gender, birth_sex), expected, "line {line}");
     }
 }
 

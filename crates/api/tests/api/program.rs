@@ -384,7 +384,7 @@ async fn whoever_runs_it_sees_which_request_has_called_a_partner_and_what_came_o
     tokio::spawn(connection);
     let sent_before = format!(
         "SET openrunic.tenant_id = '{PRACTICE}';
-         UPDATE \"MedicationRequest\" SET \"erxRef\" = 'sent-before' WHERE id = '{prescription}'"
+         UPDATE \"MedicationRequest\" SET \"erxRef\" = 'sent-before'"
     );
     practice.batch_execute(&sent_before).await.unwrap();
 

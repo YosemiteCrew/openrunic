@@ -158,6 +158,9 @@ struct Coding {
 /// an address that somebody moved away from. One that is only for a time, such as the name a newborn is
 /// given on the ward, counts when there is no other.
 ///
+/// The record number is the exception, because everything else on a chart is found by it. Two that could
+/// both be the one are refused, whichever comes first.
+///
 /// # Errors
 ///
 /// When the document is not a patient at all, or says what a chart cannot. All that is wrong with it is
@@ -169,7 +172,8 @@ pub fn read_patient(mut resource: Value) -> Result<Value, PatientError> {
     leave_out_nothing(&mut resource);
     let mut sent = SHAPE.read(resource).map_err(PatientError::Refused)?;
     sent.keep_what_is_true();
-    let mrn = sent.record_number().ok_or(PatientError::NoRecordNumber)?;
+    let numbers = sent.record_numbers();
+    let mrn = *numbers.first().ok_or(PatientError::NoRecordNumber)?;
     let problems = sent.problems();
     if !problems.is_empty() {
         return Err(PatientError::Refused(problems));
@@ -201,7 +205,7 @@ pub fn read_patient(mut resource: Value) -> Result<Value, PatientError> {
             .first()
             .and_then(|spoken| spoken.language.code_from(system::LANGUAGE)),
         "active": sent.active,
-        "sexAtBirth": sent.gender(),
+        "sexAtBirth": sent.sex_at_birth(),
         "genderIdentityCode": identity
             .flat_map(|identity| &identity.value_codeable_concept.coding)
             .find_map(|coding| coding.code.as_ref()),
@@ -237,35 +241,51 @@ impl Incoming {
         keep(&mut self.address, |place| &place.r#use);
     }
 
-    /// The number by its system, or else by what kind of number it says it is: whoever sends us a
-    /// patient has no way to know what we call our own numbers.
-    fn record_number(&self) -> Option<&str> {
-        let numbers = || self.identifier.iter();
-        let is_one = |number: &&Identifier| {
+    /// Every number that could be the record number, which is one unless whoever sent this left it open.
+    ///
+    /// It is known by its system, or else by what kind of number it says it is: whoever sends us a
+    /// patient has no way to know what we call our own numbers. Of those, one that is only for a time or
+    /// comes second to another counts when there is no other.
+    fn record_numbers(&self) -> Vec<&str> {
+        let rank = |number: &Identifier| {
+            let is_ours = is(&number.system, system::MRN);
             let mut kinds = number.r#type.coding.iter();
-            kinds.any(|kind| is(&kind.code, "MR"))
+            let is_one = is_ours || kinds.any(|kind| is(&kind.code, "MR"));
+            let is_lesser = is(&number.r#use, "temp") || is(&number.r#use, "secondary");
+            is_one.then_some((!is_ours, is_lesser))
         };
-        numbers()
-            .filter(|number| is(&number.system, system::MRN))
-            .find_map(|number| number.value.as_deref())
-            .or_else(|| {
-                numbers()
-                    .filter(is_one)
-                    .find_map(|number| number.value.as_deref())
-            })
+        let numbers = self.identifier.iter();
+        let numbers = numbers.filter_map(|number| rank(number).zip(number.value.as_deref()));
+        let numbers: Vec<_> = numbers.collect();
+        let best = numbers.iter().map(|(rank, _)| *rank).min();
+        let numbers = numbers.iter().filter(|(rank, _)| Some(*rank) == best);
+        numbers.map(|(_, number)| *number).collect()
     }
 
     /// What cannot be kept, and would change what the rest of it says.
     fn problems(&self) -> Vec<Issue> {
+        let numbers = self.record_numbers();
+        let is_open = numbers.iter().any(|number| Some(number) != numbers.first());
+        let only_one = format!(
+            "more than one record number, and a chart has one: only that one may have the system {}",
+            system::MRN
+        );
         let died = self.deceased_boolean == Some(true) && self.deceased_date_time.is_none();
+        let lives = self.deceased_boolean == Some(false) && self.deceased_date_time.is_some();
         let replaced = self.link.iter().any(|link| is(&link.r#type, "replaced-by"));
         [
+            (is_open, "identifier", only_one.as_str()),
             // The chart has a place for the day and none for the fact alone, and one that does not say
             // so is the chart of somebody alive.
             (
                 died,
                 "deceasedDateTime",
                 "a patient who has died needs a date here",
+            ),
+            (
+                lives,
+                "deceasedBoolean",
+                "this says that the patient is alive, and there is a date of death",
             ),
             (
                 replaced,
@@ -287,17 +307,21 @@ impl Incoming {
         .collect()
     }
 
-    /// We keep one, and FHIR says it twice. When the two differ, the element counts and not the
-    /// extension.
-    fn gender(&self) -> Option<AdministrativeGender> {
-        let said = self.gender.as_deref();
-        said.and_then(|code| AdministrativeGender::with_code(code).next())
-            .or_else(|| {
-                let mut said = self.extensions(system::extension::BIRTH_SEX);
-                let code = said.find_map(|extension| extension.value_code.as_deref())?;
-                let mut all = AdministrativeGender::ALL.iter().copied();
-                all.find(|gender| birth_sex(*gender) == code)
-            })
+    /// The sex somebody was born with, which is what the chart keeps. FHIR has an extension for it, and an
+    /// element for the gender, which can be another. That one counts when nobody has said the first.
+    fn sex_at_birth(&self) -> Option<AdministrativeGender> {
+        let mut said = self.extensions(system::extension::BIRTH_SEX);
+        let said = said.find_map(|extension| extension.value_code.as_deref());
+        let at_birth = said.and_then(|code| {
+            let mut all = AdministrativeGender::ALL.iter().copied();
+            all.find(|sex| birth_sex(*sex) == code)
+        });
+        let gender = self.gender.as_deref();
+        let gender = gender.and_then(|code| AdministrativeGender::with_code(code).next());
+        at_birth
+            .filter(|sex| *sex != AdministrativeGender::Unknown)
+            .or(gender)
+            .or(at_birth)
     }
 
     /// The codes for somebody's race or ethnicity, which are all in one extension.

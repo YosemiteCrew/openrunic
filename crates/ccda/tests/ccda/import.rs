@@ -1,11 +1,46 @@
 use openrunic_ccda::{
-    Allergy, CodedValue, Id, Import, Problem, Rejection, RejectionKind, RejectionReason,
+    Allergy, CodedValue, Gap, Id, Import, Problem, Rejection, RejectionKind, RejectionReason,
     SectionAccount, SectionName, SectionStatus, Status, Totals, Unidentified, read,
 };
 
 use crate::support::{
     allergy, day, document_with, empty, import, minimal, problem, sample, section, some,
 };
+
+/// The element an entry of each of the nine sections holds, by the code of the section.
+const STATEMENTS: [(&str, &str); 9] = [
+    ("48765-2", "act"),
+    ("10160-0", "substanceAdministration"),
+    ("11450-4", "act"),
+    ("30954-2", "organizer"),
+    ("8716-3", "organizer"),
+    ("11369-6", "substanceAdministration"),
+    ("46240-8", "encounter"),
+    ("18776-5", "act"),
+    ("29762-2", "observation"),
+];
+
+/// The only section of the nine that the document has, and whether anything was read from it.
+fn only_section(import: &Import) -> (&SectionAccount, bool) {
+    let mut there = import.sections.iter().filter(|one| {
+        one.status != SectionStatus::Absent && one.status != SectionStatus::Unsupported
+    });
+    let section = there.next().unwrap();
+    assert_eq!(there.next(), None);
+    let document = &import.document;
+    let read = [
+        document.allergies.len(),
+        document.medications.len(),
+        document.problems.len(),
+        document.results.len(),
+        document.vitals.len(),
+        document.immunisations.len(),
+        document.encounters.len(),
+        document.plan.len(),
+        document.social_history.len(),
+    ];
+    (section, read.iter().sum::<usize>() > 0)
+}
 
 fn account<'a>(import: &'a Import, name: &str) -> &'a SectionAccount {
     import
@@ -137,6 +172,7 @@ fn says_what_it_did_not_read_and_where_that_is() {
             source_entries: 2,
             mapped_entries: 1,
             rejected_entries: 1,
+            text: None,
         }
     );
     assert_eq!(
@@ -150,6 +186,7 @@ fn says_what_it_did_not_read_and_where_that_is() {
             source_entries: 2,
             mapped_entries: 0,
             rejected_entries: 2,
+            text: None,
         }
     );
     assert_eq!(
@@ -387,38 +424,423 @@ fn what_did_not_happen_is_not_read_as_if_it_did() {
     assert_eq!(import("11369-6", given).document.immunisations.len(), 1);
 }
 
+/// XML has two words for yes and two for no, and some programs write theirs in capitals. Only a yes is
+/// one: taking anything else for it would lose an allergy that somebody has.
+#[test]
+fn only_a_yes_says_that_something_did_not_happen() {
+    let read_with = |said: &str| {
+        let inner = |attributes: &str, name: &str| {
+            format!(
+                r#"<entryRelationship><observation {attributes}><participant><participantRole><playingEntity><code displayName="{name}"/></playingEntity></participantRole></participant></observation></entryRelationship>"#
+            )
+        };
+        let attribute = format!(r#"negationInd="{said}""#);
+        let of_nine = STATEMENTS.map(|(code, statement)| {
+            let import = import(code, &format!("<entry><{statement} {attribute}/></entry>"));
+            only_section(&import).1
+        });
+        let concern = [inner(&attribute, "Eggs"), inner("", "Latex")].concat();
+        let concern = import("48765-2", &format!("<entry><act>{concern}</act></entry>"));
+        let names = concern.document.allergies.into_iter();
+        let names: Vec<_> = names.map(|one| one.substance.display).collect();
+        (of_nine, names)
+    };
+    for yes in ["true", "1", " true ", "True", "TRUE"] {
+        let only_one = vec!["Latex".to_owned()];
+        assert_eq!(read_with(yes), ([false; 9], only_one), "{yes}");
+    }
+    let both = ["Eggs".to_owned(), "Latex".to_owned()];
+    for no in ["false", "0", "False", "no", ""] {
+        assert_eq!(read_with(no), ([true; 9], both.to_vec()), "{no}");
+    }
+}
+
+/// Somebody had written it into the wrong chart, or the visit was called off. The next one who goes over
+/// it would copy it from there.
+#[test]
+fn what_its_author_took_back_is_not_read_and_is_reported() {
+    let back = |word: &str| format!(r#"<statusCode code="{word}"/>"#);
+    for word in ["cancelled", "nullified", "obsolete"] {
+        for (code, statement) in STATEMENTS {
+            let entry = format!("<entry><{statement}>{}</{statement}></entry>", back(word));
+            let import = import(code, &entry);
+            let (section, is_read) = only_section(&import);
+            assert!(!is_read, "{word} {code}");
+            assert_eq!(counts(section), (1, 0, 1));
+            assert_eq!(section.status, SectionStatus::Rejected);
+            assert_eq!(import.unidentified, []);
+            let [rejection] = import.rejections.as_slice() else {
+                panic!("{:?}", import.rejections);
+            };
+            assert_eq!(rejection.kind, RejectionKind::Entry);
+            assert_eq!(rejection.section, section.name);
+            assert_eq!(rejection.reason, RejectionReason::WithdrawnEntry);
+            let source = document_with(&crate::support::section(code, &entry));
+            assert_eq!(rejection.source_offset, source.find("<entry>").unwrap());
+        }
+
+        // The concern stays as it was, and what it is about is gone.
+        for (code, inside) in [
+            ("48765-2", "act><entryRelationship"),
+            ("11450-4", "act><entryRelationship"),
+            ("30954-2", "organizer><component"),
+        ] {
+            let (outer, wrapper) = inside.split_once("><").unwrap();
+            let entry = format!(
+                "<entry><{outer}><{wrapper}><observation>{}</observation></{wrapper}></{outer}></entry>",
+                back(word)
+            );
+            let import = import(code, &entry);
+            assert!(!only_section(&import).1, "{word} {code}");
+            assert_eq!(import.rejections.len(), 1);
+            assert_eq!(import.rejections[0].reason, RejectionReason::WithdrawnEntry);
+        }
+    }
+}
+
+/// How a document says that something is about the child of the patient.
+const CHILD: &str =
+    r#"<subject><relatedSubject classCode="PRS"><code code="CHILD"/></relatedSubject></subject>"#;
+/// How it says that something is about the patient after all.
+const PATIENT: &str = r#"<subject><relatedSubject classCode="PAT"/></subject>"#;
+
+/// The summary of a mother can have a problem or a medicine of her newborn, and says so with one element
+/// more.
+#[test]
+fn what_is_about_somebody_else_is_not_read_as_the_patient_s() {
+    // Somebody related to the patient is also what it means when it does not say how.
+    let unsaid = "<subject><relatedSubject/></subject>";
+    for (code, statement) in STATEMENTS {
+        let of = |subject: &str| {
+            let entry = format!("<entry><{statement}>{subject}</{statement}></entry>");
+            import(code, &entry)
+        };
+        for other in [CHILD, unsaid] {
+            let import = of(other);
+            let (section, is_read) = only_section(&import);
+            assert!(!is_read, "{code}");
+            assert_eq!(counts(section), (1, 0, 1));
+            let [rejection] = import.rejections.as_slice() else {
+                panic!("{:?}", import.rejections);
+            };
+            assert_eq!(rejection.kind, RejectionKind::Entry);
+            assert_eq!(rejection.section, section.name);
+            assert_eq!(rejection.reason, RejectionReason::OtherPerson);
+        }
+        for patient in [PATIENT, "<subject/>", ""] {
+            let import = of(patient);
+            assert!(only_section(&import).1, "{code}");
+            assert_eq!(import.rejections, []);
+        }
+    }
+}
+
+/// It is as much about the child when the section says so and the entries do not.
+#[test]
+fn a_section_about_somebody_else_is_none_of_the_patient_s() {
+    let problem = |name: &str| {
+        format!(
+            r#"<entry><act><entryRelationship><observation><value displayName="{name}"/></observation></entryRelationship></act></entry>"#
+        )
+    };
+    let theirs = section("11450-4", &[CHILD, &problem("Jaundice")].concat());
+    let hers = section("11450-4", &problem("Anaemia"));
+
+    let source = document_with(&theirs);
+    let import = read(&source).unwrap();
+    assert_eq!(import.document.problems, []);
+    assert_eq!(account(&import, "problems").status, SectionStatus::Absent);
+    let reported = &import.sections[9];
+    assert_eq!(reported.name, "problems");
+    assert_eq!(reported.status, SectionStatus::Unsupported);
+    assert_eq!(counts(reported), (1, 0, 1));
+    assert_eq!(
+        import.rejections,
+        [Rejection {
+            kind: RejectionKind::Section,
+            section: "problems".into(),
+            reason: RejectionReason::OtherPerson,
+            source_offset: source.find("<section>").unwrap(),
+        }]
+    );
+
+    // Hers is read wherever it stands.
+    for sections in [[&theirs, &hers], [&hers, &theirs]] {
+        let import = read(&document_with(&sections.map(String::as_str).concat())).unwrap();
+        let problems = import.document.problems.iter();
+        let names: Vec<_> = problems.map(|one| one.problem.display.as_str()).collect();
+        assert_eq!(names, ["Anaemia"]);
+        assert_eq!(account(&import, "problems").status, SectionStatus::Mapped);
+        let reasons: Vec<_> = import.rejections.iter().map(|one| one.reason).collect();
+        assert_eq!(reasons, [RejectionReason::OtherPerson]);
+    }
+
+    // What is inside it is about the same person, unless it says that it is about the patient.
+    let around = |inside: &str| {
+        let newborn = section("99999-9", &[CHILD, inside].concat());
+        read(&document_with(&newborn)).unwrap()
+    };
+    let import = around(&hers);
+    assert_eq!(import.document.problems, []);
+    let reasons: Vec<_> = import.rejections.iter().map(|one| one.reason).collect();
+    assert_eq!(reasons, [RejectionReason::OtherPerson; 2]);
+    let import = around(&section(
+        "11450-4",
+        &[PATIENT, &problem("Anaemia")].concat(),
+    ));
+    assert_eq!(import.document.problems.len(), 1);
+    assert_eq!(import.rejections.len(), 1);
+}
+
+/// Otherwise a problem of the child, or a test that was cancelled, would be gone without a word.
+#[test]
+fn a_part_that_is_left_out_is_reported_beside_the_rest_of_its_entry() {
+    let concern = |wrapper: &str, one: &str, other: &str| {
+        format!(
+            "<entry><{0}><{1}><observation>{one}</observation></{1}><{1}><observation>{other}</observation></{1}></{0}></entry>",
+            if wrapper == "component" {
+                "organizer"
+            } else {
+                "act"
+            },
+            wrapper
+        )
+    };
+    let back = r#"<statusCode code="cancelled"/>"#;
+    for (code, wrapper, left_out, reason) in [
+        (
+            "11450-4",
+            "entryRelationship",
+            CHILD,
+            RejectionReason::OtherPerson,
+        ),
+        (
+            "48765-2",
+            "entryRelationship",
+            back,
+            RejectionReason::WithdrawnEntry,
+        ),
+        ("8716-3", "component", CHILD, RejectionReason::OtherPerson),
+        (
+            "30954-2",
+            "component",
+            back,
+            RejectionReason::WithdrawnEntry,
+        ),
+    ] {
+        for (first, second) in [(left_out, ""), ("", left_out)] {
+            let entry = concern(wrapper, first, second);
+            let import = import(code, &entry);
+            let (account, is_read) = only_section(&import);
+            assert!(is_read, "{code}");
+            // It is one entry, and that was read.
+            assert_eq!(counts(account), (1, 1, 0));
+            let source = document_with(&section(code, &entry));
+            let at = source.find(&format!("<observation>{left_out}")).unwrap();
+            assert_eq!(
+                import.rejections,
+                [Rejection {
+                    kind: RejectionKind::Entry,
+                    section: account.name.clone(),
+                    reason,
+                    source_offset: at,
+                }]
+            );
+        }
+    }
+
+    // A reaction is a part of a part.
+    let reaction = format!(r#"<observation>{back}<value displayName="Hives"/></observation>"#);
+    let entry = format!(
+        r#"<entry><act><entryRelationship><observation><entryRelationship typeCode="MFST">{reaction}</entryRelationship></observation></entryRelationship></act></entry>"#
+    );
+    let struck_out = import("48765-2", &entry);
+    assert_eq!(struck_out.document.allergies[0].reaction, None);
+    let source = document_with(&section("48765-2", &entry));
+    let [rejection] = struck_out.rejections.as_slice() else {
+        panic!("{:?}", struck_out.rejections);
+    };
+    assert_eq!(rejection.reason, RejectionReason::WithdrawnEntry);
+    assert_eq!(rejection.source_offset, source.find(&reaction).unwrap());
+
+    // An entry with a day that is none was not struck out, also when a part of it was.
+    let unreadable = r#"<effectiveTime><low value="20260231"/></effectiveTime>"#;
+    for (first, second) in [(back, unreadable), (unreadable, back)] {
+        let entry = concern("entryRelationship", first, second);
+        let rejections = import("11450-4", &entry).rejections;
+        let reasons: Vec<_> = rejections.iter().map(|one| one.reason).collect();
+        assert_eq!(reasons, [RejectionReason::UnmappedEntry]);
+    }
+
+    // That something did not happen is nothing somebody has to look for.
+    let entry = concern("entryRelationship", "", "").replacen(
+        "<observation>",
+        r#"<observation negationInd="true">"#,
+        1,
+    );
+    let import = import("11450-4", &entry);
+    assert_eq!(import.document.problems.len(), 1);
+    assert_eq!(import.rejections, []);
+}
+
+/// Many practices send a table and nothing for a machine. Called empty, it would say that somebody whose
+/// allergies are listed in it has none.
+#[test]
+fn a_section_that_is_only_written_in_words_is_not_an_empty_one() {
+    let words = "<text><paragraph>Penicillin: hives.</paragraph></text>";
+    let source = document_with(&section("48765-2", words));
+    let import = read(&source).unwrap();
+    let allergies = account(&import, "allergies");
+    assert_eq!(allergies.status, SectionStatus::Rejected);
+    assert_eq!(allergies.text, some("Penicillin: hives."));
+    assert_eq!(counts(allergies), (0, 0, 0));
+    assert_eq!(
+        import.rejections,
+        [Rejection {
+            kind: RejectionKind::Section,
+            section: "allergies".into(),
+            reason: RejectionReason::TextOnlySection,
+            source_offset: source.find("<section>").unwrap(),
+        }]
+    );
+
+    // Whoever marks it as having no information says that nothing is missing, and the words are still there.
+    let marked = source.replace("<section>", r#"<section nullFlavor="NI">"#);
+    let import = read(&marked).unwrap();
+    let allergies = account(&import, "allergies");
+    assert_eq!(allergies.status, SectionStatus::Empty);
+    assert_eq!(allergies.text, some("Penicillin: hives."));
+    assert_eq!(import.rejections, []);
+    // But the standard wants that mark of every section without an entry, also when there is something in its table.
+    let table = "<table><thead><tr><th>Substance</th></tr></thead><tbody><tr><td>Penicillin</td></tr></tbody></table>";
+    for (inside, is_read) in [
+        (table.to_owned(), true),
+        (table.replace("<tr><td>Penicillin</td></tr>", ""), false),
+    ] {
+        let source = marked.replace("<paragraph>Penicillin: hives.</paragraph>", &inside);
+        let import = read(&source).unwrap();
+        let status = account(&import, "allergies").status;
+        let expected = [SectionStatus::Empty, SectionStatus::Rejected][usize::from(is_read)];
+        assert_eq!(
+            (status, import.rejections.len()),
+            (expected, usize::from(is_read))
+        );
+    }
+
+    for nothing in ["", "<text/>", "<text> </text>"] {
+        let import = crate::support::import("48765-2", nothing);
+        let allergies = account(&import, "allergies");
+        assert_eq!(allergies.status, SectionStatus::Empty);
+        assert_eq!(allergies.text, None);
+        assert_eq!(import.rejections, []);
+    }
+    let entry = crate::support::import("48765-2", &[words, "<entry><act/></entry>"].concat());
+    assert_eq!(account(&entry, "allergies").text, None);
+}
+
+/// Which reaction belongs to which substance is only said by the row they are in, and an empty cell is a part of
+/// that.
+#[test]
+fn a_row_of_a_table_is_told_as_one() {
+    let row = |cells: &[&str]| {
+        let cells: Vec<_> = cells
+            .iter()
+            .map(|cell| format!("\n<td>{cell}</td>"))
+            .collect();
+        format!("<tr>{}\n</tr>\n", cells.concat())
+    };
+    let rows = [
+        row(&["Penicillin", "", "2019"]),
+        row(&["", " ", ""]),
+        row(&["Latex", "Hives<br/>Itching", ""]),
+        row(&["", "Nausea", ""]),
+    ];
+    let head = "<tr><th>Substance</th><th>Reaction</th><th>Since</th></tr>";
+    let words = format!(
+        "<text>Known since childhood:<table><thead>{head}</thead><tbody>{}</tbody></table>As told by \
+         the family.</text>",
+        rows.concat()
+    );
+    let import = import("48765-2", &words);
+    assert_eq!(
+        account(&import, "allergies").text,
+        some(
+            "Known since childhood:\n\
+             Substance | Reaction | Since\n\
+             Penicillin |  | 2019\n\
+             Latex | Hives; Itching |\n\
+             | Nausea |\n\
+             As told by the family."
+        )
+    );
+
+    // Words are not lost because they stand beside the cells.
+    let words = "<text><table><tr>Penicillin<td>Hives</td></tr><tr>Latex</tr></table></text>";
+    let import = crate::support::import("48765-2", words);
+    let allergies = account(&import, "allergies");
+    assert_eq!(allergies.text, some("Penicillin | Hives\nLatex"));
+}
+
+/// A chart in which nothing is recorded says so, and one that holds something back says that instead.
+#[test]
+fn a_section_of_ours_without_entries_is_told_in_its_own_words() {
+    let left_out = [(SectionName::Allergies, Gap::Everything)];
+    for (gaps, said) in [
+        (&[][..], "No allergies recorded."),
+        (&left_out, "Not included in this summary."),
+    ] {
+        let import = read(&empty().write(gaps)).unwrap();
+        assert_eq!(import.rejections, []);
+        let allergies = account(&import, "allergies");
+        assert_eq!(allergies.status, SectionStatus::Empty);
+        assert_eq!(allergies.text, some(said));
+    }
+}
+
 /// A test that was asked for and not done has a value all the same in some documents, and none in most.
 #[test]
 fn a_test_that_was_not_done_has_no_result() {
-    let panel = |observations: &[&str]| {
-        let components: Vec<_> = observations
-            .iter()
-            .map(|observation| format!("<component>{observation}</component>"))
-            .collect();
-        let entry = format!(
-            "<entry><organizer>{}</organizer></entry>",
-            components.concat()
+    for (code, denied) in [
+        ("30954-2", "true"),
+        ("30954-2", "1"),
+        ("8716-3", "true"),
+        ("8716-3", "1"),
+    ] {
+        let panel = |observations: &[&str]| {
+            let components: Vec<_> = observations
+                .iter()
+                .map(|observation| format!("<component>{observation}</component>"))
+                .collect();
+            let entry = format!(
+                "<entry><organizer>{}</organizer></entry>",
+                components.concat()
+            );
+            import(code, &entry)
+        };
+        let done = r#"<observation><code displayName="Glucose"/></observation>"#;
+        let not_done = format!(
+            r#"<observation negationInd="{denied}"><code displayName="Ketones"/></observation>"#
         );
-        import("30954-2", &entry)
-    };
-    let done = r#"<observation><code displayName="Glucose"/></observation>"#;
-    let not_done = r#"<observation negationInd="true"><code displayName="Ketones"/></observation>"#;
 
-    let some_of_it = panel(&[not_done, done]);
-    let [read] = some_of_it.document.results.as_slice() else {
-        panic!("{:?}", some_of_it.document.results);
-    };
-    let names: Vec<_> = read
-        .observations
-        .iter()
-        .map(|observation| observation.code.display.as_str())
-        .collect();
-    assert_eq!(names, ["Glucose"]);
-    assert_eq!(counts(account(&some_of_it, "results")), (1, 1, 0));
+        let some_of_it = panel(&[&not_done, done]);
+        let document = &some_of_it.document;
+        let panels = [&document.results[..], &document.vitals].concat();
+        let [read] = panels.as_slice() else {
+            panic!("{panels:?}");
+        };
+        let names: Vec<_> = read
+            .observations
+            .iter()
+            .map(|observation| observation.code.display.as_str())
+            .collect();
+        assert_eq!(names, ["Glucose"]);
+        assert_eq!(counts(only_section(&some_of_it).0), (1, 1, 0));
 
-    let nothing = panel(&[not_done, not_done]);
-    assert_eq!(nothing.document.results, []);
-    assert_eq!(counts(account(&nothing, "results")), (1, 0, 1));
+        let nothing = panel(&[&not_done, &not_done]);
+        let (section, is_read) = only_section(&nothing);
+        assert!(!is_read);
+        assert_eq!(counts(section), (1, 0, 1));
+    }
 }
 
 /// Some systems put everything they are watching for into one concern.

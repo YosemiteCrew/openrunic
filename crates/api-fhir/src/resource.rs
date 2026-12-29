@@ -23,7 +23,7 @@ use openrunic_api_core::{
 };
 use openrunic_database::{Filter, Order, tables::Table};
 use openrunic_fhir::{Issue, IssueCode, Severity};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -114,6 +114,13 @@ pub trait Source: Send + Sized + Sync + 'static {
     /// Whose a row is.
     const CHART: Chart;
 
+    /// What a row is known by, which never changes.
+    ///
+    /// # Errors
+    ///
+    /// When there is none.
+    fn id(&self) -> Result<Uuid, Problem>;
+
     /// One page of those that match.
     fn page(
         records: &mut Records<'_>,
@@ -133,6 +140,15 @@ pub trait Source: Send + Sized + Sync + 'static {
 
 impl<T: Kept + 'static> Source for T {
     const CHART: Chart = T::LIMITS.chart;
+
+    fn id(&self) -> Result<Uuid, Problem> {
+        #[derive(Deserialize)]
+        struct Row {
+            id: Uuid,
+        }
+        let Row { id } = Row::deserialize(serde_json::to_value(self)?)?;
+        Ok(id)
+    }
 
     async fn page(
         records: &mut Records<'_>,
@@ -206,9 +222,10 @@ impl<'a> Records<'a> {
     /// The rows with one of these identifiers in this column that are about the same patients: the goals of
     /// the plans on a page. Each plan is given by its identifier and its patient.
     ///
-    /// Nothing keeps a row of one patient from naming one of another. That one would be shown to whoever may
-    /// see the first, or, when they have nothing to do with the other patient, keep the whole page from them.
-    /// A resource has to compare the two once more, because both patients can be on the page.
+    /// An old row of one patient can name one of another, and so can one that no route writes. That one would
+    /// be shown to whoever may see the first, or, when they have nothing to do with the other patient, keep the
+    /// whole page from them. A resource has to compare the two once more, because both patients can be on the
+    /// page.
     ///
     /// # Errors
     ///
@@ -267,6 +284,8 @@ impl<'a> Records<'a> {
 pub struct Found {
     /// How many rows match, on this page or not.
     pub total: u64,
+    /// What the last row on the page is known by, whether it is a resource or not.
+    pub last: Option<Uuid>,
     /// The resources.
     pub resources: Vec<Value>,
     /// One for each row on the page that cannot be a resource. A page that is one short and does not say
@@ -278,13 +297,15 @@ pub struct Found {
 pub(crate) async fn found<R: Resource>(
     records: &mut Records<'_>,
     filter: Filter,
+    order: &[Order],
     paging: Paging,
 ) -> Result<Found, Problem> {
     let filter = filter.either([R::only()]);
-    let page = R::page(records, &filter, R::ORDER, paging).await?;
+    let page = R::page(records, &filter, order, paging).await?;
     let parts = R::Parts::of(&page.data, records).await?;
     let mut found = Found {
         total: page.page.total,
+        last: page.data.last().map(Source::id).transpose()?,
         resources: Vec::new(),
         withheld: Vec::new(),
     };
@@ -341,7 +362,9 @@ impl Served {
             chart: R::CHART,
             routes: serve::routes::<R>,
             others: R::others,
-            find: |records, filter, paging| Box::pin(found::<R>(records, filter, paging)),
+            find: |records, filter, paging| {
+                Box::pin(found::<R>(records, filter, &[Order::Falling("id")], paging))
+            },
         }
     }
 
@@ -352,6 +375,10 @@ impl Served {
     }
 
     /// One page of the resources that match, for whoever goes through all of them.
+    ///
+    /// They are in the order of their identifiers. Those begin with the time, so the newest come first. Whoever
+    /// wants the next page asks for what is below [`Found::last`]: it begins there whatever has been changed since,
+    /// and one with a number would leave out a row for each that is gone from those before.
     ///
     /// # Errors
     ///

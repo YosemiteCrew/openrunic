@@ -1,6 +1,6 @@
 //! The patients, and the difference between finding somebody and opening their chart.
 
-use openrunic_database::tables::registration::Patient;
+use openrunic_database::tables::{clinical::Encounter, practice::User, registration::Patient};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -103,6 +103,7 @@ async fn one_patient_is_found_by_their_number_or_their_identifier() {
             0,
         ),
         ("identifier=|OR-100482".to_owned(), 0),
+        (format!("identifier=OR-000000,{MRN}|OR-100482"), 1),
         (format!("_id={id}&identifier=OR-100482"), 1),
         (format!("_id={id}&identifier=OR-000000"), 0),
     ] {
@@ -131,6 +132,7 @@ async fn the_index_shows_everybody_and_a_number_opens_a_chart() {
         format!("_id={}", nobodys.id),
         format!("identifier={}", nobodys.mrn),
         format!("identifier={}&family=Newcomer", nobodys.mrn),
+        format!("identifier=OR-100482,{}", nobodys.mrn),
     ] {
         let answer = clinician.get(&format!("/fhir/Patient?{query}")).await;
         assert_eq!(answer.status, 404, "{query}");
@@ -172,9 +174,31 @@ async fn the_index_is_that_of_the_sites_somebody_works_at() {
     let index = format!("/fhir/Patient?name={}", theirs.mrn);
     assert_eq!(get(&clinician, &index).await["total"], 0);
     assert_eq!(get(&clinician_at(&demo, there), &index).await["total"], 1);
+    let named = format!("/fhir/Patient?_id={}", theirs.id);
+    assert_eq!(get(&clinician, &named).await["total"], 0);
+    // A bill from long ago is a reason to open the account, and this is about the chart.
+    let colleague = demo.id_of::<User>("email", "b.testberg@demo.invalid").await;
+    let long_ago = json!({
+        "patientId": theirs.id,
+        "facilityId": here,
+        "providerId": colleague.unwrap(),
+        "class": "AMBULATORY",
+        "status": "COMPLETED",
+        "startedAt": "2020-08-10T09:00:00.000Z",
+    });
+    demo.insert::<Encounter>(&long_ago).await.unwrap();
+    assert_eq!(get(&clinician, &named).await["total"], 0);
+
     seen(&demo, theirs.id, here, "2026-08-10").await;
     let one = format!("/fhir/Patient/{}", theirs.id);
     assert_eq!(get(&clinician, &one).await["id"], theirs.id.to_string());
+    // Asking for the same number in another way finds the same patient.
+    let page = get(&clinician, &named).await;
+    assert_eq!(
+        (ids(&page), &page["total"]),
+        (vec![theirs.id.to_string()], &json!(1))
+    );
+    assert_eq!(get(&clinician, &index).await["total"], 0);
 }
 
 #[tokio::test]

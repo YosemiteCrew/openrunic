@@ -5,10 +5,10 @@
 //! ended. Each of those is a branch somewhere in the codec.
 
 use openrunic_ccda::{
-    Address, Allergy, Author, CPT, CVX, CodeSystem, CodedValue, Criticality, Document, Encounter,
-    Gender, ICD_10_CM, Id, Immunisation, Import, LOINC, Medication, Observation, Organisation,
-    Panel, Patient, Period, PlannedActivity, Problem, RXNORM, SNOMED_CT, SocialObservation, Status,
-    Timestamp, read,
+    Address, Allergy, Author, CPT, CVX, CodeSystem, CodedValue, Confidentiality, Criticality,
+    Document, Encounter, Gender, ICD_10_CM, Id, Immunisation, Import, LOINC, Medication,
+    Observation, Organisation, Panel, Patient, Period, PlannedActivity, Problem, RXNORM, SNOMED_CT,
+    SocialObservation, Status, Timestamp, read,
 };
 use roxmltree::Node;
 
@@ -47,6 +47,7 @@ pub fn sample() -> Document {
         id: uuid(1),
         title: "Continuity of Care Document".into(),
         effective_at: at("2026-08-14T09:30:00Z"),
+        confidentiality: Some(Confidentiality::Normal),
         patient: Patient {
             id: uuid(2),
             mrn: Some(Id::issued(
@@ -225,6 +226,7 @@ pub fn empty() -> Document {
         id: sample.id,
         title: sample.title,
         effective_at: sample.effective_at,
+        confidentiality: sample.confidentiality,
         patient: sample.patient,
         custodian: sample.custodian,
         author: sample.author,

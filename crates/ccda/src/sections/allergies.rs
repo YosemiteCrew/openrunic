@@ -132,7 +132,7 @@ fn write<'a>(allergy: &'a Allergy, rows: &[String]) -> Option<Element<'a>> {
     ))
 }
 
-fn read(act: &Element<'_>, _: &Narrative<'_>) -> Result<Vec<Allergy>, Error> {
+fn read(act: &Element<'_>, _: &Narrative<'_>, _: &str) -> Result<Vec<Allergy>, Error> {
     subjects(act)
         .into_iter()
         .map(|subject| {

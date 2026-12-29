@@ -5,13 +5,13 @@ use super::results::day;
 use crate::Error;
 use crate::datatypes::{
     coded, end, given, id, read_coded, read_id, read_status, read_text, read_time, span, start,
-    status, time,
+    status, time, unknown,
 };
 use crate::domain::{
     CodedValue, Encounter, Immunisation, PlannedActivity, SocialObservation, Status,
 };
 use crate::narrative::{Narrative, reference};
-use crate::oids;
+use crate::oids::{self, LOINC};
 use crate::section::{About, MATERIAL, Section, SectionName, consumable, observation, statement};
 use crate::xml::Element;
 
@@ -67,6 +67,7 @@ fn write_immunisation<'a>(dose: &'a Immunisation, rows: &[String]) -> Option<Ele
 fn read_immunisation(
     administration: &Element<'_>,
     _: &Narrative<'_>,
+    _: &str,
 ) -> Result<Vec<Immunisation>, Error> {
     let material = administration.at(&MATERIAL);
     Ok(vec![Immunisation {
@@ -123,7 +124,11 @@ fn write_encounter<'a>(visit: &'a Encounter, rows: &[String]) -> Option<Element<
     Some(encounter)
 }
 
-fn read_encounter(encounter: &Element<'_>, _: &Narrative<'_>) -> Result<Vec<Encounter>, Error> {
+fn read_encounter(
+    encounter: &Element<'_>,
+    _: &Narrative<'_>,
+    _: &str,
+) -> Result<Vec<Encounter>, Error> {
     let time = encounter.child("effectiveTime");
     let place = encounter
         .children("participant")
@@ -168,7 +173,7 @@ pub(crate) static PLAN: Section<PlannedActivity> = Section {
             ]);
         Some(act)
     },
-    read: |act, _| {
+    read: |act, _, _| {
         Ok(vec![PlannedActivity {
             id: act.child("id").and_then(read_id),
             activity: read_coded(act.child("code"))
@@ -200,8 +205,13 @@ pub(crate) static SOCIAL_HISTORY: Section<SocialObservation> = Section {
         ]]
     },
     write: |asked, rows| {
+        // The standard asks for the code that LOINC has for the question, and takes it when nobody knows it.
+        let code = asked.observation.code.as_ref();
+        let is_known = code.is_some_and(|code| code.system == LOINC.oid && !code.code.is_empty());
+        let what =
+            coded("code", &asked.observation).with((!is_known).then(|| unknown("translation")));
         let answer = observation(oids::SOCIAL_OBSERVATION)
-            .with([id(asked.id.as_ref()), coded("code", &asked.observation)])
+            .with([id(asked.id.as_ref()), what])
             .with(reference(rows.first()))
             .with([
                 status(Status::Completed),
@@ -210,7 +220,7 @@ pub(crate) static SOCIAL_HISTORY: Section<SocialObservation> = Section {
             ]);
         Some(answer)
     },
-    read: |node, _| {
+    read: |node, _, _| {
         Ok(vec![SocialObservation {
             id: node.child("id").and_then(read_id),
             observation: read_coded(node.child("code"))

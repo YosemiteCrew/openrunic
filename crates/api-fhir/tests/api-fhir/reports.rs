@@ -68,7 +68,7 @@ async fn a_report_names_all_of_its_results_in_their_order() {
     }
 }
 
-/// A study says itself which report it is about, and nobody checks that both are of the same patient.
+/// A study says itself which report it is about, and an old one can name the report of another patient.
 #[tokio::test]
 async fn a_report_names_the_studies_it_is_about_and_none_of_somebody_else() {
     let demo = practice().await;

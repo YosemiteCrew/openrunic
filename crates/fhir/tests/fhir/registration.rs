@@ -70,6 +70,15 @@ fn a_letter() -> Value {
     }))
 }
 
+/// The kind of a file is a code in FHIR as well.
+#[test]
+fn the_kind_of_a_file_has_no_blanks_around_it() {
+    let row = with(&a_letter(), json!({ "contentType": "application/pdf " }));
+    let letter = sent(document_reference(&read(&row)));
+    let file = &letter["content"][0]["attachment"];
+    assert_eq!(file["contentType"], "application/pdf");
+}
+
 #[test]
 fn a_mother_is_a_related_person() {
     let row = a_mother();

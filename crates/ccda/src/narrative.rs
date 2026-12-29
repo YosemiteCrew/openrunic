@@ -61,6 +61,8 @@ pub(crate) struct Narrative<'s> {
     heads: Vec<Head>,
     /// The cells of every row that has a name, and the place of its table in `heads`.
     rows: HashMap<&'s str, (usize, Vec<String>)>,
+    /// Whether there is a row in it below the head of a table, with or without a name.
+    pub has_rows: bool,
     /// How much text it still gives out. Entries may share a row, and this keeps what they get from a
     /// document within what a document can hold.
     left: Cell<usize>,
@@ -75,6 +77,7 @@ impl<'s> Narrative<'s> {
             .unwrap_or_default();
         let mut heads = Vec::new();
         let mut rows = HashMap::new();
+        let mut has_rows = false;
         for (at, table) in tables.into_iter().enumerate() {
             let lines = table.outermost("tr");
             let head = lines.iter().find(|row| row.child("th").is_some());
@@ -88,6 +91,7 @@ impl<'s> Narrative<'s> {
             }
             heads.push(Head { columns, width });
             for row in lines {
+                has_rows |= row.child("td").is_some();
                 if let Some(name) = row.get("ID") {
                     rows.entry(name).or_insert_with(|| (at, cells(row)));
                 }
@@ -96,6 +100,7 @@ impl<'s> Narrative<'s> {
         Self {
             heads,
             rows,
+            has_rows,
             left: Cell::new(MAX_LENGTH),
         }
     }

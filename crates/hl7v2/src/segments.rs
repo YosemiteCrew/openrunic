@@ -9,6 +9,10 @@ use crate::{
     Segment, Sex, Timestamp, Visit,
 };
 
+/// `PID-3.5` of a medical record number. The same field can carry a social security number or a driving
+/// licence.
+const MEDICAL_RECORD: &str = "MR";
+
 /// A value that may not be there, as the format writes one that is not.
 pub(crate) fn text(value: &Option<String>) -> &str {
     value.as_deref().unwrap_or_default()
@@ -103,9 +107,7 @@ impl Patient {
             "PID",
             &[
                 (1, &["1"]),
-                // `MR` says it is a medical record number, and not a social security number or a
-                // driving licence, which the same field can carry.
-                (3, &[&self.mrn, "", "", practice, "MR"]),
+                (3, &[&self.mrn, "", "", practice, MEDICAL_RECORD]),
                 (
                     5,
                     &[
@@ -139,11 +141,19 @@ impl Patient {
         )
     }
 
+    /// The number in PID to know a patient by: the first that is marked as a medical record number, or
+    /// the first of all when none is.
+    pub(crate) fn number(pid: &Segment) -> String {
+        let is_marked = |id: &&str| pid.component_of(id, 5) == MEDICAL_RECORD;
+        let marked = pid.repetitions(3).find(is_marked);
+        marked.map_or_else(|| pid.component(3, 1), |id| pid.component_of(id, 1))
+    }
+
     pub(crate) fn read(message: &Message) -> Result<Self, Error> {
         let pid = message.first_or_empty("PID");
         let death = Death { at: pid.time(29)? };
         Ok(Self {
-            mrn: pid.component(3, 1),
+            mrn: Self::number(&pid),
             family_name: pid.component(5, 1),
             given_name: pid.component(5, 2),
             middle_name: pid.part(5, 3),

@@ -187,7 +187,12 @@ impl Segment {
     #[must_use]
     pub fn component(&self, field: usize, component: usize) -> String {
         let first = self.repetitions(field).next().unwrap_or_default();
-        let mut components = first.split(self.delimiters.component);
+        self.component_of(first, component)
+    }
+
+    /// The same, of any one of the [`repetitions`](Self::repetitions).
+    pub(crate) fn component_of(&self, repetition: &str, component: usize) -> String {
+        let mut components = repetition.split(self.delimiters.component);
         let value = component.checked_sub(1).and_then(|at| components.nth(at));
         self.value(value.unwrap_or_default())
     }

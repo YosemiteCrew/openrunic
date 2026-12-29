@@ -63,9 +63,21 @@ pub(crate) fn given(value: impl Serialize, make: impl FnOnce(Value) -> Value) ->
     content(json!(value)).map(make).into()
 }
 
-/// A code and the system it belongs to.
-pub(crate) fn coding(system: &str, code: impl Serialize) -> Value {
-    given(code, |code| json!({ "system": system, "code": code }))
+/// A code as FHIR wants it, however somebody typed it: without blanks around it, and never with two in a row.
+pub(crate) fn code(typed: impl Serialize) -> Value {
+    let code = json!(typed);
+    match code.as_str() {
+        Some(typed) => json!(typed.split_whitespace().collect::<Vec<_>>().join(" ")),
+        None => code,
+    }
+}
+
+/// A code and the system it belongs to, whose address has no blanks around it either.
+pub(crate) fn coding(system: &str, typed: impl Serialize) -> Value {
+    given(
+        code(typed),
+        |code| json!({ "system": system.trim(), "code": code }),
+    )
 }
 
 /// A concept that has one code and no words of its own.
@@ -106,6 +118,10 @@ pub(crate) fn used(part: Value, purpose: &str) -> Value {
 
 /// Something FHIR has no element for. `kind` is the name its value goes by, such as `valueCode`.
 pub(crate) fn extension(url: &str, kind: &str, value: impl Serialize) -> Value {
+    let value = match kind {
+        "valueCode" => code(value),
+        _ => json!(value),
+    };
     given(value, |value| json!({ "url": url, kind: value }))
 }
 
@@ -136,12 +152,32 @@ pub(crate) fn subject(table: &str, id: impl Serialize) -> Value {
     }
 }
 
+/// A moment, or only the day when that is all that is known. Then it is kept as the beginning of that day.
+pub(crate) fn date_time(at: Instant) -> Value {
+    at.whole_day().map_or_else(|| json!(at), |day| json!(day))
+}
+
 /// A number and its unit, which is a UCUM code. A unit without a number is nothing.
 pub(crate) fn quantity(value: impl Serialize, unit: impl Serialize) -> Value {
+    compared(value, None, unit)
+}
+
+/// The same for a value that nobody could measure exactly. With `<` it is somewhere below the number.
+pub(crate) fn compared(
+    value: impl Serialize,
+    comparator: Option<&str>,
+    unit: impl Serialize,
+) -> Value {
     given(value, |value| {
-        let unit = json!(unit);
+        let unit = code(unit);
         let system = given(&unit, |_| json!(system::UCUM));
-        json!({ "value": value, "unit": unit, "system": system, "code": unit })
+        json!({
+            "value": value,
+            "comparator": comparator,
+            "unit": unit,
+            "system": system,
+            "code": unit,
+        })
     })
 }
 
@@ -150,6 +186,7 @@ pub(crate) fn quantity(value: impl Serialize, unit: impl Serialize) -> Value {
 /// That is a word as often as it is a UCUM code. UCUM has no tablets, and a program that looks for one
 /// there finds that it was sent a code that does not exist.
 pub(crate) fn count(value: impl Serialize, unit: &str) -> Value {
+    let unit = unit.trim();
     if ["g", "mg", "mL"].contains(&unit) {
         quantity(value, unit)
     } else {

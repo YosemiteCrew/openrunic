@@ -1,8 +1,8 @@
 //! The forms a practice draws up, and what people filled in.
 //!
 //! A form is run by our own rules, and a `Questionnaire` has fewer of them. One that quietly asked
-//! something else than the form did would be worse than none, so whatever is lost on the way is said as
-//! a [`Gap`] beside the resource.
+//! something else than the form did would be worse than none, so whatever is lost on the way is said in the
+//! resource, at the question it is about, and as a [`Gap`] beside it.
 
 use std::fmt;
 
@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::{
     code::Coded,
-    element::{content, extension, given, quantity, reference, resource},
+    element::{code as tidy, content, extension, given, quantity, reference, resource},
     system,
 };
 
@@ -304,7 +304,7 @@ fn values(field: &Field, answer: &Value) -> Vec<Value> {
             }),
             _,
         ) => {
-            json!({ "system": system, "code": code, "display": display })
+            json!({ "system": system.trim(), "code": tidy(code), "display": display })
         }
         (
             Some(Answer::Number(number)),
@@ -327,7 +327,13 @@ fn values(field: &Field, answer: &Value) -> Vec<Value> {
 /// A field as an item, with whatever is in it.
 fn item(form: &Form, field: &Field, gaps: &mut Vec<Gap>) -> Value {
     let kind = &field.kind;
-    let shown = shown(form, field, gaps);
+    let mut lost = Vec::new();
+    let shown = shown(form, field, &mut lost);
+    let unsaid: Vec<_> = lost
+        .iter()
+        .map(|gap| extension(system::extension::FORM_GAP, "valueString", gap.to_string()))
+        .collect();
+    gaps.append(&mut lost);
     let several = shown.as_ref().filter(|shown| shown.each.len() > 1);
     let children = field.children().iter();
     let children: Vec<_> = children.map(|child| item(form, child, gaps)).collect();
@@ -343,6 +349,7 @@ fn item(form: &Form, field: &Field, gaps: &mut Vec<Gap>) -> Value {
     let repeats = matches!(kind, Kind::MultiSelect { .. } | Kind::RepeatingGroup { .. });
 
     json!({
+        "extension": unsaid,
         "linkId": field.key,
         "text": text,
         "type": types(kind).0,
@@ -370,7 +377,7 @@ fn choices(kind: &Kind) -> (Vec<Value>, Option<&String>) {
             value_set,
             options,
         } => {
-            let code = |option: &Choice| json!({ "system": system, "code": option.value, "display": option.label });
+            let code = |option: &Choice| json!({ "system": system.trim(), "code": tidy(&option.value), "display": option.label });
             let options: Vec<_> = options
                 .iter()
                 .map(|option| json!({ "valueCoding": code(option) }))

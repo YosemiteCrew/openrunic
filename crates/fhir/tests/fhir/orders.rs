@@ -410,3 +410,34 @@ fn a_study_that_nobody_numbered_has_no_number() {
 
     assert_eq!(sent(imaging_study(&read(&row))).get("identifier"), None);
 }
+
+/// A code in FHIR has no blanks around it, and whoever checks turns away the whole answer over one that has.
+/// Somebody who copies a code out of a list easily takes a blank along. A unit is a code too, and so are the reason of a
+/// visit, the type of an appointment and the kind of a specimen.
+#[test]
+fn a_code_has_no_blanks_around_it() {
+    let loinc = |code: &str| json!([{ "system": "http://loinc.org", "code": code }]);
+    for (typed, code) in [
+        (" 58410-2\n", loinc("58410-2")),
+        ("CBC  with diff", loinc("CBC with diff")),
+        ("  ", Value::Null),
+    ] {
+        let order = sent(service_request(&read(&with(
+            &an_order(),
+            json!({ "code": typed, "codeSystem": "http://loinc.org " }),
+        ))));
+        assert_eq!(order["code"]["coding"], code, "{typed:?}");
+        assert_eq!(order["code"]["text"], "CBC panel");
+    }
+    for (typed, code) in [(" 119297000", Some("119297000")), ("  ", None)] {
+        let order = with(&an_order(), json!({ "specimenTypeCode": typed }));
+        let order = sent(service_request(&read(&order)));
+        let mut extensions = order["extension"].as_array().unwrap().iter();
+        let url = "https://openrunic.org/fhir/StructureDefinition/specimen-type";
+        let kind = extensions.find(|extension| extension["url"] == url);
+        assert_eq!(
+            kind.map(|kind| &kind["valueCode"]),
+            code.map(|code| json!(code)).as_ref()
+        );
+    }
+}

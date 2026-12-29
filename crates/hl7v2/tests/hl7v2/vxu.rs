@@ -96,10 +96,10 @@ fn puts_everything_where_a_registry_looks_for_it() {
             "MSH|^~\\&|OPENRUNIC|EXAMPLE_PRACTICE|LABSYS|EXAMPLE_LAB|20260814093000+0000||VXU^V04^VXU_V04|MSG00001|P|2.5.1|||ER|AL|||||Z22^CDCPHINVS",
             "PID|1||OR-100482^^^EXAMPLE_PRACTICE^MR||Patientsson^Testina^Q^^^^L||19940302|F|||1 Example Street^^Testville^CA^90001^US||+15550100",
             "ORC|RE||DOSE-1^EXAMPLE_PRACTICE",
-            "RXA|0|1|20251012||150^Influenza, injectable^CVX|0.5|mL^^UCUM|||NPI-1234|||||LOT-000A|20260630|PMC^Sanofi Pasteur^MVX|||CP|A",
+            "RXA|0|1|20251012|20251012|150^Influenza, injectable^CVX|0.5|mL^^UCUM|||NPI-1234|||||LOT-000A|20260630|PMC^Sanofi Pasteur^MVX|||CP|A",
             "RXR|IM^Intramuscular^HL70162|LD^Left deltoid^HL70163",
             "ORC|RE||9999^EXAMPLE_PRACTICE",
-            "RXA|0|1|20260105||207^COVID-19 mRNA^CVX|999||||||||||||00^Parental decision^NIP002||RE|A",
+            "RXA|0|1|20260105|20260105|207^COVID-19 mRNA^CVX|999||||||||||||00^Parental decision^NIP002||RE|A",
         ])
     );
 }

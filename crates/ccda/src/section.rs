@@ -11,6 +11,7 @@ use serde::Serialize;
 use crate::Error;
 use crate::datatypes::{code, end, id, read_id, read_status, status, template_ids, text};
 use crate::domain::{CodedValue, Id, Status};
+use crate::import::RejectionReason;
 use crate::narrative::{Narrative, reference, table};
 use crate::oids::{ACT_CLASS, ACT_CODE, LOINC, Template};
 use crate::xml::Element;
@@ -81,7 +82,8 @@ pub(crate) struct Section<T: 'static> {
     /// Writes an entry, given the names of its rows, or nothing when only the rows can say it.
     pub write: for<'a> fn(&'a T, &[String]) -> Option<Element<'a>>,
     /// Reads what an entry holds, which may be more than one thing, or nothing this chart has a place for.
-    pub read: fn(&Element<'_>, &Narrative<'_>) -> Result<Vec<T>, Error>,
+    /// It goes by the tables of the section and by the day of the document, in the digits it was written with.
+    pub read: fn(&Element<'_>, &Narrative<'_>, &str) -> Result<Vec<T>, Error>,
     /// The values of an entry somebody has to look at when they could not be read.
     pub coded: fn(&T) -> Vec<&CodedValue>,
 }
@@ -197,13 +199,34 @@ pub(crate) fn read_related<'s, 'a>(
                 relationship.child("observation")?,
             ))
         })
-        .filter(|(_, observation)| !is_denied(observation))
+        .filter(|(_, observation)| left_out(observation).is_none())
 }
 
-/// Whether a statement says that something is not so: a vaccine that was refused, a test that was not
-/// done, a diagnosis that was ruled out, no known allergies.
-pub(crate) fn is_denied(statement: &Element<'_>) -> bool {
-    statement.get("negationInd") == Some("true")
+/// Why a statement is not one to read as something the patient has, takes or had done, when it is not.
+///
+/// It can say that something is not so: a vaccine that was refused, a test that was not done, a diagnosis
+/// that was ruled out, no known allergies. Whoever wrote it can have taken it back. And it can be about
+/// somebody else.
+pub(crate) fn left_out(statement: &Element<'_>) -> Option<RejectionReason> {
+    // XML writes a yes in two ways, and some programs in capitals. Whatever is no yes denies nothing.
+    let denied = statement.get("negationInd").map(str::trim);
+    if denied.is_some_and(|said| said == "1" || said.eq_ignore_ascii_case("true")) {
+        return Some(RejectionReason::UnmappedEntry);
+    }
+    let status = statement.child("statusCode");
+    let status = status.and_then(|status| status.get("code"));
+    if matches!(status, Some("cancelled" | "nullified" | "obsolete")) {
+        return Some(RejectionReason::WithdrawnEntry);
+    }
+    (about_another(statement) == Some(true)).then_some(RejectionReason::OtherPerson)
+}
+
+/// Whether a section or a statement is about somebody else than the patient, such as a newborn in the
+/// summary of the mother. One that does not say is about the same person as whatever it is in.
+pub(crate) fn about_another(part: &Element<'_>) -> Option<bool> {
+    let subject = part.at(&["subject", "relatedSubject"])?;
+    // The standard has two classes for it: the patient, and somebody related to them.
+    Some(subject.get("classCode") != Some("PAT"))
 }
 
 /// One thing a concern is about.
@@ -219,7 +242,7 @@ impl<'s, 'a> Subject<'s, 'a> {
     }
 }
 
-/// Everything a concern is about, apart from what it says is not so.
+/// Everything a concern is about, apart from what is [left out](left_out).
 ///
 /// One that holds no observation is still a concern, about something this cannot tell.
 pub(crate) fn subjects<'s, 'a>(concern: &'s Element<'a>) -> Vec<Subject<'s, 'a>> {
@@ -239,7 +262,7 @@ pub(crate) fn subjects<'s, 'a>(concern: &'s Element<'a>) -> Vec<Subject<'s, 'a>>
     } else {
         observations
             .into_iter()
-            .filter(|observation| !is_denied(observation))
+            .filter(|observation| left_out(observation).is_none())
             .map(|observation| Subject {
                 id: observation.child("id").and_then(read_id),
                 status: match status {

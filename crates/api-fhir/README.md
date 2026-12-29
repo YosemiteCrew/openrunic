@@ -42,7 +42,7 @@ know: which permission is the right one, which is in `refusals.rs`, and what com
 | the patient                                        | `Parameter::patient()`                 |
 | its own identifier                                 | `Parameter::id()`                      |
 | another resource                                   | `Parameter::reference(…, "Encounter")` |
-| a code or number, with the system it is from       | `Parameter::token`                     |
+| codes or numbers, with the system each is from     | `Parameter::token`                     |
 | a code from a closed list of FHIR, such as a state | `Parameter::status`, `Parameter::code` |
 | a day, a moment, or one side of it                 | `Parameter::date`                      |
 | the same, where some rows only have another date   | `Parameter::date_or`                   |
@@ -60,8 +60,12 @@ What a program does that takes a whole practice with it, which FHIR calls a bulk
    kind, with a resource on each line. What stands under `error` in that list is missing from them.
 3. It fetches the files, gives the export up, and keeps `transactionTime` for the next `_since`.
 
-Exports are in the memory of the server that made them, eight at most. After a restart they are gone, and
-where several servers have one address a program has to come back to the one it asked.
+Exports are in the memory of the server that made them, eight at most and 256 MiB together. The oldest make
+room for the next. After a restart they are gone.
+
+One export is made at a time. Whoever asks for another waits for up to twenty seconds, and is then told with a
+409 to ask again. One that takes longer than ten minutes is a 500, and nothing of it is kept. Asking for the
+same again does not help then: ask for fewer kinds, one after the other.
 
 ## Decisions
 
@@ -70,8 +74,14 @@ where several servers have one address a program has to come back to the one it 
 - **A parameter names the column it looks at.** So none can be published that is not answered.
 - **The system of a code has to match.** `http://example.org|OR-100482` is somebody else's number, and finds
   nobody. It is not looked at where FHIR allows one system only.
+- **A comma between two codes means one or the other,** as FHIR says. `code=8480-6,8462-4` finds both numbers of
+  a blood pressure, and each can have a system of its own. That goes for whatever `Parameter::token` and
+  `Parameter::by` look for, up to a hundred at once, and a comma that is part of one is written `\,`. Everything
+  else is one at a time: two dates, states or patients are refused, and a name is looked for as it is written,
+  commas included.
 - **The index of patients shows people nobody has to look after, and nothing else does.** Asking for one of
-  them, by `_id` or `identifier`, is opening the chart. Every chart on any other page has to be one that
+  them, by `_id` or `identifier`, is opening the chart. Somebody whom another site registered is found by `_id` when
+  there is a reason to open their chart. `identifier` alone looks among the patients of the own sites, as a name does. Every chart on any other page has to be one that
   whoever asks looks after. Otherwise the whole page is refused, because a page without one of them would be
   wrong in a way nobody sees.
 - **How far a request reaches is decided before a resource gets it.** What it reads through `Records` is
@@ -89,18 +99,27 @@ where several servers have one address a program has to come back to the one it 
   one that nobody closed would be found on every day since.
 - **A role and a token both have to allow it.** The scopes say what a program may do for somebody, and the
   permissions what they may do themselves. What either of them refuses is in the audit trail.
-- **A resource is about one patient.** Nothing in the database keeps a goal out of the plan of somebody else, or
-  a claim from naming their visit. Such a row is left out, because whoever may see the one patient need not
-  know the other, and it does not keep the rest of the page from being found.
+- **A scope with a condition grants nothing.** `user/Observation.rs?category=laboratory` is for some of the
+  observations, and nothing here keeps to that yet. A program that needs them has to be given the whole kind.
+- **A resource is about one patient.** An old claim can name the visit of somebody else, and a row that no route
+  here writes, such as a goal, can be in their plan. Such a row is left out, because whoever may see the one
+  patient need not know the other, and it does not keep the rest of the page from being found.
 - **A role names the sites that whoever asks may see, and no others.** Where a colleague works is as much
   about a site as the role is. Without any there is no list of them, because an empty one would say that the
   colleague works nowhere.
 - **An export takes what every search in it would take.** For each kind of resource that is the permission and
   the scope, on top of the permission for all sites. Who looks after whom is not asked, because nobody looks
   after everybody. So a token for one patient gets none, and the audit trail has it twice: when an export is
-  made, and when a file of it is fetched. By then the token has to allow everything that is in it.
-- **An export says what is missing from it.** That is every row that cannot be a resource, and all beyond the
-  first 50,000 of a kind. A program would take what is in the files for everything there is.
+  made, and when a file of it is fetched. By then the token has to allow everything that is in it. A kind that no
+  scope grants is left out without a word, and is a 403 when `_type` names it. So a program should name the
+  kinds that it needs. Only a kind whose scope has a condition is named under `error`, because whoever gave it
+  that scope meant it to have something.
+- **An export says what is missing from it.** That is every row that cannot be a resource, all but the newest
+  50,000 of a kind, and what goes beyond 256 MiB in all. A program would take what is in the files for everything
+  there is.
+- **An export goes from the newest identifier to the oldest,** and each page begins where the one before ended. A
+  search has the order that somebody reads it in, by names and times, and those change while others go on working.
+  An identifier never does, so everything that was there at the beginning is in the export, and once.
 - **An export says that it is five minutes older than it is.** Somebody who is still changing something as it
   begins is not in it, and the change has an earlier time than the export. So the next one asks from before
   that. What changed in those minutes comes twice, and nothing is left out.

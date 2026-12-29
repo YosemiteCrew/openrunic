@@ -98,6 +98,8 @@ async fn a_plan_is_found_by_the_category_it_has_and_by_no_other() {
         ("urn:example:elsewhere|assess-plan", false),
         ("|assess-plan", false),
         ("|", false),
+        ("careteam,assess-plan", true),
+        ("careteam,ASSESS-PLAN", false),
     ] {
         let page = get(&clinician, &format!("/fhir/CarePlan?category={category}")).await;
         let expected = if is_found {

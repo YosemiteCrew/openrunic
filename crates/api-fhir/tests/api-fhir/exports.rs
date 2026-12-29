@@ -3,9 +3,9 @@
 use std::{collections::BTreeSet, time::Duration};
 
 use openrunic_api_core::{
-    Page, Pages, Paging, Permission, Principal, Problem,
+    Page, Paging, Permission, Principal, Problem,
     axum::{body::Body, extract::Request, http::Method},
-    limits::Chart,
+    limits::{Chart, Kept, Limits},
     permission::ROLES,
     testing::{Answered, Demo, Person},
 };
@@ -14,11 +14,12 @@ use openrunic_api_fhir::{
     export::{self, File, Manifest},
     parameter::Parameter,
     path,
-    resource::{Records, Resource, Served, Source},
+    resource::{Parts, Records, Resource, Served, Source},
 };
 use openrunic_database::{
-    Filter, Order,
+    Filter, Order, Practice,
     tables::{
+        Table,
         financial::ClaimLine,
         practice::Facility,
         records::AuditEvent,
@@ -26,7 +27,9 @@ use openrunic_database::{
     },
 };
 use openrunic_schema::Instant;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 use crate::{
@@ -37,7 +40,7 @@ use crate::{
     },
 };
 
-const NOT_THERE: &str = "not-found: No export by that id. A restarted server, and one that has run several \
+const NOT_THERE: &str = "not-found: No export by that id. A restarted server, and one that has run other \
                          exports since, both forget finished ones.";
 
 /// Somebody who may see everything, and who looks after nobody and works at no site.
@@ -90,6 +93,12 @@ async fn fetch(person: &Person<'_>, file: &File) -> Vec<Value> {
     let lines: Vec<Value> = lines.collect();
     assert_eq!(lines.len(), file.count, "{}", file.url);
     lines
+}
+
+/// What these resources are known by, in the order in which they are in a file.
+fn names(lines: &[Value]) -> Vec<String> {
+    let names = lines.iter().map(|line| line["id"].as_str().unwrap());
+    names.map(str::to_owned).collect()
 }
 
 /// The sites that are in an export, and of when it is.
@@ -153,10 +162,9 @@ async fn an_export_has_everything_that_searches_find() {
         let search = format!("{}?_count=100", path::resources(&file.kind));
         let page = get(&searching, &search).await;
         assert_eq!(page["total"], file.count, "{}", file.kind);
-        let exported = lines
-            .iter()
-            .map(|line| line["id"].as_str().unwrap().to_owned());
-        assert_eq!(exported.collect::<Vec<_>>(), ids(&page), "{}", file.kind);
+        let exported: BTreeSet<_> = names(&lines).into_iter().collect();
+        let found: BTreeSet<_> = ids(&page).into_iter().collect();
+        assert_eq!(exported, found, "{}", file.kind);
     }
 
     // What belongs to the practice and to no patient is not about the patients.
@@ -327,18 +335,20 @@ async fn a_token_for_less_than_all_patients_gets_no_export() {
         assert_eq!(turned_away(&demo, before).await, [(address, why)]);
     }
 
-    let without_patients = demo.signed_in(Principal {
-        scopes: vec!["user/Observation.read".to_owned()],
-        ..administrator
-    });
-    for (method, address) in doors(&status) {
-        let before = demo.trail().await.unwrap().len();
-        let answer = knock(&without_patients, &method, &address).await;
-        assert_eq!(answer.status, 403, "{method} {address}");
-        let expected = "forbidden: This token holds no scope permitting read on Patient.";
-        assert_eq!(complaints(&answer), [expected]);
-        let why = json!({ "reason": "scope", "type": "Patient", "interaction": "read" });
-        assert_eq!(turned_away(&demo, before).await, [(address, why)]);
+    for scope in ["user/Observation.read", "user/Patient.rs?_id=1"] {
+        let without_patients = demo.signed_in(Principal {
+            scopes: vec![scope.to_owned()],
+            ..administrator.clone()
+        });
+        for (method, address) in doors(&status) {
+            let before = demo.trail().await.unwrap().len();
+            let answer = knock(&without_patients, &method, &address).await;
+            assert_eq!(answer.status, 403, "{scope}: {method} {address}");
+            let expected = "forbidden: This token holds no scope permitting read on Patient.";
+            assert_eq!(complaints(&answer), [expected]);
+            let why = json!({ "reason": "scope", "type": "Patient", "interaction": "read" });
+            assert_eq!(turned_away(&demo, before).await, [(address, why)]);
+        }
     }
     assert_eq!(person.get(&status).await.status, 200, "it is still there");
 }
@@ -351,6 +361,8 @@ async fn an_export_is_of_what_the_token_could_search_for() {
             "user/Patient.read",
             "user/Location.s",
             "user/Organization.r",
+            // It is for some of them, and an export would have all.
+            "user/Condition.rs?category=problem-list-item",
         ]
         .map(str::to_owned)
         .into(),
@@ -363,6 +375,21 @@ async fn an_export_is_of_what_the_token_could_search_for() {
         .map(|file| file.kind.as_str())
         .collect();
     assert_eq!(kinds, ["Patient", "Location"]);
+    // Only what a scope says something about is missing for whoever gave it.
+    let [why] = &manifest.error[..] else {
+        panic!("{:?}", manifest.error);
+    };
+    let [outcome] = &fetch(&person, why).await[..] else {
+        panic!("one kind is missing");
+    };
+    let expected = json!([{
+        "severity": "warning",
+        "code": "not-supported",
+        "diagnostics": "No Condition is in this export. The scope for it is limited by a condition, and this server \
+                        does not support that yet.",
+        "expression": ["Condition"],
+    }]);
+    assert_eq!(outcome["issue"], expected);
     // Whoever asks for more by name hears about it. A file less would look like one with nothing in it.
     let before = demo.trail().await.unwrap().len();
     let answer = ask(
@@ -563,20 +590,25 @@ async fn an_export_is_there_for_whoever_asked_for_it_and_nobody_else() {
             ..administrator.clone()
         })
     };
-    let less = with(&["user/Patient.read"]);
-    for (method, address) in doors {
-        let before = demo.trail().await.unwrap().len();
-        let answer = knock(&less, method, address).await;
-        assert_eq!(answer.status, 403, "{method} {address}");
-        let expected = "forbidden: This export contains Location, which this token may not read. An export \
-                        is retrievable only by an authorisation that could have created it.";
-        assert_eq!(complaints(&answer), [expected]);
-        let why = json!({
-            "reason": "bulk export with a type without a grant",
-            "types": ["Location"],
-        });
-        let expected = [(address.clone(), why)];
-        assert_eq!(turned_away(&demo, before).await, expected);
+    for scopes in [
+        &["user/Patient.read"][..],
+        &["user/Patient.read", "user/Location.rs?address-state=IL"],
+    ] {
+        let less = with(scopes);
+        for (method, address) in doors {
+            let before = demo.trail().await.unwrap().len();
+            let answer = knock(&less, method, address).await;
+            assert_eq!(answer.status, 403, "{scopes:?}: {method} {address}");
+            let expected = "forbidden: This export contains Location, which this token may not read. An \
+                            export is retrievable only by an authorisation that could have created it.";
+            assert_eq!(complaints(&answer), [expected]);
+            let why = json!({
+                "reason": "bulk export with a type without a grant",
+                "types": ["Location"],
+            });
+            let expected = [(address.clone(), why)];
+            assert_eq!(turned_away(&demo, before).await, expected);
+        }
     }
     let enough = with(&["user/Patient.read", "user/Location.s"]);
     let kept = look_at(&enough, &status).await;
@@ -666,11 +698,16 @@ async fn an_export_is_written_down_when_it_is_made_and_when_it_is_fetched() {
 /// A list that ends too early looks like a complete one.
 #[tokio::test]
 async fn an_export_goes_on_to_the_last_page() {
-    let pages_of_two = export::routes(RESOURCES, 2, export::AT_MOST);
+    let pages_of_two = export::routes(RESOURCES, 2, export::AT_MOST, export::ROOM);
     let demo = with(pages_of_two).await;
     let patients: Vec<Patient> = demo.rows(&Filter::default()).await.unwrap();
     let odd = !patients.len().is_multiple_of(2);
     let person = demo.signed_in(administrator(&demo));
+    // An entry of the trail is no row like the others, and has to say by itself what it is known by.
+    let entries = demo.trail().await.unwrap().len();
+    assert!(entries > 2, "{entries}");
+    let manifest = export(&person, "/fhir/$export?_type=Provenance").await;
+    assert_eq!(kinds(&manifest.output), [("Provenance", entries)]);
     let mut expected: BTreeSet<_> = patients
         .iter()
         .map(|patient| patient.id.to_string())
@@ -681,11 +718,8 @@ async fn an_export_goes_on_to_the_last_page() {
         assert_eq!(kinds(&manifest.output), [("Patient", expected.len())]);
         assert_eq!(manifest.error, []);
         assert_eq!(expected.len() % 2 == 1, is_odd);
-        let lines = fetch(&person, &manifest.output[0]).await;
-        let have = lines
-            .iter()
-            .map(|line| line["id"].as_str().unwrap().to_owned());
-        assert_eq!(have.collect::<BTreeSet<_>>(), expected);
+        let have = names(&fetch(&person, &manifest.output[0]).await);
+        assert_eq!(have.into_iter().collect::<BTreeSet<_>>(), expected);
         let site = patients[0].primary_facility_id.unwrap();
         let newcomer = newcomer(&demo, site).await;
         expected.insert(newcomer.id.to_string());
@@ -695,7 +729,7 @@ async fn an_export_goes_on_to_the_last_page() {
 /// There is a limit, and whoever gets less than there is has to know.
 #[tokio::test]
 async fn an_export_that_has_not_everything_says_so() {
-    let demo = with(export::routes(RESOURCES, 1, 1)).await;
+    let demo = with(export::routes(RESOURCES, 1, 1, export::ROOM)).await;
     let administrator = administrator(&demo);
     let person = demo.signed_in(administrator.clone());
     let sites = demo
@@ -715,8 +749,9 @@ async fn an_export_that_has_not_everything_says_so() {
         panic!("{:?}", manifest.error)
     };
     let said = format!(
-        "This server exports at most 1 resources of a type in one job, and there are {sites} of Location. \
-         None of the others is in this export, whether it has changed or not."
+        "This server exports at most 1 resources of a type and 256 MiB in one job, and there are {sites} of \
+         Location. None of the others is in this export, whether it has changed or not. Fewer types at a time \
+         leave more room for each."
     );
     let expected = json!({
         "resourceType": "OperationOutcome",
@@ -747,65 +782,186 @@ async fn an_export_that_has_not_everything_says_so() {
     assert_eq!(less.get(&status).await.status, 403);
 }
 
-/// A resource as a test needs it. Those of the practice are never without a date, and nobody else is
-/// writing while a test reads them.
-struct Odd {
-    name: &'static str,
-    changed: Value,
-    is_none: bool,
+/// The sites that a test adds, as a kind of resource of their own. The code of one says what it is like: every
+/// resource of the practice has a date and can be written.
+#[derive(Deserialize, Serialize)]
+struct Odd<const GATE: usize>(Facility);
+
+impl<const GATE: usize> Table for Odd<GATE> {
+    const NAME: &str = Facility::NAME;
 }
 
-const fn odd(name: &'static str, changed: Value) -> Odd {
-    Odd {
-        name,
-        changed,
-        is_none: false,
+impl<const GATE: usize> Kept for Odd<GATE> {
+    const LIMITS: Limits<Self> = Limits::shared("oddity", "oddity");
+}
+
+impl<const GATE: usize> Resource for Odd<GATE> {
+    const KIND: &str = "Basic";
+    const PROFILE: Option<&str> = None;
+    const NEEDS: Permission = Permission::PatientRead;
+    const PARAMETERS: &[Parameter] = &[];
+    const ORDER: &[Order] = &[Order::Rising("name")];
+    type Parts = Passed;
+
+    fn only() -> Filter {
+        Filter::default().starts_with("code", "ODD-")
+    }
+
+    fn write(&self, _: &Passed) -> Result<Value, String> {
+        let Self(site) = self;
+        let changed = match site.code.split('-').nth(1) {
+            Some("NONE") => return Err(format!("Basic/{} is none.", site.code)),
+            Some("UNDATED") => Value::Null,
+            Some("UNREADABLE") => json!("some time ago"),
+            _ => json!(site.updated_at),
+        };
+        let meta = json!({ "lastUpdated": changed });
+        Ok(json!({ "resourceType": "Basic", "id": site.code, "meta": meta }))
     }
 }
 
-impl Source for Odd {
+/// Holds up whoever has read a page, until a test lets them go on.
+struct Gate {
+    /// How many pages have been read.
+    read: Semaphore,
+    /// One permit opens it for everybody.
+    open: Semaphore,
+}
+
+const fn gate(open: usize) -> Gate {
+    Gate {
+        read: Semaphore::const_new(0),
+        open: Semaphore::const_new(open),
+    }
+}
+
+/// The first one is always open. Of the others each test that needs one has its own.
+static GATES: [Gate; 3] = [gate(1), gate(0), gate(0)];
+
+/// Somebody has read a page and may go on.
+struct Passed;
+
+impl<const GATE: usize> Parts<Odd<GATE>> for Passed {
+    async fn of(_: &[Odd<GATE>], _: &mut Records<'_>) -> Result<Self, Problem> {
+        let Gate { read, open } = &GATES[GATE];
+        read.add_permits(1);
+        let _open = open.acquire().await.unwrap();
+        Ok(Self)
+    }
+}
+
+const ODD: &[Served] = &[Served::of::<Odd<0>>()];
+
+/// Adds sites with these codes, one after the other. Each is called what it is coded, and has not changed since then.
+async fn add(practice: &Practice, changed: &str, codes: impl IntoIterator<Item = String>) {
+    for code in codes {
+        let row = json!({
+            "name": code,
+            "code": code,
+            "timezone": "UTC",
+            "country": "US",
+            "active": true,
+            "updatedAt": changed,
+        });
+        practice.insert::<Facility>(&row).await.unwrap();
+    }
+}
+
+/// The same for a demo practice that nobody else has open.
+async fn added(demo: &Demo, changed: &str, codes: impl IntoIterator<Item = String>) {
+    let practice = demo.open().await.unwrap();
+    add(&practice, changed, codes).await;
+    practice.commit().await.unwrap();
+}
+
+const OLD: &str = "2026-01-01T00:00:00.000Z";
+const NEW: &str = "2026-08-01T00:00:00.000Z";
+
+/// What has no date may have changed, and what cannot be written is told.
+#[tokio::test]
+async fn an_export_loses_nothing_without_a_word() {
+    let demo = with(export::routes(ODD, 2, 4, export::ROOM)).await;
+    let codes = ["ODD-OLD", "ODD-NONE", "ODD-UNDATED", "ODD-UNREADABLE"];
+    added(&demo, OLD, codes.map(str::to_owned)).await;
+    added(&demo, NEW, ["ODD-NEW".to_owned()]).await;
+    let person = demo.signed_in(administrator(&demo));
+    // The one that is no resource makes its page look like the last one, and it is not.
+    let all = export(&person, path::EXPORT).await;
+    let expected = ["ODD-NEW", "ODD-UNREADABLE", "ODD-UNDATED", "ODD-OLD"];
+    assert_eq!(names(&fetch(&person, &all.output[0]).await), expected);
+    let withheld = json!({
+        "severity": "warning",
+        "code": "incomplete",
+        "diagnostics": "Basic/ODD-NONE is none.",
+        "expression": ["Basic"],
+    });
+    let outcome = json!({ "resourceType": "OperationOutcome", "issue": [withheld] });
+    assert_eq!(fetch(&person, &all.error[0]).await, [outcome]);
+
+    let new = export(&person, &format!("/fhir/$export?_since={NEW}")).await;
+    let expected = ["ODD-NEW", "ODD-UNREADABLE", "ODD-UNDATED"];
+    assert_eq!(names(&fetch(&person, &new.output[0]).await), expected);
+}
+
+/// Somebody goes on working while an export is made, and a list that is read page by page moves under it. What
+/// is lost by that has not changed, so no later export would have it either.
+#[tokio::test]
+async fn an_export_has_everything_whatever_is_changed_while_it_is_made() {
+    const SITES: &[Served] = &[Served::of::<Odd<1>>()];
+    let demo = with(export::routes(SITES, 2, export::AT_MOST, export::ROOM)).await;
+    let codes = [1, 2, 3, 4, 5].map(|number| format!("ODD-{number}"));
+    added(&demo, OLD, codes.clone()).await;
+    let person = demo.signed_in(administrator(&demo));
+    let Gate { read, open } = &GATES[1];
+    let changes = async {
+        read.acquire().await.unwrap().forget();
+        let practice = demo.open().await.unwrap();
+        let change = async |code: &str, change: Value| {
+            let which = Filter::default().is("code", code);
+            practice.update::<Facility>(&which, &change).await.unwrap();
+        };
+        // The first by name becomes the last, the two newest are none of them any more, and another one comes.
+        change("ODD-1", json!({ "name": "ZZZ" })).await;
+        change("ODD-4", json!({ "code": "EVEN-4" })).await;
+        change("ODD-5", json!({ "code": "EVEN-5" })).await;
+        add(&practice, NEW, ["ODD-6".to_owned()]).await;
+        practice.commit().await.unwrap();
+        open.add_permits(1);
+    };
+    let (all, ()) = tokio::join!(export(&person, path::EXPORT), changes);
+    assert_eq!(all.error, []);
+    let expected: Vec<_> = codes.into_iter().rev().collect();
+    assert_eq!(names(&fetch(&person, &all.output[0]).await), expected);
+}
+
+/// The sites of a practice that gives some up after a page of them was read and before they are counted. It is as
+/// many as are still to come, so the count says that there are no more.
+struct Dwindling(Facility);
+
+impl Source for Dwindling {
     const CHART: Chart = Chart::Shared;
 
-    /// After each page somebody adds a row that comes before all others. So the last row of a page is the
-    /// first of the next one as well.
-    async fn page(
-        _: &mut Records<'_>,
-        _: &Filter,
-        _: &[Order],
-        paging: Paging,
-    ) -> Result<Page<Self>, Problem> {
-        let rows = [
-            odd("old", json!("2026-01-01T00:00:00.000Z")),
-            Self {
-                is_none: true,
-                ..odd("none", Value::Null)
-            },
-            odd("undated", Value::Null),
-            odd("unreadable", json!("some time ago")),
-            odd("new", json!("2026-08-01T00:00:00.000Z")),
-        ];
-        let Paging { page, page_size } = paging;
-        let added = page - 1;
-        let total = rows.len() as u64 + added;
-        let rows = rows
-            .into_iter()
-            .skip((added * u64::from(page_size - 1)) as usize);
-        let data = rows.take(page_size as usize).collect();
-        let page = Pages {
-            page,
-            page_size,
-            total,
-            total_pages: total.div_ceil(page_size.into()),
-        };
-        Ok(Page { data, page })
+    fn id(&self) -> Result<Uuid, Problem> {
+        Ok(self.0.id)
     }
 
-    async fn one(_: &mut Records<'_>, _: Uuid, _: Filter) -> Result<Self, Problem> {
-        Err(Problem::not_found("Nobody reads one."))
+    async fn page(
+        records: &mut Records<'_>,
+        filter: &Filter,
+        order: &[Order],
+        paging: Paging,
+    ) -> Result<Page<Self>, Problem> {
+        let mut page = Facility::page(records, filter, order, paging).await?;
+        page.page.total = page.len() as u64;
+        Ok(page.map(Self))
+    }
+
+    async fn one(records: &mut Records<'_>, id: Uuid, only: Filter) -> Result<Self, Problem> {
+        Facility::one(records, id, only).await.map(Self)
     }
 }
 
-impl Resource for Odd {
+impl Resource for Dwindling {
     const KIND: &str = "Basic";
     const PROFILE: Option<&str> = None;
     const NEEDS: Permission = Permission::PatientRead;
@@ -814,64 +970,171 @@ impl Resource for Odd {
     type Parts = ();
 
     fn write(&self, (): &()) -> Result<Value, String> {
-        if self.is_none {
-            return Err("Basic/none is none.".to_owned());
-        }
-        let meta = json!({ "lastUpdated": self.changed });
-        Ok(json!({ "resourceType": "Basic", "id": self.name, "meta": meta }))
+        Ok(json!({ "resourceType": "Basic", "id": self.0.code }))
     }
 }
 
-const ODD: &[Served] = &[Served::of::<Odd>()];
-
-/// A program that gets something twice is better off than one that never gets it, and one that gets less than there
-/// is has to know.
+/// A page and how many there are come from the database one after the other, and others work in between.
 #[tokio::test]
-async fn an_export_loses_nothing_without_a_word() {
-    let demo = with(export::routes(ODD, 2, 4)).await;
+async fn an_export_goes_on_when_the_count_says_that_there_are_no_more() {
+    const SITES: &[Served] = &[Served::of::<Dwindling>()];
+    let demo = with(export::routes(SITES, 2, export::AT_MOST, export::ROOM)).await;
+    let codes = [1, 2, 3].map(|number| format!("ODD-{number}"));
+    added(&demo, OLD, codes).await;
+    let sites = demo.rows::<Facility>(&Filter::default()).await.unwrap();
     let person = demo.signed_in(administrator(&demo));
-    let names = async |manifest: &Manifest| {
-        let lines = fetch(&person, &manifest.output[0]).await.into_iter();
-        lines
-            .map(|line| line["id"].as_str().unwrap().to_owned())
-            .collect::<Vec<_>>()
-    };
-    // All but the first and the last are on two pages. The one that is no resource shortens both.
     let all = export(&person, path::EXPORT).await;
-    assert_eq!(names(&all).await, ["old", "undated", "unreadable", "new"]);
-    let withheld = json!({
-        "severity": "warning",
-        "code": "incomplete",
-        "diagnostics": "Basic/none is none.",
-        "expression": ["Basic"],
-    });
-    let outcome = json!({ "resourceType": "OperationOutcome", "issue": [withheld] });
-    assert_eq!(fetch(&person, &all.error[0]).await, [outcome]);
+    assert_eq!(kinds(&all.output), [("Basic", sites.len())]);
+    assert_eq!(all.error, []);
+}
 
-    let new = export(&person, "/fhir/$export?_since=2026-08-01T00:00:00Z").await;
-    assert_eq!(names(&new).await, ["undated", "unreadable", "new"]);
+/// An export reads for minutes and has a connection to the database all that time. There are ten, for everybody.
+#[tokio::test]
+async fn one_export_is_made_at_a_time_and_everybody_else_goes_on_working() {
+    const SITES: &[Served] = &[Served::of::<Odd<2>>()];
+    let mut routes = export::routes(SITES, 2, export::AT_MOST, export::ROOM);
+    routes.extend(RESOURCES.iter().flat_map(Served::routes));
+    let demo = with(routes).await;
+    let person = demo.signed_in(administrator(&demo));
+    let mut busy = Vec::new();
+    for _ in 0..8 {
+        busy.push(demo.open().await.unwrap());
+    }
+    let Gate { read, open } = &GATES[2];
+    let meanwhile = async {
+        read.acquire().await.unwrap().forget();
+        // Long enough for the other one to get as far, if anything let it.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let answer = person.get("/fhir/Organization").await;
+        let others = read.available_permits();
+        open.add_permits(1);
+        (answer.status, others)
+    };
+    let ask = || ask(&person, path::EXPORT);
+    let (one, other, meanwhile) = tokio::join!(ask(), ask(), meanwhile);
+    assert_eq!(meanwhile, (200, 0));
+    assert_eq!([one.status, other.status], [202, 202]);
+}
+
+/// All of it is in the memory that everybody's work needs as well.
+#[tokio::test]
+async fn an_export_ends_where_there_is_no_more_room() {
+    let one_byte = export::routes(RESOURCES, export::AT_A_TIME, export::AT_MOST, 1);
+    let demo = with(one_byte).await;
+    let person = demo.signed_in(administrator(&demo));
+    let sites = demo.rows::<Facility>(&Filter::default()).await.unwrap();
+    let before = demo.trail().await.unwrap().len();
+    // There is room for one more until there is none.
+    let address = "/fhir/$export?_type=Organization,Location";
+    let status = begin(&person, address).await;
+    let expected = json!([{ "type": "Location", "exported": 0, "total": sites.len() }]);
+    assert_eq!(truncated(&demo, before).await, expected);
+    let manifest = look_at(&person, &status).await;
+    assert_eq!(kinds(&manifest.output), [("Organization", 1)]);
+    let outcome = fetch(&person, &manifest.error[0]).await.remove(0);
+    let [issue] = outcome["issue"].as_array().unwrap().as_slice() else {
+        panic!("{outcome}")
+    };
+    assert_eq!(issue["code"], "too-costly");
+    assert_eq!(issue["expression"], json!(["Location"]));
+    // One that is bigger than what there is for all of them is there until another one comes.
+    begin(&person, address).await;
+    assert_eq!(person.get(&status).await.status, 404);
+}
+
+#[tokio::test]
+async fn an_export_is_kept_for_as_long_as_there_is_room_for_it() {
+    let address = "/fhir/$export?_type=Organization";
+    let size = {
+        let demo = demo().await;
+        let person = demo.signed_in(administrator(&demo));
+        let [file] = &*export(&person, address).await.output else {
+            panic!("There is one practice.")
+        };
+        person.get(&file.url).await.text().len()
+    };
+    let room_for_two = export::routes(RESOURCES, export::AT_A_TIME, export::AT_MOST, 2 * size);
+    let demo = with(room_for_two).await;
+    let person = demo.signed_in(administrator(&demo));
+    let [first, second] = [begin(&person, address).await, begin(&person, address).await];
+    look_at(&person, &first).await;
+    let third = begin(&person, address).await;
+    let answer = person.get(&first).await;
+    assert_eq!(answer.status, 404);
+    assert_eq!(complaints(&answer), [NOT_THERE]);
+    // An older one makes room for the next, which has less only when it is too big all by itself.
+    for status in [second, third] {
+        let kept = look_at(&person, &status).await;
+        assert_eq!(kinds(&kept.output), [("Organization", 1)]);
+        assert_eq!(kept.error, []);
+    }
 }
 
 /// Both can be so at once, on the same page even, and only one of them is about how much there is.
 #[tokio::test]
 async fn an_export_gives_every_reason_why_something_is_missing() {
-    let demo = with(export::routes(ODD, 3, 1)).await;
+    let demo = with(export::routes(ODD, 3, 1, export::ROOM)).await;
+    let codes = [1, 2, 3].map(|number| format!("ODD-{number}"));
+    added(&demo, OLD, codes).await;
+    let codes = ["ODD-NONE", "ODD-4"];
+    added(&demo, OLD, codes.map(str::to_owned)).await;
     let person = demo.signed_in(administrator(&demo));
     let before = demo.trail().await.unwrap().len();
     let manifest = export(&person, path::EXPORT).await;
     assert_eq!(kinds(&manifest.output), [("Basic", 1)]);
     assert_eq!(kinds(&manifest.error), [("OperationOutcome", 1)]);
     let outcome = fetch(&person, &manifest.error[0]).await.remove(0);
-    let issues = outcome["issue"].as_array().unwrap().iter();
-    let codes: Vec<_> = issues.map(|issue| &issue["code"]).collect();
-    assert_eq!(codes, ["too-costly", "incomplete"]);
+    assert_eq!(codes_of(&outcome), ["too-costly", "incomplete"]);
     let expected = json!([{
         "type": "Basic",
         "exported": 1,
         "total": 5,
-        "withheld": ["Basic/none is none."],
+        "withheld": ["Basic/ODD-NONE is none."],
     }]);
     assert_eq!(truncated(&demo, before).await, expected);
+}
+
+fn codes_of(outcome: &Value) -> Vec<&str> {
+    let issues = outcome["issue"].as_array().unwrap().iter();
+    issues
+        .map(|issue| issue["code"].as_str().unwrap())
+        .collect()
+}
+
+/// One form that cannot be read any more can be the reason for every answer to it.
+#[tokio::test]
+async fn the_reasons_why_something_is_missing_have_an_end() {
+    let nothing = |many: usize| (1..=many).map(|number| format!("ODD-NONE-{number}"));
+    let demo = with(export::routes(ODD, 2, 2, export::ROOM)).await;
+    added(&demo, OLD, nothing(5)).await;
+    let person = demo.signed_in(administrator(&demo));
+    let manifest = export(&person, path::EXPORT).await;
+    assert_eq!(manifest.output, []);
+    let outcome = fetch(&person, &manifest.error[0]).await.remove(0);
+    let expected = [&["too-costly"][..], &["incomplete"; 4]].concat();
+    assert_eq!(codes_of(&outcome), expected);
+
+    // The program is told all of them, and the trail as many as it names of anything else.
+    let demo = with(export::routes(
+        ODD,
+        export::AT_A_TIME,
+        export::AT_MOST,
+        export::ROOM,
+    ))
+    .await;
+    added(&demo, OLD, nothing(501)).await;
+    let person = demo.signed_in(administrator(&demo));
+    let before = demo.trail().await.unwrap().len();
+    let manifest = export(&person, path::EXPORT).await;
+    let outcome = fetch(&person, &manifest.error[0]).await.remove(0);
+    assert_eq!(codes_of(&outcome), ["incomplete"; 501]);
+    let written = truncated(&demo, before).await;
+    let named = written[0]["withheld"].as_array().unwrap();
+    assert_eq!(
+        (named.len(), &written[0]["withheldCount"]),
+        (500, &json!(501))
+    );
+    assert_eq!(named[0], "Basic/ODD-NONE-501 is none.");
 }
 
 /// A program looks into the statement to find out where to ask.

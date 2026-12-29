@@ -40,7 +40,7 @@ to the API, which declares each search parameter next to the code that answers i
 3. **Nothing is empty.** FHIR has no null, no empty text, no empty list and no element without
    content. That is seen to in one place, `src/element.rs`, so a column that is empty needs no attention
    where a resource is written. What is made around a value goes when the value does: there is no code
-   system without a code.
+   system without a code. A code loses the blanks around it, because a receiver turns away one that has them.
 4. **A code is one that FHIR has.** The practice's own states are finer than FHIR's. Somebody can be in
    a room, and FHIR only knows that they checked in. The standard element always has a code from the
    standard list, and where that loses something the exact state goes into the extension `local-status`
@@ -51,7 +51,11 @@ to the API, which declares each search parameter next to the code that answers i
    of resource. It goes by an identifier, `https://openrunic.org/fhir/sid/record`, and not by an address
    that leads nowhere.
 7. **A unit is a UCUM code or a word.** Tablets are not in UCUM, so they are said in words.
-8. **No terminology comes with it.** `src/system.rs` has the names of code systems and nothing that is
+8. **What nobody knows is not made up.** A vaccine or a death of which only the day is known is kept as midnight in UTC,
+   and goes out as that day, without a time. The record has a day for each of them, so a death that comes in with only its
+   year or month is kept, and goes out, as the first day of it. A value of which is only known that it is below 20 has `<` as its
+   comparator, because nobody has measured 20.
+9. **No terminology comes with it.** `src/system.rs` has the names of code systems and nothing that is
    in them.
 
 ## Extensions
@@ -70,6 +74,7 @@ gender identity. Where neither has a place for a fact there is an extension of o
 | `dispense-lot-number`         | the lot a medicine was taken from, once for each lot           |
 | `document-sha256`             | the digest of a file. FHIR's own `hash` is for another kind    |
 | `document-source`             | how a document came in                                         |
+| `form-gap`                    | what a form does at a question and FHIR cannot say, in words   |
 | `medication-source`           | how it is known that somebody takes a medicine                 |
 | `related-person-portal-proxy` | that somebody may use the portal for the patient               |
 | `specimen-type`               | what a laboratory wants collected                              |
@@ -80,8 +85,8 @@ A practice draws up its own forms, and [`openrunic-forms-engine`](../forms-engin
 them. FHIR has fewer rules than the engine does. All conditions of an item are joined in one way, so
 one that needs both "and" and "or" has no place, and nothing says that a question has to be answered in
 some cases only. A questionnaire that quietly asked something else than the form did would be worse
-than none. So `questionnaire` gives back every such loss as a `Gap` with the key of its field, and
-whoever hands the resource on decides what to do about it.
+than none. So every such loss is said at its question, in the extension `form-gap`, and `questionnaire`
+gives it back as a `Gap` with the key of its field as well.
 
 What can be said means the same to a program that has only the resource:
 
@@ -115,10 +120,17 @@ marriage, an address somebody moved away from and a number that was replaced are
 current ones. One that is only for a time, such as the name a newborn is given on the ward, counts when
 there is no other.
 
+The record number does not go by its place, because everything else on a chart is found by it. It is the
+one with the system of ours, or else the one of type `MR`. One that is only for a time or marked as
+secondary counts when there is no other, and two that could both be it are refused.
+
+The chart keeps the sex at birth. US Core has an extension for that, and it counts before `gender`,
+which can be another. When nobody has said the first, `gender` is taken for it.
+
 It refuses a patient when keeping only what there is a place for would change what was said: one who has
-died and nobody says when, one whose record was replaced by another, and one with a modifier it does
-not know. Null and empty text count as nothing, because many programs send them for what they do not
-know.
+died and nobody says when, one who is alive and has a date of death, one whose record was replaced by
+another, and one with a modifier it does not know. Null and empty text count as nothing, because many
+programs send them for what they do not know.
 
 The columns that come out are then checked by the same rules as those of a patient who was typed in.
 There is no second, looser idea of what a patient is.

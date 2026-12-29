@@ -147,10 +147,14 @@ fn check(node: Node<'_, '_>) {
         .map(|child| child.tag_name().name())
         .collect();
 
-    // Marked as unknown, an element has nothing in it but the words there were.
+    // Marked as unknown, an element has nothing in it but the words there were, and that nobody knows another
+    // code for them.
     if attribute(node, "nullFlavor").is_some() && name != "section" {
         assert!(
-            matches!(children.as_slice(), [] | ["originalText"]),
+            matches!(
+                children.as_slice(),
+                [] | ["originalText"] | ["originalText", "translation"]
+            ),
             "{}",
             place()
         );

@@ -36,6 +36,7 @@ impl Resource for FormDefinition {
         // A form without its questions would look like one that asks nothing.
         let form = form(self);
         let form = form.map_err(|why| format!("Questionnaire/{} is left out. {why}", self.id))?;
+        // What FHIR cannot say about the form stands in the resource, at the question it is about.
         let (questionnaire, _) = questionnaire(self, &form, address);
         Ok(questionnaire)
     }

@@ -15,7 +15,7 @@ fn a_patient() -> Value {
         "suffix": "III",
         "preferredName": "Tess",
         "birthDate": "1994-03-02",
-        "deceasedAt": "2026-01-01T00:00:00.000Z",
+        "deceasedAt": "2026-01-01T14:20:00.000Z",
         "sexAtBirth": "FEMALE",
         "genderIdentityCode": "446141000124107",
         "pronouns": "she/her",
@@ -129,7 +129,7 @@ fn a_patient_is_a_patient() {
             ],
             "gender": "female",
             "birthDate": "1994-03-02",
-            "deceasedDateTime": "2026-01-01T00:00:00.000Z",
+            "deceasedDateTime": "2026-01-01T14:20:00.000Z",
             "address": [{
                 "line": ["1 Example Street", "Flat 2"],
                 "city": "Springfield",
@@ -219,13 +219,16 @@ fn sex_at_birth_is_said_twice() {
 
 #[test]
 fn race_and_ethnicity_are_said_in_words_as_well() {
-    let words_for = |codes: Value| {
+    let race = |codes: Value| {
         let row = with(
             &sparse::<Patient>(&a_patient()),
             json!({ "raceCodes": codes }),
         );
-        let race = sent(patient(&read(&row)))["extension"][0].clone();
-        race["extension"].as_array().unwrap().last().unwrap()["valueString"].clone()
+        sent(patient(&read(&row)))["extension"][0]["extension"].clone()
+    };
+    let words_for = |codes: Value| {
+        let race = race(codes);
+        race.as_array().unwrap().last().unwrap()["valueString"].clone()
     };
 
     for (code, words) in [
@@ -242,6 +245,8 @@ fn race_and_ethnicity_are_said_in_words_as_well() {
     // No terminology comes with openrunic, so a more detailed code is all there is to say.
     assert_eq!(words_for(json!(["2028-9", "2034-7"])), "Asian, 2034-7");
     assert_eq!(words_for(json!(["", "2028-9", ""])), "Asian");
+    // Nor is one more detailed because somebody has copied a blank along with it.
+    assert_eq!(race(json!([" 2028-9"])), race(json!(["2028-9"])));
 }
 
 #[test]
@@ -278,6 +283,19 @@ fn what_was_written_can_be_read_back() {
             );
         }
     }
+}
+
+/// A program that sends the day of a death gets that day back. With a time it would be the day before to anybody in America.
+#[test]
+fn a_death_of_which_only_the_day_is_known_has_that_day_and_no_time() {
+    let known = with(
+        &a_patient(),
+        json!({ "deceasedAt": "2026-01-01T00:00:00.000Z" }),
+    );
+    let sent = sent(patient(&read(&known)));
+    assert_eq!(sent["deceasedDateTime"], "2026-01-01");
+    let columns = read_patient(sent).unwrap();
+    assert_eq!(columns["deceasedAt"], "2026-01-01T00:00:00Z");
 }
 
 #[test]

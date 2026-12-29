@@ -5,15 +5,17 @@ use openrunic_api_exchange::{
     path,
     referrals::{ReferralAnswer, ReferralPage},
 };
-use openrunic_database::tables::{
-    orders::Referral, orders::ReferralStatus, registration::Document,
+use openrunic_database::{
+    Filter,
+    tables::{orders::Referral, orders::ReferralStatus, registration::Document},
 };
 use openrunic_schema::Instant;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::support::{
-    at, complaints, demo, detail, entries, noted, patient_of_the_clinician, testberg, with,
+    at, complaints, demo, detail, entries, newcomer, noted, patient_of_the_clinician, testberg,
+    with,
 };
 
 /// One that can be written, with some fields changed.
@@ -471,6 +473,39 @@ async fn a_step_needs_its_fact_and_takes_nothing_else() {
             "{body}"
         );
     }
+}
+
+#[tokio::test]
+async fn the_tray_can_do_without_closed_charts_and_says_how_many_there_are() {
+    let demo = demo().await;
+    let clinician = demo.signed_in_as("clinician");
+    let open = patient_of_the_clinician(&demo).await;
+    let closed = newcomer(&demo, json!({})).await.id;
+    let open = [
+        kept(&demo, open, "SENT", json!({})).await,
+        kept(&demo, open, "DRAFT", json!({})).await,
+    ];
+    kept(&demo, closed, "SENT", json!({})).await;
+    let answer = clinician.get(path::REFERRALS).await;
+    assert_eq!(
+        (answer.status, detail(&answer).as_str()),
+        (404, "No such patient.")
+    );
+
+    let page = listed(&clinician, "leaveOutClosed=true").await;
+    let ids: Vec<_> = page.items.iter().map(|item| item.id).collect();
+    assert!(open.iter().all(|id| ids.contains(id)), "{ids:?}");
+    let all = demo
+        .rows::<Referral>(&Filter::default())
+        .await
+        .unwrap()
+        .len() as u64;
+    assert_eq!((page.total, page.left_out), (all - 1, Some(1)));
+    let page = listed(&clinician, "leaveOutClosed=true&status=DRAFT").await;
+    assert_eq!(page.left_out, Some(0));
+    // Whoever asks for somebody is told whether they may know anything about them.
+    let theirs = format!("{}?leaveOutClosed=true&patientId={closed}", path::REFERRALS);
+    assert_eq!(clinician.get(&theirs).await.status, 404);
 }
 
 /// What is outstanding is the question that a practice asks this list every morning.

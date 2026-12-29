@@ -12,7 +12,12 @@ use openrunic_api_core::{
 use openrunic_ccda as ccda;
 use openrunic_database::{
     Filter, Order,
-    tables::{Table, practice::Facility, registration::Document, registration::Patient},
+    tables::{
+        Table,
+        clinical::AllergyCriticality,
+        practice::Facility,
+        registration::{Document, Patient, SensitivityClass},
+    },
 };
 use openrunic_schema::{Day, Instant, Rules};
 use schemars::JsonSchema;
@@ -49,12 +54,15 @@ pub struct DocumentPreview {
     pub custodian: String,
     /// When the practice that sent it says that all this was so.
     pub effective_at: String,
+    /// How confidential the document says that it is, if it says so. What is taken over from it has to be kept
+    /// like that here as well.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sensitivity_class: Option<SensitivityClass>,
     /// How many entries of each kind were read, by the name of the section.
     pub counts: BTreeMap<String, usize>,
     /// The numbers of all sections added up.
     pub totals: Totals,
-    /// Every section: those that were read, those that are missing, and those that this server does not
-    /// know.
+    /// Every section: those that were read, those that were not, and those that are missing.
     pub sections: Vec<SectionPreview>,
     /// What was not read.
     pub rejections: Vec<Rejection>,
@@ -100,14 +108,18 @@ pub struct Provenance {
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DescribedPatient {
-    /// The number that the other practice has for them.
+    /// Their number: the one that was compared, or else the first in the document. What another practice has given
+    /// out can be the number of somebody else here.
     pub mrn: String,
     /// The first name.
     pub given_name: String,
     /// The family name.
     pub family_name: String,
-    /// The day of birth.
+    /// The day of birth. When only the month or the year was said it is the first day of that, and
+    /// `hasWholeBirthDate` is false: nobody has said that they were born on it.
     pub birth_date: String,
+    /// Whether the document says on which day they were born.
+    pub has_whole_birth_date: bool,
 }
 
 /// The numbers of all sections of a document added up.
@@ -116,11 +128,11 @@ pub struct DescribedPatient {
 pub struct Totals {
     /// The sections in the document.
     pub source_sections: usize,
-    /// Those of them that were read.
+    /// Those of them that this server knows.
     pub supported_sections: usize,
     /// Those that a summary usually has and this one does not.
     pub absent_sections: usize,
-    /// Those that this server does not know.
+    /// Those that this server does not know, or that are about somebody else than the patient.
     pub unsupported_sections: usize,
     /// Those that were there twice.
     pub duplicate_sections: usize,
@@ -156,6 +168,10 @@ pub struct SectionPreview {
     pub mapped_entries: usize,
     /// How many were not.
     pub rejected_entries: usize,
+    /// What it says in words, when it has no entries. The row of a table is one line, with its cells as in
+    /// `Latex | Hives`. One that is `unsupported` or `duplicate` is only named.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }
 
 /// Whether a section was read.
@@ -164,15 +180,16 @@ pub struct SectionPreview {
 pub enum SectionStatus {
     /// The document does not have it.
     Absent,
-    /// It is there, and nothing is in it.
+    /// It is there, and has nothing in it, or is marked as having no information and has no table with rows. What it says
+    /// all the same is in `text`.
     Empty,
-    /// All of it was read.
+    /// Every entry was read. A part of one can still be among the rejections.
     Mapped,
-    /// Some of it was read.
+    /// Some entries were read.
     Partial,
-    /// None of it could be read.
+    /// None of it could be read. When it is only written in words, they are in `text`.
     Rejected,
-    /// This server does not know it.
+    /// This server does not know it, or it is about somebody else than the patient.
     Unsupported,
     /// It was there already.
     Duplicate,
@@ -199,7 +216,7 @@ pub struct Rejection {
 pub enum RejectionKind {
     /// A section.
     Section,
-    /// One entry.
+    /// One entry, or a part of one of which the rest was read.
     Entry,
 }
 
@@ -211,6 +228,12 @@ pub enum RejectionReason {
     UnsupportedSection,
     /// The section was there already.
     DuplicateSection,
+    /// The section is only written in words, and somebody has to read them.
+    TextOnlySection,
+    /// It is about somebody else than the patient, such as the newborn in the summary of a mother.
+    OtherPerson,
+    /// The other practice has taken the entry back: it was cancelled, struck out or replaced.
+    WithdrawnEntry,
     /// Nothing could be made of the entry.
     UnmappedEntry,
 }
@@ -242,7 +265,7 @@ pub enum IdentityStatus {
     Match,
     /// Somebody has it, and is somebody else by name or day of birth.
     Conflict,
-    /// Several have it.
+    /// The document has several numbers of this practice, and they are those of several patients.
     Ambiguous,
 }
 
@@ -290,8 +313,14 @@ pub struct ArrivedAllergy {
     /// What happens.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reaction: Option<String>,
+    /// How bad it could get.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub criticality: Option<AllergyCriticality>,
     /// Whether it goes on: `active`, `completed`, `aborted` or `suspended`.
     pub status: String,
+    /// The day it began, or the first day of the month or the year when no more was said.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub onset: Option<Day>,
 }
 
 /// A medicine in a document.
@@ -302,8 +331,15 @@ pub struct ArrivedMedicine {
     /// How it is taken.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sig: Option<String>,
-    /// Whether it goes on: `active`, `completed`, `aborted` or `suspended`.
+    /// Whether it goes on: `active`, `completed`, `aborted` or `suspended`. One that is said to go on and had
+    /// ended before the document was written is `completed`.
     pub status: String,
+    /// The day they began to take it, or the first day of the month or the year when no more was said.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start: Option<Day>,
+    /// The day they stop or stopped, in the same way.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end: Option<Day>,
 }
 
 /// A problem in a document.
@@ -313,6 +349,12 @@ pub struct ArrivedProblem {
     pub problem: ArrivedValue,
     /// Whether it goes on: `active`, `completed`, `aborted` or `suspended`.
     pub status: String,
+    /// The day it began, or the first day of the month or the year when no more was said.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub onset: Option<Day>,
+    /// The day it was over, in the same way.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolved: Option<Day>,
 }
 
 /// An entry that does not say what it is about.
@@ -358,6 +400,7 @@ impl From<ccda::SectionAccount> for SectionPreview {
             source_entries: section.source_entries,
             mapped_entries: section.mapped_entries,
             rejected_entries: section.rejected_entries,
+            text: section.text,
         }
     }
 }
@@ -373,6 +416,9 @@ impl From<ccda::Rejection> for Rejection {
             reason: match rejection.reason {
                 ccda::RejectionReason::UnsupportedSection => RejectionReason::UnsupportedSection,
                 ccda::RejectionReason::DuplicateSection => RejectionReason::DuplicateSection,
+                ccda::RejectionReason::TextOnlySection => RejectionReason::TextOnlySection,
+                ccda::RejectionReason::OtherPerson => RejectionReason::OtherPerson,
+                ccda::RejectionReason::WithdrawnEntry => RejectionReason::WithdrawnEntry,
                 ccda::RejectionReason::UnmappedEntry => RejectionReason::UnmappedEntry,
             },
             source_offset: Some(rejection.source_offset),
@@ -408,7 +454,10 @@ pub(crate) fn routes() -> Vec<Route> {
             description: "Parses a Continuity of Care Document and returns a deterministic, ephemeral \
                 migration preview. Every supported, absent, duplicate and unsupported section is accounted \
                 for; rejected and unidentified entries include source offsets, provenance stays attached, \
-                and an MRN match is reported only as a non-selecting identity status. Writes nothing: \
+                and an MRN match is reported only as a non-selecting identity status. What was struck out, \
+                or is about somebody else than the patient, is named among the rejections and not listed; a \
+                section written only in words is returned as text; and a document about more than one person \
+                is refused. Writes nothing: \
                 merging an arriving document is a clinical decision - which of these problems are already \
                 on our list, which of these medications did we stop, is this the same allergy under another \
                 name - and a machine that took that decision would produce a duplicate problem list on its \
@@ -437,8 +486,11 @@ async fn read(
     // the document open next to this.
     let import = ccda::read(&arrived.document)
         .map_err(|error| Problem::malformed(format!("This document could not be read. {error}")))?;
-    let identity = compare(caller, &import).await?;
-    let preview = preview(&arrived.document, import, identity);
+    let (identity, compared) = compare(caller, &import).await?;
+    let mut preview = preview(&arrived.document, import, identity);
+    if let Some(number) = compared {
+        preview.patient.mrn = number;
+    }
 
     caller.note(Event {
         action: "ccd.parsed",
@@ -508,9 +560,15 @@ fn preview(source: &str, import: ccda::Import, identity: Identity) -> DocumentPr
                 .birth_date
                 .map(|day| day.to_string())
                 .unwrap_or_default(),
+            has_whole_birth_date: import.has_whole_birth_date,
         },
         custodian: document.custodian.name,
         effective_at,
+        sensitivity_class: document.confidentiality.map(|known| match known {
+            ccda::Confidentiality::Normal => SensitivityClass::Normal,
+            ccda::Confidentiality::Restricted => SensitivityClass::Restricted,
+            ccda::Confidentiality::VeryRestricted => SensitivityClass::VeryRestricted,
+        }),
         counts: counts.into(),
         totals,
         sections: import.sections.into_iter().map(Into::into).collect(),
@@ -522,7 +580,13 @@ fn preview(source: &str, import: ccda::Import, identity: Identity) -> DocumentPr
             .map(|allergy| ArrivedAllergy {
                 substance: allergy.substance.into(),
                 reaction: allergy.reaction,
+                criticality: allergy.criticality.map(|how_bad| match how_bad {
+                    ccda::Criticality::Low => AllergyCriticality::Low,
+                    ccda::Criticality::High => AllergyCriticality::High,
+                    ccda::Criticality::UnableToAssess => AllergyCriticality::UnableToAssess,
+                }),
                 status: word(allergy.status),
+                onset: allergy.onset.map(Day::from),
             })
             .collect(),
         medications: document
@@ -532,6 +596,8 @@ fn preview(source: &str, import: ccda::Import, identity: Identity) -> DocumentPr
                 medication: medicine.medication.into(),
                 sig: medicine.sig,
                 status: word(medicine.status),
+                start: medicine.start.map(Day::from),
+                end: medicine.end.map(Day::from),
             })
             .collect(),
         problems: document
@@ -540,6 +606,8 @@ fn preview(source: &str, import: ccda::Import, identity: Identity) -> DocumentPr
             .map(|problem| ArrivedProblem {
                 problem: problem.problem.into(),
                 status: word(problem.status),
+                onset: problem.onset.map(Day::from),
+                resolved: problem.resolved.map(Day::from),
             })
             .collect(),
         unidentified: import
@@ -577,50 +645,69 @@ fn sha256(text: &str) -> String {
 
 /// Whether somebody here has the number that is in the document, and is the same person.
 ///
-/// It is not looked for unless the number is one of this practice, because every practice has a number 1001.
-/// And only for somebody who may see every patient: for anybody else "nobody has it" could mean that somebody
-/// does whom they may not see.
-async fn compare(caller: &mut Caller, import: &ccda::Import) -> Result<Identity, Problem> {
-    let nothing = |status| Identity {
-        status,
-        compared_by: ComparedBy::None,
-        differences: Vec::new(),
+/// Only a number of this practice is looked for, because every practice has a number 1001. It can stand beside
+/// those of others, and in any place. And it is only looked for when somebody asks who may see every patient:
+/// for anybody else "nobody has it" could mean that somebody does whom they may not see.
+///
+/// The number that this is about comes with it, when there is one.
+async fn compare(
+    caller: &mut Caller,
+    import: &ccda::Import,
+) -> Result<(Identity, Option<String>), Problem> {
+    let nothing = |status| {
+        let identity = Identity {
+            status,
+            compared_by: ComparedBy::None,
+            differences: Vec::new(),
+        };
+        (identity, None)
     };
     let described = &import.document.patient;
-    let mrn = number(described.mrn.as_ref()).trim();
-    let issued = described
-        .mrn
-        .as_ref()
-        .filter(|mrn| mrn.extension.is_some())
-        .and_then(|mrn| Uuid::try_parse(&mrn.root).ok());
-    let Some(issuer) = issued.filter(|_| !mrn.is_empty() && import.has_whole_birth_date) else {
+    let numbers = import.record_numbers.iter().filter_map(|id| {
+        let number = id.extension.as_deref()?.trim();
+        let issuer = Uuid::try_parse(&id.root).ok()?;
+        (!number.is_empty()).then_some((issuer, number))
+    });
+    let numbers: Vec<_> = numbers.collect();
+    if numbers.is_empty() || !import.has_whole_birth_date {
         return Ok(nothing(IdentityStatus::Insufficient));
-    };
+    }
     if !caller.may(Permission::PatientRead) || !caller.may(Permission::FacilityAll) {
         return Ok(nothing(IdentityStatus::NotChecked));
     }
-    let is_ours =
-        issuer == caller.principal().practice || caller.find::<Facility>(issuer).await?.is_some();
-    if !is_ours {
+    let issuers = numbers.iter().map(|(issuer, _)| issuer);
+    let sites = Filter::default().is_one_of("id", issuers);
+    let sites = caller.all::<Facility>(&sites, &[]).await?;
+    let mut issuers: Vec<_> = sites.iter().map(|site| site.id).collect();
+    issuers.push(caller.principal().practice);
+    let ours = numbers
+        .iter()
+        .filter(|(issuer, _)| issuers.contains(issuer))
+        .map(|(_, number)| number);
+    let ours: Vec<&str> = ours.copied().collect();
+    let Some(&first) = ours.first() else {
         return Ok(nothing(IdentityStatus::Insufficient));
-    }
+    };
 
-    let filter = Filter::default().is("mrn", mrn);
+    let filter = Filter::default().is_one_of("mrn", ours);
     let two = Paging {
-        page: 1,
         page_size: 2,
+        ..Paging::default()
     };
     let mut index = caller.every_chart(Purpose::PatientIndex)?;
     let found = index
         .list::<Patient>(&filter, &[Order::Rising("familyName")], two)
         .await?;
-    let compared = |status, differences| Identity {
-        status,
-        compared_by: ComparedBy::Mrn,
-        differences,
+    let compared = |number: &str, status, differences| {
+        let identity = Identity {
+            status,
+            compared_by: ComparedBy::Mrn,
+            differences,
+        };
+        (identity, Some(number.to_owned()))
     };
     Ok(match found.data.as_slice() {
-        [] => compared(IdentityStatus::NoMatch, Vec::new()),
+        [] => compared(first, IdentityStatus::NoMatch, Vec::new()),
         [patient] => {
             let same = |ours: &str, theirs: &str| {
                 ours.trim().to_lowercase() == theirs.trim().to_lowercase()
@@ -640,8 +727,8 @@ async fn compare(caller: &mut Caller, import: &ccda::Import) -> Result<Identity,
             } else {
                 IdentityStatus::Conflict
             };
-            compared(status, differences)
+            compared(&patient.mrn, status, differences)
         }
-        _ => compared(IdentityStatus::Ambiguous, Vec::new()),
+        _ => compared(first, IdentityStatus::Ambiguous, Vec::new()),
     })
 }

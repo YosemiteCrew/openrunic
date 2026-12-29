@@ -6,7 +6,8 @@
 use super::cell;
 use crate::Error;
 use crate::datatypes::{
-    coded, end, id, not_stated, read_coded, read_day, read_id, read_status, span, start, status,
+    coded, compare_days, digits_of_day, end, id, not_stated, read_coded, read_day, read_id,
+    read_status, span, start, status,
 };
 use crate::domain::{CodedValue, Medication, Status};
 use crate::narrative::{Narrative, reference};
@@ -69,15 +70,29 @@ fn write<'a>(medication: &'a Medication, rows: &[String]) -> Option<Element<'a>>
     Some(administration)
 }
 
-fn read(administration: &Element<'_>, narrative: &Narrative<'_>) -> Result<Vec<Medication>, Error> {
+fn read(
+    administration: &Element<'_>,
+    narrative: &Narrative<'_>,
+    written: &str,
+) -> Result<Vec<Medication>, Error> {
     let material = administration.at(&MATERIAL);
-    let time = administration.child("effectiveTime");
+    // How often it is taken goes in the same element, and that one has no day in it.
+    let has_day = |time: Option<&Element<'_>>| time.is_some_and(|time| time.get("value").is_some());
+    let time = administration
+        .children("effectiveTime")
+        .find(|time| has_day(start(Some(time))) || has_day(end(Some(time))));
+    // Many a status stays as it was on the day of the prescription, and then the end is all that says that
+    // nobody takes this any more.
+    let has_ended = compare_days(digits_of_day(end(time)), written).is_lt();
     Ok(vec![Medication {
         id: administration.child("id").and_then(read_id),
         medication: read_coded(material.and_then(|material| material.child("code")))
             .unwrap_or_else(|| CodedValue::named("Unknown medication")),
         sig: narrative.cell(administration, &INSTRUCTIONS),
-        status: read_status(administration, Status::Active),
+        status: match read_status(administration, Status::Active) {
+            Status::Active if has_ended => Status::Completed,
+            status => status,
+        },
         start: read_day(start(time))?,
         end: read_day(end(time))?,
     }])

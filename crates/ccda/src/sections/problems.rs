@@ -61,7 +61,7 @@ fn write<'a>(problem: &'a Problem, rows: &[String]) -> Option<Element<'a>> {
     ))
 }
 
-fn read(act: &Element<'_>, _: &Narrative<'_>) -> Result<Vec<Problem>, Error> {
+fn read(act: &Element<'_>, _: &Narrative<'_>, _: &str) -> Result<Vec<Problem>, Error> {
     subjects(act)
         .into_iter()
         .map(|subject| {

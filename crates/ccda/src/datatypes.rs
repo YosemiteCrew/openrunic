@@ -1,6 +1,6 @@
 //! The few HL7 data types a document is made of, each written and read in one place.
 
-use std::iter;
+use std::{cmp::Ordering, iter};
 
 use jiff::civil::Date;
 use openrunic_hl7v2::Timestamp;
@@ -183,6 +183,25 @@ fn read_value<T>(
     read(value).map_err(|error| Error::new(error.to_string(), node.offset))
 }
 
+/// The digits that somebody wrote a day with, which are fewer than eight when only the year or the month was
+/// known. What follows them is not the day.
+pub(crate) fn digits_of_day<'s>(time: Option<&'s Element<'_>>) -> &'s str {
+    let value = time.and_then(|time| time.get("value")).unwrap_or_default();
+    let value = value.trim_start();
+    let digits = value.bytes().take("YYYYMMDD".len());
+    let digits = digits.take_while(u8::is_ascii_digit).count();
+    value.get(..digits).unwrap_or_default()
+}
+
+/// Which of two days is the earlier, as far as both are known: 2026 is neither before nor after the
+/// fourteenth of August 2026.
+pub(crate) fn compare_days(one: &str, other: &str) -> Ordering {
+    let digits = one.bytes().zip(other.bytes());
+    let mut compared = digits.map(|(one, other)| one.cmp(&other));
+    let different = compared.find(|order| order.is_ne());
+    different.unwrap_or(Ordering::Equal)
+}
+
 /// Where a time begins: at its start when it was written as a span, and at itself when it was not.
 pub(crate) fn start<'s, 'a>(time: Option<&'s Element<'a>>) -> Option<&'s Element<'a>> {
     let time = time?;
@@ -206,6 +225,8 @@ pub(crate) fn read_status(statement: &Element<'_>, otherwise: Status) -> Status 
     Status::ALL
         .into_iter()
         .find(|status| Some(status.word()) == code)
+        // What was put aside before it had begun is on hold like what was interrupted.
+        .or_else(|| (code == Some("held")).then_some(Status::Suspended))
         .unwrap_or(otherwise)
 }
 
@@ -217,13 +238,15 @@ pub(crate) fn address<'a>(place: &'a str, address: Option<&'a Address>) -> Eleme
     let Some(address) = address else {
         return unknown("addr");
     };
-    // The standard wants a street and a city in every address, known or not.
+    // The standard wants a street and a city in every address, known or not. In the United States, where an
+    // address is as well that names no country, it wants the state and the code too.
+    let is_american = given(address.country.as_deref()).is_none_or(|country| country == "US");
     let parts = [
         ("streetAddressLine", &address.line1, true),
         ("streetAddressLine", &address.line2, false),
         ("city", &address.city, true),
-        ("state", &address.state, false),
-        ("postalCode", &address.postal_code, false),
+        ("state", &address.state, is_american),
+        ("postalCode", &address.postal_code, is_american),
         ("country", &address.country, false),
     ]
     .map(|(name, part, is_required)| (name, given(part.as_deref()), is_required));

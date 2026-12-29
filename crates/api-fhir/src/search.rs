@@ -90,6 +90,7 @@ impl Search {
         Paging {
             page: self.offset / u64::from(self.count) + 1,
             page_size: self.count,
+            ..Paging::default()
         }
     }
 

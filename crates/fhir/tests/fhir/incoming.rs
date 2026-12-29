@@ -96,6 +96,61 @@ fn a_record_number_is_known_by_its_system_or_else_by_its_kind() {
     );
 }
 
+/// The programs that send a list do not promise an order, so the same patient would get another number the
+/// next time.
+#[test]
+fn which_number_is_the_record_number_does_not_depend_on_its_place() {
+    let ours = |purpose: &str, value: &str| {
+        let system = "https://openrunic.org/fhir/sid/mrn";
+        json!({ "use": purpose, "system": system, "value": value })
+    };
+    let theirs = |purpose: &str, value: &str| {
+        let kind = json!({ "coding": [{ "code": "MR" }] });
+        json!({ "use": purpose, "type": kind, "value": value })
+    };
+    let read =
+        |identifiers: Value| read_patient(from_elsewhere(json!({ "identifier": identifiers })));
+
+    for (meant, other) in [
+        (ours("", "OR-1"), theirs("usual", "ELSE-1")),
+        (ours("temp", "OR-1"), theirs("usual", "ELSE-1")),
+        (ours("official", "OR-1"), ours("temp", "OR-2")),
+        (ours("official", "OR-1"), ours("secondary", "OR-2")),
+        (theirs("usual", "ELSE-1"), theirs("temp", "ELSE-2")),
+        (theirs("usual", "ELSE-1"), theirs("secondary", "ELSE-2")),
+        (theirs("", "ELSE-1"), theirs("secondary", "ELSE-2")),
+        (theirs("usual", "ELSE-1"), theirs("old", "ELSE-2")),
+        // The same number twice is one number.
+        (ours("usual", "OR-1"), ours("official", "OR-1")),
+        // One that is only for a time, or beside another, counts when there is no other.
+        (theirs("secondary", "ELSE-1"), json!({ "value": "ELSE-2" })),
+        (ours("temp", "OR-1"), json!({})),
+    ] {
+        for identifiers in [json!([meant, other]), json!([other, meant])] {
+            assert_eq!(read(identifiers).unwrap()["mrn"], meant["value"]);
+        }
+    }
+
+    // Whoever sent these has not said which of them it is.
+    for (one, other) in [
+        (ours("", "OR-1"), ours("", "OR-2")),
+        (ours("usual", "OR-1"), ours("official", "OR-2")),
+        (ours("temp", "OR-1"), ours("secondary", "OR-2")),
+        (theirs("", "ELSE-1"), theirs("usual", "ELSE-2")),
+    ] {
+        for identifiers in [json!([one, other]), json!([other, one])] {
+            assert_eq!(
+                problems_with(json!({ "identifier": identifiers })),
+                [problem(
+                    "identifier",
+                    "more than one record number, and a chart has one: only that one may have the \
+                     system https://openrunic.org/fhir/sid/mrn"
+                )]
+            );
+        }
+    }
+}
+
 /// What is wrong with a patient, and where.
 fn problems_with(more: Value) -> Vec<(String, String)> {
     match read_patient(from_elsewhere(more)) {
@@ -128,6 +183,22 @@ fn a_patient_who_died_and_nobody_says_when_is_refused() {
         columns_of(json!({ "deceasedBoolean": true, "deceasedDateTime": "2025" }))["deceasedAt"],
         "2025-01-01T00:00:00Z"
     );
+}
+
+/// Which of the two is wrong nobody here can know, and the pages offer nothing more to record on the chart of
+/// somebody who has died.
+#[test]
+fn a_patient_who_is_alive_and_has_a_date_of_death_is_refused() {
+    assert_eq!(
+        problems_with(json!({ "deceasedBoolean": false, "deceasedDateTime": "2025-06-30" })),
+        [problem(
+            "deceasedBoolean",
+            "this says that the patient is alive, and there is a date of death"
+        )]
+    );
+    // What a program leaves empty says neither.
+    let nothing = json!({ "deceasedBoolean": false, "deceasedDateTime": "" });
+    assert_eq!(columns_of(nothing), columns_of(json!({})));
 }
 
 #[test]
@@ -176,28 +247,38 @@ fn a_date_of_death_starts_when_the_day_does() {
     );
 }
 
+/// The chart has a place for the sex at birth and says so wherever it shows it. The growth curves go by it.
 #[test]
-fn the_gender_counts_when_the_extension_says_something_else() {
-    let birth_sex = |code: &str| {
-        json!([{
+fn the_sex_at_birth_is_the_one_that_was_said_to_be_it() {
+    let sex = |gender: &str, birth_sex: &str| {
+        let birth_sex = json!({
             "url": "http://hl7.org/fhir/us/core/StructureDefinition/us-core-birthsex",
-            "valueCode": code,
-        }])
+            "valueCode": birth_sex,
+        });
+        let columns = columns_of(json!({ "gender": gender, "extension": [birth_sex] }));
+        columns.get("sexAtBirth").cloned()
     };
 
-    assert_eq!(
-        columns_of(json!({ "gender": "female", "extension": birth_sex("M") }))["sexAtBirth"],
-        "FEMALE"
-    );
-    assert_eq!(
-        columns_of(json!({ "extension": birth_sex("M") }))["sexAtBirth"],
-        "MALE"
-    );
-    // Neither of them says anything that we have a word for.
-    assert_eq!(
-        columns_of(json!({ "gender": "nonbinary", "extension": birth_sex("X") })).get("sexAtBirth"),
-        None
-    );
+    for (gender, birth_sex, expected) in [
+        ("female", "M", Some("MALE")),
+        ("male", "F", Some("FEMALE")),
+        ("female", "OTH", Some("OTHER")),
+        ("unknown", "F", Some("FEMALE")),
+        ("", "M", Some("MALE")),
+        // Where nobody says it, the gender is the next best thing.
+        ("female", "", Some("FEMALE")),
+        ("female", "UNK", Some("FEMALE")),
+        ("female", "X", Some("FEMALE")),
+        ("", "UNK", Some("UNKNOWN")),
+        ("unknown", "UNK", Some("UNKNOWN")),
+        ("nonbinary", "UNK", Some("UNKNOWN")),
+        // Neither of them says anything that we have a word for.
+        ("nonbinary", "X", None),
+        ("", "", None),
+    ] {
+        let expected = expected.map(|sex| json!(sex));
+        assert_eq!(sex(gender, birth_sex), expected, "{gender} {birth_sex}");
+    }
 }
 
 #[test]

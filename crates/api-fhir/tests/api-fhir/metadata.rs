@@ -68,12 +68,10 @@ async fn the_statement_says_what_this_server_is_to_anybody() {
         panic!("{rest:#?}")
     };
     assert_eq!(rest["mode"], "server");
-    assert!(
-        rest["documentation"]
-            .as_str()
-            .unwrap()
-            .contains("SMART on FHIR")
-    );
+    let about = rest["documentation"].as_str().unwrap();
+    for what in ["SMART on FHIR", "separated by commas"] {
+        assert!(about.contains(what), "{what}: {about}");
+    }
     let expected = json!({ "service": [{ "text": "SMART on FHIR (bearer)" }] });
     assert_eq!(rest["security"], expected);
 }

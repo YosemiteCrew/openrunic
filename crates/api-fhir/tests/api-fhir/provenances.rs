@@ -1,5 +1,7 @@
 //! Who did what.
 
+use std::collections::BTreeSet;
+
 use openrunic_api_core::{Principal, testing::Demo};
 use openrunic_database::{Filter, tables::records::AuditEvent};
 use serde_json::{Value, json};
@@ -50,6 +52,9 @@ async fn an_entry_is_found_by_what_it_is_about() {
         let expected: Vec<&String> = expected.into_iter().collect();
         assert_eq!(ids(&page).iter().collect::<Vec<_>>(), expected, "{target}");
     }
+    let either = format!("/fhir/Provenance?target=DocumentReference/{paper},{person}");
+    let found: BTreeSet<_> = ids(&get(&auditor, &either).await).into_iter().collect();
+    assert_eq!(found, BTreeSet::from([paper_entry, person_entry]));
 }
 
 /// Whoever signs people in can call them whatever it wants.
@@ -66,16 +71,21 @@ async fn an_entry_is_found_by_whoever_acted() {
         (&known.to_string(), vec![&other]),
         (&format!("Practitioner/{known}"), vec![&other]),
         ("somebody", Vec::new()),
+        (&format!("somebody,Practitioner/{known}"), vec![&other]),
     ] {
         let page = get(&auditor, &format!("/fhir/Provenance?agent={agent}")).await;
         assert_eq!(ids(&page).iter().collect::<Vec<_>>(), expected, "{agent}");
     }
-    let answer = auditor
-        .get(&format!("/fhir/Provenance?agent=Patient/{known}"))
-        .await;
-    assert_eq!(answer.status, 400);
-    let expected = "invalid at agent: expected Practitioner/{id} or a bare id";
-    assert_eq!(complaints(&answer), [expected]);
+    for agent in [
+        format!("Patient/{known}"),
+        format!("{known},Patient/{known}"),
+    ] {
+        let address = format!("/fhir/Provenance?agent={agent}");
+        let answer = auditor.get(&address).await;
+        assert_eq!(answer.status, 400, "{agent}");
+        let expected = "invalid at agent: expected Practitioner/{id} or a bare id";
+        assert_eq!(complaints(&answer), [expected], "{agent}");
+    }
 }
 
 /// The chain is there to show that nobody has changed the trail, and where somebody sat is about our own

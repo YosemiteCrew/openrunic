@@ -242,6 +242,45 @@ async fn a_patient_who_cannot_be_kept_is_refused_with_every_reason() {
     assert!(demo.rows::<Patient>(&known).await.unwrap().is_empty());
 }
 
+/// Which of the two is meant nobody here can know, so neither is written into a chart.
+#[tokio::test]
+async fn a_patient_who_says_two_things_at_once_is_refused() {
+    let demo = demo().await;
+    let person = demo.signed_in_as("front-desk");
+    let system = "https://openrunic.org/fhir/sid/mrn";
+    let numbers = ["DEMO-1", "DEMO-2"];
+    let two = numbers.map(|number| json!({ "system": system, "value": number }));
+    for (changes, expected) in [
+        (
+            json!({ "identifier": two }),
+            "invariant at identifier: more than one record number, and a chart has one: only that \
+             one may have the system https://openrunic.org/fhir/sid/mrn",
+        ),
+        (
+            json!({ "deceasedBoolean": false, "deceasedDateTime": "2025-06-30" }),
+            "invariant at deceasedBoolean: this says that the patient is alive, and there is a \
+             date of death",
+        ),
+    ] {
+        let answer = person.post(LIST, &with("DEMO-1", changes)).await;
+        assert_eq!(answer.status, 422, "{}", answer.text());
+        assert_eq!(complaints(&answer), [expected]);
+    }
+    let known = openrunic_database::Filter::default().is_one_of("mrn", numbers);
+    assert!(demo.rows::<Patient>(&known).await.unwrap().is_empty());
+
+    // Gender and sex at birth are two things, and the chart has a place for the second.
+    let birth_sex = json!({
+        "url": "http://hl7.org/fhir/us/core/StructureDefinition/us-core-birthsex",
+        "valueCode": "M",
+    });
+    let both = json!({ "gender": "female", "extension": [birth_sex] });
+    let answer = person.post(LIST, &with("DEMO-1", both)).await;
+    assert_eq!(answer.status, 201, "{}", answer.text());
+    let row = demo.rows::<Patient>(&known).await.unwrap().remove(0);
+    assert_eq!(row.sex_at_birth, AdministrativeGender::Male);
+}
+
 #[tokio::test]
 async fn a_program_registers_nobody_unless_it_was_given_that() {
     let demo = demo().await;
@@ -255,6 +294,7 @@ async fn a_program_registers_nobody_unless_it_was_given_that() {
         &["user/*.read"][..],
         &["user/Observation.write"],
         &["user/Patient.rs"],
+        &["user/Patient.c?active=true"],
         &[],
     ] {
         let before = demo.trail().await.unwrap().len();

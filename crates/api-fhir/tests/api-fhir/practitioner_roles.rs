@@ -159,7 +159,13 @@ async fn roles_are_found_by_the_specialty_of_whoever_has_them() {
     };
     assert_eq!(found(&format!("specialty={heart}")).await, roles[..2]);
     assert_eq!(found(&format!("specialty={skin}")).await, roles[2..3]);
+    assert_eq!(
+        found(&format!("specialty={heart},{skin}")).await,
+        roles[..3]
+    );
     let list = "http://nucc.org/provider-taxonomy";
+    let elsewhere = format!("specialty=http://example.org/another-list|{heart},{list}|{skin}");
+    assert_eq!(found(&elsewhere).await, roles[2..3]);
     let what = format!("specialty={list}|{heart}");
     let who = format!("practitioner=Practitioner/{two}");
     for both in [format!("{what}&{who}"), format!("{who}&{what}")] {

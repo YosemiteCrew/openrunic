@@ -19,15 +19,18 @@ impl Source for Entry {
     /// It is about the practice, and no part of what is in a chart.
     const CHART: Chart = Chart::Staff;
 
+    fn id(&self) -> Result<Uuid, Problem> {
+        Ok(self.0.id)
+    }
+
     async fn page(
         records: &mut Records<'_>,
         filter: &Filter,
         order: &[Order],
         paging: Paging,
     ) -> Result<Page<Self>, Problem> {
-        let Page { data, page } = records.audit_log()?.list(filter, order, paging).await?;
-        let data = data.into_iter().map(Self).collect();
-        Ok(Page { data, page })
+        let page = records.audit_log()?.list(filter, order, paging).await?;
+        Ok(page.map(Self))
     }
 
     async fn one(records: &mut Records<'_>, id: Uuid, _: Filter) -> Result<Self, Problem> {

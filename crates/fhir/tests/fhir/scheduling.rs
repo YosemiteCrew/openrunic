@@ -29,6 +29,13 @@ fn an_appointment() -> Value {
 }
 
 #[test]
+fn the_type_of_an_appointment_has_no_blanks_around_it() {
+    let row = with(&an_appointment(), json!({ "typeCode": "OV-20 " }));
+    let kind = &sent(appointment(&read(&row)))["appointmentType"]["coding"][0];
+    assert_eq!(kind["code"], "OV-20");
+}
+
+#[test]
 fn an_appointment_is_an_appointment() {
     let row = an_appointment();
 

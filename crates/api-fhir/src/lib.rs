@@ -30,6 +30,7 @@ pub fn routes() -> Vec<Route> {
         RESOURCES,
         export::AT_A_TIME,
         export::AT_MOST,
+        export::ROOM,
     ));
     routes.extend(RESOURCES.iter().flat_map(Served::routes));
     routes.extend(serve::not_served(&routes));

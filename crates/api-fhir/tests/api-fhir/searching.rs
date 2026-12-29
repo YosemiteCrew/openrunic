@@ -103,6 +103,13 @@ async fn a_link_asks_for_the_same_again() {
                     &date=ge2020-01-01";
     assert_eq!(own, expected);
     assert_eq!(get(&person, &own).await, page);
+
+    let patient = chart(&demo, &[json!({}), json!({ "code": "DEMO,2" })]).await;
+    let sent = format!(r"/fhir/Observation?patient={patient}&_count=1&code=8867-4,DEMO\,2");
+    let page = get(&person, &sent).await;
+    let rest = get(&person, &link(&page, "next").unwrap()).await;
+    assert_eq!(page["total"], 2);
+    assert_ne!(ids(&page), ids(&rest));
 }
 
 #[tokio::test]
@@ -251,6 +258,8 @@ async fn a_code_is_found_in_the_system_it_is_from() {
             json!({ "code": "8867-4" }),
             json!({ "code": "8867-4", "codeSystem": "http://example.org/codes" }),
             json!({ "code": "DEMO-1", "codeSystem": "http://example.org/codes" }),
+            json!({ "code": "DEMO,2" }),
+            json!({ "code": r"DEMO\3|4$" }),
         ],
     )
     .await;
@@ -266,11 +275,47 @@ async fn a_code_is_found_in_the_system_it_is_from() {
         // No system at all, which no code here has.
         ("|8867-4", 0),
         ("|", 0),
-        ("8867-4,DEMO-1", 0),
+        // Any of several is enough, and each is of the system that it is given with.
+        ("8867-4,DEMO-1", 3),
+        ("http://loinc.org|8867-4,http://example.org/codes|DEMO-1", 2),
+        ("http://loinc.org|8867-4,DEMO-1", 2),
+        ("http://loinc.org|DEMO-1,8867-4", 2),
+        ("http://example.org/codes|,8867-4", 3),
+        ("8867-4,8867-4", 2),
+        ("8867,DEMO-2", 0),
+        // Behind a backslash it is part of the code, and so is everything else that has a meaning of its own.
+        (r"DEMO\,2", 1),
+        (r"http://loinc.org|DEMO\,2,DEMO-1", 2),
+        ("DEMO,2", 0),
+        // One behind another is part of the code, and the comma after them is none.
+        (r"DEMO\\,DEMO-1", 1),
+        (r"DEMO\\3\|4\$", 1),
+        (r"DEMO\3\|4$", 1),
+        (r"DEMO\\3|4$", 0),
     ] {
         let found = count(&person, patient, &format!("code={code}")).await;
         assert_eq!(found, expected, "{code}");
     }
+}
+
+/// What is not there cannot be what was meant, and a list without an end is no question.
+#[tokio::test]
+async fn between_two_commas_there_is_a_code() {
+    let demo = demo().await;
+    let person = demo.signed_in_as("clinician");
+    let refused = async |codes: &str| {
+        let answer = person.get(&format!("/fhir/Observation?code={codes}")).await;
+        assert_eq!(answer.status, 400, "{codes}: {}", answer.text());
+        complaints(&answer)
+    };
+    let expected = "invalid at code: expected a value on each side of a comma";
+    for codes in [",", "8867-4,", ",8867-4", "8867-4,,DEMO-1", r"8867-4\,,"] {
+        assert_eq!(refused(codes).await, [expected], "{codes}");
+    }
+    let many = |codes: usize| vec!["8867-4"; codes].join(",");
+    let expected = "invalid at code: expected at most 100 values";
+    assert_eq!(refused(&many(101)).await, [expected]);
+    get(&person, &format!("/fhir/Observation?code={}", many(100))).await;
 }
 
 #[tokio::test]

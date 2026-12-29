@@ -21,19 +21,39 @@ const WITHDRAWN: &str = "D";
 /// `ORC-3` for a dose that was not given, which a registry does not file.
 const NOT_GIVEN: &str = "9999";
 
-/// Reads a message that has to be of one type, and about one patient.
+/// Reads a message that has to be of one type, and about one patient, whom it names first.
 fn open(raw: &str, expected: &'static str) -> Result<Message, Error> {
     let message = Message::parse(raw)?;
     let received = message.first_or_empty("MSH").component(9, 1);
     if received != expected {
         return Err(Error::WrongType { expected, received });
     }
-    // By number, family name and given name. Many a laboratory says who it is again before each order.
-    let named = |pid: &Segment| [(3, 1), (5, 1), (5, 2)].map(|(at, part)| pid.component(at, part));
-    let mut patients: Vec<_> = message.all("PID").map(named).collect();
-    patients.dedup();
-    if patients.len() > 1 {
+    // Many a laboratory says who it is again before each order, and not always all of it. The date of birth tells apart
+    // two people of one name, such as a father and his son. Beside a number one that is left out says nothing. Without a
+    // number it could be the other of the two.
+    let who = |pid: &Segment| {
+        let named = [
+            Patient::number(pid),
+            pid.component(5, 1),
+            pid.component(5, 2),
+        ];
+        (named, Timestamp::read_day(&pid.component(7, 1)))
+    };
+    let (mut people, mut births): (Vec<_>, Vec<_>) = message.all("PID").map(who).unzip();
+    people.dedup();
+    let is_numbered = people.iter().all(|[number, ..]| !number.trim().is_empty());
+    births.retain(|day| !is_numbered || *day != Ok(None));
+    births.dedup();
+    if people.len() > 1 || births.len() > 1 {
         return Err(Error::SecondPatient);
+    }
+    // A date of birth alone names nobody. And what comes before the patient could be about somebody else.
+    // It would be read as if it were about this one, or, as a result without an order, be lost.
+    let mut about = message.segments().iter().map(Segment::id);
+    let first = about.find(|id| matches!(*id, "PID" | "PV1" | "ORC" | "OBR" | "OBX" | "RXA"));
+    let mut named = people.iter().flatten();
+    if first != Some("PID") || !named.any(|part| !part.trim().is_empty()) {
+        return Err(Error::NoPatient);
     }
     Ok(message)
 }
@@ -78,8 +98,8 @@ impl AdtMessage {
     ///
     /// # Errors
     ///
-    /// When it is not an ADT message, is about an event this does not handle or more than one patient, or
-    /// has a date in it that is not one.
+    /// When it is not an ADT message, is about more than one patient or none, or about an event this does
+    /// not handle, or has a date in it that is not one.
     pub fn decode(raw: &str) -> Result<Self, Error> {
         let message = open(raw, "ADT")?;
         let event = message.first_or_empty("MSH").component(9, 2);
@@ -120,7 +140,8 @@ impl OruMessage {
     ///
     /// # Errors
     ///
-    /// When it is not an ORU message, is about more than one patient, or has a date in it that is not one.
+    /// When it is not an ORU message, is about more than one patient or none, or has a date in it that is
+    /// not one.
     pub fn decode(raw: &str) -> Result<Self, Error> {
         let message = open(raw, "ORU")?;
         Ok(Self {
@@ -234,7 +255,8 @@ impl OrmMessage {
     ///
     /// # Errors
     ///
-    /// When it is not an ORM message, is about more than one patient, or has a date in it that is not one.
+    /// When it is not an ORM message, is about more than one patient or none, or has a date in it that is
+    /// not one.
     pub fn decode(raw: &str) -> Result<Self, Error> {
         let message = open(raw, "ORM")?;
         Ok(Self {
@@ -334,8 +356,8 @@ impl VxuMessage {
     ///
     /// # Errors
     ///
-    /// When it is not a VXU message, is about more than one patient, has a date in it that is not one,
-    /// or does not say what became of a dose in a way the standard defines.
+    /// When it is not a VXU message, is about more than one patient or none, has a date in it that is not
+    /// one, or does not say what became of a dose in a way the standard defines.
     pub fn decode(raw: &str) -> Result<Self, Error> {
         let message = open(raw, "VXU")?;
         let mut immunisations: Vec<Immunisation> = Vec::new();
@@ -392,6 +414,8 @@ impl Immunisation {
                     (1, &["0"]),
                     (2, &["1"]),
                     (3, &[&time(self.administered_at)]),
+                    // The end, which the standard asks for. A dose is given in a moment.
+                    (4, &[&time(self.administered_at)]),
                     (5, &self.vaccine.parts()),
                     (6, &[amount.unwrap_or(NOT_RECORDED)]),
                     (7, &units),

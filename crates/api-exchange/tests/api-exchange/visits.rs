@@ -700,6 +700,8 @@ async fn the_visits_of_a_day_can_be_listed() {
         [first, second, third]
     );
     assert_eq!(listed("page=2&pageSize=2").await, [third]);
+    // None of them is in a chart that would be closed to somebody here.
+    assert_eq!(listed("leaveOutClosed=true").await.len(), 3);
 
     let answer = reception
         .get(&format!("{}?status=open", path::VISITS))

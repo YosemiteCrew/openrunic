@@ -164,8 +164,8 @@ async fn all_of_them(
 ) -> Result<Json<Value>, Problem> {
     let mut records = Records::new(caller, Some(Purpose::Export), &installation);
     let paging = Paging {
-        page: 1,
         page_size: 500,
+        ..Paging::default()
     };
     let allergies = allergies();
     let found = allergies.find(&mut records, Filter::default(), paging);

@@ -6,7 +6,9 @@ use openrunic_api_core::{
     testing::{Answered, Demo, Person},
 };
 use openrunic_api_exchange::path;
-use openrunic_database::tables::clinical::{AllergyIntolerance, MedicationStatement};
+use openrunic_database::tables::clinical::{
+    AllergyIntolerance, MedicationRequest, MedicationStatement,
+};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -106,8 +108,9 @@ async fn anybody_can_read_what_there_is_to_ask() {
             "id": "order-select-safety",
             "hook": "order-select",
             "title": "Medication safety at selection",
-            "description": "Screens a medication being chosen against the recorded allergies and \
-                the current medication list, while an alternative is still cheap to pick.",
+            "description": "Screens a medication being chosen against the recorded allergies, the \
+                current medication list and what this practice has prescribed, while an alternative \
+                is still cheap to pick.",
             "prefetch": prefetch,
         },
         {
@@ -115,8 +118,8 @@ async fn anybody_can_read_what_there_is_to_ask() {
             "hook": "order-sign",
             "title": "Medication safety at signing",
             "description": "The last screening before an order is committed: each draft in the \
-                signing bundle against the recorded allergies and the current medication list. The \
-                drafts are not held against each other.",
+                signing bundle against the recorded allergies, the current medication list and what \
+                this practice has prescribed. The drafts are not held against each other.",
             "prefetch": prefetch,
         },
     ]});
@@ -149,8 +152,8 @@ async fn opening_a_chart_says_something_only_about_a_dangerous_allergy() {
     for harmless in [
         json!({ "criticality": "LOW" }),
         json!({ "criticality": "UNABLE_TO_ASSESS" }),
-        json!({ "category": "FOOD" }),
-        json!({ "category": "ENVIRONMENT" }),
+        json!({ "category": "FOOD", "criticality": "LOW" }),
+        json!({ "category": "ENVIRONMENT", "clinicalStatus": "RESOLVED" }),
         json!({ "clinicalStatus": "RESOLVED" }),
         json!({ "clinicalStatus": "INACTIVE" }),
     ] {
@@ -183,6 +186,43 @@ async fn opening_a_chart_says_something_only_about_a_dangerous_allergy() {
         cards(&clinician, "allergy-summary", &question).await,
         [expected]
     );
+}
+
+/// Whoever opens a chart is about to put on gloves as often as to prescribe. An allergy to latex or to peanuts is no reason
+/// to warn of an antibiotic, and is one to be told of.
+#[tokio::test]
+async fn a_dangerous_allergy_is_named_whatever_it_is_to() {
+    let demo = demo().await;
+    let clinician = demo.signed_in_as("clinician");
+    let patient = patient_of_the_clinician(&demo).await;
+    let latex = json!({
+        "substanceCode": null, "substanceDisplay": "Latex", "category": "ENVIRONMENT",
+        "recordedAt": "2026-01-02T00:00:00.000Z",
+    });
+    let peanut = json!({
+        "substanceCode": null, "substanceDisplay": "Peanut", "category": "FOOD",
+        "reactionText": "Throat swelling", "recordedAt": "2026-01-01T00:00:00.000Z",
+    });
+    for allergy in [latex, peanut] {
+        allergic(&demo, patient, allergy).await;
+    }
+    let question = asks("patient-view", patient, &[]);
+    let said = cards(&clinician, "allergy-summary", &question).await;
+    let [card] = said.as_slice() else {
+        panic!("{said:?}");
+    };
+    let detail = format!("- **Latex** - Anaphylaxis\n- **Peanut** - Throat swelling{CHECKED}");
+    assert_eq!(card["detail"], detail);
+    let summary = "High-criticality allergy recorded: Latex, Peanut";
+    assert_eq!(
+        (&card["summary"], &card["indicator"]),
+        (&json!(summary), &json!("warning"))
+    );
+
+    let drafts = [named("Latex ointment"), named("Peanut oil ointment")];
+    let question = asks("order-sign", patient, &drafts);
+    let said = cards(&clinician, "order-sign-safety", &question).await;
+    assert_eq!(said, [] as [Value; 0]);
 }
 
 /// Some programs send the identifier, and others the reference with it. Read as an identifier the reference
@@ -290,6 +330,37 @@ async fn there_is_a_card_for_each_finding_in_the_order_of_the_drafts() {
     for ((indicator, summary), (expected, about)) in said.iter().zip(expected) {
         assert_eq!(*indicator, expected, "{said:?}");
         assert!(summary.contains(about), "{said:?}");
+    }
+}
+
+/// Somebody who orders in another program does not see what was prescribed here.
+#[tokio::test]
+async fn what_the_practice_has_prescribed_is_not_ordered_twice() {
+    let demo = demo().await;
+    let clinician = demo.signed_in_as("clinician");
+    let patient = patient_of_the_clinician(&demo).await;
+    let naproxen = json!({
+        "patientId": patient, "prescriberId": clinician.user, "rxnormCode": "198013",
+        "display": "Naproxen 250 mg oral tablet", "sig": {}, "sigText": "One tablet twice daily",
+        "quantity": 60, "quantityUnit": "tablet", "refills": 0, "status": "TRANSMITTED",
+    });
+    let naproxen: MedicationRequest = demo.insert(&naproxen).await.unwrap();
+    let again = json!({ "coding": [{ "code": "198013", "display": "Naproxen 250 mg" }] });
+    for (service, hook) in [
+        ("order-select-safety", "order-select"),
+        ("order-sign-safety", "order-sign"),
+    ] {
+        let mut question = asks(hook, patient, std::slice::from_ref(&again));
+        let said = cards(&clinician, service, &question).await;
+        assert_eq!(said.len(), 1, "{service}");
+        assert_eq!(said[0]["indicator"], "critical");
+        let summary = "Naproxen 250 mg duplicates Naproxen 250 mg oral tablet, which this patient is already \
+            taking or has been prescribed.";
+        assert_eq!(said[0]["summary"], summary);
+        // A program that reads its orders from here signs the one that is here already.
+        question["context"]["draftOrders"]["entry"][0]["resource"]["id"] = json!(naproxen.id);
+        let said = cards(&clinician, service, &question).await;
+        assert_eq!(said, [] as [Value; 0], "{service}");
     }
 }
 

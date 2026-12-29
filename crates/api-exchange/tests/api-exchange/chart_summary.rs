@@ -11,7 +11,8 @@ use openrunic_ccda::{CodedValue, Status, Timestamp};
 use openrunic_database::tables::{
     Table,
     clinical::{
-        AllergyIntolerance, Condition, Encounter, Immunization, MedicationStatement, Observation,
+        AllergyIntolerance, Condition, Encounter, Immunization, MedicationRequest,
+        MedicationStatement, Observation,
     },
     orders::{DiagnosticReport, Referral, ResultObservation, ServiceRequest},
     practice::{Facility, User},
@@ -32,6 +33,12 @@ async fn received(person: &Person<'_>, patient: Uuid) -> (ccda::Document, Vec<St
     let import = ccda::read(&summary.document).unwrap();
     assert_eq!(import.rejections, [], "everything in it can be read");
     (import.document, summary.withheld)
+}
+
+/// The document as it goes out, with the tables that people read.
+async fn written(person: &Person<'_>, patient: Uuid) -> String {
+    let summary = person.get(&path::chart_summary(patient)).await;
+    summary.json::<ChartSummary>().unwrap().document
 }
 
 /// Puts something into a chart, with some columns changed.
@@ -79,6 +86,21 @@ fn medicine() -> Value {
         "sigText": "One tablet twice daily with food",
         "status": "ACTIVE",
         "effectiveStart": "2025-11-02",
+    })
+}
+
+fn prescription(prescriber: Uuid) -> Value {
+    json!({
+        "prescriberId": prescriber,
+        "rxnormCode": "855332",
+        "display": "Warfarin 5 mg oral tablet",
+        "sig": {},
+        "sigText": "One tablet every evening",
+        "quantity": 30,
+        "quantityUnit": "tablet",
+        "refills": 2,
+        "status": "TRANSMITTED",
+        "writtenAt": "2026-08-12T15:00:00.000Z",
     })
 }
 
@@ -422,6 +444,113 @@ async fn what_did_not_happen_is_not_in_the_document() {
     assert_eq!(vitals, ["AMENDED", "CORRECTED", "FINAL"]);
 }
 
+/// What a practice has prescribed is often written down nowhere else. Without it the next prescriber reads that there is no
+/// medicine.
+#[tokio::test]
+async fn what_the_practice_has_prescribed_is_among_the_medicines() {
+    let demo = demo().await;
+    let clinician = demo.signed_in_as("clinician");
+    let testberg = testberg(&demo).await;
+    let patient = patient_of_the_clinician(&demo).await;
+    let row = prescription(testberg);
+    let warfarin: MedicationRequest = recorded(&demo, patient, row.clone(), json!({})).await;
+    let (document, _) = received(&clinician, patient).await;
+    let expected = ccda::Medication {
+        id: unique(warfarin.id),
+        medication: CodedValue::coded("855332", ccda::RXNORM.oid, "Warfarin 5 mg oral tablet"),
+        sig: Some("One tablet every evening".to_owned()),
+        status: Status::Active,
+        start: day("2026-08-12"),
+        end: None,
+    };
+    assert_eq!(document.medications, [expected]);
+
+    // One that is on the list as well is there once, in the words of the list.
+    let taken = json!({ "rxnormCode": "855332", "display": "Warfarin" });
+    recorded::<MedicationStatement>(&demo, patient, medicine(), taken).await;
+    for status in [
+        "DRAFT",
+        "PENDED",
+        "SIGNED",
+        "TRANSMITTED",
+        "ACTIVE",
+        "ON_HOLD",
+        "CANCELLED",
+        "COMPLETED",
+        "STOPPED",
+        "ERROR",
+    ] {
+        let changes = json!({ "display": status, "status": status, "rxnormCode": null });
+        recorded::<MedicationRequest>(&demo, patient, row.clone(), changes).await;
+    }
+    let (document, _) = received(&clinician, patient).await;
+    let mut medicines: Vec<_> = document
+        .medications
+        .into_iter()
+        .map(|medicine| (medicine.medication.display, medicine.status))
+        .collect();
+    medicines.sort_by(|one, other| one.0.cmp(&other.0));
+    let expected = [
+        ("ACTIVE", Status::Active),
+        ("ON_HOLD", Status::Suspended),
+        ("SIGNED", Status::Active),
+        ("TRANSMITTED", Status::Active),
+        ("Warfarin", Status::Active),
+    ];
+    assert_eq!(
+        medicines,
+        expected.map(|(name, status)| (name.to_owned(), status))
+    );
+}
+
+/// A medicine that was stopped must not look like one that is taken, and one that they had in spring does not say that they
+/// have none now.
+#[tokio::test]
+async fn what_the_list_says_since_a_medicine_was_prescribed_goes_out_in_its_place() {
+    let demo = demo().await;
+    let clinician = demo.signed_in_as("clinician");
+    let testberg = testberg(&demo).await;
+    let sent = json!({ "display": "Prescribed", "transmittedAt": "2026-08-12T15:05:00.000Z" });
+    let (earlier, later) = ("2026-03-01T09:00:00.000Z", "2026-10-01T09:00:00.000Z");
+    for (status, last_day, changed, expected) in [
+        ("ACTIVE", None, earlier, vec![("Listed", Status::Active)]),
+        ("STOPPED", None, later, vec![("Listed", Status::Aborted)]),
+        ("ON_HOLD", None, later, vec![("Listed", Status::Suspended)]),
+        ("NOT_TAKEN", None, later, vec![]),
+        // It is the same course, also when it is over by now, and whoever reads the document sees that it is.
+        (
+            "ACTIVE",
+            Some("2026-08-19"),
+            later,
+            vec![("Listed", Status::Completed)],
+        ),
+        (
+            "ACTIVE",
+            Some("2026-03-10"),
+            earlier,
+            vec![
+                ("Listed", Status::Completed),
+                ("Prescribed", Status::Active),
+            ],
+        ),
+    ] {
+        let patient = patient_of_the_clinician(&demo).await;
+        recorded::<MedicationRequest>(&demo, patient, prescription(testberg), sent.clone()).await;
+        let listed = json!({
+            "rxnormCode": "855332", "display": "Listed", "status": status,
+            "effectiveStart": null, "effectiveEnd": last_day,
+            "updatedAt": changed,
+        });
+        recorded::<MedicationStatement>(&demo, patient, medicine(), listed).await;
+        let (document, _) = received(&clinician, patient).await;
+        let medicines = document.medications.iter();
+        let medicines: Vec<_> = medicines
+            .map(|medicine| (medicine.medication.display.as_str(), medicine.status))
+            .collect();
+        assert_eq!(medicines, expected, "{status} {last_day:?} {changed}");
+    }
+}
+
 #[tokio::test]
 async fn a_problem_is_active_until_it_is_over_and_again_when_it_comes_back() {
     let demo = demo().await;
@@ -489,6 +618,27 @@ async fn a_problem_is_active_until_it_is_over_and_again_when_it_comes_back() {
     );
 }
 
+/// Of a vaccine that somebody had elsewhere often only the day is known, and it is kept as the beginning of that day in
+/// UTC. With a time it would be the evening before to anybody in America.
+#[tokio::test]
+async fn a_vaccine_of_which_only_the_day_is_known_goes_out_with_that_day() {
+    let demo = demo().await;
+    let clinician = demo.signed_in_as("clinician");
+    let patient = patient_of_the_clinician(&demo).await;
+    for at in ["2025-03-10T00:00:00.000Z", "2025-03-09T08:15:00.000Z"] {
+        let changes = json!({ "administeredAt": at });
+        recorded::<Immunization>(&demo, patient, dose(), changes).await;
+    }
+    let (document, _) = received(&clinician, patient).await;
+    let given: Vec<_> = document
+        .immunisations
+        .iter()
+        .map(|dose| dose.administered_at)
+        .collect();
+    let only_the_day = day("2025-03-10").map(Timestamp::Date);
+    assert_eq!(given, [only_the_day, moment("2025-03-09T08:15:00.000Z")]);
+}
+
 /// The next prescriber reads how bad it is, and nothing if nobody knows.
 #[tokio::test]
 async fn an_allergy_that_nobody_could_assess_is_not_called_harmless() {
@@ -547,6 +697,8 @@ async fn a_code_goes_out_with_its_own_system_or_not_at_all() {
             Some("http://hl7.org/fhir/sid/ndc"),
             Some("2.16.840.1.113883.6.69"),
         ),
+        // A blank that somebody has copied along is in no list.
+        (Some(" 7980\n"), Some("rxnorm "), Some(ccda::RXNORM.oid)),
         (Some("X-1"), Some("http://codes.example.org/ours"), None),
         (Some("X-1"), Some("2"), None),
         (Some("X-1"), Some("2..1"), None),
@@ -560,7 +712,7 @@ async fn a_code_goes_out_with_its_own_system_or_not_at_all() {
         recorded::<AllergyIntolerance>(&demo, patient, allergy(), changes).await;
         let (document, _) = received(&clinician, patient).await;
         let expected = match (code, expected) {
-            (Some(code), Some(system)) => CodedValue::coded(code, system, "Penicillin"),
+            (Some(code), Some(system)) => CodedValue::coded(code.trim(), system, "Penicillin"),
             _ => CodedValue::named("Penicillin"),
         };
         assert_eq!(
@@ -658,6 +810,223 @@ async fn results_go_out_when_they_are_final_and_the_way_they_were_reported() {
         "Report: Nothing out of the ordinary. []",
     ];
     assert_eq!(measured, expected);
+}
+
+/// A potassium that is far too high is known before its report is final. The next clinician must not read that nothing was
+/// measured, and nobody hands out a number that can still turn out differently.
+#[tokio::test]
+async fn what_is_not_final_yet_is_said_to_be_missing() {
+    let demo = demo().await;
+    let clinician = demo.signed_in_as("clinician");
+    let said = async |patient: Uuid| {
+        let answer = clinician.get(&path::chart_summary(patient)).await;
+        let summary: ChartSummary = answer.json().unwrap();
+        // That is no matter of what somebody may see.
+        assert_eq!(summary.withheld, Vec::<String>::new());
+        summary.document
+    };
+    let [none, not_all] = [
+        "Not included in this summary.",
+        "More is recorded than this summary includes.",
+    ];
+    let of_the_practice = |category| json!({ "category": category });
+    let (laboratory, vitals) = (
+        of_the_practice("LABORATORY"),
+        of_the_practice("VITAL_SIGNS"),
+    );
+    let (habits, home) = (of_the_practice("SOCIAL_HISTORY"), of_the_practice("SDOH"));
+    for (nothing, observed) in [
+        ("No results recorded.", None),
+        ("No results recorded.", Some(laboratory)),
+        ("No vital signs recorded.", Some(vitals)),
+        ("No social history recorded.", Some(habits)),
+        ("No social history recorded.", Some(home)),
+    ] {
+        let record = async |patient, status: &str| {
+            let status = json!({ "status": status });
+            match &observed {
+                None => drop(recorded::<DiagnosticReport>(&demo, patient, report(), status).await),
+                Some(kind) => {
+                    let row = with(observation(), kind.clone());
+                    drop(recorded::<Observation>(&demo, patient, row, status).await);
+                }
+            }
+        };
+        // In these there is nothing yet, or nothing any more.
+        let patient = patient_of_the_clinician(&demo).await;
+        for status in ["REGISTERED", "CANCELLED", "ENTERED_IN_ERROR"] {
+            record(patient, status).await;
+        }
+        let document = said(patient).await;
+        assert!(document.contains(nothing), "{observed:?}");
+        assert!(!document.contains(none), "{observed:?}");
+
+        let waiting: &[&str] = match observed {
+            None => &["PARTIAL", "PRELIMINARY"],
+            Some(_) => &["PRELIMINARY"],
+        };
+        for status in waiting {
+            let patient = patient_of_the_clinician(&demo).await;
+            record(patient, status).await;
+            let document = said(patient).await;
+            assert!(!document.contains(nothing), "{status} {observed:?}");
+            assert_eq!(document.matches(none).count(), 1, "{status} {observed:?}");
+            // Beside one that is final it says that this is not all.
+            record(patient, "FINAL").await;
+            let document = said(patient).await;
+            assert_eq!(
+                document.matches(not_all).count(),
+                1,
+                "{status} {observed:?}"
+            );
+        }
+    }
+
+    // A single value of a final report can still be open.
+    let patient = patient_of_the_clinician(&demo).await;
+    let report: DiagnosticReport = recorded(&demo, patient, report(), json!({})).await;
+    demo.insert::<ResultObservation>(&analyte(&report))
+        .await
+        .unwrap();
+    assert!(!said(patient).await.contains(not_all));
+    let open = with(
+        analyte(&report),
+        json!({ "sequence": 7, "status": "PRELIMINARY" }),
+    );
+    demo.insert::<ResultObservation>(&open).await.unwrap();
+    assert!(said(patient).await.contains(not_all));
+
+    // A patient does not read a result before it is final. The document that they take along says that there is more.
+    let testina = demo.principal("patient-portal");
+    let own = testina.own_chart.unwrap();
+    let theirs = async || {
+        let answer = demo
+            .signed_in(testina.clone())
+            .get(&path::chart_summary(own))
+            .await;
+        answer.json::<ChartSummary>().unwrap().document
+    };
+    assert!(!theirs().await.contains(not_all));
+    let changes = json!({ "status": "PRELIMINARY", "display": "Potassium that is far too high" });
+    recorded::<DiagnosticReport>(&demo, own, self::report(), changes).await;
+    let document = theirs().await;
+    assert_eq!(document.matches(not_all).count(), 1);
+    assert!(!document.contains("Potassium that is far too high"));
+}
+
+/// A laboratory that can count no further writes "<20", and 20 beside it so that the value can be sorted. Nobody has
+/// measured 20, and a receiver would put it on a graph.
+#[tokio::test]
+async fn words_beside_a_number_go_out_when_they_say_something_else() {
+    let demo = demo().await;
+    let clinician = demo.signed_in_as("clinician");
+    let patient = patient_of_the_clinician(&demo).await;
+    let report: DiagnosticReport = recorded(&demo, patient, report(), json!({})).await;
+    let cases = [
+        // The number, the words, and what of it is read as a value and as a unit.
+        (20.0, "<20", ("<20 mg/dL", None)),
+        (500.0, ">500", (">500 mg/dL", None)),
+        (90.0, "\u{2265} 90", ("\u{2265} 90 mg/dL", None)),
+        (142.0, "haemolysed", ("142 (haemolysed) mg/dL", None)),
+        (
+            5.0,
+            "taken 5 minutes later",
+            ("5 (taken 5 minutes later) mg/dL", None),
+        ),
+        // These say the same, so it stays a quantity.
+        (7.9, "7.90", ("7.9", Some("mg/dL"))),
+        (142.0, "142 mg/dL", ("142", Some("mg/dL"))),
+        (7.9, " ", ("7.9", Some("mg/dL"))),
+    ];
+    for (sequence, (number, words, _)) in cases.iter().enumerate() {
+        let said = json!({ "valueNumber": number, "valueText": words, "unit": "mg/dL" });
+        let row = with(analyte(&report), json!({ "sequence": sequence }));
+        let row = with(row, said.clone());
+        demo.insert::<ResultObservation>(&row).await.unwrap();
+        // The latest is the first.
+        let at = format!("2026-08-13T09:{:02}:00.000Z", 59 - sequence);
+        for category in ["VITAL_SIGNS", "SOCIAL_HISTORY"] {
+            let changes = with(
+                said.clone(),
+                json!({ "category": category, "effectiveAt": at }),
+            );
+            recorded::<Observation>(&demo, patient, observation(), changes).await;
+        }
+    }
+    let (document, _) = received(&clinician, patient).await;
+    let found = |panels: &[ccda::Panel]| -> Vec<_> {
+        let all = panels.iter().flat_map(|panel| panel.observations.clone());
+        all.map(|one| (one.value.unwrap_or_default(), one.unit))
+            .collect()
+    };
+    let expected = cases.map(|(.., (value, unit))| (value.to_owned(), unit.map(str::to_owned)));
+    assert_eq!(found(&document.results), expected);
+    // A vital sign is a number in the standard. So what is said about one stands behind its name, and those that
+    // nobody has measured are only in the table that people read.
+    let measured = document.vitals.iter().flat_map(|panel| &panel.observations);
+    let measured: Vec<_> = measured
+        .map(|one| (&*one.code.display, one.value.as_deref().unwrap_or_default()))
+        .collect();
+    let name = "Systolic blood pressure";
+    assert_eq!(
+        measured,
+        [
+            (&*format!("{name} (haemolysed)"), "142"),
+            (&*format!("{name} (taken 5 minutes later)"), "5"),
+            (name, "7.9"),
+            (name, "142"),
+            (name, "7.9"),
+        ]
+    );
+    let units = found(&document.vitals).into_iter().map(|(_, unit)| unit);
+    assert!(units.eq(vec![Some("mg/dL".to_owned()); 5]));
+    let table = written(&clinician, patient).await;
+    for (value, unit) in &expected {
+        if unit.is_none() {
+            let cell = value.replace('<', "&lt;").replace('>', "&gt;");
+            assert!(table.contains(&cell), "{value}");
+        }
+    }
+    // The unit of a habit is always in its words.
+    let habits: Vec<_> = document
+        .social_history
+        .into_iter()
+        .map(|habit| habit.value.display)
+        .collect();
+    let expected = expected.map(|(value, unit)| match unit {
+        Some(unit) => format!("{value} {unit}"),
+        None => value,
+    });
+    assert_eq!(habits, expected);
+}
+
+/// Another program can send a unit and a flag with a blank beside them. They are codes as well, and no list has those.
+#[tokio::test]
+async fn a_unit_and_a_flag_go_out_without_the_blanks_around_them() {
+    let demo = demo().await;
+    let clinician = demo.signed_in_as("clinician");
+    let patient = patient_of_the_clinician(&demo).await;
+    let report: DiagnosticReport = recorded(&demo, patient, report(), json!({})).await;
+    let typed = json!({ "valueNumber": 7.9, "unit": " mmol/L", "interpretationCode": "H " });
+    let row = with(analyte(&report), typed.clone());
+    demo.insert::<ResultObservation>(&row).await.unwrap();
+    recorded::<Observation>(&demo, patient, observation(), typed.clone()).await;
+    let habit = with(typed, json!({ "category": "SOCIAL_HISTORY" }));
+    recorded::<Observation>(&demo, patient, observation(), habit).await;
+    // A code that is only a blank says nothing, and the laboratory has marked the value.
+    let marked = json!({ "sequence": 2, "interpretationCode": " ", "abnormalFlag": "CRITICAL" });
+    let row = with(analyte(&report), marked);
+    demo.insert::<ResultObservation>(&row).await.unwrap();
+
+    let (document, _) = received(&clinician, patient).await;
+    let panels = document.results.iter().chain(&document.vitals);
+    let measured = panels.flat_map(|panel| &panel.observations);
+    let said = measured.map(|one| (one.unit.as_deref(), one.interpretation.as_deref()));
+    let said: Vec<_> = said.collect();
+    let high = (Some("mmol/L"), Some("H"));
+    assert_eq!((said[0], said[2]), (high, high));
+    assert_eq!(said[1].1, Some("AA"));
+    assert_eq!(document.social_history[0].value.display, "7.9 mmol/L");
 }
 
 /// A laboratory can have codes of its own, and can say that a value is critical without a code for that. Both are in
@@ -798,7 +1167,9 @@ async fn what_the_practice_has_found_out_itself_goes_out_as_well() {
     ] {
         recorded::<Observation>(&demo, patient, observation(), changes).await;
     }
-    let (document, _) = received(&clinician, patient).await;
+    let table = written(&clinician, patient).await;
+    let import = ccda::read(&table).unwrap();
+    let document = import.document;
     let found = |panels: &[ccda::Panel]| -> Vec<_> {
         let all = panels.iter().flat_map(|panel| {
             let of_this = panel.observations.iter();
@@ -817,10 +1188,17 @@ async fn what_the_practice_has_found_out_itself_goes_out_as_well() {
         found(&document.results),
         ["Laboratory results, Glucose: 142 mg/dL"]
     );
-    assert_eq!(
-        found(&document.vitals),
-        ["Vital signs, Breathes without help: No "]
-    );
+    // A vital sign is a number in the standard, so one in words is only in the table that people read. Whoever receives it
+    // is told that there is something to read.
+    assert!(found(&document.vitals).is_empty());
+    let [unread] = &import.rejections[..] else {
+        panic!("{:?}", import.rejections);
+    };
+    assert_eq!(unread.section, "vitals");
+    assert_eq!(unread.reason, ccda::RejectionReason::TextOnlySection);
+    let row = table.split("Breathes without help").nth(1).unwrap();
+    let row = row.split("</tr>").next().unwrap();
+    assert!(row.contains(">No<"), "{row}");
     let [housing] = document.social_history.as_slice() else {
         panic!("{:?}", document.social_history);
     };
@@ -969,6 +1347,7 @@ async fn what_nobody_has_written_down_is_not_made_up() {
         id: document.id.clone(),
         title: "Continuity of Care Document".to_owned(),
         effective_at: document.effective_at,
+        confidentiality: Some(ccda::Confidentiality::Normal),
         patient: document.patient.clone(),
         custodian: document.custodian.clone(),
         author: document.author.clone(),

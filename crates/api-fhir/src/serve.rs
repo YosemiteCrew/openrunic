@@ -60,7 +60,7 @@ async fn search<R: Resource>(
     let search = Search::read(R::PARAMETERS, query.as_deref().unwrap_or_default())?;
     let filter = search.filter()?;
     let mut records = Records::new(caller, R::purpose(&search), &here.installation);
-    let found = found::<R>(&mut records, filter, search.paging()).await?;
+    let found = found::<R>(&mut records, filter, R::ORDER, search.paging()).await?;
     let links = search.links(&format!("{}/{}", here.base, R::KIND), found.total);
     fhir(&searchset(
         &here.base,

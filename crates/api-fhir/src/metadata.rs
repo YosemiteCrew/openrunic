@@ -25,9 +25,14 @@ const US_CORE: &str = "http://hl7.org/fhir/us/core/StructureDefinition";
 
 const ABOUT: &str = "US Core-shaped R4 endpoint. Search implements the must-support parameters per \
                      resource against relational columns; chaining, `_include` and `_revinclude` are \
-                     rejected with an OperationOutcome rather than silently ignored. Authorisation is \
-                     SMART on FHIR: a patient-scoped token is confined to its launch context by the \
-                     data layer, not by a filter a handler applies.";
+                     rejected with an OperationOutcome rather than silently ignored. A search for a \
+                     code or an identifier, and for the `target` or `agent` of a Provenance, can name \
+                     several, separated by commas, and finds what has one of them; `\\,` is a comma inside a \
+                     value. Any other reference, `_id`, a date and a value from a fixed list, such as a \
+                     status, can only be one, and the name of a person, an organisation or a site is looked \
+                     for as it is written, commas included. Authorisation is SMART on FHIR: a patient-scoped \
+                     token is confined to its launch context by the data layer, not by a filter a handler \
+                     applies.";
 
 /// The statement without the moment it is asked for.
 struct Statement(Value);

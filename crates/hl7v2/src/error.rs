@@ -17,6 +17,8 @@ pub enum Error {
     SecondMessage(usize),
     /// It is about more than one patient, and could only be read as if all of it were about the first.
     SecondPatient,
+    /// It gives neither a name nor a number for its patient, or something about them comes before that.
+    NoPatient,
     /// It does not say what became of the message it answers.
     NoMsa,
     /// It is another type of message.
@@ -58,6 +60,9 @@ impl fmt::Display for Error {
                 write!(f, "Another message begins at segment {position}.")
             }
             Self::SecondPatient => f.write_str("This message is about more than one patient."),
+            Self::NoPatient => f.write_str(
+                "This message does not say which patient it is about, or says it too late.",
+            ),
             Self::NoMsa => f.write_str("This message has no MSA segment."),
             Self::WrongType { expected, received } => write!(
                 f,

@@ -55,7 +55,7 @@ pub struct Parameter {
 enum Narrows {
     /// To the identifier in this column. Some may have the kind of resource before it.
     Id(&'static str, Option<&'static str>),
-    /// To a code or number in one of these columns.
+    /// To a code or number in one of these columns, or to any of several.
     Token(&'static [(&'static str, System)]),
     /// To the values that have this code, and what to say when there are none.
     Code(&'static str, fn(&str) -> Vec<Value>, &'static str),
@@ -67,9 +67,13 @@ enum Narrows {
     Beginning(&'static str),
     /// To what has this somewhere in one of these columns.
     Part(&'static [&'static str]),
-    /// To whatever this function says.
+    /// To whatever this function says of one value, or of any of several.
     By(fn(Filter, &str) -> Result<Filter, String>),
 }
+
+/// How many values one parameter can have. A list of identifiers has no more elsewhere either, and the database
+/// has a limit for how much one question can compare with.
+const AT_MOST: usize = 100;
 
 /// Every value that FHIR has this code for.
 fn values<T: Coded>(code: &str) -> Vec<Value> {
@@ -111,7 +115,7 @@ impl Parameter {
         Self::new(name, Kind::Reference, says, Narrows::Id(column, Some(kind)))
     }
 
-    /// A code or a number, by itself or as `system|code`.
+    /// A code or a number, by itself or as `system|code`, or several of them with commas in between.
     ///
     /// A number can stand in one of several columns, each with a system of its own. Then it is looked
     /// for in those that are of the system that was asked for.
@@ -191,7 +195,8 @@ impl Parameter {
     ///
     /// The function adds to the filter it is given, or says what it had expected, as in "expected a
     /// UUID". It has to add something for every value it takes: the tests search with one that nobody
-    /// has and want nothing to be found.
+    /// has and want nothing to be found. Of several values with commas in between it is asked about one at a
+    /// time.
     #[must_use]
     pub const fn by(
         name: &'static str,
@@ -212,7 +217,10 @@ impl Parameter {
                 column,
                 id(sought, kind).map_err(|expected| refused(&expected))?,
             ),
-            Narrows::Token(columns) => token(filter, columns, sought),
+            Narrows::Token(columns) => {
+                let codes = several(sought).map_err(|expected| refused(&expected))?;
+                filter.either(codes.into_iter().map(|code| token(columns, code)))
+            }
             Narrows::Code(column, values, wrong) => {
                 let (_, code) = sought.split_once('|').unwrap_or(("", sought));
                 let values = values(code);
@@ -260,7 +268,12 @@ impl Parameter {
                 filter.either(columns.iter().map(part))
             }
             Narrows::By(narrows) => {
-                narrows(filter, sought).map_err(|expected| refused(&expected))?
+                let found = several(sought).and_then(|values| {
+                    let values = values.into_iter().map(plain);
+                    let found = values.map(|value| narrows(Filter::default(), &value));
+                    found.collect::<Result<Vec<_>, _>>()
+                });
+                filter.either(found.map_err(|expected| refused(&expected))?)
             }
         })
     }
@@ -278,25 +291,62 @@ pub fn id(sought: &str, kind: Option<&str>) -> Result<Uuid, String> {
     id.ok_or_else(|| "expected a UUID".to_owned())
 }
 
+/// The values of a parameter that can have several, of which any one is enough. What was expected instead when
+/// there is nothing beside a comma, or when there are too many.
+fn several(sought: &str) -> Result<Vec<&str>, String> {
+    let values: Vec<_> = sought.split(separates(',')).collect();
+    if values.contains(&"") {
+        return Err("expected a value on each side of a comma".to_owned());
+    }
+    if values.len() > AT_MOST {
+        return Err(format!("expected at most {AT_MOST} values"));
+    }
+    Ok(values)
+}
+
+/// Whether a character separates two parts of a text, for [`str::split`], which asks about one after the other.
+/// Behind a backslash it is part of a value.
+fn separates(separator: char) -> impl FnMut(char) -> bool {
+    let mut is_part = false;
+    move |character| {
+        let separates = character == separator && !is_part;
+        is_part = character == '\\' && !is_part;
+        separates
+    }
+}
+
+/// A value without the backslashes before what has a meaning of its own in a search.
+fn plain(value: &str) -> String {
+    let mut characters = value.chars().peekable();
+    let mut plain = String::new();
+    while let Some(character) = characters.next() {
+        let meant = characters.next_if(|next| character == '\\' && r"\,|$".contains(*next));
+        plain.push(meant.unwrap_or(character));
+    }
+    plain
+}
+
 /// `code` has any system, `system|code` that one and `|code` none. `system|` is any code of the system.
-fn token(filter: Filter, columns: &[(&'static str, System)], sought: &str) -> Filter {
-    let (system, code) = match sought.split_once('|') {
-        Some((system, code)) => (Some(system), code),
-        None => (None, sought),
+fn token(columns: &[(&'static str, System)], sought: &str) -> Filter {
+    let mut parts = sought.splitn(2, separates('|')).map(plain);
+    let first = parts.next().unwrap_or_default();
+    let (system, code) = match parts.next() {
+        Some(code) => (Some(first), code),
+        None => (None, first),
     };
     let found = columns.iter().filter_map(|&(column, of)| {
-        let these = match code {
+        let these = match &*code {
             "" => Filter::default().is_set(column, true),
             code => Filter::default().is(column, code),
         };
-        match (system, of) {
+        match (&system, of) {
             (None, _) => Some(these),
             (Some(system), System::Always(only)) => (system == only).then_some(these),
             (Some(system), System::In(column)) => Some(these.is(column, system)),
         }
     });
     // Without a column of that system this is one of none, which no row is.
-    filter.either(found)
+    Filter::default().either(found)
 }
 
 /// A day that there is, in a year the database has room for.

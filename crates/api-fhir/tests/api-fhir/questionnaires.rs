@@ -90,6 +90,7 @@ async fn a_form_is_found_by_its_key_and_by_its_name() {
         ("FirstVisit", vec!["first-visit 2", "first-visit 1"]),
         ("first", vec!["first 1"]),
         ("First", vec!["first 1"]),
+        ("nothing,FirstVisit", vec!["first-visit 2", "first-visit 1"]),
         ("firstvisit", Vec::new()),
         ("FIRST", Vec::new()),
         ("first%", Vec::new()),

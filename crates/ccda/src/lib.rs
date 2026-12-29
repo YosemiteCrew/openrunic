@@ -16,9 +16,9 @@ mod sections;
 mod xml;
 
 pub use domain::{
-    Address, Allergy, Author, Code, CodedValue, Criticality, Document, Encounter, Gender, Id,
-    Immunisation, Medication, Observation, Organisation, Panel, Patient, Period, PlannedActivity,
-    Problem, SocialObservation, Status,
+    Address, Allergy, Author, Code, CodedValue, Confidentiality, Criticality, Document, Encounter,
+    Gender, Id, Immunisation, Medication, Observation, Organisation, Panel, Patient, Period,
+    PlannedActivity, Problem, SocialObservation, Status,
 };
 pub use error::Error;
 pub use import::{

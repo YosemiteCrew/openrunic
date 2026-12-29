@@ -7,6 +7,7 @@
 
 use openrunic_api_core::{
     About, Caller, Event, Id, Json, Method, Permission, Problem, Route, needs,
+    screening::only_prescribed,
 };
 use openrunic_ccda as ccda;
 use openrunic_ccda::{CodedValue, Gap, SectionName, Status, Timestamp};
@@ -17,19 +18,20 @@ use openrunic_database::{
         clinical::{
             AllergyClinicalStatus, AllergyCriticality, AllergyIntolerance, Condition,
             ConditionClinicalStatus, ConditionVerificationStatus, Encounter, EncounterClass,
-            EncounterStatus, Immunization, ImmunizationStatus, MedicationStatement,
-            MedicationStatementStatus, Observation, ObservationCategory, ObservationStatus,
+            EncounterStatus, Immunization, ImmunizationStatus, MedicationRequest,
+            MedicationRequestStatus, MedicationStatement, MedicationStatementStatus, Observation,
+            ObservationCategory, ObservationStatus,
         },
         orders::{
             AbnormalFlag, DiagnosticReport, DiagnosticReportStatus, Referral, ReferralStatus,
             ResultObservation, ServiceRequest, ServiceRequestStatus,
         },
         practice::{Facility, Organisation, User},
-        registration::{AdministrativeGender, Patient},
+        registration::{AdministrativeGender, Patient, SensitivityClass},
     },
 };
 use openrunic_fhir::system;
-use openrunic_schema::Instant;
+use openrunic_schema::{Instant, words_beside};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -64,7 +66,11 @@ pub(crate) fn routes() -> Vec<Route> {
                 It names `encounters` also when some were at a site without a grant: the section has the \
                 others then, and says that there are more. \
                 What did not happen or was entered in error is not in the document, and a problem that is \
-                not confirmed says so.",
+                not confirmed says so. A result that is not final is not in it either, and its section says \
+                that more is recorded. The medications are those on the patient's list, and what this \
+                practice has prescribed, unless the list has it already or has said since then that the \
+                patient does not take it. An entry of the list that ended before the prescription is \
+                about an earlier time, and both are in the document.",
             answers: &[(
                 200,
                 "The document, and the sections this caller may not see.",
@@ -116,6 +122,11 @@ async fn write(caller: &mut Caller, Id(id): Id) -> Result<Json<ChartSummary>, Pr
         id: Some(ccda::Id::unique(Uuid::now_v7().to_string())),
         title: "Continuity of Care Document".to_owned(),
         effective_at: Some(moment(caller.now())),
+        confidentiality: Some(match patient.sensitivity_class {
+            SensitivityClass::Normal => ccda::Confidentiality::Normal,
+            SensitivityClass::Restricted => ccda::Confidentiality::Restricted,
+            SensitivityClass::VeryRestricted => ccda::Confidentiality::VeryRestricted,
+        }),
         patient: person(&patient, &custodian),
         author: author(caller, &patient).await?,
         custodian,
@@ -127,7 +138,9 @@ async fn write(caller: &mut Caller, Id(id): Id) -> Result<Json<ChartSummary>, Pr
     for section in &included {
         match section {
             SectionName::Allergies => document.allergies = allergies(caller, &theirs).await?,
-            SectionName::Medications => document.medications = medicines(caller, &theirs).await?,
+            SectionName::Medications => {
+                document.medications = medicines(caller, id, &theirs).await?;
+            }
             SectionName::Problems => document.problems = problems(caller, &theirs).await?,
             SectionName::Results => document.results = results(caller, &theirs).await?,
             SectionName::Vitals => document.vitals = vitals(caller, &theirs).await?,
@@ -142,6 +155,9 @@ async fn write(caller: &mut Caller, Id(id): Id) -> Result<Json<ChartSummary>, Pr
             }
             SectionName::Plan => document.plan = plan(caller, &theirs).await?,
             SectionName::SocialHistory => document.social_history = habits(caller, &theirs).await?,
+        }
+        if !kinds(*section).is_empty() && is_awaited(caller, &theirs, *section).await? {
+            gaps.push((*section, Gap::Something));
         }
     }
 
@@ -216,7 +232,7 @@ async fn author(caller: &mut Caller, patient: &Patient) -> Result<ccda::Author, 
     if who.own_chart.is_some() {
         author.given_name.clone_from(&patient.given_name);
         author.family_name.clone_from(&patient.family_name);
-    } else if let Some(id) = caller.staff()
+    } else if let Some(id) = caller.staff().await?
         && let Some(user) = caller.find::<User>(id).await?
     {
         author.given_name = user.given_name;
@@ -298,13 +314,18 @@ fn oid(code_system: &str) -> Option<&str> {
     })
 }
 
+/// A code or a unit without the blanks that somebody has copied along with it. No list has it with them.
+fn tidy(code: Option<String>) -> Option<String> {
+    let code = code.map(|code| code.trim().to_owned());
+    code.filter(|code| !code.is_empty())
+}
+
 /// A value of the chart.
 ///
 /// A code whose system nobody can name goes out in words only. A receiver looks it up wherever it thinks it
 /// belongs, and finds something else there.
 fn coded(code: Option<String>, code_system: Option<&str>, display: String) -> CodedValue {
-    let code = code.filter(|code| !code.trim().is_empty());
-    match (code, code_system.and_then(oid)) {
+    match (tidy(code), code_system.map(str::trim).and_then(oid)) {
         (Some(code), Some(system)) => CodedValue::coded(code, system, display),
         _ => CodedValue::named(display),
     }
@@ -343,12 +364,18 @@ async fn allergies(caller: &mut Caller, theirs: &Filter) -> Result<Vec<ccda::All
     Ok(rows.into_iter().map(allergy).collect())
 }
 
-async fn medicines(caller: &mut Caller, theirs: &Filter) -> Result<Vec<ccda::Medication>, Problem> {
+/// The list of their medicines, and after it what this practice has prescribed and the list does not have.
+async fn medicines(
+    caller: &mut Caller,
+    patient: Uuid,
+    theirs: &Filter,
+) -> Result<Vec<ccda::Medication>, Problem> {
     use MedicationStatementStatus::{
         Active, Completed, EnteredInError, Intended, NotTaken, OnHold, Stopped, Unknown,
     };
     let rows: Vec<MedicationStatement> =
         caller.all(theirs, &[Order::Falling("reportedAt")]).await?;
+    let prescribed = only_prescribed(caller, patient, &rows, &[]).await?;
     let medicine = |row: MedicationStatement| {
         let status = match row.status {
             // Nobody has taken any of these.
@@ -373,7 +400,21 @@ async fn medicines(caller: &mut Caller, theirs: &Filter) -> Result<Vec<ccda::Med
             end: row.effective_end.map(|day| *day),
         })
     };
-    Ok(rows.into_iter().filter_map(medicine).collect())
+    let prescription = |row: MedicationRequest| ccda::Medication {
+        id: unique(row.id),
+        medication: coded(row.rxnorm_code, Some(system::RXNORM), row.display),
+        sig: Some(row.sig_text),
+        status: match row.status {
+            MedicationRequestStatus::OnHold => Status::Suspended,
+            _ => Status::Active,
+        },
+        start: Some(*row.written_at.day()),
+        end: None,
+    };
+    let listed = rows.into_iter().filter_map(medicine);
+    Ok(listed
+        .chain(prescribed.into_iter().map(prescription))
+        .collect())
 }
 
 async fn problems(caller: &mut Caller, theirs: &Filter) -> Result<Vec<ccda::Problem>, Problem> {
@@ -398,8 +439,8 @@ async fn problems(caller: &mut Caller, theirs: &Filter) -> Result<Vec<ccda::Prob
             | ConditionClinicalStatus::Remission
             | ConditionClinicalStatus::Resolved => Status::Completed,
         };
-        // Whoever reads the document takes a problem with an end for one that is over. The end that this one
-        // had is still in its row when it comes back.
+        // Whoever reads the document takes a problem with an end for one that is over. One that has come back can still
+        // have its end when that was before 0.6.0.
         let end = row.abatement_date.filter(|_| status == Status::Completed);
         Some(ccda::Problem {
             id: unique(row.id),
@@ -412,6 +453,51 @@ async fn problems(caller: &mut Caller, theirs: &Filter) -> Result<Vec<ccda::Prob
     Ok(rows.into_iter().filter_map(problem).collect())
 }
 
+/// What the practice itself observes and this section has.
+fn kinds(section: SectionName) -> &'static [ObservationCategory] {
+    match section {
+        SectionName::Results => &[ObservationCategory::Laboratory],
+        SectionName::Vitals => &[ObservationCategory::VitalSigns],
+        SectionName::SocialHistory => &[
+            ObservationCategory::SocialHistory,
+            ObservationCategory::Sdoh,
+        ],
+        _ => &[],
+    }
+}
+
+/// Whether something of this section has been found that is not final yet. It is not in the document, because it can still
+/// turn out differently. But the section must not say then that nothing was found, or that this is all.
+async fn is_awaited(
+    caller: &mut Caller,
+    theirs: &Filter,
+    section: SectionName,
+) -> Result<bool, Problem> {
+    let observed = theirs
+        .clone()
+        .is_one_of("category", kinds(section))
+        .is("status", ObservationStatus::Preliminary);
+    let is_observed = caller.knows_of::<Observation>(&observed).await?;
+    if is_observed || section != SectionName::Results {
+        return Ok(is_observed);
+    }
+    let reports = theirs.clone().is_one_of(
+        "status",
+        [
+            DiagnosticReportStatus::Partial,
+            DiagnosticReportStatus::Preliminary,
+        ],
+    );
+    let in_a_final_one = theirs
+        .clone()
+        .is("status", ObservationStatus::Preliminary)
+        .whose::<DiagnosticReport>("diagnosticReportId", released(theirs));
+    Ok(caller.knows_of::<DiagnosticReport>(&reports).await?
+        || caller
+            .knows_of::<ResultObservation>(&in_a_final_one)
+            .await?)
+}
+
 /// The states in which a measurement is what the laboratory or the practice stands by.
 const SETTLED: [ObservationStatus; 3] = [
     ObservationStatus::Final,
@@ -419,16 +505,47 @@ const SETTLED: [ObservationStatus; 3] = [
     ObservationStatus::Corrected,
 ];
 
-/// A number as a person writes it, or else the words, or else yes or no, or else the code.
+/// What the words beside a number say about it.
+enum Beside<'a> {
+    /// The same as the number, when there are any.
+    Nothing,
+    /// That nobody has measured the number. A laboratory that can count no further writes "<20", and 20 beside it.
+    Instead(&'a str),
+    /// Something else, such as that the blood was haemolysed.
+    Also(&'a str),
+}
+
+fn beside<'a>(number: f64, text: Option<&'a str>, unit: Option<&str>) -> Beside<'a> {
+    let Some(words) = text.and_then(|text| words_beside(number, text, unit)) else {
+        return Beside::Nothing;
+    };
+    let limit = words.trim_start_matches(['<', '>', '=', '≤', '≥']);
+    if limit.trim().parse() == Ok(number) {
+        Beside::Instead(words)
+    } else {
+        Beside::Also(words)
+    }
+}
+
+/// A number as a person writes it, or else the words, or else yes or no, or else the code. Words beside a number go out as
+/// well.
 fn value(
     number: Option<f64>,
+    unit: Option<&str>,
     text: Option<String>,
     yes: Option<bool>,
     code: Option<String>,
 ) -> Option<String> {
-    let number = number.map(|number| number.to_string());
-    let yes = yes.map(|yes| if yes { "Yes" } else { "No" }.to_owned());
-    number.or(text).or(yes).or(code)
+    let Some(number) = number else {
+        let text = text.filter(|text| !text.trim().is_empty());
+        let yes = yes.map(|yes| if yes { "Yes" } else { "No" }.to_owned());
+        return text.or(yes).or(code);
+    };
+    Some(match beside(number, text.as_deref(), unit) {
+        Beside::Nothing => number.to_string(),
+        Beside::Instead(text) => text.to_owned(),
+        Beside::Also(text) => format!("{number} ({text})"),
+    })
 }
 
 /// What is normal, in the words of the laboratory or else from its two limits.
@@ -441,10 +558,9 @@ fn range(text: Option<String>, low: Option<f64>, high: Option<f64>) -> Option<St
     })
 }
 
-/// The reports that are final. One that is not can still turn out differently, and the document has no
-/// place to say so.
-async fn results(caller: &mut Caller, theirs: &Filter) -> Result<Vec<ccda::Panel>, Problem> {
-    let released = theirs.clone().is_one_of(
+/// The reports that are final.
+fn released(theirs: &Filter) -> Filter {
+    theirs.clone().is_one_of(
         "status",
         [
             DiagnosticReportStatus::Final,
@@ -452,9 +568,13 @@ async fn results(caller: &mut Caller, theirs: &Filter) -> Result<Vec<ccda::Panel
             DiagnosticReportStatus::Corrected,
             DiagnosticReportStatus::Appended,
         ],
-    );
-    let reports: Vec<DiagnosticReport> =
-        caller.all(&released, &[Order::Falling("issuedAt")]).await?;
+    )
+}
+
+/// What is final. What is not can still turn out differently, and the document has no place to say so.
+async fn results(caller: &mut Caller, theirs: &Filter) -> Result<Vec<ccda::Panel>, Problem> {
+    let latest_first = [Order::Falling("issuedAt")];
+    let reports: Vec<DiagnosticReport> = caller.all(&released(theirs), &latest_first).await?;
     let measured: Vec<ResultObservation> =
         caller.parts(&reports, &[Order::Rising("sequence")]).await?;
     let mut panels = Vec::new();
@@ -494,7 +614,7 @@ async fn results(caller: &mut Caller, theirs: &Filter) -> Result<Vec<ccda::Panel
         });
     }
     // What the practice has measured itself, such as the sugar in a drop of blood, is in no report.
-    let measured = observed(caller, theirs, &[ObservationCategory::Laboratory]).await?;
+    let measured = observed(caller, theirs, SectionName::Results).await?;
     panels.extend(rounds(&measured, "Laboratory results"));
     Ok(panels)
 }
@@ -523,10 +643,16 @@ fn measurement(row: ResultObservation) -> ccda::Observation {
     ccda::Observation {
         id: unique(row.id),
         code: looked_for(row.loinc_code, row.code, &row.code_system, row.display),
-        value: value(row.value_number, row.value_text, None, row.value_code),
+        value: value(
+            row.value_number,
+            row.unit.as_deref(),
+            row.value_text,
+            None,
+            row.value_code,
+        ),
         unit: row.unit,
         effective_at: Some(moment(row.effective_at)),
-        interpretation: row.interpretation_code.or(flag),
+        interpretation: tidy(row.interpretation_code).or(flag),
         reference_range: range(
             row.reference_range_text,
             row.reference_low,
@@ -535,25 +661,35 @@ fn measurement(row: ResultObservation) -> ccda::Observation {
     }
 }
 
-/// What was observed of these kinds, the latest first.
+/// What the practice itself has observed for this section, the latest first.
 ///
 /// The document has a place for four of them. What was found by examining somebody, with a questionnaire, in an
 /// image, by a procedure or in a therapy, and how active they are, has none.
 async fn observed(
     caller: &mut Caller,
     theirs: &Filter,
-    kinds: &[ObservationCategory],
+    section: SectionName,
 ) -> Result<Vec<Observation>, Problem> {
     let settled = theirs
         .clone()
-        .is_one_of("category", kinds)
+        .is_one_of("category", kinds(section))
         .is_one_of("status", SETTLED);
     let order = [Order::Falling("effectiveAt"), Order::Rising("display")];
     caller.all(&settled, &order).await
 }
 
 async fn vitals(caller: &mut Caller, theirs: &Filter) -> Result<Vec<ccda::Panel>, Problem> {
-    let measured = observed(caller, theirs, &[ObservationCategory::VitalSigns]).await?;
+    let mut measured = observed(caller, theirs, SectionName::Vitals).await?;
+    for row in &mut measured {
+        // In the standard it is a number with a unit. With words in its value it would only be in the table.
+        if let Some(number) = row.value_number
+            && let Beside::Also(words) =
+                beside(number, row.value_text.as_deref(), row.unit.as_deref())
+        {
+            row.display = remarked(&row.display, words);
+            row.value_text = None;
+        }
+    }
     Ok(rounds(&measured, "Vital signs"))
 }
 
@@ -575,13 +711,14 @@ fn reading(row: Observation) -> ccda::Observation {
         code: looked_for(row.loinc_code, row.code, &row.code_system, row.display),
         value: value(
             row.value_number,
+            row.unit.as_deref(),
             row.value_text,
             row.value_boolean,
             row.value_code,
         ),
         unit: row.unit,
         effective_at: Some(moment(row.effective_at)),
-        interpretation: row.interpretation_code,
+        interpretation: tidy(row.interpretation_code),
         reference_range: range(None, row.reference_low, row.reference_high),
     }
 }
@@ -591,20 +728,17 @@ async fn habits(
     caller: &mut Caller,
     theirs: &Filter,
 ) -> Result<Vec<ccda::SocialObservation>, Problem> {
-    let kinds = [
-        ObservationCategory::SocialHistory,
-        ObservationCategory::Sdoh,
-    ];
-    let rows = observed(caller, theirs, &kinds).await?;
+    let rows = observed(caller, theirs, SectionName::SocialHistory).await?;
     let habit = |row: Observation| {
         let mut said = value(
             row.value_number,
+            row.unit.as_deref(),
             row.value_text,
             row.value_boolean,
             row.value_code,
         )?;
         // The document has no place for a unit here.
-        if let (Some(_), Some(unit)) = (row.value_number, row.unit) {
+        if let (Some(_), Some(unit)) = (row.value_number, tidy(row.unit)) {
             said = format!("{said} {unit}");
         }
         Some(ccda::SocialObservation {
@@ -618,7 +752,7 @@ async fn habits(
 }
 
 /// The vaccines that were given. One that was refused is written almost like one that was given, and
-/// somebody who takes it for that leaves the patient without.
+/// somebody who takes it for that leaves the patient without. One of which only the day is known goes out without a time.
 async fn doses(caller: &mut Caller, theirs: &Filter) -> Result<Vec<ccda::Immunisation>, Problem> {
     let given = theirs.clone().is("status", ImmunizationStatus::Completed);
     let rows: Vec<Immunization> = caller
@@ -627,7 +761,10 @@ async fn doses(caller: &mut Caller, theirs: &Filter) -> Result<Vec<ccda::Immunis
     let dose = |row: Immunization| ccda::Immunisation {
         id: unique(row.id),
         vaccine: coded(Some(row.cvx_code), Some(system::CVX), row.display),
-        administered_at: Some(moment(row.administered_at)),
+        administered_at: Some(match row.administered_at.whole_day() {
+            Some(day) => Timestamp::Date(*day),
+            None => moment(row.administered_at),
+        }),
         status: Status::Completed,
         lot_number: row.lot_number,
     };

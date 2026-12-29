@@ -315,12 +315,13 @@ async fn a_program_does_only_what_its_token_was_given_for() {
     };
     let without = with(&[]);
     let for_another = with(&["user/Medication.read", "user/Medication.rs", "openid"]);
+    let for_some = |kind: &str| with(&[&format!("user/{kind}.rs?_id=1")]);
     let before = demo.trail().await.unwrap().len();
     let mut refused = Vec::new();
     for Served { kind, .. } in RESOURCES {
         let list = path::resources(kind);
         let one = path::resource(kind, Uuid::now_v7());
-        for person in [&without, &for_another] {
+        for person in [&without, &for_another, &for_some(kind)] {
             for (address, called) in [(&list, "search"), (&one, "read")] {
                 let answer = person.get(address).await;
                 assert_eq!(answer.status, 403, "{address}");

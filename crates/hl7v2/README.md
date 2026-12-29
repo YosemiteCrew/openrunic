@@ -34,7 +34,14 @@ message written back keeps its own. One built here uses the usual set.
 Getting it wrong files a result under the previous order - a wrong value on the right patient, which
 is the worst shape of interface defect there is. A result that arrives before any order is dropped
 rather than attached to the one that follows it. A message about two patients is refused, and so are
-two messages in one text, because all of it would be read as being about the first patient.
+two messages in one text, because all of it would be read as being about the first patient. And so is
+a message that names nobody, or names the patient only after a visit, an order, a result or a dose,
+which can be somebody else's.
+
+**A patient can have several numbers.** `PID-3` repeats, and one of them can be a social security
+number. The first that is marked as a medical record number is read, or the first of all when none is
+marked. A hospital marks its own the same way, so whoever connects a partner has to find out which of
+its numbers this practice gave out.
 
 **Some absences are assertions and some are not.** A date in `PID-29` with no `Y` in `PID-30` is not
 a death notification, and reading it as one puts a date of death on a living person's chart; a `Y`
@@ -52,8 +59,9 @@ offset came with it. One that moves a day stops matching the patient on the othe
 profile for sending a history, `Z22`. The sender's own identifier for the dose goes in `ORC-3`, where
 a registry files it and a later correction finds it. The route and the body site go in `RXR`, which
 is there only when the route is known. The two counters at the start of `RXA` are always 0 and 1, and
-neither is the number of the dose in its series. A registry has numbers from many practices, so the
-name of the sending facility stands beside each one this practice gave out.
+neither is the number of the dose in its series. The profile asks for the end of a dose beside its
+beginning, and here both are the same moment. A registry has numbers from many practices, so the name of
+the sending facility stands beside each one this practice gave out.
 
 A dose that was reported by mistake is sent again under the same identifier with the action `D`, and the
 registry deletes what it has.

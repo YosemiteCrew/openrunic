@@ -38,6 +38,11 @@ How a document is written and read is in [`openrunic-ccda`](../ccda/README.md), 
   entered by mistake are not in it, because in a list they look like the real ones.
 - **What is not certain says so in its name.** The document has no other place for it. A problem that is not
   confirmed ends in "(not confirmed)", so nobody can copy it without that.
+- **What this practice has prescribed is among the medicines.** Often it is written down nowhere else. A prescription
+  counts from its signature until it is cancelled, and two of the same medicine count once. What the list of the
+  patient's medicines says about that medicine counts more. One that is on the list goes out the way it is there, and
+  one that was stopped there since then was stopped. An entry that ended before the medicine was prescribed again is
+  about an earlier time, so both go out.
 - **A problem that has come back goes out without the day it was over.** A receiver takes a problem with an end for
   one that is over, whatever its state says.
 - **A section that somebody may not see is left out, and the document and the answer both say so.** An empty
@@ -48,17 +53,26 @@ How a document is written and read is in [`openrunic-ccda`](../ccda/README.md), 
   nobody can say where that is, only the words go out. When a laboratory has codes of its own, the one of LOINC goes
   out that is next to it.
 - **Results are in it when they are final.** One that is not can still turn out differently, and the document has no
-  place to say that either.
+  place to say that either. The section says then that more is recorded than the summary has, and never that there is
+  nothing. It is the same with vital signs and the social history.
+- **Words beside a number go out as well.** A laboratory that can count no further writes "<20", and 20 beside it so that
+  the value can be sorted. Nobody has measured 20, and as a number it would be on a graph at the receiver. So the
+  document has the words. A vital sign has to stay a number, so other words, such as "seated", stand behind its name.
 - **What the practice has found out itself is in it as well.** The sugar in a drop of blood is with the results, and
   whether somebody has a home with the social history. The document has no place for what was found by examining
   somebody, with a questionnaire, in an image, by a procedure or in a therapy, or for how active they are.
+- **A vaccine of which only the day is known goes out with that day.** It is kept as midnight in UTC, which is the evening
+  before to anybody in America.
 - **Its author is whoever asked for it.** The clinician whose notes it is made of has never seen it.
+- **How confidential the chart is goes with it.** Whoever receives it decides by that who may open it. When a document
+  arrives, the answer says how confidential its sender calls it.
 - **A document that arrives changes nothing.** Which problems are on our list already, and whether this is the same
   allergy under another name, is for a person to decide. So the answer has everything that person needs, and that
-  includes what could not be read and where it is.
-- **Whether the patient is one of ours is said without saying who.** Every practice has a number 1001. It is
-  compared when the number is one of this practice and whoever asks may see every patient. For anybody else "nobody
-  has it" could mean that somebody does.
+  includes what could not be read and where it is, and the words of a section that has nothing else.
+- **Whether the patient is one of ours is said without saying who.** Every practice has a number 1001. So of the
+  numbers in a document only those of this practice are compared, and only when whoever asks may see every patient.
+  For anybody else "nobody has it" could mean that somebody does. The answer has the number that was compared, because
+  that of another practice can be the one of somebody else here.
 
 **Referrals**
 
@@ -92,7 +106,11 @@ How a document is written and read is in [`openrunic-ccda`](../ccda/README.md), 
 **Decision support**
 
 - **It says little.** A card that is always there is not read any more on the day it matters. When a chart is
-  opened, only a dangerous allergy is worth one.
+  opened, only a dangerous allergy is worth one, whatever it is to. One to latex or to peanuts is no reason to warn of a
+  medicine, and is one to be told of.
+- **A medicine is held against what the patient has at the moment.** That is their list and what this practice has
+  prescribed, the same as in the document and in our own check. What was prescribed counts also while the list has it on
+  hold, because it goes on one day. A draft that is one of our prescriptions is not held against itself.
 - **Every card says what was not checked.** Otherwise "nothing found" is taken for "nothing is the matter".
 - **An order without a name is compared by its code.** Many programs send nothing else, and the chart has the code too.
   An order without either, or one that only refers to a medicine somewhere else, is passed over.

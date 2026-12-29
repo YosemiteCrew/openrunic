@@ -1,8 +1,9 @@
 # `openrunic-forms-engine`
 
 A clinical form is data. Whoever runs a practice draws it up, it is compiled when it is published, and
-from then on the page, the check of what comes back, the index and the print are all made from the same
-thing.
+from then on the page, the check of the answers, the index and the print are all made from the same
+thing. The pages of the portal use it for what they show and for what they take. The API keeps the answers
+as they come, and does not hold them against the form.
 
 | Question                                                             | Entry point                                 |
 | -------------------------------------------------------------------- | ------------------------------------------- |
@@ -127,9 +128,10 @@ other design is one row for every answer. It needs no document, and every questi
 becomes a join of the table with itself.
 
 An author marks the fields that are worth finding or drawing over time, and only the answers to those
-are also written to a table of their own, each with its value in a column of its type. That table is
+belong in a table of their own as well, each with its value in a column of its type. That table is
 an index: it can be thrown away and made again from the documents at any time. A blank answer has no
-row, so "not answered" is never found as an empty value.
+row, so "not answered" is never found as an empty value. Finishing a form does not write to it yet, so
+the answers are in their document and nowhere else.
 
 `promote` is the only way into that index, because it is the only place that knows what is on the
 page. It says which answers and what they are. Whose they are, and when they were given, belongs to

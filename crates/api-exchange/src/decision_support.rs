@@ -18,17 +18,17 @@ use openrunic_api_core::{
         http::{HeaderValue, header::CACHE_CONTROL},
     },
     content, needs,
-    screening::{current_medicines, medicine_allergies},
+    screening::{active_allergies, current_medicines, medicine_allergies},
 };
 use openrunic_cds_hooks::{
     Card, CdsRequest, CdsResponse, Error, Indicator, ServiceDefinition, Source, discovery_document,
     service_by_id,
 };
 use openrunic_clinical_safety::{
-    BuiltInSafety, Criticality, MedicationSafetyPort, ProposedMedication, SafetyAction,
-    SafetyCapability, ScreenRequest,
+    BuiltInSafety, MedicationSafetyPort, ProposedMedication, SafetyAction, SafetyCapability,
+    ScreenRequest,
 };
-use openrunic_database::tables::registration::Patient;
+use openrunic_database::tables::{clinical::AllergyCriticality, registration::Patient};
 use openrunic_fhir::system;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -106,8 +106,8 @@ fn services() -> [Service; 3] {
             "order-select-safety",
             "order-select",
             "Medication safety at selection",
-            "Screens a medication being chosen against the recorded allergies and the current medication \
-             list, while an alternative is still cheap to pick.",
+            "Screens a medication being chosen against the recorded allergies, the current medication list \
+             and what this practice has prescribed, while an alternative is still cheap to pick.",
             Advice::DraftOrders,
         ),
         // And this is the last one.
@@ -116,7 +116,8 @@ fn services() -> [Service; 3] {
             "order-sign",
             "Medication safety at signing",
             "The last screening before an order is committed: each draft in the signing bundle against the \
-             recorded allergies and the current medication list. The drafts are not held against each other.",
+             recorded allergies, the current medication list and what this practice has prescribed. The \
+             drafts are not held against each other.",
             Advice::DraftOrders,
         ),
     ]
@@ -231,10 +232,11 @@ fn card(indicator: Indicator, summary: &str, detail: &str) -> Card {
     Card::new(indicator, source, summary).detail(detail)
 }
 
-/// The dangerous allergies in one card, or none.
+/// The dangerous allergies in one card, or none. Nobody is ordering anything yet, so one to latex or to peanuts is among
+/// them.
 async fn dangerous_allergies(caller: &mut Caller, patient: Uuid) -> Result<Vec<Card>, Problem> {
-    let mut allergies = medicine_allergies(caller, patient).await?;
-    allergies.retain(|allergy| allergy.criticality == Criticality::High);
+    let mut allergies = active_allergies(caller, patient).await?;
+    allergies.retain(|allergy| allergy.criticality == AllergyCriticality::High);
     if allergies.is_empty() {
         return Ok(Vec::new());
     }
@@ -246,7 +248,7 @@ async fn dangerous_allergies(caller: &mut Caller, patient: Uuid) -> Result<Vec<C
     let lines: Vec<_> = allergies
         .iter()
         .map(|allergy| {
-            // What happened the last time is what decides about the next medicine.
+            // What happened the last time is what decides about the next time.
             let reaction = allergy.reaction_text.as_ref();
             let reaction = reaction.map(|reaction| format!(" - {reaction}"));
             let reaction = reaction.unwrap_or_default();
@@ -278,7 +280,10 @@ async fn screened(
         return Ok(Vec::new());
     }
     let allergies = medicine_allergies(caller, patient).await?;
-    let current = current_medicines(caller, patient, None).await?;
+    // A program that reads the prescriptions of this practice can have one of them in its draft.
+    let drafts = request.draft_orders();
+    let drafts = drafts.filter_map(|order| order.get("id")?.as_str()?.parse().ok());
+    let current = current_medicines(caller, patient, &drafts.collect::<Vec<Uuid>>()).await?;
 
     let mut cards = Vec::new();
     for medicine in medicines {

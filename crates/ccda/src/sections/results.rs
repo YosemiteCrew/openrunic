@@ -12,7 +12,7 @@ use crate::datatypes::{
 use crate::domain::{CodedValue, Observation, Panel, Status};
 use crate::narrative::{Narrative, reference};
 use crate::oids::{self, INTERPRETATION, LOINC, SNOMED_CT, Template};
-use crate::section::{About, Section, SectionName, is_denied, observation, statement};
+use crate::section::{About, Section, SectionName, left_out, observation, statement};
 use crate::xml::Element;
 
 const COLUMNS: &[&str] = &["Panel", "Test", "Result", "Reference range", "Date"];
@@ -33,7 +33,8 @@ pub(crate) static RESULTS: Section<Panel> = Section {
     write: |panel, rows| {
         let organiser = statement("organizer", "BATTERY", "EVN", oids::RESULT_ORGANISER);
         let what = coded("code", &panel.panel);
-        write(panel, rows, organiser, what, oids::RESULT_OBSERVATION)
+        let all = panel.observations.iter().zip(rows);
+        write(panel, all, organiser, what, oids::RESULT_OBSERVATION)
     },
     read,
     coded: coded_values,
@@ -61,7 +62,11 @@ pub(crate) static VITALS: Section<Panel> = Section {
             LOINC,
             "Vital signs",
         )]);
-        write(panel, rows, organiser, what, oids::VITALS_OBSERVATION)
+        // A vital sign is a number with a unit in the standard, and one in words would have the whole document
+        // turned away. It stands in the table.
+        let numbers = panel.observations.iter().zip(rows);
+        let numbers = numbers.filter(|(one, _)| quantity(one).is_some());
+        write(panel, numbers, organiser, what, oids::VITALS_OBSERVATION)
     },
     read,
     coded: coded_values,
@@ -129,19 +134,18 @@ fn described(observation: &Observation) -> String {
     }
 }
 
-fn write<'a>(
+fn write<'a, 'r>(
     panel: &'a Panel,
-    rows: &[String],
+    measured: impl Iterator<Item = (&'a Observation, &'r String)>,
     organiser: Element<'a>,
     what: Element<'a>,
     observed: Template,
 ) -> Option<Element<'a>> {
     // The standard has no panel in which nothing was measured, and one of those would have the whole
     // document turned away.
-    if panel.observations.is_empty() {
-        return None;
-    }
-    let observations = panel.observations.iter().zip(rows).map(|(one, row)| {
+    let mut measured = measured.peekable();
+    measured.peek()?;
+    let observations = measured.map(|(one, row)| {
         let range = given(one.reference_range.as_deref()).map(|range| {
             // Said twice because the standard wants it as a value, and a laboratory sends words.
             Element::new("referenceRange").with([Element::new("observationRange").with([
@@ -180,17 +184,24 @@ fn write<'a>(
     Some(organiser)
 }
 
-/// A number with a unit is a quantity, which a receiver can put on a graph. Everything else is text:
-/// "negative" has no place on one, and neither does "<0.5".
+/// A number with its unit, which a receiver can put on a graph. "negative" has no place on one, and neither
+/// does "<0.5".
+fn quantity(observation: &Observation) -> Option<(&str, &str)> {
+    let (value, unit) = measured(observation)?;
+    let unit = unit.filter(|unit| !unit.contains(char::is_whitespace))?;
+    let is_number = value.parse::<f64>().is_ok_and(f64::is_finite);
+    is_number.then_some((value, unit))
+}
+
+/// The value as a quantity when it is one, and as text when it is not.
 fn value(observation: &Observation) -> Element<'_> {
-    let is_quantity = |value: &str, unit: &str| {
-        value.parse::<f64>().is_ok_and(f64::is_finite) && !unit.contains(char::is_whitespace)
-    };
-    match measured(observation) {
-        Some((value, Some(unit))) if is_quantity(value, unit) => Element::new("value")
+    if let Some((value, unit)) = quantity(observation) {
+        return Element::new("value")
             .attr("xsi:type", "PQ")
             .attr("value", value)
-            .attr("unit", unit),
+            .attr("unit", unit);
+    }
+    match measured(observation) {
         Some(_) => Element::new("value")
             .attr("xsi:type", "ST")
             .with_text(described(observation)),
@@ -198,7 +209,7 @@ fn value(observation: &Observation) -> Element<'_> {
     }
 }
 
-fn read(organiser: &Element<'_>, narrative: &Narrative<'_>) -> Result<Vec<Panel>, Error> {
+fn read(organiser: &Element<'_>, narrative: &Narrative<'_>, _: &str) -> Result<Vec<Panel>, Error> {
     let measurements: Vec<_> = organiser
         .children("component")
         .filter_map(|component| component.child("observation"))
@@ -208,10 +219,10 @@ fn read(organiser: &Element<'_>, narrative: &Narrative<'_>) -> Result<Vec<Panel>
     let observations = measurements
         .iter()
         .zip(ranges)
-        .filter(|(measurement, _)| !is_denied(measurement))
+        .filter(|(measurement, _)| left_out(measurement).is_none())
         .map(|(measurement, range)| read_observation(measurement, range))
         .collect::<Result<Vec<_>, _>>()?;
-    // A panel of tests that were not done is not one in which nothing was found.
+    // A panel of tests that were not done or are somebody else's is not one in which nothing was found.
     if observations.is_empty() && !measurements.is_empty() {
         return Ok(Vec::new());
     }

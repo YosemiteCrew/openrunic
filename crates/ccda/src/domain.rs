@@ -19,6 +19,8 @@ pub struct Document {
     pub title: String,
     /// When it was put together.
     pub effective_at: Option<Timestamp>,
+    /// How confidential it is, when that is known.
+    pub confidentiality: Option<Confidentiality>,
     /// Whose chart it summarises.
     pub patient: Patient,
     /// Who keeps the record and answers for it.
@@ -46,6 +48,17 @@ pub struct Document {
     pub plan: Vec<PlannedActivity>,
     /// Smoking, alcohol and the like.
     pub social_history: Vec<SocialObservation>,
+}
+
+/// How confidential a document is, for whoever it is sent to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Confidentiality {
+    /// No more than what is on a chart always is.
+    Normal,
+    /// Only for those who need it to look after the person.
+    Restricted,
+    /// Only for the few who are allowed to see it, and not for everybody who looks after the person.
+    VeryRestricted,
 }
 
 /// An identifier.

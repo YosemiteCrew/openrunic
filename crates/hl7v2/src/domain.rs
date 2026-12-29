@@ -132,7 +132,9 @@ pub struct MessageHeader {
 /// The person a message is about.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Patient {
-    /// The practice's medical record number.
+    /// The medical record number. Of several numbers in a message that is read it is the first that is
+    /// marked as one, or the first of all when none is. Whoever connects a partner has to find out
+    /// whether that is the number this practice gave out.
     pub mrn: String,
     /// Family name.
     pub family_name: String,

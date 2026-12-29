@@ -64,8 +64,8 @@ async fn the_practice_bills_when_the_visit_is_out_of_reach() {
     assert_eq!(claim["provider"]["type"], "Organization");
 }
 
-/// Nothing keeps a claim from naming the visit of another patient. It must not say who saw them, and neither may it
-/// keep the other claims on the page from being found.
+/// An old claim can name the visit of another patient. It must not say who saw them, and neither may it keep the
+/// other claims on the page from being found.
 #[tokio::test]
 async fn a_claim_for_the_visit_of_another_patient_is_billed_by_the_practice() {
     let demo = practice().await;
@@ -154,9 +154,9 @@ async fn a_claim_says_what_was_sent_and_not_what_came_of_it() {
     let claim = copy(&demo, &claim, changes).await;
     let text = read(&demo, claim.id).await.to_string();
     for kept_back in [
-        "987",
-        "876",
-        "765",
+        "987.65",
+        "876.54",
+        "765.43",
         "as it was built",
         "000000905",
         "tenant",

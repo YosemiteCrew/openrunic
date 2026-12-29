@@ -6,7 +6,8 @@ use serde_json::{Value, json};
 use crate::{
     code::Coded,
     element::{
-        address, coding, concept, contact, extension, given, resource, typed_identifier, used,
+        address, coding, concept, contact, date_time, extension, given, resource, typed_identifier,
+        used,
     },
     system,
 };
@@ -66,7 +67,7 @@ pub fn patient(row: &Patient) -> Value {
             ],
             "gender": row.sex_at_birth.code(),
             "birthDate": row.birth_date,
-            "deceasedDateTime": row.deceased_at,
+            "deceasedDateTime": row.deceased_at.map(date_time),
             "address": [address(
                 "home",
                 &[&row.address_line1, &row.address_line2],
@@ -89,7 +90,8 @@ fn background(url: &str, codes: &[String]) -> Value {
             .find(|(category, _)| *category == code)
             .map(|(_, name)| *name)
     };
-    let part = |code: &String| {
+    let codes: Vec<&str> = codes.iter().map(|code| code.trim()).collect();
+    let part = |code: &&str| {
         let kind = name(code).map_or("detailed", |_| "ombCategory");
         extension(
             kind,

@@ -110,6 +110,7 @@ pub(crate) mod extension {
         "https://openrunic.org/fhir/StructureDefinition/document-source";
     pub(crate) const ETHNICITY: &str =
         "http://hl7.org/fhir/us/core/StructureDefinition/us-core-ethnicity";
+    pub(crate) const FORM_GAP: &str = "https://openrunic.org/fhir/StructureDefinition/form-gap";
     pub(crate) const GENDER_IDENTITY: &str =
         "http://hl7.org/fhir/us/core/StructureDefinition/us-core-genderIdentity";
     pub(crate) const LOCAL_PRIORITY: &str =

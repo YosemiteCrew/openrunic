@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use crate::{
     code::Coded,
-    element::{extension, given, reference, resource},
+    element::{code, extension, given, reference, resource},
     system,
 };
 
@@ -37,7 +37,7 @@ pub fn appointment(row: &Appointment) -> Value {
             // FHIR has a reason only for an appointment that did not go ahead. One that was booked
             // again can still have the reason from before.
             "cancelationReason": { "text": row.cancel_reason.as_ref().filter(|_| is_off) },
-            "appointmentType": { "coding": [given(&row.type_code, |code| json!({
+            "appointmentType": { "coding": [given(code(&row.type_code), |code| json!({
                 "system": system::APPOINTMENT_TYPE,
                 "code": code,
                 "display": row.type_display,

@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::{
     code::Coded,
     element::{
-        address, coding, concept, contact, extension, given, money, reference, resource, used,
+        address, code, coding, concept, contact, extension, given, money, reference, resource, used,
     },
     system,
 };
@@ -132,7 +132,7 @@ pub fn document_reference(row: &Document) -> Value {
                 // `hash` is a SHA-1 in FHIR R4, and ours is not one.
                 "extension":
                     [extension(system::extension::DOCUMENT_DIGEST, "valueString", &row.sha256)],
-                "contentType": row.content_type,
+                "contentType": code(&row.content_type),
                 "url": format!("Binary/{}", row.id),
                 "size": row.byte_size,
                 "title": row.title,

@@ -1,4 +1,6 @@
-use openrunic_ccda::{Address, Document, Gender, Id, Organisation, Patient, Period, read};
+use openrunic_ccda::{
+    Address, Confidentiality, Document, Gender, Id, Organisation, Patient, Period, read,
+};
 
 use crate::support::{
     all, at, attribute, day, document_with, empty, look, minimal, one, sample, some, uuid,
@@ -56,6 +58,50 @@ fn says_what_kind_of_document_it_is() {
         let normal = one(root, "confidentialityCode");
         assert_eq!(attribute(normal, "code"), Some("N"));
     });
+}
+
+/// Whoever gets it goes by this to decide who may open it.
+#[test]
+fn says_how_confidential_it_is() {
+    use Confidentiality::{Normal, Restricted, VeryRestricted};
+    for (known, code, name, missing) in [
+        (Some(Normal), Some("N"), Some("normal"), None),
+        (Some(Restricted), Some("R"), Some("restricted"), None),
+        (
+            Some(VeryRestricted),
+            Some("V"),
+            Some("very restricted"),
+            None,
+        ),
+        (None, None, None, Some("UNK")),
+    ] {
+        let document = Document {
+            confidentiality: known,
+            ..sample()
+        };
+        let xml = document.write(&[]);
+        look(&xml, |root| {
+            let written = one(root, "confidentialityCode");
+            assert_eq!(attribute(written, "code"), code);
+            assert_eq!(attribute(written, "displayName"), name);
+            assert_eq!(attribute(written, "nullFlavor"), missing);
+        });
+        assert_eq!(read(&xml).unwrap().document.confidentiality, known);
+    }
+
+    // Others have more codes for it. Those below normal are no warning, and all the rest are one.
+    let read = |code: &str| {
+        let said = format!(r#"<confidentialityCode code="{code}"/>"#);
+        header(&said).confidentiality
+    };
+    for code in ["U", "L", "M"] {
+        assert_eq!(read(code), Some(Normal), "{code}");
+    }
+    for code in ["S", "PSY", "ETH", "HIV", "n"] {
+        assert_eq!(read(code), Some(Restricted), "{code}");
+    }
+    assert_eq!(read(""), None);
+    assert_eq!(header("").confidentiality, None);
 }
 
 /// The document is in English whatever the patient speaks, and what they speak is about them.
@@ -121,6 +167,7 @@ fn says_whether_it_knows_the_day_somebody_was_born() {
     };
     assert!(whole(r#"<birthTime value="19940302"/>"#));
     assert!(whole(r#"<birthTime value="199403022330-0500"/>"#));
+    assert!(whole(r#"<birthTime value=" 19940302"/>"#));
     assert!(!whole(r#"<birthTime value="199403"/>"#));
     assert!(!whole(r#"<birthTime value="1994    "/>"#));
     // As long as a whole one, and only the digits at the start are the date.
@@ -177,6 +224,122 @@ fn finds_the_record_number_wherever_it_stands() {
     assert_eq!(loose, Some(Id::issued("", "42")));
 }
 
+/// A practice that gets a document looks for its own number among them, and that is seldom the first.
+#[test]
+fn every_record_number_is_kept_in_its_order() {
+    let ids = r#"<id root="9.8.7" extension="ELSE-7"/>
+        <id root="2.16.840.1.113883.4.1" extension="000-00-0000"/>
+        <id root="1.2.3.4"/>
+        <id root="1.2.3" extension="42"/>
+        <id extension="5"/>"#;
+    let import = read(&about(&[&format!("<patientRole>{ids}</patientRole>")])).unwrap();
+    let numbers = [
+        Id::issued("9.8.7", "ELSE-7"),
+        Id::issued("1.2.3", "42"),
+        Id::issued("", "5"),
+    ];
+    assert_eq!(import.record_numbers, numbers);
+    assert_eq!(import.document.patient.mrn.as_ref(), Some(&numbers[0]));
+    assert_eq!(read(&about(&[])).unwrap().record_numbers, []);
+}
+
+/// A document whose header has these for the person it is about.
+fn about(roles: &[&str]) -> String {
+    let roles = roles.concat();
+    format!("<ClinicalDocument><recordTarget>{roles}</recordTarget></ClinicalDocument>")
+}
+
+/// Somebody as a header has them: their numbers, their name and the day they were born.
+fn role(ids: &str, given: &str, family: &str, birth: &str) -> String {
+    let name = format!("<name><given>{given}</given><family>{family}</family></name>");
+    format!(
+        r#"<patientRole>{ids}<patient>{name}<birthTime value="{birth}"/></patient></patientRole>"#
+    )
+}
+
+/// Their problems and medicines would stand in one list, and nobody could say whose is whose.
+#[test]
+fn a_document_about_more_than_one_person_is_refused() {
+    let number = r#"<id root="1.2.3" extension="42"/>"#;
+    let another = r#"<id root="1.2.3" extension="43"/>"#;
+    let elsewhere = r#"<id root="9.8.7" extension="ELSE-7"/>"#;
+    let security = r#"<id root="2.16.840.1.113883.4.1" extension="000-00-0000"/>"#;
+    let other_security = r#"<id root="2.16.840.1.113883.4.1" extension="000-00-0001"/>"#;
+    let testina = |ids: &str, birth: &str| role(ids, "Testina", "Patientsson", birth);
+    let whole = "19940302";
+    let one = testina(number, whole);
+    for roles in [
+        [one.clone(), role(number, "Exampla", "Patientsson", whole)],
+        [one.clone(), role(number, "Testina", "Newcomer", whole)],
+        [one.clone(), testina(number, "19940303")],
+        [one.clone(), testina(number, "1995")],
+        // Two newborns go by one name on the ward, and each has a number there.
+        [one.clone(), testina(another, whole)],
+        [one.clone(), testina(&[elsewhere, another].concat(), whole)],
+        [testina(security, whole), testina(other_security, whole)],
+        // Whoever has no name can be anybody.
+        [one.clone(), role(number, "", "", whole)],
+    ] {
+        for between in ["", "</recordTarget><recordTarget>"] {
+            let xml = about(&[&roles[0], between, &roles[1]]);
+            let second = xml.rfind("<patientRole>").unwrap();
+            assert_eq!(
+                read(&xml).unwrap_err().to_string(),
+                format!("The document is about more than one person (at offset {second})")
+            );
+        }
+    }
+
+    // What the one before did not say, the first one did.
+    let year = testina("", "1994");
+    for roles in [
+        [&one, &year, &testina(number, "19940303")],
+        [&year, &one, &testina(number, "19940303")],
+        [&one, &testina(elsewhere, whole), &testina(another, whole)],
+    ] {
+        let xml = about(&roles.map(String::as_str));
+        let third = xml.rfind("<patientRole>").unwrap();
+        assert_eq!(read(&xml).unwrap_err().offset, third);
+    }
+
+    // A date that is not one is refused wherever it stands.
+    let xml = about(&[&one, &testina(number, "20260230")]);
+    assert_eq!(read(&xml).unwrap_err().offset, xml.rfind("<birth").unwrap());
+}
+
+/// Two organisations that know somebody each have a number for them, and often an address.
+#[test]
+fn a_person_whom_two_organisations_know_is_one_person() {
+    let here = r#"<id root="1.2.3" extension="42"/><addr><city>Testville</city></addr><telecom value="tel:+15550100"/>"#;
+    let there = r#"<id root="9.8.7" extension="ELSE-7"/><addr><city>Elsewhere</city></addr><telecom value="tel:+15550199"/>"#;
+    let numbers = [Id::issued("1.2.3", "42"), Id::issued("9.8.7", "ELSE-7")];
+    let one = role(here, "Testina", "Patientsson", "19940302");
+    for (given, family, birth) in [
+        ("Testina", "Patientsson", "19940302"),
+        (" TESTINA ", "patientsson", "199403020930-0500"),
+        // As far as this is known, it is the same day.
+        ("Testina", "Patientsson", "199403"),
+        ("Testina", "Patientsson", ""),
+    ] {
+        for between in ["", "</recordTarget><recordTarget>"] {
+            let other = role(there, given, family, birth);
+            let import = read(&about(&[&one, between, &other])).unwrap();
+            assert_eq!(import.record_numbers, numbers);
+            assert!(import.has_whole_birth_date);
+            let patient = import.document.patient;
+            assert_eq!(patient, read(&about(&[&one])).unwrap().document.patient);
+        }
+    }
+
+    // One of them can have two numbers for somebody, such as an old one and the one that replaced it.
+    let old = r#"<id root="1.2.3" extension="41"/>"#;
+    let both = [here, old].concat();
+    let [both, one, again] = [&both, r#"<id root="1.2.3" extension=" 42 "/>"#, old]
+        .map(|ids| role(ids, "Testina", "Patientsson", "19940302"));
+    let import = read(&about(&[&both, &one, &again])).unwrap();
+    assert_eq!(import.document.patient.mrn, Some(numbers[0].clone()));
+}
+
 #[test]
 fn an_identifier_prints_as_one_text() {
     assert_eq!(Id::unique("1.2.3").to_string(), "1.2.3");
@@ -228,21 +391,37 @@ fn an_address_is_as_much_of_one_as_is_known() {
         None
     );
 
-    // One with nothing in it is unknown. In any other, a street and a city are asked for.
+    // One with nothing in it is unknown. In any other, a street and a city are asked for, and in the United
+    // States, where one without a country is as well, a state and a code too.
+    let written = |country: Option<&str>| {
+        let mut document = sample();
+        document.patient.address = Some(Address {
+            line1: some(""),
+            city: some("Testville"),
+            country: country.and_then(some),
+            ..Address::default()
+        });
+        look(&document.write(&[]), |root| {
+            let home = one(root, "recordTarget/patientRole/addr");
+            assert_eq!(attribute(home, "use"), Some("HP"));
+            let parts = home.children().filter(|node| node.is_element());
+            let said = parts.map(|part| {
+                let said = part.text().or(attribute(part, "nullFlavor"));
+                format!("{} {}", part.tag_name().name(), said.unwrap())
+            });
+            said.collect::<Vec<_>>().join(", ")
+        })
+    };
+    let known = "streetAddressLine UNK, city Testville";
+    let american = format!("{known}, state UNK, postalCode UNK");
+    assert_eq!(written(None), american);
+    assert_eq!(written(Some("")), american);
+    assert_eq!(written(Some("US")), format!("{american}, country US"));
+    assert_eq!(written(Some("DE")), format!("{known}, country DE"));
+
     let mut document = sample();
-    document.patient.address = Some(Address {
-        line1: some(""),
-        city: some("Testville"),
-        ..Address::default()
-    });
     document.custodian.address = Some(Address::default());
     look(&document.write(&[]), |root| {
-        let home = one(root, "recordTarget/patientRole/addr");
-        assert_eq!(attribute(home, "use"), Some("HP"));
-        assert_eq!(home.children().filter(|node| node.is_element()).count(), 2);
-        let street = one(home, "streetAddressLine");
-        assert_eq!(attribute(street, "nullFlavor"), Some("UNK"));
-        assert_eq!(one(home, "city").text(), Some("Testville"));
         let practice = one(
             root,
             "custodian/assignedCustodian/representedCustodianOrganization/addr",

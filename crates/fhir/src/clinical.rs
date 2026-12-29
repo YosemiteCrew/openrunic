@@ -5,13 +5,14 @@ use openrunic_database::tables::clinical::{
     ConditionVerificationStatus, Encounter, Immunization, MedicationRequest, MedicationStatement,
     Observation, ObservationCategory, Procedure,
 };
+use openrunic_schema::words_beside;
 use serde_json::{Value, json};
 
 use crate::{
     code::Coded,
     element::{
-        coding, concept, concepts, count, extension, given, identifier, quantity, reference,
-        resource, said,
+        coding, compared, concept, concepts, count, date_time, extension, given, identifier,
+        quantity, reference, resource, said,
     },
     system,
 };
@@ -33,7 +34,7 @@ pub fn encounter(row: &Encounter) -> Value {
             "participant": [{ "individual": reference("Practitioner", row.provider_id) }],
             "appointment": [reference("Appointment", row.appointment_id)],
             "period": { "start": row.started_at, "end": row.ended_at },
-            "reasonCode": [{ "coding": [{ "code": row.reason_code }], "text": row.reason_text }],
+            "reasonCode": [{ "coding": [coding("", &row.reason_code)], "text": row.reason_text }],
             "location": [{ "location": reference("Location", row.facility_id) }],
         }),
     )
@@ -262,7 +263,7 @@ pub fn immunization(row: &Immunization) -> Value {
             },
             "patient": reference("Patient", row.patient_id),
             "encounter": reference("Encounter", row.encounter_id),
-            "occurrenceDateTime": row.administered_at,
+            "occurrenceDateTime": date_time(row.administered_at),
             "manufacturer": { "identifier": identifier(system::MVX, &row.mvx_code) },
             "lotNumber": row.lot_number,
             "expirationDate": row.expiration_date,
@@ -282,7 +283,8 @@ pub fn immunization(row: &Immunization) -> Value {
 /// A measurement, an answer or a finding.
 ///
 /// FHIR has room for one value. Of a number, a code and a yes or no the first is taken, and words that
-/// came with it go into the note.
+/// came with it go into the note. When they say on which side of the number the value is, as "<20" does, the number says
+/// so as well. A program reads the number, and nobody has measured 20.
 ///
 /// Left out are the LOINC code that is kept a second time to search by, and the form that a value was
 /// filled in on.
@@ -302,7 +304,13 @@ pub fn observation(row: &Observation) -> Value {
     };
     let words = json!(row.value_text);
     let (kind, value, note) = match (row.value_number, said(&row.value_code), row.value_boolean) {
-        (Some(number), _, _) => ("valueQuantity", quantity(number, &row.unit), words),
+        (Some(number), _, _) => {
+            let words = row.value_text.as_deref();
+            let words = words.and_then(|words| words_beside(number, words, row.unit.as_deref()));
+            let comparator = comparator(words, number);
+            let value = compared(number, comparator, &row.unit);
+            ("valueQuantity", value, json!(row.value_text))
+        }
         (_, Some(code), _) => ("valueCodeableConcept", concept("", code), words),
         (_, _, Some(answer)) => ("valueBoolean", json!(answer), words),
         _ => ("valueString", words, Value::Null),
@@ -331,4 +339,21 @@ pub fn observation(row: &Observation) -> Value {
             }],
         }),
     )
+}
+
+/// The sign in front of a number, when the words are that and nothing else. FHIR knows four of them.
+fn comparator(words: Option<&str>, number: f64) -> Option<&'static str> {
+    const SIGNS: [(&str, &str); 6] = [
+        ("<=", "<="),
+        ("≤", "<="),
+        ("<", "<"),
+        (">=", ">="),
+        ("≥", ">="),
+        (">", ">"),
+    ];
+    let words = words?.trim();
+    let (sign, rest) = SIGNS
+        .iter()
+        .find_map(|(written, sign)| Some((*sign, words.strip_prefix(written)?)))?;
+    (rest.trim().parse() == Ok(number)).then_some(sign)
 }

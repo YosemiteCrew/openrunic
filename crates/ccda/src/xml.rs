@@ -118,7 +118,8 @@ impl<'a> Element<'a> {
     /// All the text in an element, line by line.
     ///
     /// `Take 1<br/>2 times a day` is not `Take 12 times a day`, so what a line break, a paragraph or a
-    /// list item sets apart on the page stays apart here.
+    /// list item sets apart on the page stays apart here. The row of a table is one line, with its cells as
+    /// in `Latex | Hives`.
     pub fn text(&self) -> String {
         let mut lines = vec![String::new()];
         self.collect_lines(&mut lines);
@@ -139,6 +140,19 @@ impl<'a> Element<'a> {
                     }
                 }
                 Node::Element(child) if INLINE.contains(&child.name) => child.collect_lines(lines),
+                // What belongs to what is only said by the row that it is in and by its place there.
+                Node::Element(row) if row.name == "tr" => {
+                    let cells = row.children.iter().filter_map(|cell| match cell {
+                        Node::Element(cell) => Some(cell.text().replace('\n', "; ")),
+                        Node::Text(run) => {
+                            Some(run.trim().to_owned()).filter(|run| !run.is_empty())
+                        }
+                    });
+                    let cells: Vec<_> = cells.collect();
+                    if cells.iter().any(|cell| !cell.is_empty()) {
+                        lines.push(cells.join(" | "));
+                    }
+                }
                 Node::Element(child) => {
                     lines.push(String::new());
                     child.collect_lines(lines);

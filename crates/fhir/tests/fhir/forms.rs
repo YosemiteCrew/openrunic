@@ -115,7 +115,23 @@ fn asked(row: &Value) -> (Value, Vec<Gap>) {
     let (resource, gaps) = questionnaire(&row, &form(&row).unwrap(), BASE);
     let resource = sent(resource);
     assert_eq!(broken(&resource), [""; 0], "{resource}");
+    let gap = |gap: &Gap| (json!(gap)["fieldKey"].clone(), json!(gap.to_string()));
+    let said: Vec<_> = gaps.iter().map(gap).collect();
+    assert_eq!(unsaid(&resource["item"]), said, "{resource}");
     (resource, gaps)
+}
+
+/// The questions that say of themselves that FHIR has no way to say something about them, and what it is.
+fn unsaid(items: &Value) -> Vec<(Value, Value)> {
+    let url = "https://openrunic.org/fhir/StructureDefinition/form-gap";
+    let mut found = Vec::new();
+    for item in items.as_array().into_iter().flatten() {
+        let own = item["extension"].as_array().into_iter().flatten();
+        let own = own.filter(|one| one["url"] == url);
+        found.extend(own.map(|one| (item["linkId"].clone(), one["valueString"].clone())));
+        found.extend(unsaid(&item["item"]));
+    }
+    found
 }
 
 /// The `QuestionnaireResponse` of answers to a form. It always fits the `Questionnaire`.
@@ -1038,6 +1054,18 @@ fn a_code_says_what_system_it_is_from() {
         said(json!({ "code": "E11.9", "display": "Diabetes" })),
         json!({ "system": ICD, "code": "E11.9", "display": "Diabetes" })
     );
+    // Whoever checks turns away the whole answer over one with blanks around it.
+    assert_eq!(
+        said(json!({ "code": " 44054006 ", "system": format!(" {SCT}") })),
+        json!({ "system": SCT, "code": "44054006" })
+    );
+    // The same goes for the form and what can be chosen in it.
+    let (questionnaire, _) = asked(&with_fields(json!([
+        { "type": "codedValue", "key": "problem", "label": "Main problem",
+          "system": format!("{ICD} "),
+          "options": [{ "value": " E11.9 ", "label": "Type 2 diabetes mellitus" }] }])));
+    let offered = &item(&questionnaire, "problem")["answerOption"][0]["valueCoding"];
+    assert_eq!(*offered, listed);
 }
 
 #[test]

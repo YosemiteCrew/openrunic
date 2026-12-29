@@ -18,6 +18,8 @@ mod orm;
 #[cfg(test)]
 mod oru;
 #[cfg(test)]
+mod patient;
+#[cfg(test)]
 mod support;
 #[cfg(test)]
 mod time;

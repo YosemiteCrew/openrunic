@@ -1,12 +1,12 @@
 use openrunic_ccda::{
     Allergy, Code, CodedValue, Criticality, Document, Id, Medication, Observation, Panel, Problem,
-    Status, read,
+    SectionStatus, Status, read,
 };
 use roxmltree::Node;
 
 use crate::support::{
-    all, allergy, at, attribute, day, import, look, medication, minimal, one, problem, sample,
-    section_called, some, statements, uuid,
+    all, allergy, at, attribute, day, document_with, import, look, medication, minimal, one,
+    problem, sample, section, section_called, some, statements, uuid,
 };
 
 fn with_allergies(allergies: Vec<Allergy>) -> Document {
@@ -172,6 +172,76 @@ fn every_set_of_vital_signs_has_the_same_code() {
         let panel = statements(root, "Results")[0];
         assert_eq!(attribute(panel, "classCode"), Some("BATTERY"));
     });
+}
+
+/// The standard knows a vital sign as a number with a unit. One in words goes out as a row to read, and the
+/// numbers beside it still point at their own rows.
+#[test]
+fn a_vital_sign_in_words_is_a_row_to_read() {
+    let mut document = sample();
+    let pressure = document.vitals[0].observations.remove(0);
+    let words = [("refused", None), ("128", None), ("72", some("per minute"))];
+    document.vitals[0].observations = words
+        .map(|(value, unit)| Observation {
+            value: some(value),
+            unit,
+            ..pressure.clone()
+        })
+        .into();
+    let results = |root: Node<'_, '_>| {
+        let rows = all(section_called(root, "Vital Signs"), "text/table/tbody/tr");
+        let result = |row: &Node<'_, '_>| all(*row, "td")[2].text().unwrap().to_owned();
+        rows.iter().map(result).collect::<Vec<_>>()
+    };
+    let only_in_words = document.write(&[]);
+    look(&only_in_words, |root| {
+        assert_eq!(results(root), ["refused", "128", "72 per minute"]);
+        assert!(statements(root, "Vital Signs").is_empty());
+    });
+    // Whoever receives it is told that there is something to read, and not that nothing was measured.
+    let import = read(&only_in_words).unwrap();
+    let vitals = import.sections.iter().find(|one| one.name == "vitals");
+    let (status, text) = vitals.map(|one| (one.status, one.text.clone())).unwrap();
+    assert_eq!(status, SectionStatus::Rejected);
+    assert!(text.unwrap().contains("refused"));
+
+    document.vitals[0].observations.push(pressure);
+    look(&document.write(&[]), |root| {
+        assert_eq!(results(root).len(), 4);
+        let measured = all(statements(root, "Vital Signs")[0], "component/observation");
+        assert_eq!(measured.len(), 1);
+        let row = one(measured[0], "text/reference");
+        assert_eq!(attribute(row, "value"), Some("#vital-4"));
+        assert_eq!(attribute(one(measured[0], "value"), "unit"), Some("mm[Hg]"));
+    });
+}
+
+/// A receiver looks for a question by the code that LOINC has for it. A practice can ask one that has none
+/// there, or whose code nobody has looked up.
+#[test]
+fn a_question_with_another_code_says_that_the_one_of_loinc_is_not_known() {
+    let mut document = sample();
+    let asked = |code, system| CodedValue {
+        code: Some(Code { code, system }),
+        display: "Tobacco use".to_owned(),
+    };
+    let loinc = "2.16.840.1.113883.6.1".to_owned();
+    let snomed = "2.16.840.1.113883.6.96".to_owned();
+    for (question, says_so) in [
+        (asked("72166-2".to_owned(), loinc.clone()), false),
+        (asked("229819007".to_owned(), snomed), true),
+        (asked(String::new(), loinc), true),
+        (CodedValue::named("Tobacco use"), true),
+    ] {
+        document.social_history[0].observation = question;
+        look(&document.write(&[]), |root| {
+            let code = one(statements(root, "Social History")[0], "code");
+            let others = all(code, "translation");
+            assert_eq!(others.len(), usize::from(says_so));
+            let known = |other: &Node<'_, '_>| attribute(*other, "nullFlavor") != Some("UNK");
+            assert!(!others.iter().any(known));
+        });
+    }
 }
 
 /// Most allergies on a real chart have a name and no code. In the place of a code the name would claim
@@ -409,11 +479,13 @@ fn every_reaction_is_kept() {
     };
     let hives = reaction(r#" displayName="Hives"/>"#, "");
     let nausea = reaction("><originalText>Nausea</originalText></value>", "");
-    let not_so = reaction(r#" displayName="Rash"/>"#, r#" negationInd="true""#);
-    assert_eq!(
-        read(&[hives.clone(), nausea, not_so]),
-        some("Hives, Nausea")
-    );
+    for left_out in [r#" negationInd="true""#, r#" negationInd="1""#] {
+        let not_so = reaction(r#" displayName="Rash"/>"#, left_out);
+        assert_eq!(
+            read(&[hives.clone(), nausea.clone(), not_so]),
+            some("Hives, Nausea")
+        );
+    }
     assert_eq!(read(&[reaction("/>", "")]), None);
     assert_eq!(read(&[hives]), some("Hives"));
     assert_eq!(read(&[]), None);
@@ -692,6 +764,89 @@ fn a_day_on_the_chart_is_the_day_it_was_there() {
     assert_eq!((taken.start, taken.end), (day("2026-02-01"), None));
 }
 
+/// Many write that a medicine is taken because it was when it was prescribed, and leave it at that. The
+/// day it ended says that it is not taken any more, as far as that day and the one of the document are
+/// known.
+#[test]
+fn a_medicine_that_has_ended_is_not_one_that_is_taken() {
+    let taken = |written: &str, status: &str, high: &str| {
+        let entry = format!(
+            r#"<entry><substanceAdministration><statusCode code="{status}"/><effectiveTime><low value="2023"/><high {high}/></effectiveTime></substanceAdministration></entry>"#
+        );
+        let document = document_with(&section("10160-0", &entry));
+        let id = r#"<id root="1.2.3"/>"#;
+        let written = format!(r#"{id}<effectiveTime value="{written}"/>"#);
+        let import = read(&document.replace(id, &written)).unwrap();
+        import.document.medications[0].status
+    };
+    let today = "20260814093000+0000";
+    for (written, end, expected) in [
+        (today, "20240110", Status::Completed),
+        (today, "20260813235900+0000", Status::Completed),
+        (today, "202607", Status::Completed),
+        (today, "2025", Status::Completed),
+        ("2026", "202512", Status::Completed),
+        // It is taken on its last day, and until an end that is still to come.
+        (today, "20260814", Status::Active),
+        (today, "20260815", Status::Active),
+        (today, "2027", Status::Active),
+        // Some day in the month or the year that is not over yet.
+        (today, "202608", Status::Active),
+        (today, "2026", Status::Active),
+        ("2026", "20260110", Status::Active),
+        // Nobody knows how old the document is.
+        ("", "20240110", Status::Active),
+    ] {
+        let high = format!(r#"value="{end}""#);
+        assert_eq!(taken(written, "active", &high), expected, "{end}");
+        assert_eq!(taken(written, "", &high), expected, "{end}");
+        for status in [Status::Suspended, Status::Aborted, Status::Completed] {
+            let word = format!("{status:?}").to_lowercase();
+            assert_eq!(taken(written, &word, &high), status, "{end}");
+        }
+    }
+    assert_eq!(
+        taken(today, "active", r#"nullFlavor="UNK""#),
+        Status::Active
+    );
+}
+
+/// How often a medicine is taken goes in the same element as from when until when, and in some documents it
+/// comes first.
+#[test]
+fn how_often_a_medicine_is_taken_does_not_hide_when_it_ended() {
+    let twice_a_day = r#"<effectiveTime><period value="12" unit="h"/></effectiveTime>"#;
+    let at_breakfast = r#"<effectiveTime><event code="ACM"/></effectiveTime>"#;
+    let (first, last) = (r#"<low value="20230101"/>"#, r#"<high value="20240110"/>"#);
+    for (span, start, end) in [
+        ([first, last], day("2023-01-01"), day("2024-01-10")),
+        (
+            [r#"<low nullFlavor="UNK"/>"#, last],
+            None,
+            day("2024-01-10"),
+        ),
+        (
+            [first, r#"<high nullFlavor="UNK"/>"#],
+            day("2023-01-01"),
+            None,
+        ),
+    ] {
+        let span = format!("<effectiveTime>{}</effectiveTime>", span.concat());
+        for times in [
+            [&span, twice_a_day],
+            [twice_a_day, &span],
+            [at_breakfast, &span],
+        ] {
+            let times = times.concat();
+            let entry = format!(
+                "<entry><substanceAdministration>{times}</substanceAdministration></entry>"
+            );
+            let medicine = &import("10160-0", &entry).document.medications[0];
+            assert_eq!((medicine.start, medicine.end), (start, end), "{times}");
+        }
+    }
+}
+
 #[test]
 fn a_visit_is_where_it_says_it_was() {
     let read = |participants: &str| {
@@ -771,6 +926,8 @@ fn a_status_it_does_not_know_is_the_usual_one() {
             ("completed", Status::Completed),
             ("aborted", Status::Aborted),
             ("suspended", Status::Suspended),
+            // The standard has a word of its own for what was put aside before it had begun.
+            ("held", Status::Suspended),
         ] {
             let given = format!(r#"<statusCode code="{word}"/>"#);
             assert_eq!(status(code, statement, &given), [known]);

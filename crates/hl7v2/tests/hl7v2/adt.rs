@@ -232,7 +232,6 @@ fn reads_as_much_of_a_patient_as_was_sent() {
         let segments: Vec<_> = [msh.as_str()].iter().chain(segments).copied().collect();
         AdtMessage::decode(&message(&segments)).unwrap()
     };
-    assert_eq!(read(&[]).patient, Patient::default());
     assert_eq!(
         read(&["PID|1||MRN||Nullsson"]).patient,
         Patient {

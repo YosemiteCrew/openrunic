@@ -59,6 +59,9 @@ pub struct ReferralQuery {
     #[serde(default = "usual")]
     #[schemars(extend("exclusiveMinimum" = 0), range(max = 200))]
     pub page_size: u32,
+    /// Whether referrals in closed charts are left out and counted in `leftOut`. Without it one of them keeps the whole
+    /// list back, with a 404.
+    pub leave_out_closed: Option<Flag>,
     /// What to sort by.
     #[serde(default)]
     pub sort: ReferralSort,
@@ -91,6 +94,7 @@ impl Default for ReferralQuery {
             open_only: None,
             page: first(),
             page_size: usual(),
+            leave_out_closed: None,
             sort: ReferralSort::default(),
             order: falling(),
         }
@@ -320,6 +324,9 @@ pub struct ReferralPage {
     pub page: u64,
     /// How many rows a page has at most.
     pub page_size: u32,
+    /// How many more there are in charts that are closed to whoever asks. It is there when they were to be left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_out: Option<u64>,
 }
 
 const REFERRALS: Resource = Resource {
@@ -513,6 +520,7 @@ async fn list(
     let paging = Paging {
         page: query.page,
         page_size: query.page_size,
+        leave_out_closed: query.leave_out_closed,
     };
     let page = caller.list::<Referral>(&filter, &[order], paging).await?;
     let page = page.map(ReferralAnswer::from);
@@ -521,6 +529,7 @@ async fn list(
         total: page.page.total,
         page: page.page.page,
         page_size: page.page.page_size,
+        left_out: page.left_out,
     }))
 }
 

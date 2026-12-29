@@ -3,15 +3,17 @@
 //! The standard fixes the order these come in, and a receiver that checks turns away a document that has
 //! them in another one.
 
-use jiff::civil::Date;
+use std::collections::{HashMap, HashSet};
+
 use openrunic_hl7v2::Timestamp;
 
 use crate::Error;
 use crate::datatypes::{
-    HOME, MOBILE, WORK, address, code, given, id, not_stated, person_name, read_address, read_day,
-    read_id, read_telecom, read_text, read_time, span, telecoms, template_ids, text, time, unknown,
+    HOME, MOBILE, WORK, address, code, compare_days, digits_of_day, given, id, not_stated,
+    person_name, read_address, read_day, read_id, read_telecom, read_text, read_time, span,
+    telecoms, template_ids, text, time, unknown,
 };
-use crate::domain::{Author, Document, Gender, Id, Organisation, Patient, Period};
+use crate::domain::{Author, Confidentiality, Document, Gender, Id, Organisation, Patient, Period};
 use crate::oids::{self, ADMIN_GENDER, CONFIDENTIALITY, LOINC, NPI, SSN};
 use crate::xml::Element;
 
@@ -34,7 +36,7 @@ pub(crate) fn write(document: &Document) -> Element<'_> {
             code("code", "34133-9", LOINC, "Summarization of Episode Note"),
             text("title", &document.title),
             time("effectiveTime", document.effective_at),
-            code("confidentialityCode", "N", CONFIDENTIALITY, "normal"),
+            confidentiality(document.confidentiality),
             // The language the document is in, which is not always the one the patient speaks.
             Element::new("languageCode").attr("code", "en-US"),
             record_target(&document.patient),
@@ -42,6 +44,27 @@ pub(crate) fn write(document: &Document) -> Element<'_> {
             custodian(&document.custodian),
             care_provided(document.covering_period),
         ])
+}
+
+fn confidentiality<'a>(known: Option<Confidentiality>) -> Element<'a> {
+    let (value, display) = match known {
+        Some(Confidentiality::Normal) => ("N", "normal"),
+        Some(Confidentiality::Restricted) => ("R", "restricted"),
+        Some(Confidentiality::VeryRestricted) => ("V", "very restricted"),
+        None => return unknown("confidentialityCode"),
+    };
+    code("confidentialityCode", value, CONFIDENTIALITY, display)
+}
+
+/// The standard has three codes below normal, and earlier ones for a reason, such as `PSY`. Whoever wrote one
+/// that is not known here meant it as a warning.
+pub(crate) fn read_confidentiality(root: &Element<'_>) -> Option<Confidentiality> {
+    let code = root.child("confidentialityCode")?.get("code")?;
+    Some(match code {
+        "N" | "U" | "L" | "M" => Confidentiality::Normal,
+        "V" => Confidentiality::VeryRestricted,
+        _ => Confidentiality::Restricted,
+    })
 }
 
 fn record_target(patient: &Patient) -> Element<'_> {
@@ -72,18 +95,31 @@ fn record_target(patient: &Patient) -> Element<'_> {
     Element::new("recordTarget").with([role])
 }
 
-pub(crate) fn read_patient(root: &Element<'_>) -> Result<Patient, Error> {
-    let role = root.at(&["recordTarget", "patientRole"]);
+/// Everybody whom the header names as the one the document is about.
+fn roles<'s, 'a>(root: &'s Element<'a>) -> impl Iterator<Item = &'s Element<'a>> {
+    let targets = root.children("recordTarget");
+    targets.flat_map(|target| target.children("patientRole"))
+}
+
+/// Whose chart it is, and every record number they have, whoever gave it out.
+///
+/// Somebody whom two organisations know can stand in the header twice, with the number and the address that
+/// each of them has. Everything but the numbers is taken from the first.
+pub(crate) fn read_patient(root: &Element<'_>) -> Result<(Patient, Vec<Id>), Error> {
+    refuse_a_second_person(root)?;
+    let numbers = roles(root).flat_map(|role| read_ids(Some(role)));
+    let record_numbers: Vec<_> = numbers
+        .filter(|id| id.extension.is_some() && id.root != SSN)
+        .collect();
+    let role = roles(root).next();
     let person = role.and_then(|role| role.child("patient"));
     let name = person.and_then(|person| person.child("name"));
-    let ids = || read_ids(role);
-    Ok(Patient {
-        id: ids().find(|id| id.extension.is_none()),
-        // The first number a practice gave out, wherever in the list it stands.
-        mrn: ids().find(|id| id.extension.is_some() && id.root != SSN),
+    let patient = Patient {
+        id: read_ids(role).find(|id| id.extension.is_none()),
+        mrn: record_numbers.first().cloned(),
         given_name: read_text(name, "given").unwrap_or_default(),
         family_name: read_text(name, "family").unwrap_or_default(),
-        birth_date: read_birth_date(person)?,
+        birth_date: read_day(birth_time(role))?,
         gender: read_gender(person),
         language: person
             .and_then(|person| person.at(&["languageCommunication", "languageCode"]))
@@ -92,20 +128,62 @@ pub(crate) fn read_patient(root: &Element<'_>) -> Result<Patient, Error> {
         address: read_address(role.and_then(|role| role.child("addr"))),
         phone: read_telecom(role, "tel"),
         email: read_telecom(role, "mailto"),
-    })
+    };
+    Ok((patient, record_numbers))
 }
 
-fn read_birth_date(person: Option<&Element<'_>>) -> Result<Option<Date>, Error> {
-    read_day(person.and_then(|person| person.child("birthTime")))
+/// Makes sure that whoever stands in the header is one person. The problems and medicines of two would be in
+/// the same lists, and nobody could say whose is whose.
+///
+/// Two people are told apart by their name, by the day they were born, and by the numbers that one practice
+/// has for them. Another practice gives the same person another number, and may know another address.
+fn refuse_a_second_person(root: &Element<'_>) -> Result<(), Error> {
+    let mut known_name = None;
+    let mut known_birth = "";
+    let mut known_numbers: HashMap<&str, HashSet<&str>> = HashMap::new();
+    for role in roles(root) {
+        let name = role.at(&["patient", "name"]);
+        let name = ["given", "family"].map(|part| read_text(name, part).unwrap_or_default());
+        let name = name.map(|part| part.to_lowercase());
+        read_day(birth_time(Some(role)))?;
+        let birth = digits_of_day(birth_time(Some(role)));
+        let mut numbers: HashMap<&str, HashSet<&str>> = HashMap::new();
+        for id in role.children("id") {
+            let number = given(id.get("extension").map(str::trim));
+            if let Some((issuer, number)) = id.get("root").zip(number) {
+                numbers.entry(issuer).or_default().insert(number);
+            }
+        }
+
+        let is_same_name = *known_name.get_or_insert_with(|| name.clone()) == name;
+        let is_same_birth = compare_days(known_birth, birth).is_eq();
+        let is_same_number = numbers.iter().all(|(issuer, numbers)| {
+            let known = known_numbers.get(issuer);
+            known.is_none_or(|known| !known.is_disjoint(numbers))
+        });
+        if !(is_same_name && is_same_birth && is_same_number) {
+            let message = "The document is about more than one person";
+            return Err(Error::new(message, role.offset));
+        }
+
+        if birth.len() > known_birth.len() {
+            known_birth = birth;
+        }
+        for (issuer, numbers) in numbers {
+            known_numbers.entry(issuer).or_default().extend(numbers);
+        }
+    }
+    Ok(())
+}
+
+fn birth_time<'s, 'a>(role: Option<&'s Element<'a>>) -> Option<&'s Element<'a>> {
+    role?.at(&["patient", "birthTime"])
 }
 
 /// Whether the date of birth was given to the day. `199403` is read as the first of March, which is
-/// enough to show and not enough to tell two people apart by. What follows the digits is not the date.
+/// enough to show and not enough to tell two people apart by.
 pub(crate) fn has_whole_birth_date(root: &Element<'_>) -> bool {
-    root.at(&["recordTarget", "patientRole", "patient", "birthTime"])
-        .and_then(|birth| birth.get("value"))
-        .map(|value| value.trim().bytes().take_while(u8::is_ascii_digit))
-        .is_some_and(|digits| digits.count() >= "YYYYMMDD".len())
+    digits_of_day(birth_time(roles(root).next())).len() == "YYYYMMDD".len()
 }
 
 fn read_ids<'s>(holder: Option<&'s Element<'_>>) -> impl Iterator<Item = Id> + use<'s> {

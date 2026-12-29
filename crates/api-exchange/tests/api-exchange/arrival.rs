@@ -14,7 +14,7 @@ use openrunic_database::{
     Filter,
     tables::{
         clinical::{AllergyIntolerance, Condition, MedicationStatement},
-        registration::{Document, Patient},
+        registration::{Document, Patient, SensitivityClass},
     },
 };
 use serde_json::{Value, json};
@@ -104,6 +104,7 @@ async fn somebody_is_told_everything_that_is_in_it() {
         "givenName": "Exampla",
         "familyName": "Newcomer",
         "birthDate": "1990-02-03",
+        "hasWholeBirthDate": true,
     });
     assert_eq!(patient, expected);
 
@@ -153,6 +154,7 @@ async fn somebody_is_told_everything_that_is_in_it() {
             "display": "Penicillin",
         },
         "reaction": "Anaphylaxis",
+        "criticality": "UNABLE_TO_ASSESS",
         "status": "active",
     }]);
     assert_eq!(serde_json::to_value(&preview.allergies).unwrap(), expected);
@@ -242,13 +244,19 @@ async fn it_is_said_whether_the_patient_is_known_and_not_which_one_it_would_be()
     let admin = demo.signed_in_as("admin");
 
     use IdentityDifference::{BirthDate, FamilyName, GivenName};
-    use IdentityStatus::{Conflict, Insufficient, Match, NoMatch};
+    use IdentityStatus::{Ambiguous, Conflict, Insufficient, Match, NoMatch};
     let ids = |issuer: &str, mrn: &str| {
         (
             format!("root=\"{springfield}\" extension=\"T-1001\""),
             format!("root=\"{issuer}\" extension=\"{mrn}\""),
         )
     };
+    let two = |one: (&str, &str), other: (&str, &str)| {
+        let (number, one) = ids(one.0, one.1);
+        let (_, other) = ids(other.0, other.1);
+        vec![(number, format!("{one}/><id {other}"))]
+    };
+    let ours = (springfield.as_str(), "T-1001");
     let change = |from: &str, to: &str| (from.to_owned(), to.to_owned());
     let birth = |to: &str| {
         change(
@@ -269,6 +277,17 @@ async fn it_is_said_whether_the_patient_is_known_and_not_which_one_it_would_be()
             vec![],
         ),
         (vec![ids(&practice, " ")], Insufficient, vec![]),
+        // Another practice may write its own number first. Whom that would be here says nothing.
+        (two((&elsewhere, "ELSE-7"), ours), Match, vec![]),
+        (two((&elsewhere, "T-2002"), ours), Match, vec![]),
+        (two(ours, (&elsewhere, "T-2002")), Match, vec![]),
+        (two((&practice, "T-3003"), ours), Match, vec![]),
+        (two(ours, (&practice, "T-2002")), Ambiguous, vec![]),
+        (
+            two((&elsewhere, "T-1001"), (&elsewhere, "T-2002")),
+            Insufficient,
+            vec![],
+        ),
         (vec![birth("1990")], Insufficient, vec![]),
         (vec![birth("19900204")], Conflict, vec![BirthDate]),
         (
@@ -305,6 +324,49 @@ async fn it_is_said_whether_the_patient_is_known_and_not_which_one_it_would_be()
         assert_eq!(found, expected, "{changes:?}");
         let written = entries(&demo, "ccd.parsed").await.pop().unwrap();
         assert_eq!(noted(&written)["identity"], json!(status), "{changes:?}");
+    }
+}
+
+/// Whoever reads "match" looks for the number that stands beside it. That of another practice can be one that a
+/// namesake has here.
+#[tokio::test]
+async fn the_number_that_is_told_is_the_one_that_was_compared() {
+    let demo = demo().await;
+    let (_, document) = known(&demo).await;
+    let ours = site(&demo, "SPR").await.to_string();
+    let theirs = Uuid::now_v7().to_string();
+    let namesake = newcomer(&demo, json!({ "mrn": "T-2002" })).await;
+    assert_eq!(namesake.mrn, "T-2002");
+    let (admin, clinician) = (demo.signed_in_as("admin"), demo.signed_in_as("clinician"));
+
+    use IdentityStatus::{Ambiguous, Insufficient, Match, NoMatch};
+    for (first, second, status, told) in [
+        ((&theirs, "T-2002"), (&ours, "T-1001"), Match, "T-1001"),
+        // Of two numbers of ours it is the one that somebody has.
+        ((&ours, "T-3003"), (&ours, "T-1001"), Match, "T-1001"),
+        ((&theirs, "T-2002"), (&ours, "T-3003"), NoMatch, "T-3003"),
+        ((&ours, "T-1001"), (&ours, "T-2002"), Ambiguous, "T-1001"),
+        // Nothing was compared, and then it is the first.
+        (
+            (&theirs, "T-2002"),
+            (&theirs, "T-1001"),
+            Insufficient,
+            "T-2002",
+        ),
+    ] {
+        let id =
+            |(issuer, number): (&String, &str)| format!("root=\"{issuer}\" extension=\"{number}\"");
+        let both = format!("{}/><id {}", id(first), id(second));
+        let document = document.replace(&id((&ours, "T-1001")), &both);
+        let answer = preview(&admin, &document).await;
+        assert_eq!(
+            (answer.identity.status, answer.patient.mrn.as_str()),
+            (status, told)
+        );
+        let written = entries(&demo, "ccd.parsed").await.pop().unwrap();
+        assert_eq!(noted(&written)["mrn"], told);
+        // Somebody for whom nothing is compared is not told which of them is ours.
+        assert_eq!(preview(&clinician, &document).await.patient.mrn, first.1);
     }
 }
 
@@ -360,8 +422,12 @@ async fn what_a_document_does_not_say_is_empty() {
     });
     let preview = preview(&clinician, &document).await;
     let patient = serde_json::to_value(&preview.patient).unwrap();
-    let expected = json!({ "mrn": "", "givenName": "Somebody", "familyName": "", "birthDate": "" });
+    let expected = json!({
+        "mrn": "", "givenName": "Somebody", "familyName": "", "birthDate": "",
+        "hasWholeBirthDate": false,
+    });
     assert_eq!(patient, expected);
+    assert_eq!(preview.sensitivity_class, None);
     let provenance = serde_json::to_value(&preview.provenance).unwrap();
     let expected = json!({
         "documentId": "2.16.840.1.113883.19.5^DOC-9",
@@ -371,6 +437,67 @@ async fn what_a_document_does_not_say_is_empty() {
     });
     assert_eq!(provenance, expected);
     assert_eq!(preview.identity.status, IdentityStatus::Insufficient);
+}
+
+/// That a document has no number says something about the document and nothing about who is known here, so
+/// whoever may not see every patient is told that as well.
+#[tokio::test]
+async fn a_document_without_a_number_is_not_enough_for_anybody() {
+    let demo = demo().await;
+    let document = "<ClinicalDocument><recordTarget><patientRole><id root=\"1.2.3\"/><patient>\
+                    <birthTime value=\"19900203\"/></patient></patientRole></recordTarget>\
+                    </ClinicalDocument>";
+    for role in ["admin", "clinician"] {
+        let identity = preview(&demo.signed_in_as(role), document).await.identity;
+        assert_eq!(identity.status, IdentityStatus::Insufficient, "{role}");
+        assert_eq!(identity.compared_by, ComparedBy::None, "{role}");
+    }
+}
+
+/// Whoever copies it would otherwise give somebody a birthday that nobody has ever said.
+#[tokio::test]
+async fn a_month_of_birth_is_not_told_as_a_day() {
+    let demo = demo().await;
+    let clinician = demo.signed_in_as("clinician");
+    for (written, day, is_whole) in [
+        ("19900203", "1990-02-03", true),
+        ("199003", "1990-03-01", false),
+        ("1990", "1990-01-01", false),
+    ] {
+        let document = format!(
+            "<ClinicalDocument><recordTarget><patientRole><patient><birthTime value=\"{written}\"/>\
+             </patient></patientRole></recordTarget></ClinicalDocument>"
+        );
+        let patient = preview(&clinician, &document).await.patient;
+        assert_eq!(
+            (patient.birth_date.as_str(), patient.has_whole_birth_date),
+            (day, is_whole)
+        );
+    }
+}
+
+/// Whoever gets a summary goes by this to decide who may open it, and so does whoever gets one here.
+#[tokio::test]
+async fn how_confidential_a_chart_is_goes_with_its_summary() {
+    let demo = demo().await;
+    let clinician = demo.signed_in_as("clinician");
+    for (class, code, name) in [
+        (SensitivityClass::VeryRestricted, "V", "very restricted"),
+        (SensitivityClass::Restricted, "R", "restricted"),
+        (SensitivityClass::Normal, "N", "normal"),
+    ] {
+        let patient = newcomer(&demo, json!({ "sensitivityClass": class })).await;
+        takes_care(&demo, clinician.user, patient.id).await;
+        let answer = clinician.get(&path::chart_summary(patient.id)).await;
+        let document = answer.json::<ChartSummary>().unwrap().document;
+        let start = document.find("<confidentialityCode").unwrap();
+        let written = document[start..].split("/>").next().unwrap();
+        assert!(written.contains(&format!(" code=\"{code}\"")), "{written}");
+        let name = format!(" displayName=\"{name}\"");
+        assert!(written.contains(&name), "{written}");
+        let arrived = preview(&clinician, &document).await;
+        assert_eq!(arrived.sensitivity_class, Some(class));
+    }
 }
 
 #[tokio::test]
@@ -416,6 +543,144 @@ async fn it_is_said_whether_something_goes_on() {
         .map(|one| one.status.as_str())
         .collect();
     assert_eq!(said, ["active", "suspended", "aborted", "completed"]);
+}
+
+/// Somebody copies from this into a chart. A medicine that ended two years ago is not taken, and an allergy
+/// that was struck out is none.
+#[tokio::test]
+async fn what_is_over_or_was_taken_back_does_not_go_on() {
+    let demo = demo().await;
+    let clinician = demo.signed_in_as("clinician");
+    let document = r#"<ClinicalDocument xmlns="urn:hl7-org:v3"><id root="x"/>
+      <effectiveTime value="20261227"/>
+      <component><structuredBody>
+        <component><section><code code="10160-0"/><entry><substanceAdministration>
+          <statusCode code="active"/>
+          <effectiveTime><low value="20240101"/><high value="20240110"/></effectiveTime>
+          <consumable><manufacturedProduct><manufacturedMaterial>
+            <code displayName="Amoxicillin 500 mg"/>
+          </manufacturedMaterial></manufacturedProduct></consumable>
+        </substanceAdministration></entry></section></component>
+        <component><section><code code="48765-2"/>
+          <entry><act><statusCode code="nullified"/></act></entry>
+          <entry><act><statusCode code="active"/><entryRelationship><observation>
+            <effectiveTime><low value="20190504"/></effectiveTime>
+            <participant><participantRole><playingEntity>
+              <code displayName="Latex"/>
+            </playingEntity></participantRole></participant>
+            <entryRelationship><observation>
+              <templateId root="2.16.840.1.113883.10.20.22.4.145"/><value code="CRITH"/>
+            </observation></entryRelationship>
+          </observation></entryRelationship></act></entry>
+        </section></component>
+        <component><section><code code="11450-4"/><entry><act><entryRelationship><observation>
+          <effectiveTime><low value="20240201"/><high value="20240315"/></effectiveTime>
+          <value displayName="Sprained ankle"/>
+        </observation></entryRelationship></act></entry></section></component>
+      </structuredBody></component>
+    </ClinicalDocument>"#;
+    let preview = preview(&clinician, document).await;
+    let medicines = json!([{
+        "medication": { "display": "Amoxicillin 500 mg" },
+        "status": "completed",
+        "start": "2024-01-01",
+        "end": "2024-01-10",
+    }]);
+    assert_eq!(
+        serde_json::to_value(&preview.medications).unwrap(),
+        medicines
+    );
+    let allergies = json!([{
+        "substance": { "display": "Latex" },
+        "criticality": "HIGH",
+        "status": "active",
+        "onset": "2019-05-04",
+    }]);
+    assert_eq!(serde_json::to_value(&preview.allergies).unwrap(), allergies);
+    let problems = json!([{
+        "problem": { "display": "Sprained ankle" },
+        "status": "completed",
+        "onset": "2024-02-01",
+        "resolved": "2024-03-15",
+    }]);
+    assert_eq!(serde_json::to_value(&preview.problems).unwrap(), problems);
+    let rejections = json!([{
+        "kind": "entry",
+        "section": "allergies",
+        "reason": "withdrawn-entry",
+        "sourceOffset": document.find("<entry><act><statusCode code=\"nullified\""),
+    }]);
+    assert_eq!(
+        serde_json::to_value(&preview.rejections).unwrap(),
+        rejections
+    );
+}
+
+/// Somebody has to read these words, or go and ask whom the rest is about.
+#[tokio::test]
+async fn it_is_said_what_is_only_in_words_and_what_is_about_somebody_else() {
+    let demo = demo().await;
+    let clinician = demo.signed_in_as("clinician");
+    let document = r#"<ClinicalDocument xmlns="urn:hl7-org:v3"><id root="x"/>
+      <component><structuredBody>
+        <component><section><code code="48765-2"/><text>Penicillin: hives.</text></section></component>
+        <component><section><code code="11450-4"/><entry><act>
+          <subject><relatedSubject classCode="PRS"><code code="CHILD"/></relatedSubject></subject>
+        </act></entry></section></component>
+        <component><section><code code="10160-0"/>
+          <subject><relatedSubject classCode="PRS"><code code="CHILD"/></relatedSubject></subject>
+          <entry><substanceAdministration/></entry>
+        </section></component>
+      </structuredBody></component>
+    </ClinicalDocument>"#;
+    let preview = preview(&clinician, document).await;
+    assert_eq!(preview.allergies, []);
+    assert_eq!(preview.medications, []);
+    assert_eq!(preview.problems, []);
+    let sections: Vec<_> = preview
+        .sections
+        .iter()
+        .filter(|section| section.source_offset.is_some())
+        .map(|section| {
+            (
+                section.name.as_str(),
+                section.status,
+                section.text.as_deref(),
+            )
+        })
+        .collect();
+    let expected = [
+        (
+            "allergies",
+            SectionStatus::Rejected,
+            Some("Penicillin: hives."),
+        ),
+        ("problems", SectionStatus::Rejected, None),
+        ("medications", SectionStatus::Unsupported, None),
+    ];
+    assert_eq!(sections, expected);
+    let section = |code: &str| {
+        let at = document.find(code).unwrap();
+        document[..at].rfind("<section>")
+    };
+    let rejections = json!([
+        {
+            "kind": "section", "section": "allergies", "reason": "text-only-section",
+            "sourceOffset": section("48765-2"),
+        },
+        {
+            "kind": "entry", "section": "problems", "reason": "other-person",
+            "sourceOffset": document.find("<entry>"),
+        },
+        {
+            "kind": "section", "section": "medications", "reason": "other-person",
+            "sourceOffset": section("10160-0"),
+        },
+    ]);
+    assert_eq!(
+        serde_json::to_value(&preview.rejections).unwrap(),
+        rejections
+    );
 }
 
 /// Otherwise it would look as if the other practice knew of no allergies.
@@ -552,6 +817,13 @@ async fn something_that_is_no_summary_is_refused_with_the_place() {
             "DOCTYPE",
         ),
         ("<Bundle/>", "ClinicalDocument"),
+        (
+            "<ClinicalDocument><recordTarget>\
+             <patientRole><patient><name><given>Exampla</given></name></patient></patientRole>\
+             <patientRole><patient><name><given>Testina</given></name></patient></patientRole>\
+             </recordTarget></ClinicalDocument>",
+            "The document is about more than one person (at offset 113)",
+        ),
     ] {
         let answer = arrives(&clinician, document).await;
         assert_eq!(answer.status, 400, "{answer}");

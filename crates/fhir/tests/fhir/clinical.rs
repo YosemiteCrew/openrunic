@@ -487,9 +487,9 @@ fn what_a_medicine_is_counted_in_is_a_code_only_when_it_is_one() {
         quantity_in("capsule"),
         json!({ "value": 30, "unit": "capsule" })
     );
-    for unit in ["g", "mg", "mL"] {
+    for (typed, unit) in [("g", "g"), ("mg", "mg"), ("mL", "mL"), ("mL ", "mL")] {
         assert_eq!(
-            quantity_in(unit),
+            quantity_in(typed),
             json!({
                 "value": 30,
                 "unit": unit,
@@ -646,6 +646,20 @@ fn a_vaccine_is_an_immunization() {
     );
 }
 
+/// It is kept as the beginning of that day in UTC, which is the evening before to anybody in America.
+#[test]
+fn a_vaccine_of_which_only_the_day_is_known_has_that_day_and_no_time() {
+    let row = with(
+        &a_vaccine(),
+        json!({ "administeredAt": "2025-03-10T00:00:00.000Z" }),
+    );
+
+    assert_eq!(
+        sent(immunization(&read(&row)))["occurrenceDateTime"],
+        "2025-03-10"
+    );
+}
+
 #[test]
 fn a_measurement_is_an_observation() {
     let row = a_measurement();
@@ -727,6 +741,21 @@ fn a_measurement_is_an_observation() {
     );
 }
 
+/// Whoever checks turns away the whole answer over one that has.
+#[test]
+fn neither_the_reason_of_a_visit_nor_a_unit_has_blanks_around_it() {
+    let visit = with(&a_visit(), json!({ "reasonCode": " 390906007 " }));
+    let visit = sent(encounter(&read(&visit)));
+    let coding = &visit["reasonCode"][0]["coding"];
+    assert_eq!(*coding, json!([{ "code": "390906007" }]));
+    let measured = with(&a_measurement(), json!({ "unit": "mm[Hg] " }));
+    let value = sent(observation(&read(&measured)))["valueQuantity"].clone();
+    assert_eq!(
+        (&value["unit"], &value["code"]),
+        (&json!("mm[Hg]"), &json!("mm[Hg]"))
+    );
+}
+
 #[test]
 fn an_observation_has_one_value_and_words_beside_it_are_a_note() {
     let nothing = json!({ "valueNumber": null, "valueCode": null, "valueBoolean": null });
@@ -756,6 +785,45 @@ fn an_observation_has_one_value_and_words_beside_it_are_a_note() {
     assert_eq!(answered["valueBoolean"], false);
     let written = observation_of(json!({ "valueCode": "" }));
     assert_eq!(written["valueString"], "sitting");
+}
+
+/// A laboratory that can count no further writes "<20", and 20 beside it so that the value can be sorted. Nobody has
+/// measured 20.
+#[test]
+fn a_value_beyond_what_could_be_measured_says_on_which_side_it_is() {
+    for (words, comparator) in [
+        ("<20", Some("<")),
+        (" < 20.0 ", Some("<")),
+        ("<=20", Some("<=")),
+        ("\u{2264}20", Some("<=")),
+        (">20", Some(">")),
+        (">=20", Some(">=")),
+        ("\u{2265} 20", Some(">=")),
+        ("<20 mm[Hg]", Some("<")),
+        ("> 20mm[Hg]", Some(">")),
+        ("<20 mmHg", Some("<")),
+        // None of these is about the number that stands there.
+        ("20", None),
+        ("<200", None),
+        ("<20 mg/dL", None),
+        ("20 mm[Hg]", None),
+        ("<20 the week before", None),
+        ("sitting", None),
+    ] {
+        let row = with(
+            &a_measurement(),
+            json!({ "valueNumber": 20, "valueText": words }),
+        );
+        let sent = sent(observation(&read(&row)));
+        let quantity = &sent["valueQuantity"];
+        assert_eq!(quantity["value"], 20, "{words}");
+        assert_eq!(
+            quantity.get("comparator"),
+            comparator.map(|sign| json!(sign)).as_ref(),
+            "{words}"
+        );
+        assert_eq!(sent["note"], json!([{ "text": words }]));
+    }
 }
 
 #[test]

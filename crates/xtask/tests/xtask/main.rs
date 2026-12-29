@@ -40,6 +40,8 @@ mod gallery;
 #[cfg(unix)]
 mod hooks;
 #[cfg(test)]
+mod images;
+#[cfg(test)]
 mod migrations;
 #[cfg(test)]
 mod phi;

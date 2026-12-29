@@ -53,9 +53,11 @@ needs, so there is no language runtime to patch and no package to prune.
 `crates/api/Dockerfile` has two targets, `runtime` and `migrate`, and
 `crates/web/Dockerfile` has one.
 
-Almost all of the build is one `cargo build --release` for each program. They
-share most of the crates and still compile them separately, because a build that
-hands its results from one image to the other would need BuildKit.
+Almost all of the build is one `cargo build --release` for all three programs,
+because they share most of their crates. Both Dockerfiles begin with the same
+instructions, word for word. So Docker follows them once and finds them done for
+the other images, with BuildKit and without. A test fails when the two files no
+longer begin in the same way.
 
 Nothing is decided at build time. Every setting is read when a container starts,
 so a changed `.env` needs `docker compose up -d` and no new image.
@@ -153,7 +155,9 @@ a good one is not called a bad one for a row that came in between.
 `cargo ops verify-backup` restores into a scratch database - never the live one -
 and compares all of it. Run it after every backup. In CI it is a required leg. A
 backup that passes gets a file ending in `.verified` beside it. An upgrade asks for
-that file, and `cargo ops backup` never deletes the newest backup that has one.
+that file, and `cargo ops backup` never deletes the newest backup that has one. A
+later check that fails or breaks off takes the file away, whatever the reason was:
+until one passes, nobody knows whether this backup can be restored.
 
 `cargo ops restore --yes` restores beside the live database too, and only when all
 of it is there do the two change places, in one transaction. Until then nobody

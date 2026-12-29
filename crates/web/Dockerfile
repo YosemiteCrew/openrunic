@@ -14,7 +14,8 @@
 # push that tag chooses what runs in a clinic. The tag is kept beside the digest
 # because it is the only part that somebody can read. A digest stops tracking
 # security patches by design, so this is bumped deliberately, by resolving the tag
-# again. It has to be the one that crates/api/Dockerfile names.
+# again. It has to be the one that crates/api/Dockerfile names, or everything is
+# compiled twice.
 #
 # The version follows rust-toolchain.toml: the same one, or the newest there is an
 # image for until that one is published. The file itself is not copied, because
@@ -22,7 +23,11 @@
 ARG RUST_IMAGE=rust:1.101.0-alpine3.25@sha256:8d4d01b8a90fa378730b35ca7a07c6dae02c95a3b4ca5e4905807206f26ae997
 
 # ---------------------------------------------------------------------------
-# build - compile the program, and in it the small one that runs in the browser.
+# build - compile the programs of all images, and into the one for this image the
+# small one that runs in the browser.
+#
+# crates/api/Dockerfile begins with the same instructions, word for word, and says
+# why. Docker does them once then. A test compares the two files.
 # ---------------------------------------------------------------------------
 FROM ${RUST_IMAGE} AS build
 
@@ -41,7 +46,7 @@ WORKDIR /repo
 # file describes.
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
-RUN cargo auditable build --release --locked -p openrunic-web
+RUN cargo auditable build --release --locked -p openrunic-api -p openrunic-database -p openrunic-web
 
 # ---------------------------------------------------------------------------
 # runtime - the program that serves the app, and nothing else.

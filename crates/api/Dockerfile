@@ -28,13 +28,19 @@
 ARG RUST_IMAGE=rust:1.101.0-alpine3.25@sha256:8d4d01b8a90fa378730b35ca7a07c6dae02c95a3b4ca5e4905807206f26ae997
 
 # ---------------------------------------------------------------------------
-# build - compile both programs.
+# build - compile the programs of all images.
 #
-# Both in one step, because they share most of what they are made of, and an
-# installation needs both. Whichever image is built second has nothing left to
-# compile.
+# All in one step, because they share most of what they are made of, and an
+# installation needs every one of them. crates/web/Dockerfile begins with the same
+# instructions, word for word, so Docker does this once, with BuildKit and without.
+# Whichever image is built next has nothing left to compile. A test compares the
+# two files.
 # ---------------------------------------------------------------------------
 FROM ${RUST_IMAGE} AS build
+
+# What the program in the browser is compiled for, which the staff app brings
+# along. The version of this belongs to the compiler, so there is nothing to pin.
+RUN rustup target add wasm32-unknown-unknown
 
 # Writes the list of packages into a program. Without it nobody who looks at an
 # image can tell what the program in it was built from, and one with a package
@@ -44,10 +50,10 @@ RUN cargo install cargo-auditable --version 0.7.8 --locked
 WORKDIR /repo
 
 # All of crates/, because --locked refuses to build from a part of what the lock
-# file describes. The migrations are compiled into the program.
+# file describes. The migrations are compiled into the program that applies them.
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
-RUN cargo auditable build --release --locked -p openrunic-api -p openrunic-database
+RUN cargo auditable build --release --locked -p openrunic-api -p openrunic-database -p openrunic-web
 
 # ---------------------------------------------------------------------------
 # migrate - gets the database ready, run once at boot and then gone.

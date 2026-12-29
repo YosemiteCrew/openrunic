@@ -546,10 +546,14 @@ async fn page(visit: &Visit, shown: &Shown, sent: Option<&Form<'_, Act>>) -> Ans
     let blank = Form::new(&nothing).named(REPLY);
     let answer = from_the_dialog.unwrap_or(&blank);
     let dialog = match &opened {
-        Some(task) if shown.reply.is_some() => {
-            Some(question(visit, shown, answer, task, &patients).await?)
+        Some(task) => {
+            let whose = name_of(t, task, &patients);
+            Some(if shown.reply.is_some() {
+                question(visit, shown, answer, task, &whose, &patients).await?
+            } else {
+                reading(visit, shown, answer, task, &whose).await?
+            })
         }
-        Some(task) => Some(reading(visit, shown, answer, task, &patients).await?),
         None => None,
     };
 
@@ -973,10 +977,10 @@ async fn question(
     shown: &Shown,
     form: &Form<'_, Act>,
     task: &Answer<TaskAnswer>,
+    patient: &str,
     patients: &Patients,
 ) -> Answer<Html> {
     let t = visit.t;
-    let patient = name_of(t, task, patients);
     let id = shown.open().unwrap_or_default().to_string();
     let back = shown.list().address();
     let press = Press::Open(&back);
@@ -1048,10 +1052,9 @@ async fn reading(
     shown: &Shown,
     form: &Form<'_, Act>,
     task: &Answer<TaskAnswer>,
-    patients: &Patients,
+    patient: &str,
 ) -> Answer<Html> {
     let t = visit.t;
-    let patient = name_of(t, task, patients);
     let id = shown.open().unwrap_or_default().to_string();
     let back = shown.list().address();
     let press = Press::Open(&back);
@@ -1060,7 +1063,7 @@ async fn reading(
         Err(failure) => (say!(t, "inbox.answers.action"), Err(failure.clone())),
     };
     let filled_in = filled.as_ref().ok();
-    let about = filled_in.map(|filled| filled.about(visit, &patient));
+    let about = filled_in.map(|filled| filled.about(visit, patient));
     let filled = visit.part(say!(t, "inbox.answers.subject"), filled, |filled| {
         filled.draw(t)
     })?;

@@ -19,13 +19,11 @@ all of them share, are in `crates/web-claims`. How a page is made is in the READ
 whoever stands at the desk pays what they owe and not one sheet of paper. The list of statements has a row for
 each, because each is sent, put on hold and given up by itself.
 
-**A payment brings its statement along.** The API keeps the balance of a statement as it was written down. Asked with
-`settles`, it moves that balance in the same step as the payment, so there is never one without the other. It moves it by
-what has changed on the visits and never sets it to what they come to: a visit at a site that the reader has no access to
-is not in that sum, and a balance from another program has no visits at all. Giving back what was paid for a visit that
-was cancelled since does not raise it, because nobody owes that. The payment remembers that it lowered the balance. One from
-before 0.6.0 lowered none, so taking it back raises only the statements that were made after it, because these count it
-already.
+**A payment brings its statement along.** The API keeps the balance of a statement as the patient was told. Asked with
+`settles`, it brings that balance up to date in the same step as the payment, so there is never one without the other. This
+app does not work the balance out itself: a visit at a site that the reader has no access to is not on its lines, and a
+balance from another program has no visits at all. What came in after the statement is open on its lines and not in its
+balance, so the two can differ, and the page of a statement says so.
 
 **The form knows what it was filled in for.** Two hidden fields say whose visits were on the page and how much was
 open on them when somebody began. When that has changed nothing is recorded, and the page comes back with what is open

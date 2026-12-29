@@ -2,10 +2,10 @@
 
 use jiff::SignedDuration;
 use openrunic_api_core::{
-    Principal,
+    Page, Principal,
     testing::{Answered, Demo, Person},
 };
-use openrunic_api_payments::routes;
+use openrunic_api_payments::{lines::StatementLineAnswer, path, routes};
 use openrunic_database::{
     Filter, Practice,
     tables::{
@@ -192,7 +192,7 @@ pub async fn charge(demo: &Demo) -> Uuid {
 }
 
 /// A line of a claim of the demo practice, for something to be applied to.
-pub async fn line(demo: &Demo) -> Uuid {
+pub async fn claim_line(demo: &Demo) -> Uuid {
     demo.rows::<ClaimLine>(&Filter::default()).await.unwrap()[0].id
 }
 
@@ -235,4 +235,82 @@ pub fn refusal(answer: &Answered) -> (u16, String, Vec<(String, String)>) {
         .into_iter()
         .map(|issue| (issue.path, issue.message));
     (answer.status, problem.detail, issues.collect())
+}
+
+/// The demo practice in the middle of a clinic day. Its patients have had bills for a while then.
+pub async fn clinic_day() -> Demo {
+    Demo::on(Instant::now().day(), routes()).await.unwrap()
+}
+
+/// What a statement is made of, as this person sees it.
+pub async fn lines(person: &Person<'_>, statement: Uuid) -> Vec<StatementLineAnswer> {
+    let answer = person.get(&path::statement_lines(statement)).await;
+    assert_eq!(answer.status, 200, "{answer}");
+    answer.json::<Page<_>>().unwrap().data
+}
+
+/// The only line of a statement, as the biller sees it.
+pub async fn line(demo: &Demo, statement: &Statement) -> StatementLineAnswer {
+    let mut lines = lines(&demo.signed_in_as("biller"), statement.id).await;
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    lines.remove(0)
+}
+
+/// The statement of the demo practice about which so much is still owed.
+pub async fn owed(demo: &Demo, balance: i32) -> Statement {
+    let filter = Filter::default().is("balanceCents", balance);
+    demo.rows::<Statement>(&filter).await.unwrap().remove(0)
+}
+
+/// The claim about the only visit of a statement.
+pub async fn claim_of(demo: &Demo, statement: &Statement) -> Claim {
+    let visit = line(demo, statement).await.encounter_id;
+    let filter = Filter::default().is("encounterId", visit);
+    demo.rows::<Claim>(&filter).await.unwrap().remove(0)
+}
+
+/// The charges of a visit, in the order in which a line has them.
+pub async fn charges_of(demo: &Demo, visit: Uuid) -> Vec<ChargeItem> {
+    let filter = Filter::default().is("encounterId", visit);
+    let mut charges = demo.rows::<ChargeItem>(&filter).await.unwrap();
+    charges.sort_by_key(|charge| (charge.service_date, charge.id));
+    charges
+}
+
+/// Another claim about the same charges, which says this besides.
+pub async fn claimed_again(demo: &Demo, claim: &Claim, besides: Value) -> Uuid {
+    let own = with(besides, &json!({ "id": Uuid::now_v7() }));
+    let again: Claim = demo.insert(&with(json!(claim), &own)).await.unwrap();
+    let lines = Filter::default().is("claimId", claim.id);
+    for line in demo.rows::<ClaimLine>(&lines).await.unwrap() {
+        let own = json!({ "id": Uuid::now_v7(), "claimId": again.id });
+        let line = with(json!(line), &own);
+        demo.insert::<ClaimLine>(&line).await.unwrap();
+    }
+    again.id
+}
+
+/// Changes a claim behind the back of the API.
+pub async fn becomes(demo: &Demo, claim: Uuid, change: Value) {
+    alter::<Claim>(demo, &Filter::default().is("id", claim), change).await;
+}
+
+/// So much for one charge on a statement, the way an app sends it, unless this says something else.
+pub fn paid_towards(statement: &Statement, charge: Uuid, cents: i32, except: &Value) -> Value {
+    let part = json!({
+        "patientId": statement.patient_id, "chargeItemId": charge, "amountCents": cents,
+    });
+    let payment = json!({
+        "id": Uuid::now_v7(), "patientId": statement.patient_id, "source": "PATIENT",
+        "method": "CASH", "status": "POSTED", "amountCents": cents, "allocations": [part],
+        "settles": true,
+    });
+    with(payment, except)
+}
+
+/// The statement about 25 dollars, and the charge on it that is open.
+pub async fn twenty_five_dollars(demo: &Demo) -> (Statement, Uuid) {
+    let statement = owed(demo, 2_500).await;
+    let open = line(demo, &statement).await.open;
+    (statement, open[0].charge_item_id.unwrap())
 }

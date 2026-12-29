@@ -1,6 +1,8 @@
 //! What payments, statements and the worklist promise to whoever uses them.
 
 #[cfg(test)]
+mod balance;
+#[cfg(test)]
 mod doors;
 #[cfg(test)]
 mod lines;

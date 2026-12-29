@@ -317,7 +317,7 @@ fn taken(method: &str, status: &str, cents: i32) -> serde_json::Value {
         "source": "PATIENT", "method": method, "status": status,
         "amountCents": cents, "currency": "USD", "reference": null, "adapterRef": null,
         "receivedAt": "2026-08-12T08:00:00.000Z", "postedAt": null, "postedById": null,
-        "settles": false, "note": null,
+        "note": null,
         "createdAt": "2026-08-12T08:00:00.000Z", "updatedAt": "2026-08-12T08:00:00.000Z",
     })
 }

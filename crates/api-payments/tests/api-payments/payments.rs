@@ -18,8 +18,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::support::{
-    Step, biller_at, book, charge, charge_about, claim, claim_about, days_ago, entries,
-    fifty_dollars, in_the_portal, just_now, line, noted, patient, payment, practice, refusal, row,
+    Step, biller_at, book, charge, charge_about, claim, claim_about, claim_line, days_ago, entries,
+    fifty_dollars, in_the_portal, just_now, noted, patient, payment, practice, refusal, row,
     stranger, with,
 };
 
@@ -314,7 +314,11 @@ async fn no_more_can_be_applied_than_was_paid() {
 async fn a_payment_cannot_point_at_what_is_not_there_or_is_somebody_elses() {
     let demo = practice().await;
     let patient = patient(&demo).await;
-    let (claim, charge, line) = (claim(&demo).await, charge(&demo).await, line(&demo).await);
+    let (claim, charge, line) = (
+        claim(&demo).await,
+        charge(&demo).await,
+        claim_line(&demo).await,
+    );
     let biller = demo.signed_in_as("biller");
     let nobody = Uuid::now_v7();
     let applied = |to: Value| json!({ "allocations": [to] });
@@ -719,7 +723,11 @@ async fn a_payment_can_be_given_back_when_a_part_names_somebody_elses_claim() {
     let payment = payment(&demo, patient, json!({ "status": "POSTED" }))
         .await
         .id;
-    let (claim, charge, line) = (claim(&demo).await, charge(&demo).await, line(&demo).await);
+    let (claim, charge, line) = (
+        claim(&demo).await,
+        charge(&demo).await,
+        claim_line(&demo).await,
+    );
     let part = json!({
         "paymentId": payment, "patientId": patient, "claimId": claim, "chargeItemId": charge,
         "claimLineId": line, "amountCents": 700,

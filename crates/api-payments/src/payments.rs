@@ -20,10 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::{
-    lines::{Owed, counting},
-    path,
-};
+use crate::{lines::Owed, path};
 
 pub use openrunic_api_core::{AdjustmentGroup, PaymentAnswer};
 
@@ -136,8 +133,8 @@ pub struct NewPayment {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(max = 500))]
     pub allocations: Option<Vec<NewAllocation>>,
-    /// Whether the statements about what it pays ask for that much less. They stay as they are unless this
-    /// is said. For a payment that is still pending it is said when it is posted.
+    /// Whether the balances of the statements that asked for what it pays are brought up to date. They stay as they
+    /// are unless this is said. For a payment that is still pending it is said when it is posted.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub settles: Option<bool>,
 }
@@ -257,9 +254,9 @@ pub struct PaymentMove {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1, max = 256))]
     pub note: Option<String>,
-    /// Whether the statements about what it paid move by as much. They stay as they are unless this is said. When
-    /// a payment that had lowered none of them is taken back, only those move that were made after it. Taking back
-    /// what was paid for a visit that nobody owes any more raises none.
+    /// Whether the balances of the statements that asked for what it paid are brought up to date. They stay as they are
+    /// unless this is said. Nobody is asked again for something that is gone, such as a visit that was cancelled or a
+    /// charge that was voided.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub settles: Option<bool>,
 }
@@ -346,7 +343,8 @@ pub(crate) fn routes() -> Vec<Route> {
         PAYMENTS.list(list).describe(
             "Money in, from a patient or from a payer. Allocations supplied on the create are \
              written in the same transaction, so a payment never exists without knowing what it was \
-             applied to. With `settles` the balances of the statements move in it as well.",
+             applied to. With `settles` the balances of its statements are brought up to date in it as \
+             well.",
         ),
         PAYMENTS
             .create(record)
@@ -455,24 +453,20 @@ async fn record(
     Body(mut payment): Body<NewPayment>,
 ) -> Result<Created<PaymentAnswer>, Problem> {
     let allocations = payment.allocations.take().unwrap_or_default();
-    let settles = payment.settles;
     let is_posted = payment.status == Some(PaymentStatus::Posted);
-    // One that has not come yet lowers nothing.
-    payment.settles = settles.filter(|_| is_posted);
+    // One that has not come yet settles nothing.
+    let settles = payment.settles.take().filter(|_| is_posted);
     let recorded = Recorded {
         payment,
         posted_at: is_posted.then(|| caller.now()),
         posted_by_id: caller.staff().await?.filter(|_| is_posted),
     };
     let payment: Payment = caller.insert(&recorded).await?;
-    // Nothing is applied to anything yet, so this is what was open before it came.
+    // Nothing is applied to anything yet, so this is as it was before it came.
     let patients = allocations.iter().map(|part| part.patient_id);
-    let any = Filter::default();
-    let owed = Owed::of(caller, &payment.currency, settles, any, patients).await?;
-    caller
-        .insert_parts::<_, PaymentAllocation>(&payment, allocations)
-        .await?;
-    owed.settle(caller).await?;
+    let owed = Owed::of(caller, settles, Filter::default(), patients).await?;
+    let parts = caller.insert_parts(&payment, allocations).await?;
+    owed.settle(caller, &payment.currency, &parts).await?;
     Ok(Created::at(path::payment(payment.id), payment.into()))
 }
 
@@ -508,16 +502,15 @@ async fn post(
     MaybeBody(said): MaybeBody<PaymentMove>,
 ) -> Result<Json<PaymentAnswer>, Problem> {
     let payment = ready(caller, id, PaymentStatus::Posted).await?;
-    let (_, owed) = paid(caller, &payment, said.settles, Filter::default()).await?;
+    let (parts, owed) = paid(caller, &payment, said.settles, Filter::default()).await?;
     let posted = json!({
         "status": PaymentStatus::Posted,
-        "settles": said.settles,
         "note": said.note,
         "postedAt": caller.now(),
         "postedById": caller.user().await?,
     });
     let payment = caller.update(payment, &posted).await?;
-    owed.settle(caller).await?;
+    owed.settle(caller, &payment.currency, &parts).await?;
     Ok(Json(payment.into()))
 }
 
@@ -552,10 +545,12 @@ async fn undo(
     said: PaymentMove,
 ) -> Result<Json<PaymentAnswer>, Problem> {
     let payment = ready(caller, id, to).await?;
-    let (parts, owed) = paid(caller, &payment, said.settles, counting(&payment)).await?;
+    // A statement in another currency never counted it, so that is no reason to keep the money.
+    let alike = Filter::default().starts_with("currency", &payment.currency);
+    let (parts, owed) = paid(caller, &payment, said.settles, alike).await?;
     let undone = json!({ "status": to, "note": said.note });
     let payment = caller.update(payment, &undone).await?;
-    for part in parts {
+    for part in &parts {
         let counterpart = json!({
             "paymentId": part.payment_id,
             "patientId": part.patient_id,
@@ -572,11 +567,11 @@ async fn undo(
         });
         caller.insert::<PaymentAllocation>(&counterpart).await?;
     }
-    owed.settle(caller).await?;
+    owed.settle(caller, &payment.currency, &parts).await?;
     Ok(Json(payment.into()))
 }
 
-/// What a payment was applied to, and what those statements about that say for which this holds, before the payment moves.
+/// What a payment was applied to, and those statements of these patients for which this holds, before the payment moves.
 async fn paid(
     caller: &mut Caller,
     payment: &Payment,
@@ -585,7 +580,7 @@ async fn paid(
 ) -> Result<(Vec<PaymentAllocation>, Owed), Problem> {
     let parts = applied(caller, payment.id).await?;
     let patients = parts.iter().map(|part| part.patient_id);
-    let owed = Owed::of(caller, &payment.currency, settles, which, patients).await?;
+    let owed = Owed::of(caller, settles, which, patients).await?;
     Ok((parts, owed))
 }
 

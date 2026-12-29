@@ -41,8 +41,6 @@ pub struct PaymentAnswer {
     pub posted_at: Option<Instant>,
     /// Who posted it.
     pub posted_by_id: Option<Uuid>,
-    /// Whether the statements about what it pays were lowered by it when it was posted.
-    pub settles: bool,
     /// Whatever else somebody wrote down about it.
     pub note: Option<String>,
     /// When it was recorded.
@@ -68,7 +66,6 @@ impl From<Payment> for PaymentAnswer {
             received_at: row.received_at,
             posted_at: row.posted_at,
             posted_by_id: row.posted_by_id,
-            settles: row.settles,
             note: row.note,
             created_at: row.created_at,
             updated_at: row.updated_at,

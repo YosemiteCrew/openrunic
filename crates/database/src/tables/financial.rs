@@ -1,5 +1,7 @@
 //! From a charge to a payment.
 
+use std::collections::BTreeMap;
+
 use openrunic_schema::{Day, Instant};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -212,8 +214,6 @@ pub struct Payment {
     pub posted_at: Option<Instant>,
     pub posted_by_id: Option<Uuid>,
     pub note: Option<String>,
-    /// Whether the balances of the statements went down when it was posted. They go up again when it is taken back.
-    pub settles: bool,
 }
 
 /// Applies part of a Payment to a claim, claim line or charge. The signed
@@ -325,6 +325,44 @@ pub enum StatementDelivery {
     Portal,
 }
 
+/// What a statement asked for when somebody said what its balance is.
+///
+/// A lot can happen once the patient has the statement: a charge comes in late, another one is voided, an insurer decides.
+/// The other rows only say how things are now. So the statement keeps what it was about, and nothing gets on it that the
+/// patient was never told.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Asked {
+    /// For each visit that was on it.
+    pub visits: BTreeMap<Uuid, AskedForVisit>,
+    /// Besides these visits, such as an older debt. Less than nothing is what the practice owed the patient.
+    pub besides_cents: i64,
+    /// How much less it asked for than the visits came to.
+    pub less_cents: i64,
+}
+
+/// What a statement asked for, for one visit.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AskedForVisit {
+    /// For each claim that was decided, and for each charge that was on none.
+    pub shares: BTreeMap<Uuid, AskedForShare>,
+    /// What the patient had paid by then for none of these, such as for a claim that nobody had decided yet.
+    pub paid_for_others_cents: i64,
+    /// How much too much had been paid for the visit, when the balance did not count that.
+    pub credit_cents: i64,
+}
+
+/// What a statement asked for, for one claim or one charge.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AskedForShare {
+    /// The patient's share of it, whether they had paid that or not.
+    pub cents: i64,
+    /// What had been taken off it by then, such as by an adjustment. It is asked for again when that is taken back.
+    pub less_cents: i64,
+}
+
 /// A patient statement, including its text-to-pay link token.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -336,6 +374,8 @@ pub struct Statement {
     pub patient_id: Uuid,
     pub status: StatementStatus,
     pub balance_cents: i32,
+    /// Statements from before 0.6.0 do not say it.
+    pub asked: Option<Asked>,
     /// ISO 4217 currency for every amount on this statement.
     pub currency: String,
     /// How many notices have gone out. Zero until the first one does.

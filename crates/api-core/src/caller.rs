@@ -656,6 +656,19 @@ impl Caller {
         }
     }
 
+    /// Whether whoever is asking may open the account of this patient. It is for something that is done either way, and is
+    /// done better with what is in there. Nothing has been opened yet, so nothing is written down either.
+    ///
+    /// # Errors
+    ///
+    /// When the database does not answer.
+    pub async fn may_open_account(&mut self, patient: Uuid) -> Result<bool, Problem> {
+        let asked = Arc::clone(&self.asked);
+        let practice = self.practice().await?;
+        let reasons = asked.reader().reasons(practice, &[patient], true).await?;
+        Ok(!reasons.is_empty())
+    }
+
     /// Whether [`all`](Self::all) leaves out any that match, because they are at a site without a grant. This is for
     /// something that would look complete without them, and it says nothing about them but that they are there.
     ///

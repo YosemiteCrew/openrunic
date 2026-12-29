@@ -47,6 +47,12 @@ impl Column {
             "bigint" => json!(i64::MAX),
             "numeric" => json!(1234.5),
             "date" => json!("2026-08-17"),
+            // The one that has a struct of its own. Everywhere else it is whatever somebody has put there.
+            "jsonb" if self.name == "asked" => {
+                let id = "01920000-0000-7000-8000-000000000001";
+                let visit = json!({ "shares": { id: { "cents": 2_500, "lessCents": 400 } }, "paidForOthersCents": 300, "creditCents": 200 });
+                json!({ "visits": { id: visit }, "besidesCents": -700, "lessCents": 500 })
+            }
             "jsonb" => json!({ "any": ["thing", null] }),
             "text[]" => json!(["one", "two"]),
             "integer[]" => json!([1, i32::MAX]),

@@ -7,7 +7,7 @@ use openrunic_api_core::{
 use openrunic_collections::{Action, BalanceState, DunningPolicy, next_action};
 use openrunic_database::{
     Filter,
-    tables::financial::{Statement, StatementDelivery, StatementStatus},
+    tables::financial::{Asked, Statement, StatementDelivery, StatementStatus},
 };
 use openrunic_schema::{Broken, Day, Instant, Rules};
 use schemars::JsonSchema;
@@ -15,7 +15,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::path;
+use crate::{
+    lines::{Scope, asked},
+    path,
+};
 
 /// Which statements to list.
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema, PartialEq, Serialize)]
@@ -472,13 +475,35 @@ async fn read(caller: &mut Caller, Id(id): Id) -> Result<Json<StatementAnswer>, 
     Ok(Json(caller.read::<Statement>(id).await?.into()))
 }
 
+/// What is written about a statement when somebody says its balance, which is more than they say.
+#[derive(Serialize)]
+struct Told<T> {
+    #[serde(flatten)]
+    said: T,
+    asked: Option<Asked>,
+}
+
 async fn record(
     caller: &mut Caller,
-    Body(new): Body<NewStatement>,
+    Body(said): Body<NewStatement>,
 ) -> Result<Created<StatementAnswer>, Problem> {
-    let statement: Statement = caller.insert(&new).await?;
+    let mut told = Told { said, asked: None };
+    let said = &told.said;
+    // A statement can be recorded for whoever is a patient here. What it is made of is in their account, and not everybody
+    // may open that. Without it the statement is like one from an earlier release.
+    if caller.may_open_account(said.patient_id).await? {
+        let generated_at = said.generated_at.unwrap_or_else(|| caller.now());
+        let period = (said.period_start, said.period_end);
+        let currency = said.currency.as_deref().unwrap_or(DOLLARS);
+        let scope = Scope::new(said.patient_id, period, generated_at, currency);
+        told.asked = Some(asked(caller, &scope, said.balance_cents).await?);
+    }
+    let statement: Statement = caller.insert(&told).await?;
     Ok(Created::at(path::statement(statement.id), statement.into()))
 }
+
+/// What the table has for a statement that names no currency.
+const DOLLARS: &str = "USD";
 
 async fn correct(
     caller: &mut Caller,
@@ -493,7 +518,18 @@ async fn correct(
     if moves_the_period && !in_order(start, end) {
         return Err(Problem::invalid("periodEnd", ENDS_AFTER_IT_STARTS));
     }
-    Ok(Json(caller.update(statement, &change).await?.into()))
+    let mut told = Told {
+        said: change,
+        asked: None,
+    };
+    // About other visits it asks for something else, also when its balance stays.
+    if moves_the_period || told.said.balance_cents.is_some() {
+        let balance = told.said.balance_cents.unwrap_or(statement.balance_cents);
+        let (patient, currency) = (statement.patient_id, &statement.currency);
+        let scope = Scope::new(patient, (start, end), statement.generated_at, currency);
+        told.asked = Some(asked(caller, &scope, balance).await?);
+    }
+    Ok(Json(caller.update(statement, &told).await?.into()))
 }
 
 /// Where a statement can go from here. One that was written off stays that way: whoever pays later pays
@@ -525,10 +561,18 @@ async fn generate(
     MaybeBody(said): MaybeBody<GenerateStatement>,
 ) -> Result<Json<StatementAnswer>, Problem> {
     let statement = ready(caller, id, StatementStatus::Generated).await?;
+    let now = caller.now();
+    let mut asks_for = None;
+    if let Some(balance) = said.balance_cents {
+        let period = (statement.period_start, statement.period_end);
+        let scope = Scope::new(statement.patient_id, period, now, &statement.currency);
+        asks_for = Some(asked(caller, &scope, balance).await?);
+    }
     let generated = json!({
         "status": StatementStatus::Generated,
-        "generatedAt": caller.now(),
+        "generatedAt": now,
         "balanceCents": said.balance_cents,
+        "asked": asks_for,
         "pdfStorageKey": said.pdf_storage_key,
     });
     Ok(Json(caller.update(statement, &generated).await?.into()))
@@ -566,13 +610,19 @@ async fn notice(
     let now = caller.now();
     let mut state = balance(&statement);
     state.balance_cents = said.balance_cents.map_or(state.balance_cents, i64::from);
+    let cycle = due(next_action(&state, &policy(), *now))?;
+    let mut asks_for = None;
+    if let Some(balance) = said.balance_cents {
+        asks_for = Some(asked(caller, &Scope::from(&*statement), balance).await?);
+    }
     let sent = json!({
         "status": StatementStatus::Sent,
-        "dunningCycle": due(next_action(&state, &policy(), *now))?,
+        "dunningCycle": cycle,
         "lastNoticeAt": now,
         "deliveredVia": said.delivered_via,
         "deliveredAt": statement.delivered_at.is_none().then_some(now),
         "balanceCents": said.balance_cents,
+        "asked": asks_for,
     });
     Ok(Json(caller.update(statement, &sent).await?.into()))
 }

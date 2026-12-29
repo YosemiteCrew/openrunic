@@ -176,30 +176,33 @@ async fn a_migration_that_was_applied_with_another_content_is_for_somebody_to_lo
     let address = testing::empty().await.unwrap();
     let (database, client) = (Database::at(&address).unwrap(), connect_to(&address).await);
     database.migrate(APPLICATION).await.unwrap();
-    let names = folder();
-    let (one, last) = (&names[3], names.last().unwrap());
+    let one = &folder()[3];
     let checksum = |checksum: &str| {
         format!(
             r#"UPDATE "_prisma_migrations" SET "checksum" = '{checksum}' WHERE "migration_name" = '{one}'"#
         )
     };
-    // The last one is still to come. It can be applied as often as somebody likes.
+    // One is still to come. It can be applied as often as somebody likes.
     let other = checksum(&sha256(b"SELECT 1"));
-    let other =
-        format!(r#"{other}; DELETE FROM "_prisma_migrations" WHERE "migration_name" = '{last}'"#);
+    let other = format!(
+        r#"{other}; DELETE FROM "_prisma_migrations" WHERE "migration_name" = '{FILLS_IN}'"#
+    );
     client.batch_execute(&other).await.unwrap();
     let error = database.migrate(APPLICATION).await.unwrap_err().to_string();
     let problem = "was applied here with another content than this release has";
     assert_eq!(error, format!("migration {one}: {problem}"));
     let since = format!(
-        r#"SELECT "migration_name" FROM "_prisma_migrations" WHERE "migration_name" = '{last}'"#
+        r#"SELECT "migration_name" FROM "_prisma_migrations" WHERE "migration_name" = '{FILLS_IN}'"#
     );
     assert_eq!(ask(&client, &since).await.unwrap(), []);
 
     // Somebody has looked at it, and says so as the README has it.
     let right = checksum(&sha256(script(one).as_bytes()));
     client.batch_execute(&right).await.unwrap();
-    assert_eq!(database.migrate(APPLICATION).await.unwrap().added, [last]);
+    assert_eq!(
+        database.migrate(APPLICATION).await.unwrap().added,
+        [FILLS_IN]
+    );
 
     // What was taken back counts for nothing, so it does not matter either what it was.
     let undone = format!(
@@ -396,11 +399,11 @@ async fn old_rows_are_brought_to_where_the_ones_of_today_are() {
         ask_within(&client, *practice, &rows).await.unwrap();
     }
 
-    // The releases until 0.5.0 have been here, and the practice went on.
+    // Everything since has been applied but the one that fills in, and the practice went on.
     let forget =
         |names: &str| format!(r#"DELETE FROM "_prisma_migrations" WHERE "migration_name" {names}"#);
     let since = forget(&format!(
-        "> '{FIRST_RELEASE}' AND \"migration_name\" < '{FILLS_IN}'"
+        "> '{FIRST_RELEASE}' AND \"migration_name\" <> '{FILLS_IN}'"
     ));
     client.batch_execute(&since).await.unwrap();
     assert_eq!(

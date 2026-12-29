@@ -67,21 +67,23 @@ let found: Page<StatementAnswer> = /* what the server answers to GET address */;
   waits for its insurer asks the patient for nothing, and so does one that is to be billed once more. It
   stops counting when it is void or another one has taken its place. A payment counts as long as it is
   posted, and only in the currency of the statement: five euros are not five dollars. The balance on the
-  statement stays what the patient was told, until somebody corrects it.
-- **A payment can move the balance of its statements as well.** Whoever records, voids or refunds one with
-  `settles` gets both in one step or neither. The balance moves by as much as the visits have moved. It is
-  not set to what they come to, because a balance from another program has no visits. A payment remembers
-  whether it lowered the balances. Taking back one that did not, as from before 0.6.0, raises only those of
-  statements that were made after it, because these count it already. Visits at every site
-  count, also at one that is closed to whoever takes the payment: the patient owes the same whoever is at the
-  desk, and nobody is shown those visits. A statement that was given up stays as it is. One in another
-  currency than the payment is refused when the payment is taken. When it is given back that statement is left
-  alone, because it never counted the payment.
-- **Nobody is asked again for a visit that they got their money back for.** The balance of a statement goes on
-  asking for a visit that was cancelled, entered in error or voided after the statement was made. What is paid
-  for that visit lowers it, because the patient still has the letter. Giving it back does not raise it, because
-  nobody owes the money. What is left of the visit stays in the balance until the practice voids the statement
-  or writes it off, and the page says that the two differ.
+  statement stays what the patient was told, until a payment settles it or somebody corrects it.
+- **A payment brings the balance of its statements up to date.** Whoever records, posts, voids or refunds one with
+  `settles` gets both in one step or neither. The balance then says what the patient owes for the visits of the
+  statement, without what is still open of anything that came in after it, because nobody told them about that.
+  So whoever pays what the letter says has paid the letter, and nobody is asked again for what was cancelled
+  and paid back. Visits at every site count, also at one that is closed to whoever takes the payment: the
+  patient owes the same whoever is at the desk, and nobody is shown those visits. A payment is about the
+  statements that asked for a visit it is for, whatever has become of that visit. A draft among them moves too,
+  and one that was given up stays as it is. One in another currency is refused when the payment is taken. When it is
+  given back that statement is left alone, because it never counted the payment.
+- **A statement keeps what it asked for,** for every claim and every charge, and how much of it was paid by
+  then. The balance follows from that and from what is owed now, so it is the same in whatever order things
+  happen. Something in the place of what is gone, such as a charge at a corrected price, counts up to what
+  that was. What else was in the balance stays there, such as an older debt, or a part that the patient was let off.
+- **A statement from before 0.6.0 does not say what it asked for.** It goes by what had been entered and paid by
+  the time it was made. Nobody can tell any more what was voided or got another price since, so that stays in
+  the balance until somebody corrects it or writes the statement off, and the page says that the two differ.
 - **The caller can name a payment.** Under an `id` that is taken nothing is recorded, so a request that is sent
   twice pays once.
 - **Nobody is asked twice for the same money.** What a patient paid for a claim or a charge that is gone

@@ -13,8 +13,7 @@ fn main() -> ExitCode {
         .map(|argument| argument.to_string_lossy().into_owned())
         .collect();
     match openrunic_ops::run(&arguments, &mut io::stdout()) {
-        Ok(true) => ExitCode::SUCCESS,
-        Ok(false) => ExitCode::FAILURE,
+        Ok(ended) => ended.into(),
         Err(problem) => {
             // When nobody reads this any more, how the command ends still says that it had to stop.
             let _ = writeln!(io::stderr(), "{problem}");

@@ -106,10 +106,13 @@ impl Folder {
         let command = self.0.join(command);
         if !command.exists() {
             fs::create_dir_all(command.parent().unwrap()).unwrap();
-            // The same file under another name, unless the two are on different disks.
-            let linked = fs::hard_link(built, &command);
-            let copy = |_| fs::copy(built, &command).map(drop);
-            linked.or_else(copy).unwrap();
+            // The same file under another name, unless the two are on different disks. macOS counts another name
+            // as a change of the file, and ends a program that is just starting when its file has changed. A copy
+            // costs nothing there, because it shares what is in it with the first one.
+            let is_linked = !cfg!(target_os = "macos") && fs::hard_link(built, &command).is_ok();
+            if !is_linked {
+                fs::copy(built, &command).unwrap();
+            }
         }
         let mut command = Command::new(command);
         command.args(arguments).current_dir(self.0.join(from));
@@ -146,21 +149,32 @@ impl Ran {
     /// What it said, when it did what it is for and had nothing to complain about.
     #[track_caller]
     pub fn succeeded(self) -> String {
-        assert_eq!(
-            (self.code, self.err.as_str()),
-            (Some(0), ""),
-            "{}",
-            self.out
-        );
-        self.out
+        self.ended(0)
     }
 
     /// What it said, when it answered no.
     #[track_caller]
     pub fn refused(self) -> String {
+        self.ended(1)
+    }
+
+    /// What it said, when it brought back what an earlier release had left.
+    #[track_caller]
+    pub fn earlier(self) -> String {
+        self.ended(3)
+    }
+
+    /// What it said, when it brought back what a later release had left.
+    #[track_caller]
+    pub fn later(self) -> String {
+        self.ended(4)
+    }
+
+    #[track_caller]
+    fn ended(self, code: i32) -> String {
         assert_eq!(
             (self.code, self.err.as_str()),
-            (Some(1), ""),
+            (Some(code), ""),
             "{}",
             self.out
         );
@@ -227,11 +241,20 @@ impl Installation {
             .docker("* run *", "echo \"rights in $POSTGRES_DB\"")
     }
 
-    /// An installation that uses this database, with docker compose's way to it.
+    /// An installation that uses this database, with docker compose's way to it. Its release has the migrations
+    /// that the database has had, if any.
     pub fn with(database: &Database) -> Self {
         let name = &database.0;
         let environment = format!("POSTGRES_USER=postgres\nPOSTGRES_DB={name}\n");
-        Self::new(&environment).docker("* exec -T postgres *", &in_container())
+        let installation = Self::new(&environment);
+        let had =
+            r#"SELECT "migration_name" FROM "_prisma_migrations" WHERE "finished_at" IS NOT NULL"#;
+        let had = asking(name, had).output().unwrap().stdout;
+        for name in String::from_utf8(had).unwrap().lines() {
+            let path = format!("{MIGRATIONS}/{name}/migration.sql");
+            installation.folder.write(&path, "");
+        }
+        installation.docker("* exec -T postgres *", &in_container())
     }
 
     /// What `docker` does when it is called like this. What was said last counts.

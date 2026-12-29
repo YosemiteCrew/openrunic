@@ -20,6 +20,7 @@ use std::{
     fmt::Display,
     io::{self, Write},
     path::{Component, Path, PathBuf},
+    process::ExitCode,
     time::Duration,
 };
 
@@ -35,19 +36,54 @@ const USAGE: &str = "cargo ops <command>
   backup                    take a verified-shape logical backup
   verify-backup [manifest]  restore the backup into a scratch database and compare
   restore [manifest]        restore a backup  [--into <db>] [--yes]
+                            without --into it ends with 3 when the backup lacks a migration of this
+                            release, and with 4 when it has one that this release does not know
   upgrade [--apply]         pre-flight; applies only with --apply  [--force]
   lint-migrations           report destructive migration statements  [--annotate] [--strict] [--dir <path>]
   terminology verify        check a code system load before any row is written
                             --manifest <path> --content <path> [--format ndjson|tsv] [--emit <path>]
 ";
 
-/// Runs the command these arguments ask for, and answers whether it did what it is for. What it
-/// has to say goes to `output`.
+/// How a command ended that nothing has stopped.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Ended {
+    /// It did what it is for.
+    Done,
+    /// It did not, or it found something that is not as it should be.
+    NotDone,
+    /// The practice is back as an earlier release left it. That one can go on with it, and this one only after
+    /// an upgrade. A script that starts something next has to know which of the two it wants.
+    Earlier,
+    /// It is back as a later release left it. That one can go on with it. Whether this one can depends on what
+    /// that one has changed, and nobody here knows that.
+    Later,
+}
+
+impl From<bool> for Ended {
+    fn from(is_done: bool) -> Self {
+        if is_done { Self::Done } else { Self::NotDone }
+    }
+}
+
+impl From<Ended> for ExitCode {
+    /// 2 is left out. To a shell and to many programs it means that something was typed wrong.
+    fn from(ended: Ended) -> Self {
+        match ended {
+            Ended::Done => Self::SUCCESS,
+            Ended::NotDone => Self::FAILURE,
+            Ended::Earlier => 3.into(),
+            Ended::Later => 4.into(),
+        }
+    }
+}
+
+/// Runs the command these arguments ask for, and answers how it ended. What it has to say goes to
+/// `output`.
 ///
 /// # Errors
 ///
 /// When it had to stop, and when it did not but something of what it said could not be written.
-pub fn run(arguments: &[String], output: &mut dyn Write) -> Result<bool, Error> {
+pub fn run(arguments: &[String], output: &mut dyn Write) -> Result<Ended, Error> {
     let output = &mut Output {
         to: output,
         lost: None,
@@ -57,24 +93,24 @@ pub fn run(arguments: &[String], output: &mut dyn Write) -> Result<bool, Error> 
         [] => ("--help", arguments),
     };
     let arguments = &Arguments(rest);
-    let done = match command {
-        "doctor" => setup::doctor(output),
-        "setup" => setup::setup(arguments, output),
-        "backup" => backup::take(output),
-        "verify-backup" => backup::verify(arguments, output),
-        "restore" => backup::restore(arguments, output),
-        "upgrade" => upgrade::upgrade(arguments, output),
-        "lint-migrations" => lint_migrations(arguments, output),
-        "terminology" => terminology::terminology(arguments, output),
+    let ended = match command {
+        "doctor" => setup::doctor(output)?.into(),
+        "setup" => setup::setup(arguments, output)?.into(),
+        "backup" => backup::take(output)?.into(),
+        "verify-backup" => backup::verify(arguments, output)?.into(),
+        "restore" => backup::restore(arguments, output)?,
+        "upgrade" => upgrade::upgrade(arguments, output)?.into(),
+        "lint-migrations" => lint_migrations(arguments, output)?.into(),
+        "terminology" => terminology::terminology(arguments, output)?.into(),
         _ => {
             output.line(USAGE);
-            Ok(command == "--help")
+            (command == "--help").into()
         }
-    }?;
+    };
     output
         .lost
         .take()
-        .map_or(Ok(done), |cause| Err(Error::Output(cause)))
+        .map_or(Ok(ended), |cause| Err(Error::Output(cause)))
 }
 
 /// Reports every migration that takes something away.

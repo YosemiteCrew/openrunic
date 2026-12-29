@@ -8,7 +8,7 @@ use std::{
 };
 
 use openrunic_database::Database as Openrunic;
-use openrunic_ops::{Error, run};
+use openrunic_ops::{Ended, Error, run};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -52,7 +52,7 @@ fn said(arguments: &[&str]) -> (bool, String) {
         .map(|&argument| argument.to_owned())
         .collect();
     let mut output = Vec::new();
-    let is_done = run(&arguments, &mut output).unwrap();
+    let is_done = run(&arguments, &mut output).unwrap() == Ended::Done;
     (is_done, String::from_utf8(output).unwrap())
 }
 

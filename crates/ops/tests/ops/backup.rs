@@ -767,10 +767,10 @@ fn a_restore_brings_back_exactly_what_was_there() {
             "\
 Restoring ~/backups/{name}.dump
   into database {database}
-
+{aside}
   restored 9 rows in 0.0s
   manifest recorded 9 rows
-{aside}{granted}
+{granted}
 Restart the stack so the API reconnects: `docker compose restart api`.
 ",
             database = database.0,
@@ -802,7 +802,7 @@ fn a_database_that_is_gone_comes_back_under_its_name() {
     let said = installation.run(&["restore", "--yes"]).succeeded();
 
     // There is nothing to say about one that was replaced.
-    let expected = format!("\n  manifest recorded 9 rows\n{}", granted(&database));
+    let expected = format!("  into database {}\n\n  restored 9 rows in", database.0);
     assert!(said.contains(&expected), "{said}");
     assert_eq!(contents(&database), before);
     assert_eq!(database.replaced(), [""; 0]);
@@ -837,6 +837,23 @@ fn a_restore_that_cannot_take_the_place_of_the_live_database_leaves_it_in_use() 
 }
 
 #[test]
+fn a_restore_that_breaks_off_when_it_counts_has_said_where_the_old_database_is() {
+    let database = Database::new(PRACTICE);
+    let installation = Installation::with(&database);
+    let before = contents(&database);
+    take(&installation);
+    database.ask(r#"DELETE FROM "Encounter""#);
+    let counting = psql_after("*xpath*) echo 'SELECT 1/0;'");
+    let installation = installation.docker("* psql *", &counting);
+
+    let ran = installation.run(&["restore", "--yes"]);
+
+    assert!(ran.out.ends_with(&put_aside(&database)), "{}", ran.out);
+    ran.stopped();
+    assert_eq!(contents(&database), before);
+}
+
+#[test]
 fn whoever_is_still_connected_is_no_obstacle() {
     let database = Database::new(PRACTICE);
     // Capitals are where a name and what the server makes of it part, and no name can be longer than this.
@@ -844,9 +861,9 @@ fn whoever_is_still_connected_is_no_obstacle() {
     let name = &live.0;
     ask("postgres", &format!("CREATE DATABASE \"{name}\""));
     live.ask(PRACTICE);
+    let installation = Installation::with(&live);
     let environment = format!("POSTGRES_USER=postgres\nPOSTGRES_DB=\"{name}\"\n");
-    let installation =
-        Installation::new(&environment).docker("* exec -T postgres *", &in_container());
+    installation.folder.write(".env", environment);
     take(&installation);
 
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -1020,14 +1037,24 @@ fn a_restore_that_lost_something_says_so() {
 ";
     let ready =
         "\nRestart the stack so the API reconnects: `docker compose restart api`.\n".to_owned();
-    let ready = [put_aside(&database), granted(&database), ready].concat();
-    assert!(said.ends_with(&format!("{warning}{ready}")), "{said}");
+    let ready = [granted(&database), ready].concat();
+    let aside = put_aside(&database);
+    let expected = format!("{aside}{warning}{ready}");
+    assert!(said.ends_with(&expected), "{said}");
     assert_eq!(installation.started(), GRANT);
+    // Two within a second would have the same name.
+    forget(&database.replaced()[0]);
 
     let other = Database(format!("{}_copy", database.0));
     let said = installation.run(&["restore", "--into", &other.0]).refused();
     let ready = granted(&other);
     assert!(said.ends_with(&format!("{warning}{ready}")), "{said}");
+
+    // From an earlier release it is no better.
+    let path = format!("{MIGRATIONS}/20260103000000_drop/migration.sql");
+    installation.folder.write(&path, "");
+    let said = installation.run(&["restore", "--yes"]).refused();
+    assert!(said.ends_with(EARLIER), "{said}");
 }
 
 #[test]
@@ -1075,29 +1102,65 @@ fn a_restore_does_not_apply_what_somebody_goes_back_from() {
     // What prepares the database has the migrations of the release, and the last one drops a column.
     let drops = r#"ALTER TABLE "Encounter" DROP COLUMN "note""#;
     let installation = Installation::with(&database).docker("* up *", &meanwhile(&database, drops));
-    for (name, sql) in [
-        ("20260101000000_init", ""),
-        ("20260102000000_add", ""),
-        ("20260103000000_drop", drops),
-    ] {
-        let path = format!("{MIGRATIONS}/{name}/migration.sql");
-        installation.folder.write(&path, sql);
-    }
+    let path = format!("{MIGRATIONS}/20260103000000_drop/migration.sql");
+    installation.folder.write(&path, drops);
     let before = contents(&database);
     take(&installation);
     database.ask(drops);
 
-    let said = installation.run(&["restore", "--yes"]).succeeded();
+    // It is all there, and yet a script must not take it for something this release can use.
+    let said = installation.run(&["restore", "--yes"]).earlier();
 
     assert_eq!(contents(&database), before);
     assert_eq!(installation.started(), GRANT);
     let expected = format!(
-        "
+        "{aside}
+  restored 9 rows in 0.0s
   manifest recorded 9 rows
-{aside}{granted}{EARLIER}",
+{granted}{EARLIER}",
         aside = put_aside(&database),
         granted = granted(&database),
     );
+    assert!(said.ends_with(&expected), "{said}");
+}
+
+/// What a restore says when the backup is from a later release.
+const LATER: &str = "
+The backup has 1 migration(s) that this release does not know, so it is from a
+later one. To go on with that one, check it out and run
+`docker compose up --detach --build`. This one can only go on when that one has
+removed and narrowed nothing, which its notes say.
+";
+
+#[test]
+fn a_backup_of_a_later_release_is_not_taken_for_one_that_this_release_can_use() {
+    let database = Database::new(PRACTICE);
+    let installation = Installation::with(&database);
+    let before = contents(&database);
+    let name = take(&installation);
+    // Somebody has gone back to the release before the last migration, and there is still a backup from after it.
+    let last = format!("{MIGRATIONS}/20260102000000_add");
+    std::fs::remove_dir_all(installation.folder.path().join(last)).unwrap();
+    let restart = "\nRestart the stack so the API reconnects: `docker compose restart api`.\n";
+
+    let said = installation.run(&["restore", "--yes"]).later();
+    assert_eq!(contents(&database), before);
+    let granted = granted(&database);
+    let expected = format!("{granted}{LATER}{restart}");
+    assert!(said.ends_with(&expected), "{said}");
+    forget(&database.replaced()[0]);
+
+    // When it lacks one of this release as well, neither of the two can simply go on, and it says so for both.
+    let path = format!("{MIGRATIONS}/20260103000000_drop/migration.sql");
+    installation.folder.write(&path, "");
+    let said = installation.run(&["restore", "--yes"]).later();
+    let expected = format!("{granted}{LATER}{EARLIER}");
+    assert!(said.ends_with(&expected), "{said}");
+    forget(&database.replaced()[0]);
+
+    // And a restore that has lost something is none, whoever could go on with the rest.
+    change(&installation, &name, &json!({ "totalRows": 10 }));
+    let said = installation.run(&["restore", "--yes"]).refused();
     assert!(said.ends_with(&expected), "{said}");
 }
 
@@ -1196,7 +1259,12 @@ fn the_api_can_use_a_restored_database_like_the_one_before() {
             let path = format!("{MIGRATIONS}/{name}/migration.sql");
             installation.folder.write(&path, "SELECT 1;");
         }
-        installation.run(&["restore", "--yes"]).succeeded();
+        let ran = installation.run(&["restore", "--yes"]);
+        if later.is_some() {
+            ran.earlier();
+        } else {
+            ran.succeeded();
+        }
 
         assert_eq!(installation.started(), GRANT);
         assert_eq!(rights(&database, &role), "");

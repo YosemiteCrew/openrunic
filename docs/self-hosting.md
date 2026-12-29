@@ -365,8 +365,7 @@ Tuesday rather than during an outage. One that passes gets a third file,
 To restore over the live database, replacing everything currently in it:
 
 ```bash
-cargo ops restore --yes
-docker compose restart api
+cargo ops restore --yes && docker compose restart api
 ```
 
 What was written after the backup is not in it, and people can work until the
@@ -388,12 +387,28 @@ cargo ops restore backups/openrunic-<timestamp>.manifest.json --yes
 
 A backup does not hold the rights of the database role that the API connects as.
 The restore gives them back, with the `migrate` image, and changes nothing else in
-what it has restored, also when the backup is older than the release you are
-running. Then it says what to run to go back to the release of the backup, or to go
-on with yours. [RELEASING.md](../RELEASING.md#rolling-back-a-release) has the whole
-way back after an upgrade.
+what it has restored.
 
-Afterwards, sign in as an administrator, open **Admin**, **Audit trail**, and press
+**A backup from another release** comes back as that release left it. When your release
+has changed the database since, it cannot use that backup yet. Then the restore ends
+with 3 and not with 0, and the command above does not go on. You have the choice:
+
+- To go on with your release, run `cargo ops upgrade`, as for every
+  [upgrade](#upgrades). It wants a verified backup of today first, and says so.
+- To go back to the release of the backup, follow
+  [RELEASING.md](../RELEASING.md#rolling-back-a-release).
+
+A script can go by how the restore ended:
+
+| It ends with  | What that means                                                                                            |
+| ------------- | ---------------------------------------------------------------------------------------------------------- |
+| 0             | Your release can go on with the data                                                                       |
+| 3             | An earlier release left it. Yours can go on after an upgrade                                               |
+| 4             | A later release left it. Go on with that one, as the restore says. Yours does not know what it has changed |
+| anything else | Something went wrong, and it says what                                                                     |
+
+Afterwards, sign in and open a patient. That the containers run does not mean that
+somebody can work. Then, as an administrator, open **Admin**, **Audit trail**, and press
 **Check the hash chain**. It says whether every entry it has read is as it was written.
 
 To restore beside the live database, so you can look before committing:
@@ -401,6 +416,8 @@ To restore beside the live database, so you can look before committing:
 ```bash
 cargo ops restore --into openrunic_check
 ```
+
+That ends with 0 when all of it is there, whichever release left it.
 
 Measured on the demo practice (1,467 rows, 65 tables): the backup takes 0.4
 seconds, verifying it takes 0.7 seconds, and restoring takes 0.7 seconds. A real
@@ -440,6 +457,9 @@ cargo ops upgrade --apply    # does it
 changes are pending and, importantly, whether they can be applied while people are
 working. When it says that the release waits for a setting, `cargo ops setup` makes
 that one and leaves the rest of `.env` alone.
+
+Afterwards, sign in and open a patient. The upgrade is complete when the containers
+answer, and that does not mean that somebody can work.
 
 **An upgrade will not start without a backup behind it.** When the database holds
 rows, the newest backup in `OPENRUNIC_BACKUP_DIR` has to be whole, verified and

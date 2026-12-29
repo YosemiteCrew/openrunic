@@ -1,7 +1,7 @@
 //! Whether a release can be put in while people work, and that nothing is ever put in by somebody who
 //! only wanted to look. A mistake here does not crash: it turns the safe command into the other one.
 
-use std::fs;
+use std::{fs, process::Command};
 
 use jiff::SignedDuration;
 use openrunic_ops::{
@@ -10,7 +10,7 @@ use openrunic_ops::{
 };
 use openrunic_schema::Instant;
 
-use crate::support::{Database, Installation, MIGRATIONS, PRACTICE, one_at_a_time};
+use crate::support::{Database, Folder, Installation, MIGRATIONS, PRACTICE, one_at_a_time};
 
 const MAKES: &str = r#"CREATE TABLE "Encounter" ("id" TEXT NOT NULL, "note" TEXT);"#;
 const ADDS: &str = r#"ALTER TABLE "Encounter" ADD COLUMN "summary" TEXT;"#;
@@ -30,6 +30,7 @@ fn plan(release: &[(&str, &str)], applied: &[&str]) -> Plan {
 #[test]
 fn a_release_that_only_adds_is_put_in_while_people_work() {
     let current = "The database schema is already current; only the images change.";
+    let nothing = "This release has nothing to apply; only the images change.";
     let two = "All 2 pending migration(s) are additive. The running version goes on serving while \
                they are applied, and the containers are replaced after that.";
     let release = [("1_a", MAKES), ("2_b", ADDS), ("3_c", "")];
@@ -39,12 +40,15 @@ fn a_release_that_only_adds_is_put_in_while_people_work() {
         // They need not have been applied in the order they have now,
         (&["3_c"], &["1_a", "2_b"], two),
         // and one that only a later release knows is not pending.
-        (&["1_a", "2_b", "3_c", "4_d"], &[], current),
+        (&["1_a", "2_b", "3_c", "4_d"], &[], nothing),
+        (&["3_c", "4_d"], &["1_a", "2_b"], two),
     ];
     for (applied, pending, reason) in plans {
         let plan = plan(&release, applied);
         assert_eq!(plan.pending, pending);
         assert_eq!(plan.destructive, [""; 0]);
+        let later = applied.iter().filter(|name| **name == "4_d");
+        assert_eq!(plan.unknown, later.copied().collect::<Vec<_>>());
         assert!(!plan.needs_a_window());
         assert_eq!(plan.reason(), reason);
     }
@@ -166,6 +170,7 @@ Upgrade pre-flight
   ok    database reachable     2 migration(s) already applied
   ok    pending migrations     1: 20260104000000_index
   ok    migration safety       every pending migration is additive
+  ok    later release          none has changed this database
   {backup}
   ok    settings               this release has all it needs
 
@@ -269,6 +274,7 @@ fn an_empty_database_has_nothing_to_lose() {
   ok    database reachable     0 migration(s) already applied
   ok    pending migrations     3: 20260101000000_init, 20260102000000_add, 20260104000000_index
   ok    migration safety       every pending migration is additive
+  ok    later release          none has changed this database
   ok    data at risk           0 rows across 1 tables; no backup in ~/backups
   ok    settings               this release has all it needs
 ";
@@ -287,6 +293,7 @@ fn a_release_that_breaks_the_running_version_says_how_to_go_about_it() {
     let installation = installation(&database, &drops);
     let expected = "
   WARN  migration safety       destructive: 20260105000000_drop
+  ok    later release          none has changed this database
   ok    data at risk           0 rows across 1 tables; no backup in ~/backups
   ok    settings               this release has all it needs
 
@@ -359,17 +366,113 @@ fn whoever_goes_back_builds_the_release_they_go_back_to() {
     let (_, operators) = releasing.split_once("\n**For operators.**").unwrap();
     let steps = operators.split("```").nth(1).unwrap();
     let steps: Vec<_> = steps.lines().skip(1).collect();
-    // Each waits for the one before it. What a restore that fails says to run is only in the release
-    // somebody goes back from.
     let expected = [
         "docker compose stop web api &&",
         // By the release somebody goes back from, because an older one does not give the API its rights. And
         // by its name, because the newest backup can be from after the upgrade.
-        "  cargo ops restore backups/openrunic-<before the upgrade>.manifest.json --yes &&",
+        "  { cargo ops restore backups/openrunic-<before the upgrade>.manifest.json --yes || [ $? -eq 3 ]; } &&",
         "  git checkout api-v<previous> &&",
         "  docker compose up --detach --build --wait",
     ];
     assert_eq!(steps, expected);
+}
+
+#[test]
+fn what_the_guides_say_to_run_goes_by_how_the_restore_ended() {
+    // Each step waits for the one before it. What a restore that fails says to run is only in the release that
+    // somebody goes back from. And no release is started on what another one has left.
+    let stop = "docker compose stop web api";
+    let back = [
+        "git checkout api-v0.5.0",
+        "docker compose up --detach --build --wait",
+    ];
+    let guides = [
+        (
+            "RELEASING.md",
+            "\n**For operators.**",
+            &[stop][..],
+            &back[..],
+            &back[..],
+        ),
+        (
+            "docs/self-hosting.md",
+            "\n### Restore\n",
+            &[],
+            &["docker compose restart api"],
+            &[],
+        ),
+        (
+            "docs/ops-runbook.md",
+            "\n`cargo ops restore --yes` restores",
+            &[],
+            &["docker compose restart api"],
+            &[],
+        ),
+    ];
+    for (path, part, first, then, earlier) in guides {
+        let page = page(path);
+        let (_, part) = page.split_once(part).unwrap();
+        let mut blocks = part.split("```bash\n").skip(1);
+        let steps = blocks
+            .find_map(|block| {
+                let (block, _) = block.split_once("```").unwrap();
+                let (_, restore) = block.split_once("cargo ops restore")?;
+                // In the drill something else comes before it.
+                Some(if first.is_empty() {
+                    format!("cargo ops restore{restore}")
+                } else {
+                    block.replace("<before the upgrade>", "20260101T000000Z")
+                })
+            })
+            .unwrap()
+            .replace("<previous>", "0.5.0");
+        for (code, after) in [(0, then), (3, earlier), (4, &[]), (1, &[])] {
+            let folder = Folder::new();
+            let log = "echo \"${0##*/} $*\" >> \"${0%/*}/../log\"";
+            folder.program("docker", log);
+            folder.program("git", log);
+            folder.program("cargo", &format!("{log}\nexit {code}"));
+            let mut shell = Command::new("/bin/sh");
+            shell.args(["-c", &steps]).current_dir(folder.path());
+            shell.env("PATH", folder.path().join("bin"));
+            shell.output().unwrap();
+            let ran = folder.read("log");
+            let ran: Vec<_> = ran
+                .lines()
+                .filter(|line| !line.starts_with("cargo ops restore "))
+                .collect();
+            assert_eq!(ran, [first, after].concat(), "{path} after {code}");
+        }
+    }
+}
+
+#[test]
+fn a_release_is_not_put_in_after_a_later_one_unless_somebody_insists() {
+    let database = Database::new(PRACTICE);
+    let installation = installation(&database, &RELEASE[..1]);
+    let last = format!("{MIGRATIONS}/20260102000000_add");
+    fs::remove_dir_all(installation.folder.path().join(last)).unwrap();
+    backed_up(&installation, 0, &WHOLE);
+
+    let said = installation.run(&["upgrade", "--apply"]).refused();
+    let line = "\n  WARN  later release          one has applied 20260102000000_add\n";
+    assert!(said.contains(line), "{said}");
+    let expected = "
+  path: no window needed
+  This release has nothing to apply; only the images change.
+
+  later release did not pass.
+    Check that release out. This one can only go on when that one has removed and narrowed nothing, which its notes say.
+
+  Nothing has been applied. Re-run with --apply --force to override.
+";
+    assert!(said.ends_with(expected), "{said}");
+    assert_eq!(installation.started(), [""; 0]);
+
+    let said = installation
+        .run(&["upgrade", "--apply", "--force"])
+        .succeeded();
+    assert!(said.ends_with("\nUpgrade complete in 0.0s.\n"), "{said}");
 }
 
 #[test]

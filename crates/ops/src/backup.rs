@@ -13,12 +13,13 @@ use openrunic_schema::Instant as Moment;
 use sha2::{Digest, Sha256};
 
 use crate::{
-    Arguments, Check, Error, Output,
+    Arguments, Check, Ended, Error, Output,
     installation::{Installation, MIGRATIONS},
     manifest::{self, FORMAT, Manifest},
     megabytes, migrations,
     postgres::checked,
     seconds, typed_path,
+    upgrade::Plan,
 };
 
 /// What a backup is called, after the moment it was taken. Sorted by name they are sorted by age.
@@ -293,7 +294,7 @@ fn marker(manifest: &Path) -> Option<PathBuf> {
 }
 
 /// Replaces a database with a backup.
-pub(crate) fn restore(arguments: &Arguments, output: &mut Output) -> Result<bool, Error> {
+pub(crate) fn restore(arguments: &Arguments, output: &mut Output) -> Result<Ended, Error> {
     let installation = Installation::open()?;
     let settings = &installation.settings;
     // Without a name after it, the flag must not come to mean the live database.
@@ -314,7 +315,7 @@ pub(crate) fn restore(arguments: &Arguments, output: &mut Output) -> Result<bool
              Re-run with --yes when that is what you want, or use --into <database>\n\
              to restore alongside the live one instead."
         ));
-        return Ok(false);
+        return Ok(Ended::NotDone);
     }
     output.line(format_args!("Restoring {}", backup.archive.display()));
     output.line(format_args!("  into database {into}"));
@@ -338,6 +339,15 @@ pub(crate) fn restore(arguments: &Arguments, output: &mut Output) -> Result<bool
         installation.restore(&backup.archive, into)?;
         None
     };
+    // To count what came back can take a while and break off. Whoever is left with that has to know this.
+    if let Some(old) = replaced {
+        let user = &settings.user;
+        output.line(format_args!(
+            "\nThe database that was replaced is still there, as {old}.\n\
+             It takes up room. When nobody needs it any more:\n\
+             `docker compose exec postgres dropdb -U {user} {old}`."
+        ));
+    }
 
     let mut session = installation.session(into)?;
     let restored: u64 = session.row_counts()?.values().sum();
@@ -348,14 +358,6 @@ pub(crate) fn restore(arguments: &Arguments, output: &mut Output) -> Result<bool
     output.line(format_args!("  manifest recorded {recorded} rows"));
     if !is_complete {
         output.line("\n  WARNING: the row count does not match the manifest.");
-    }
-    if let Some(old) = replaced {
-        let user = &settings.user;
-        output.line(format_args!(
-            "\nThe database that was replaced is still there, as {old}.\n\
-             It takes up room. When nobody needs it any more:\n\
-             `docker compose exec postgres dropdb -U {user} {old}`."
-        ));
     }
 
     // A new database knows nothing of the role the API connects as, and an earlier release may not
@@ -371,14 +373,22 @@ pub(crate) fn restore(arguments: &Arguments, output: &mut Output) -> Result<bool
     }
     let is_done = is_complete && is_usable;
     if !is_live {
-        return Ok(is_done);
+        return Ok(is_done.into());
     }
 
     // Whoever goes back to a backup may be doing so because of a migration. So none is applied here,
     // and what comes next is for them to say.
     let applied = session.applied_migrations()?;
-    let names = release.iter().map(|migration| &migration.name);
-    let new = names.filter(|name| !applied.contains(name)).count();
+    let plan = Plan::new(&migrations::lint(&release), &applied);
+    let (new, unknown) = (plan.pending.len(), plan.unknown.len());
+    if unknown > 0 {
+        output.line(format_args!(
+            "\nThe backup has {unknown} migration(s) that this release does not know, so it is from a\n\
+             later one. To go on with that one, check it out and run\n\
+             `docker compose up --detach --build`. This one can only go on when that one has\n\
+             removed and narrowed nothing, which its notes say."
+        ));
+    }
     if new > 0 {
         output.line(format_args!(
             "\nThis release has {new} migration(s) that the backup does not have, and none was\n\
@@ -389,7 +399,12 @@ pub(crate) fn restore(arguments: &Arguments, output: &mut Output) -> Result<bool
     } else if is_usable {
         output.line("\nRestart the stack so the API reconnects: `docker compose restart api`.");
     }
-    Ok(is_done)
+    Ok(match (is_done, unknown, new) {
+        (false, ..) => Ended::NotDone,
+        (true, 0, 0) => Ended::Done,
+        (true, 0, _) => Ended::Earlier,
+        (true, ..) => Ended::Later,
+    })
 }
 
 /// Restores an archive beside the live database, and only then gives it the name of that one. Answers what

@@ -17,13 +17,16 @@ use crate::{
     seconds,
 };
 
-/// The migrations a database does not have yet, and what it takes to apply them.
+/// How a release and a database differ, and what it takes to bring them together.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Plan {
-    /// Their names, in the order they will be applied.
+    /// The migrations that the database does not have yet, in the order they will be applied.
     pub pending: Vec<String>,
     /// Those among them that would break the version that is running.
     pub destructive: Vec<String>,
+    /// Those that only the database has. A later release has applied them, and this one does not know what
+    /// they have changed.
+    pub unknown: Vec<String>,
 }
 
 impl Plan {
@@ -38,10 +41,16 @@ impl Plan {
                 .filter(|migration| !applied.contains(&migration.name))
         };
         let destructive = pending().filter(|migration| !migration.findings.is_empty());
+        let is_known = |name: &str| release.0.iter().any(|migration| migration.name == name);
         Self {
             pending: pending().map(|migration| migration.name.clone()).collect(),
             destructive: destructive
                 .map(|migration| migration.name.clone())
+                .collect(),
+            unknown: applied
+                .iter()
+                .filter(|name| !is_known(name))
+                .cloned()
                 .collect(),
         }
     }
@@ -56,7 +65,10 @@ impl Plan {
     #[must_use]
     pub fn reason(&self) -> String {
         match (self.pending.len(), self.destructive.len()) {
-            (0, _) => "The database schema is already current; only the images change.".to_owned(),
+            (0, _) if self.unknown.is_empty() => {
+                "The database schema is already current; only the images change.".to_owned()
+            }
+            (0, _) => "This release has nothing to apply; only the images change.".to_owned(),
             (pending, 0) => format!(
                 "All {pending} pending migration(s) are additive. The running version goes on serving \
                  while they are applied, and the containers are replaced after that."
@@ -126,7 +138,7 @@ const AT_RISK: &str = "data at risk";
 
 /// Everything that is looked at before the first migration is applied. A run that stops in the
 /// middle leaves tables that fit neither release, so it is better not to start.
-fn preflight(installation: &Installation) -> Result<(Plan, [Check; 5]), Error> {
+fn preflight(installation: &Installation) -> Result<(Plan, [Check; 6]), Error> {
     let release = migrations::read(&installation.root.join(MIGRATIONS))?;
     let settings = &installation.settings;
     // A database that does not answer ends it here. Nothing below could be said without one.
@@ -164,6 +176,19 @@ fn preflight(installation: &Installation) -> Result<(Plan, [Check; 5]), Error> {
             },
             fix: Some(
                 "Follow \"When the plan is destructive\" under Upgrades in docs/ops-runbook.md.",
+            ),
+        },
+        // The way back from a release is in RELEASING.md. It is not an upgrade to the one before.
+        Check {
+            name: "later release",
+            is_ok: plan.unknown.is_empty(),
+            detail: match plan.unknown.as_slice() {
+                [] => "none has changed this database".to_owned(),
+                unknown => format!("one has applied {}", list(unknown)),
+            },
+            fix: Some(
+                "Check that release out. This one can only go on when that one has removed and \
+                 narrowed nothing, which its notes say.",
             ),
         },
         // It does not take the backup itself. One that was taken by what is about to change the

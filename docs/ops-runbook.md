@@ -168,17 +168,24 @@ cargo ops backup
 cargo ops verify-backup
 docker compose exec -T postgres psql -U openrunic -d postgres \
   -v ON_ERROR_STOP=1 -c 'DROP DATABASE openrunic WITH (FORCE);'
-cargo ops restore --yes
-docker compose restart api
+cargo ops restore --yes && docker compose restart api
 ```
 
 The target is fifteen minutes end to end. CI holds `cargo ops verify-backup` to it.
+
+On every change CI does this drill, signs in to the staff app and reads patients and
+payments. Then it does so twice more. Once it goes back from a release that has taken
+something away, as [RELEASING.md](../RELEASING.md#rolling-back-a-release) says, and once
+it restores what an earlier release has left and upgrades that to this one.
 
 A backup holds no rights of the role that the API connects as, so every restore
 gives them in the database it has made. It runs the `migrate` image with the
 command `grant`, which does what `migrate` does at its end and applies nothing.
 So the backup of an earlier release stays what that release can use. Which of the
-two releases to go on with is for the operator to say, and the restore says how.
+two releases to go on with is for the operator to say, and the restore says how. So
+that a script does not take it for a practice this release can use, it ends with 3 when
+the backup lacks a migration of this release, and with 4 when it has one that this
+release does not know.
 
 ### The files behind documents
 

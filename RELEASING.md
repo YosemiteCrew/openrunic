@@ -240,7 +240,9 @@ that points anywhere else.
    to use instead.
 
 2. Revert the change on `dev` with a pull request (`git revert -m 1 <merge commit>` for a merged
-   pull request), bump the patch version in the same pull request, and write its notes file.
+   pull request), bump the patch version in the same pull request, and write its notes file. A
+   migration of the bad release stays, and a new one takes back what it did. Whoever has installed that
+   release has it in the database.
 3. Promote and run the Release workflow as usual. The fix reaches operators as a new version, with
    its own images and provenance.
 
@@ -249,7 +251,7 @@ the way back. Many releases do not need the second line, as it says below:
 
 ```bash
 docker compose stop web api &&
-  cargo ops restore backups/openrunic-<before the upgrade>.manifest.json --yes &&
+  { cargo ops restore backups/openrunic-<before the upgrade>.manifest.json --yes || [ $? -eq 3 ]; } &&
   git checkout api-v<previous> &&
   docker compose up --detach --build --wait
 ```
@@ -262,6 +264,19 @@ The restore comes before the checkout. It gives the role that the API connects a
 restored database and applies nothing to it, which an older release may not do. The images have the same
 names in every release, so without `--build` the bad one would start again.
 
+A restore ends with 3 when the data is back and the release that is checked out has migrations which it
+does not have. That is the release you are leaving, so the commands go on. It ends with 0 when the backup
+has them all. The commands go on then as well, and that is right when the release you are leaving has
+brought none. When it has brought one, that backup is from after the upgrade: check the same release out
+again, and run the commands with the name of the backup from before.
+
+With anything else, nothing after it is run. Unless it names a database that was replaced, none was, and
+`docker compose start api web` brings back the version that ran. When it names one, go by what it says
+after that.
+
+Afterwards sign in and open a patient. That the containers are healthy means that they answer, and not
+that somebody can work.
+
 Most releases only add to the database, and the previous version runs unchanged against the newer
 schema, so the restore is often unnecessary: check out the previous tag, build it and start it. When a release
 removed or narrowed something, its notes say so, and going back means restoring the backup taken
@@ -271,5 +286,7 @@ full.
 
 **What is tested.** CI restores a backup into an empty database on every change and fails if that
 takes longer than fifteen minutes, and it checks that the upgrade pre-flight refuses to start
-without a backup. The maintainer steps above are ordinary pull requests and the ordinary Release
-workflow, so they pass through the same gates as any release.
+without a backup. It also goes the way for operators above, back from a release that has taken
+something away, and it goes on with this release from what an earlier one has left. After each of them
+it signs in to the staff app and reads patients and payments. The maintainer steps above are ordinary
+pull requests and the ordinary Release workflow, so they pass through the same gates as any release.

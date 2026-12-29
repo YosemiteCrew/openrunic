@@ -18,6 +18,19 @@ that is.
 It ends with 0 when it did what it is for and with 1 when not. What it did and what it found is on
 standard output, and the reason why it had to stop on standard error.
 
+Only `restore` over the live database knows more answers. For whoever starts something next it is not enough
+that all of the backup is back:
+
+| It ends with | What the backup and this release have                                | Who can go on with the data                                     |
+| ------------ | -------------------------------------------------------------------- | --------------------------------------------------------------- |
+| 0            | The same migrations                                                  | This release                                                    |
+| 3            | The backup lacks some of this release, so an earlier one has left it | That one, and this one after an upgrade                         |
+| 4            | The backup has some that this release does not know                  | A later one, and this one only when that has taken nothing away |
+
+After a 3, `docker compose up` would apply what is missing without any of the checks of `upgrade`, and
+`docker compose restart` would start this release on tables that it does not know. After a 4, nothing here can
+say whether this release still finds what it reads.
+
 ## What it works on
 
 The installation it was built in or, when that is none, the one around the folder it is called from.
@@ -103,6 +116,7 @@ containers after them, so the version that is running never misses anything. It 
 first step when
 
 - a migration is destructive,
+- a later release has changed the database,
 - there is data, and the newest backup is not whole, not verified or more than a day old, or
 - the containers of the release would not start because a setting waits for its value.
 

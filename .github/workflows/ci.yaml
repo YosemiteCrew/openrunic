@@ -465,6 +465,9 @@ jobs:
     name: Backup and restore drill
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      # The staff app takes the people of the demo practice with this and not without, as docs/demo.md says.
+      OPENRUNIC_DEMO_MODE: 'true'
 
     steps:
       - name: Checkout
@@ -514,20 +517,59 @@ jobs:
         run: |
           docker compose exec -T postgres psql -U openrunic -d postgres \
             -v ON_ERROR_STOP=1 -c 'DROP DATABASE openrunic WITH (FORCE);'
+          # It has to end with 0 here, and in the steps below with 3.
           cargo ops restore --yes
+          docker compose restart api
+          # Without `migrate`, which would give the API its rights if the restore had not.
+          docker compose up --detach --wait --no-deps api web
 
       # That the rows are back is not enough. The API connects with a role of its own, and nobody sees a
-      # patient before that one has its rights again. The restart is what the restore says comes next.
-      - name: Read a patient of the practice that came back
-        env:
-          # As in the drill above.
-          DEMO_TOKEN: dev-frontdesk-a
+      # patient before that one has its rights again.
+      - name: Somebody can work with what came back
+        uses: ./.github/actions/sign-in
+
+      # The way for operators under "Rolling back a release" in RELEASING.md. The later release is this one
+      # with another migration, which takes away what a page reads. To take that out again is to check out
+      # the one before it.
+      - name: Go back from a later release
         run: |
-          docker compose restart api
-          docker compose up --detach --wait api
-          curl -sS --fail-with-body --header "Authorization: Bearer $DEMO_TOKEN" \
-            'http://localhost:4000/bff/v0/patients?pageSize=1' > "$RUNNER_TEMP/patients.json"
-          jq --exit-status '.data | length > 0' "$RUNNER_TEMP/patients.json"
+          later=crates/database/migrations/99990101000000_later
+          mkdir "$later"
+          echo 'ALTER TABLE "Patient" RENAME COLUMN "familyName" TO "later";' > "$later/migration.sql"
+          docker compose exec -T postgres psql -U openrunic -d openrunic \
+            -v ON_ERROR_STOP=1 < "$later/migration.sql"
+          docker compose stop web api
+          if cargo ops restore --yes || (( $? != 3 )); then
+            echo "::error::Restoring what an earlier release has left did not end with 3."
+            exit 1
+          fi
+          rm -r "$later"
+          docker compose up --detach --build --wait
+
+      - name: Somebody can work with the release before
+        uses: ./.github/actions/sign-in
+
+      # Without these two migrations the database is what 0.5.0 leaves. Nothing builds on them, so they can be
+      # taken out by themselves, also when there are later ones.
+      - name: Go on with what an earlier release has left
+        run: |
+          docker compose exec -T postgres psql -U openrunic -d openrunic -v ON_ERROR_STOP=1 <<'SQL'
+          ALTER TABLE "Payment" DROP COLUMN "settles";
+          DELETE FROM "_prisma_migrations"
+           WHERE "migration_name" IN ('20261227100000_payment_settles', '20261227120000_fill_in_old_rows');
+          SQL
+          cargo ops backup
+          cargo ops verify-backup
+          docker compose exec -T postgres psql -U openrunic -d postgres \
+            -v ON_ERROR_STOP=1 -c 'DROP DATABASE openrunic WITH (FORCE);'
+          if cargo ops restore --yes || (( $? != 3 )); then
+            echo "::error::Restoring what an earlier release has left did not end with 3."
+            exit 1
+          fi
+          cargo ops upgrade --apply
+
+      - name: Somebody can work after the upgrade
+        uses: ./.github/actions/sign-in
 
       - name: Say what the containers said
         if: failure()

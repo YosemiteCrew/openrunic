@@ -1,0 +1,36 @@
+name: Sign in
+description: >
+  Signs in to the staff app of the installation on this machine, as somebody of the demo practice, and
+  reads its patients and its payments. That the containers are healthy means that they answer, and not
+  that somebody can work.
+
+runs:
+  using: composite
+  steps:
+    - name: Sign in, and read patients and payments
+      shell: bash
+      env:
+        # A name and not a credential. It stands for a person of the demo practice, and the staff app takes it
+        # only with the setting in docs/demo.md. It is a variable because a word right behind `token=` is what
+        # a secret scanner looks for, and one that has learnt to pass over this file would be worse than none.
+        DEMO_TOKEN: dev-biller-a
+        WEB: http://localhost:3000
+      run: |
+        set -euo pipefail
+        there=$(mktemp -d)
+        # It takes a form only from a page of its own, and answers with where to go next.
+        said=$(curl -sS --cookie-jar "$there/cookies" --header "Origin: $WEB" \
+          --data-urlencode "token=$DEMO_TOKEN" --output "$there/page" --write-out '%{http_code}' "$WEB/sign-in")
+        if [[ $said != 303 ]]; then
+          echo "::error::Nobody can sign in. The staff app answered $said."
+          exit 1
+        fi
+        for page in patients billing/payments; do
+          curl -sS --fail --cookie "$there/cookies" "$WEB/$page" > "$there/page"
+          # Somebody of the demo practice, as both pages list them. The bracket belongs to it: the field that
+          # searches for patients has the same name as an example, and is there without any patient.
+          if ! grep -qF 'Patientsson, Tess<' "$there/page"; then
+            echo "::error::Nobody of the demo practice is on /$page."
+            exit 1
+          fi
+        done

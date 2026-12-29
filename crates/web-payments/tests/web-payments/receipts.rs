@@ -3,7 +3,7 @@
 use openrunic_api_payments::path;
 use openrunic_app_core::testing::{Role, Visitor};
 use openrunic_database::Filter;
-use openrunic_database::tables::financial::{PaymentAllocation, PaymentStatus};
+use openrunic_database::tables::financial::{PaymentAllocation, PaymentSource, PaymentStatus};
 use serde_json::json;
 
 use crate::support::{NOBODY, Office, markup, office, page, print_button, stand_in};
@@ -155,6 +155,35 @@ async fn a_refund_is_recorded_with_its_reason() {
     assert_eq!(office.now(statement.id).await.balance_cents, 7_800);
 }
 
+/// Whoever counts cash and takes a payment back in between goes on with cash, whichever way they leave the question.
+#[tokio::test]
+async fn a_look_at_a_receipt_and_taking_it_back_keep_the_method() {
+    let office = office().await;
+    let payment = office.receipt("RCP-70399").await.id;
+    let there = format!("{PAYMENTS}?method=CASH&receipt={payment}");
+    let mut visitor = office.at(&there).await;
+    visitor.press(Role::Link.named("Close")).await;
+    assert!(visitor.find("Cash").is_on());
+
+    visitor.open(&there).await;
+    visitor.press("Refund payment").await;
+    visitor.press("Keep payment").await;
+    visitor.press("Refund payment").await;
+    visitor.press("Refund payment").await;
+    assert_eq!(visitor.status(), 422);
+    visitor.fill("Why it is refunded", "Paid twice");
+    office.api.is_silent("GET", &path::payment(payment));
+    visitor.press("Refund payment").await;
+    visitor.does_not_see("$45.00 refunded");
+    let read = office.demo.signed_in_as("biller");
+    let read = read.get(&path::payment(payment)).await.text();
+    let read: serde_json::Value = serde_json::from_str(&read).unwrap();
+    office.api.answers("GET", &path::payment(payment), &read);
+    visitor.press("Try again").await;
+    visitor.sees("$45.00 refunded");
+    assert!(visitor.find("Cash").is_on());
+}
+
 #[tokio::test]
 async fn a_payment_is_taken_back_once() {
     let office = office().await;
@@ -283,7 +312,8 @@ fn taken(method: &str, status: &str, cents: i32) -> serde_json::Value {
         "patientId": null, "payerId": null, "remittanceId": null,
         "source": "PATIENT", "method": method, "status": status,
         "amountCents": cents, "currency": "USD", "reference": null, "adapterRef": null,
-        "receivedAt": "2026-08-12T08:00:00.000Z", "postedAt": null, "postedById": null, "note": null,
+        "receivedAt": "2026-08-12T08:00:00.000Z", "postedAt": null, "postedById": null,
+        "settles": false, "note": null,
         "createdAt": "2026-08-12T08:00:00.000Z", "updatedAt": "2026-08-12T08:00:00.000Z",
     })
 }
@@ -326,6 +356,148 @@ async fn the_day_is_summed_up_by_the_way_it_was_paid() {
             .count(),
         1
     );
+}
+
+/// Nobody here knows what an amount in one currency is worth in another, so every sum has one for each.
+#[tokio::test]
+async fn what_was_taken_in_two_currencies_is_two_amounts() {
+    let (api, _, mut visitor) = stand_in().await;
+    let mut in_euros = taken("CARD", "POSTED", 3_800);
+    in_euros["currency"] = json!("EUR");
+    let payments = [
+        taken("CARD", "POSTED", 8_450),
+        in_euros,
+        taken("CASH", "POSTED", 500),
+    ];
+    api.answers("GET", path::PAYMENTS, &page(&payments));
+    visitor.open(PAYMENTS).await;
+    let today = visitor.find(Role::Region.named("Taken today")).text();
+    assert_eq!(
+        today,
+        "Today Taken today Card 38.00 euros 84.50 US dollars Cash 5.00 US dollars Total 38.00 euros 89.50 US dollars"
+    );
+}
+
+/// The names of the receipts in the list, from the top.
+fn recent(visitor: &Visitor) -> Vec<String> {
+    let recent = visitor.find(Role::Region.named("Recent"));
+    let receipts = recent.all(Role::Link);
+    receipts.iter().map(|receipt| receipt.name()).collect()
+}
+
+/// Whoever pays through a payment service comes to the desk with a question about it like anybody else.
+#[tokio::test]
+async fn a_payment_that_came_through_a_payment_service_has_a_receipt_like_any_other() {
+    let office = office().await;
+    let mut visitor = office.at(PAYMENTS).await;
+    let today = |visitor: &Visitor| visitor.find(Role::Region.named("Taken today")).text();
+    let at_the_desk = today(&visitor);
+    let patient = office.statement(31_000).await.patient_id;
+    let biller = office.demo.signed_in_as("biller");
+    for (cents, day) in [(2_500, "2026-08-12"), (1_700, "2026-04-17")] {
+        let payment = json!({
+            "patientId": patient, "source": "ADAPTER", "method": "CARD", "status": "POSTED",
+            "amountCents": cents, "adapterRef": format!("test-{cents}"),
+            "receivedAt": format!("{day}T09:00:00.000Z"),
+        });
+        assert_eq!(biller.post(path::PAYMENTS, &payment).await.status, 201);
+    }
+    visitor.open(PAYMENTS).await;
+    let recent = recent(&visitor);
+    assert_eq!(recent.len(), 11, "{recent:?}");
+    assert!(
+        recent[0].contains("Stubbins, Dummonde") && recent[0].contains("25.00 US dollars 12 Aug"),
+        "{recent:?}"
+    );
+    // Each stands where its day is, and not behind those that were taken at the desk.
+    assert!(recent[8].contains("17.00 US dollars 17 Apr"), "{recent:?}");
+    assert!(recent[9].contains("RCP-70371"), "{recent:?}");
+    // Nobody at the desk has taken it.
+    assert_eq!(today(&visitor), at_the_desk);
+
+    visitor.press("Open the last receipt").await;
+    visitor.find(Role::Dialog).says("25.00 US dollars");
+    visitor.press("Refund payment").await;
+    visitor.press("Keep payment").await;
+    visitor.press("Void payment").await;
+    visitor.fill("Why it is void", "Returned by the bank");
+    visitor.press("Void payment").await;
+    visitor.sees("$25.00 voided");
+    let payments = office.payments().await.into_iter();
+    let voided: Vec<_> = payments
+        .filter(|payment| payment.source == PaymentSource::Adapter)
+        .map(|payment| (payment.amount_cents, payment.status))
+        .collect();
+    let expected = [
+        (2_500, PaymentStatus::Voided),
+        (1_700, PaymentStatus::Posted),
+    ];
+    assert_eq!(voided, expected);
+}
+
+/// A payment service also records what has not come yet and what never did. In the list that must not look like money.
+#[tokio::test]
+async fn a_payment_that_has_not_come_says_so_in_the_list_and_on_its_receipt() {
+    let office = office().await;
+    let patient = office.statement(31_000).await.patient_id;
+    let biller = office.demo.signed_in_as("biller");
+    for (cents, status, time, says) in [
+        (2_500, None, "09:00", "Not posted yet"),
+        (1_700, Some("FAILED"), "09:30", "Failed, no money was taken"),
+    ] {
+        let mut payment = json!({
+            "patientId": patient, "source": "ADAPTER", "method": "CARD", "amountCents": cents,
+            "receivedAt": format!("2026-08-12T{time}:00.000Z"),
+        });
+        if let Some(status) = status {
+            payment["status"] = json!(status);
+        }
+        assert_eq!(biller.post(path::PAYMENTS, &payment).await.status, 201);
+        let mut visitor = office.at(PAYMENTS).await;
+        let newest = recent(&visitor).remove(0);
+        assert!(newest.ends_with(&format!("12 Aug {says}")), "{newest}");
+        visitor.press("Open the last receipt").await;
+        visitor.find(Role::Dialog).says(says);
+        visitor.finds_no("Void payment");
+        visitor.finds_no("Refund payment");
+    }
+}
+
+/// Fifty stand beside the form, and those are the newest of both kinds. Half a list would look like all of it.
+#[tokio::test]
+async fn the_newest_fifty_of_both_kinds_are_listed_or_none_of_them() {
+    let (api, _, mut visitor) = stand_in().await;
+    visitor.open(PAYMENTS).await;
+    let asked = api.asked();
+    let of = |source: &str| {
+        let mut asked = asked.iter().map(|asked| asked.address.clone());
+        let is_it = |address: &String| address.contains(source) && address.contains("order=desc");
+        asked.find(is_it).unwrap()
+    };
+    let at = |cents: i32, time: &str| {
+        let mut payment = taken("CARD", "POSTED", cents);
+        payment["receivedAt"] = json!(format!("2026-08-12T{time}.000Z"));
+        payment
+    };
+    let desk: Vec<_> = (0..50)
+        .map(|at_desk| at(100 + at_desk, "08:00:00"))
+        .collect();
+    let service = [at(9_000, "09:00:00"), at(9_100, "07:00:00")];
+    api.answers("GET", &of("source=PATIENT"), &page(&desk));
+    api.answers("GET", &of("source=ADAPTER"), &page(&service));
+    visitor.open(PAYMENTS).await;
+    let receipts = recent(&visitor);
+    assert_eq!(receipts.len(), 50);
+    assert!(receipts[0].contains("90.00 US dollars"), "{}", receipts[0]);
+    assert!(!receipts.iter().any(|receipt| receipt.contains("91.00")));
+
+    for source in ["source=PATIENT", "source=ADAPTER"] {
+        api.is_silent("GET", &of(source));
+        visitor.open(PAYMENTS).await;
+        visitor.finds_no(Role::Region.named("Recent"));
+        visitor.sees("so recent payments did not load");
+        api.answers("GET", &of(source), &page(&[]));
+    }
 }
 
 #[tokio::test]

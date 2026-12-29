@@ -1,26 +1,29 @@
 //! Who owes something, for which visits, and what a payment for one of them is applied to.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-use openrunic_api_core::{Ids, Page as Rows, Paging};
+use openrunic_api_core::{Flag, Page as Rows};
 use openrunic_api_patients::path::PATIENTS;
-use openrunic_api_patients::patients::{PatientAnswer, PatientQuery};
+use openrunic_api_patients::patients::PatientAnswer;
 use openrunic_api_payments::lines::{OpenPart, StatementLineAnswer};
 use openrunic_api_payments::path;
 use openrunic_api_payments::payments::NewAllocation;
-use openrunic_api_payments::worklist::{Worklist, WorklistEntry};
+use openrunic_api_payments::worklist::{Worklist, WorklistEntry, WorklistQuery};
 use openrunic_app_core::{Answer, Visit};
 use openrunic_i18n::{Language, say};
 use openrunic_schema::Day;
+use openrunic_web_claims::shared;
 use uuid::Uuid;
 
-/// The names that the API gives in one answer.
-const NAMES: usize = 100;
-
-/// Every statement that somebody has not paid yet.
-pub(crate) async fn worklist(visit: &Visit) -> Answer<Vec<WorklistEntry>> {
-    let worklist: Worklist = visit.get(path::WORKLIST).await?;
-    Ok(worklist.items)
+/// Every statement that somebody has not paid yet and whose account is open to whoever is looking, and how many more there
+/// are in accounts that are not.
+pub(crate) async fn worklist(visit: &Visit) -> Answer<(Vec<WorklistEntry>, u64)> {
+    let query = WorklistQuery {
+        leave_out_closed: Some(Flag::True),
+        ..WorklistQuery::default()
+    };
+    let worklist: Worklist = visit.find(path::WORKLIST, &query).await?;
+    Ok((worklist.items, worklist.left_out.unwrap_or_default()))
 }
 
 /// The visits on a statement, and what is owed for each.
@@ -59,7 +62,10 @@ impl Account {
 pub(crate) fn accounts(statements: Vec<WorklistEntry>) -> Vec<Account> {
     let mut accounts: BTreeMap<(Uuid, String), Vec<WorklistEntry>> = BTreeMap::new();
     for statement in statements {
-        let whose = (statement.patient_id, statement.currency.clone());
+        let whose = (
+            statement.patient_id,
+            statement.currency.to_ascii_uppercase(),
+        );
         accounts.entry(whose).or_default().push(statement);
     }
     let accounts = accounts.into_iter();
@@ -79,15 +85,12 @@ pub(crate) struct People(BTreeMap<Uuid, PatientAnswer>);
 
 impl People {
     pub(crate) async fn of(visit: &Visit, ids: impl IntoIterator<Item = Uuid>) -> Self {
-        let ids: BTreeSet<_> = ids.into_iter().collect();
-        let ids: Vec<_> = ids.into_iter().collect();
-        let mut people = BTreeMap::new();
-        for some in ids.chunks(NAMES) {
-            let some = some.iter().copied();
-            let found: Vec<PatientAnswer> = visit.named(PATIENTS, some).await;
-            people.extend(found.into_iter().map(|patient| (patient.id, patient)));
-        }
-        Self(people)
+        Self::these(visit.named(PATIENTS, ids).await)
+    }
+
+    fn these(patients: Vec<PatientAnswer>) -> Self {
+        let people = patients.into_iter().map(|patient| (patient.id, patient));
+        Self(people.collect())
     }
 
     /// Those of them who are called like this, or whose number has this in it.
@@ -96,23 +99,7 @@ impl People {
         ids: impl IntoIterator<Item = Uuid>,
         words: &str,
     ) -> Answer<Self> {
-        let ids: BTreeSet<_> = ids.into_iter().collect();
-        let ids: Vec<_> = ids.into_iter().collect();
-        let mut people = BTreeMap::new();
-        for some in ids.chunks(NAMES) {
-            let query = PatientQuery {
-                paging: Paging {
-                    page: 1,
-                    page_size: 100,
-                },
-                ids: Some(Ids(some.to_vec())),
-                q: Some(words.to_owned()),
-                ..PatientQuery::default()
-            };
-            let found: Rows<PatientAnswer> = visit.find(PATIENTS, &query).await?;
-            people.extend(found.data.into_iter().map(|patient| (patient.id, patient)));
-        }
-        Ok(Self(people))
+        Ok(Self::these(shared::called(visit, ids, words).await?))
     }
 
     pub(crate) fn get(&self, id: Uuid) -> Option<&PatientAnswer> {

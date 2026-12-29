@@ -1,5 +1,6 @@
 //! The queue of results: what is in it, in which order, and what is said of the rest.
 
+use openrunic_api_core::Principal;
 use openrunic_api_inbox::path::TASKS;
 use openrunic_api_orders::path::{RESULTS, result};
 use openrunic_api_patients::path::PATIENTS;
@@ -8,6 +9,7 @@ use openrunic_app_core::testing::{Role, StandIn, Visitor};
 use openrunic_database::Filter;
 use openrunic_database::tables::inbox::Task;
 use openrunic_database::tables::orders::DiagnosticReport;
+use openrunic_database::tables::practice::User;
 use serde_json::{Value, json};
 
 use crate::support::{
@@ -423,11 +425,67 @@ async fn a_report_that_is_flagged_only_in_its_values_is_not_among_the_normal_one
         listed[2].contains("Culture Blood culture Staphylococcus aureus"),
         "{listed:?}"
     );
+    // Neither a comment nor a word is above or below anything.
+    for (row, name) in [(1, "Flagged as a whole"), (2, "Culture")] {
+        let marked = format!("Flagged by the laboratory Sign {name}");
+        assert!(listed[row].contains(&marked), "{listed:?}");
+    }
     assert!(
         listed[3].contains("Normal panel 1 analyte, all in range"),
         "{listed:?}"
     );
     visitor.find("Sign 1 in-range result");
+}
+
+/// The laboratory knows more than the two limits. Beside "in range" nothing says that the same value is out of it.
+#[tokio::test]
+async fn a_value_that_is_marked_within_its_limits_is_not_called_out_of_range() {
+    let (api, mut visitor) = stand_in().await;
+    let worst = |value: f64, highest: Option<f64>, flag: &str| {
+        let potassium = json!({
+            "display": "Potassium", "valueNumber": value, "unit": "mmol/L",
+            "referenceLow": highest.map(|_| 3.5), "referenceHigh": highest, "abnormalFlag": flag,
+        });
+        json!({ "analyteCount": 1, "mostAbnormal": potassium })
+    };
+    let reports = [
+        report(10, "Marked", worst(5.0, Some(5.1), "ABNORMAL")),
+        report(11, "High", worst(5.6, Some(5.1), "ABNORMAL")),
+        report(14, "Low", worst(3.2, Some(5.1), "ABNORMAL")),
+        report(12, "Critical", worst(5.0, Some(5.1), "CRITICAL")),
+        report(13, "Unlimited", worst(5.6, None, "ABNORMAL")),
+    ];
+    waiting(&api, &reports);
+    visitor.open("/results").await;
+    let listed = rows(&visitor, QUEUE);
+    let of = |name: &str| listed.iter().find(|row| row.contains(name)).unwrap();
+    for (name, words, badge) in [
+        (
+            "Marked",
+            "Potassium 5 mmol/L, in range",
+            "Flagged by the laboratory",
+        ),
+        (
+            "High",
+            "Potassium 5.6 mmol/L, above range",
+            "Above or below range",
+        ),
+        (
+            "Low",
+            "Potassium 3.2 mmol/L, below range",
+            "Above or below range",
+        ),
+        ("Critical", "Potassium 5 mmol/L, in range", "Critical value"),
+        (
+            "Unlimited",
+            "Potassium 5.6 mmol/L",
+            "Flagged by the laboratory",
+        ),
+    ] {
+        let row = of(name);
+        assert!(row.contains(words), "{row}");
+        assert!(row.contains(&format!("{badge} Sign {name}")), "{row}");
+    }
 }
 
 #[tokio::test]
@@ -603,6 +661,54 @@ async fn a_report_with_a_gap_is_not_called_in_range_and_is_read_by_itself() {
     }
 }
 
+/// A culture in words has no limits, and neither has every number. When the laboratory has not said either whether such a
+/// value is normal, only somebody who has read it knows.
+#[tokio::test]
+async fn a_value_that_nobody_has_judged_is_not_called_in_range_and_is_read_by_itself() {
+    let clinic = clinic().await;
+    let everyone = "/results?assignment=everyone";
+    let mut visitor = clinic.doctor(everyone).await;
+    visitor.find("Sign 2 in-range results");
+    let doctor = clinic.demo.signed_in_as("clinician");
+    let patient = clinic.report("Lipid panel").await.patient_id;
+    let culture = json!({ "code": "600-7", "valueText": "Staphylococcus aureus" });
+    let ferritin = json!({ "code": "2276-4", "valueNumber": 4, "unit": "ng/mL" });
+    let judged = with(culture.clone(), json!({ "interpretationCode": "N" }));
+    for (panel, values) in [
+        ("Blood culture", vec![&culture]),
+        ("Iron studies", vec![&ferritin, &culture]),
+        ("Throat swab", vec![&judged]),
+    ] {
+        let analyte = |(sequence, value): (usize, &&Value)| {
+            let place = json!({ "sequence": sequence, "display": panel, "effectiveAt": "2026-08-12T07:05:00.000Z" });
+            with(place, (*value).clone())
+        };
+        let results: Vec<Value> = values.iter().enumerate().map(analyte).collect();
+        let report = json!({ "patientId": patient, "code": "11502-2", "display": panel, "results": results });
+        let answer = doctor.post(RESULTS, &report).await;
+        assert_eq!(answer.status, 201, "{answer}");
+    }
+
+    visitor.open(everyone).await;
+    let listed = rows(&visitor, QUEUE);
+    let says = |panel: &str, line: &str| {
+        let row = listed
+            .iter()
+            .find(|row| row.contains(&format!("{panel} {line} Reported")));
+        row.unwrap_or_else(|| panic!("{panel}: {listed:?}")).clone()
+    };
+    for row in [
+        says("Blood culture", "1 analyte is not known to be in range"),
+        says("Iron studies", "2 analytes are not known to be in range"),
+    ] {
+        assert!(!row.contains("In range"), "{row}");
+    }
+    let judged = says("Throat swab", "1 analyte, all in range");
+    assert!(judged.contains("In range"), "{judged}");
+    // The one that the laboratory calls normal has come to the others, and nothing else.
+    visitor.find("Sign 3 in-range results");
+}
+
 #[tokio::test]
 async fn a_chart_that_is_closed_does_not_hide_the_results_of_the_others() {
     let (api, mut visitor) = stand_in().await;
@@ -637,6 +743,112 @@ async fn a_chart_that_is_closed_does_not_hide_the_results_of_the_others() {
     api.is_silent("GET", &result(id(10)));
     visitor.open("/results").await;
     visitor.sees("No connection to the server");
+}
+
+/// Who can open such a chart, in the words of the page.
+const WHO: &str = "Whoever has seen the patient or is in their care team can open such a chart, and so can everybody \
+    who works at a site where the patient is booked or was within the last year.";
+
+#[tokio::test]
+async fn one_closed_chart_does_not_hide_the_results_of_everyone() {
+    let clinic = clinic().await;
+    let everyone = "/results?assignment=everyone";
+    let mut visitor = clinic.doctor(everyone).await;
+    let open = panels(&visitor);
+    assert!(open[0].contains("Potassium 6.2 mmol/L"), "{open:?}");
+    visitor.sees("7 waiting");
+    visitor.does_not_see("closed to you");
+
+    let gone = clinic.long_gone().await;
+    let signed = "2026-08-12T09:00:00.000Z";
+    for (panel, reviewed_at) in [("Unread panel", None), ("Signed panel", Some(signed))] {
+        let report = json!({
+            "patientId": gone,
+            "code": "24321-2",
+            "display": panel,
+            "abnormalFlag": "CRITICAL",
+            "reviewedAt": reviewed_at,
+        });
+        let _: DiagnosticReport = clinic.demo.insert(&report).await.unwrap();
+    }
+    visitor.open(everyone).await;
+    // The critical value of somebody who is looked after comes first, as before.
+    assert_eq!(panels(&visitor), open);
+    visitor.sees(&format!("{} results", open.len()));
+    visitor.sees(&format!(
+        "2 results are in charts that are closed to you, so they are not shown here. Not signed yet: 1. {WHO}"
+    ));
+    visitor.does_not_see("Unread panel");
+    visitor.does_not_see("Signed panel");
+    // Beside the list stands how many of the whole practice wait, whoever can sign them.
+    visitor.sees("8 waiting");
+
+    // Whoever saw them reads all of it.
+    let bjorn = clinic.demo.id_of::<User>("familyName", "Testberg").await;
+    let there = clinic.demo.signed_in(Principal {
+        subject: bjorn.unwrap().to_string(),
+        ..clinic.demo.principal("clinician")
+    });
+    let theirs = there.get(&format!("{RESULTS}?patientId={gone}")).await;
+    let theirs: Value = theirs.json().unwrap();
+    assert_eq!(theirs["page"]["total"], 2);
+}
+
+/// A task is in the chart of the patient whose report it is about.
+#[tokio::test]
+async fn one_closed_chart_does_not_hide_what_a_team_is_asked_to_look_at() {
+    let clinic = clinic().await;
+    let team = "/results?assignment=team";
+    let mut visitor = clinic.doctor(team).await;
+    let open = panels(&visitor);
+    assert!(!open.is_empty());
+    visitor.does_not_see("cannot be shown here");
+
+    let gone = clinic.long_gone().await;
+    let report = json!({ "patientId": gone, "code": "24321-2", "display": "Unread panel" });
+    let report: DiagnosticReport = clinic.demo.insert(&report).await.unwrap();
+    let task = json!({
+        "patientId": gone,
+        "type": "RESULT",
+        "title": "Unread panel",
+        "assigneeType": "TEAM",
+        "assigneeTeamKey": "nursing",
+        "subjectType": "DiagnosticReport",
+        "subjectId": report.id,
+    });
+    let _: Task = clinic.demo.insert(&task).await.unwrap();
+    visitor.open(team).await;
+    assert_eq!(panels(&visitor), open);
+    visitor.sees(&format!(
+        "1 assigned task is in a chart that is closed to you, so its result is not shown here. {WHO}"
+    ));
+    visitor.does_not_see("Unread panel");
+    // Nobody has looked whether the report is signed, so nothing is said about that.
+    visitor.does_not_see("Not signed yet");
+}
+
+#[tokio::test]
+async fn an_empty_queue_of_everyone_says_that_all_is_reviewed_only_when_nothing_is_left_out() {
+    let (api, mut visitor) = stand_in().await;
+    let everyone = "/results?assignment=everyone";
+    let without = |number: usize| with(page(&[], 0), json!({ "leftOut": number }));
+    api.answers("GET", RESULTS, &without(1));
+    visitor.open(everyone).await;
+    visitor.sees("0 results");
+    visitor.sees(&format!(
+        "1 result is in a chart that is closed to you, so it is not shown here. Not signed yet: 1. {WHO}"
+    ));
+    visitor.does_not_see("All results reviewed");
+    visitor.sees("1 waiting");
+    let asked = queries(&api, RESULTS);
+    let leaves_out = |question: &&String| question.contains("leaveOutClosed=true");
+    assert_eq!(asked.iter().filter(leaves_out).count(), asked.len());
+
+    api.answers("GET", RESULTS, &without(0));
+    visitor.open(everyone).await;
+    visitor.sees("All results reviewed");
+    visitor.sees("0 waiting");
+    visitor.does_not_see("closed to you");
 }
 
 #[tokio::test]

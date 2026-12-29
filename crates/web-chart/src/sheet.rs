@@ -2,6 +2,7 @@
 //! a value.
 
 use maud::{Html, html};
+pub(crate) use openrunic_app_core::seen::{Seen, laid_over, seen};
 use openrunic_app_core::{
     Answer, Change, Form, Link, Message, Mistakes, Page, PostForm, Reply, Visit,
 };
@@ -27,8 +28,11 @@ pub(crate) fn page(visit: &Visit, record: &Record, back: &str, title: &str, body
     }
 }
 
-/// The form itself. What was typed into it outlives the session: whoever was called away in the middle of it finds all
-/// of it again, and nobody has to ask the patient twice.
+/// The form itself. When the session has ended before somebody sends it, the page keeps all of it until they have signed in
+/// again, and nobody has to ask the patient twice.
+///
+/// It keeps what was sent. After fifteen minutes without a sign of anybody the program in the browser empties the page, and
+/// what somebody has typed until then and not sent is gone.
 pub(crate) fn form<V>(t: Language, form: &Form<'_, V>, action: &str, body: Html) -> Html {
     let form = PostForm {
         kept: true,
@@ -50,12 +54,6 @@ pub(crate) fn buttons(t: Language, back: &str, label: &str, press: Press<'_>) ->
             (Button { label, press, ..Button::default() })
         }
     }
-}
-
-/// Which moment of the row is on the page, for [`Reader::seen`]. It is that of the row and never what was sent: whoever
-/// was told that it has changed has it in front of them now.
-pub(crate) fn seen(updated_at: Instant) -> Html {
-    html! { input type="hidden" name="seen" value=(updated_at); }
 }
 
 /// What there is to choose from. `nothing` stands first as long as nothing is recorded: an empty entry in a list of what
@@ -211,8 +209,8 @@ impl Reader {
 
     /// Whether the row is still the one that was on the page. Somebody else may have changed it since, and nobody may
     /// write over what they have not seen.
-    pub fn seen(&mut self, seen: Option<Instant>, updated_at: Instant) {
-        if seen != Some(updated_at) {
+    pub fn seen(&mut self, seen: &Seen, updated_at: Instant) {
+        if !seen.is_of(updated_at) {
             self.mistakes
                 .at("", say!(self.t, "chart.form.mistake.changed"));
         }

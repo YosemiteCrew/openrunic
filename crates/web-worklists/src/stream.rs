@@ -1,6 +1,7 @@
 //! The streams of the inbox: what kind of work an item is, and by when it was promised.
 
 use maud::{Html, html};
+use openrunic_api_core::Permission;
 use openrunic_api_inbox::tasks::TaskAnswer;
 use openrunic_app_core::format;
 use openrunic_database::tables::inbox::TaskType;
@@ -24,7 +25,7 @@ pub(crate) enum Stream {
     Refills,
     /// The note of a colleague that needs a second signature.
     Cosign,
-    /// Everything else that a person has written down for another.
+    /// Everything else: what a person has written down for another, and a form that a patient has sent in.
     Tasks,
 }
 
@@ -62,6 +63,17 @@ impl Stream {
             TaskType::Document | TaskType::Fax | TaskType::PriorAuth | TaskType::ClaimException => {
                 None
             }
+        }
+    }
+
+    /// What somebody has to be allowed to do to finish an item of it.
+    pub(crate) fn needs(self) -> Permission {
+        match self {
+            Self::Results => Permission::ResultWrite,
+            Self::Messages => Permission::MessageWrite,
+            // Only whoever may write in the chart can prescribe, or put their name below a note.
+            Self::Refills | Self::Cosign => Permission::EncounterWrite,
+            Self::Tasks => Permission::TaskWrite,
         }
     }
 

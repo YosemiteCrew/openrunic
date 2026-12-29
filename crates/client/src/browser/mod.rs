@@ -97,6 +97,7 @@ pub fn start() -> Result<(), JsValue> {
     prepare(&document());
     visit::start();
     settle(&Arrival::default(), Place::note());
+    live::take_over();
     Ok(())
 }
 
@@ -229,9 +230,12 @@ fn hear(event: Event) {
         ("keydown", Some(target)) => press(event.unchecked_ref(), target),
         ("submit", Some(form)) => {
             let event: &SubmitEvent = event.unchecked_ref();
+            let form: &HtmlFormElement = form.unchecked_ref();
             let button = event.submitter().map(JsCast::unchecked_into);
-            if visit::send(form.unchecked_ref::<HtmlFormElement>(), button) {
+            if visit::send(form, button) {
                 event.prevent_default();
+            } else {
+                presence::sign_out(form);
             }
         }
         ("input" | "compositionend", Some(field)) => type_into(&event, field.unchecked_ref()),
@@ -323,8 +327,8 @@ fn type_into(event: &Event, field: &Field) {
     }
 }
 
-/// Nobody looks at the page, or nobody is there: no microphone stays open, and no record is read
-/// into a room that somebody has left.
+/// Nobody looks at the page, nobody is there, or somebody signs out: no microphone stays open, and
+/// no record is read into a room that somebody has left.
 fn be_silent() {
     dictation::stop_everything();
     voice::stop_everything();
@@ -335,7 +339,6 @@ fn look_away() {
     if document().hidden() {
         be_silent();
     } else {
-        presence::look();
         connection::check_now();
         time::tick();
     }

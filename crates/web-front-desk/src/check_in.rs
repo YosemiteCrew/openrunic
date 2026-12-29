@@ -18,9 +18,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::clock;
 use crate::day::{ClinicDay, Shown};
-use crate::finding::{self, FIND, Wanted, kept};
+use crate::finding::{self, FIND, Limits, Wanted, kept};
 use crate::schedule::{self, Beside, SCHEDULE};
-use crate::{flow_board, refused, states};
+use crate::{flow_board, refused};
 
 /// The address of the question.
 pub(crate) const CHECK_IN: &str = "/schedule/check-in";
@@ -50,10 +50,15 @@ pub(crate) fn named(
     )
 }
 
-pub(crate) async fn ask(visit: Visit, Asked(shown): Asked<Shown>) -> Answer {
+pub(crate) async fn ask(
+    visit: Visit,
+    Asked(shown): Asked<Shown>,
+    Asked(limits): Asked<Limits>,
+) -> Answer {
     let day = ClinicDay::read(&visit, &shown).await;
     let arrival = Arrival::default();
-    page(&visit, &shown, day, &Form::new(&arrival).named(FORM), false)
+    let form = Form::new(&arrival).named(FORM);
+    page(&visit, &shown, &limits, day, &form, false)
 }
 
 /// The question over the search that is open.
@@ -67,22 +72,36 @@ pub(crate) fn over(
         wanted: Some(wanted.clone()),
         back: false,
     };
-    page(visit, shown, day, &Form::new(&arrival).named(FORM), false)
+    let form = Form::new(&arrival).named(FORM);
+    page(visit, shown, &Limits::default(), day, &form, false)
 }
 
-pub(crate) async fn check_in(Asked(shown): Asked<Shown>, change: Change<Arrival>) -> Answer<Reply> {
+pub(crate) async fn check_in(
+    Asked(shown): Asked<Shown>,
+    Asked(limits): Asked<Limits>,
+    change: Change<Arrival>,
+) -> Answer<Reply> {
     let t = change.t;
     let wanted = change.values.wanted.as_ref();
-    let day = ClinicDay::read(&change, &shown).await;
+    // The search can be open behind the question, with the times that are free.
+    let day = ClinicDay::read_to_book(&change, &shown).await;
+    // The question names the day that it is about. In the addresses that follow, today has no date.
+    let today = clock::day(change.now);
+    let shown = Shown {
+        day: shown.day.filter(|day| *day != today),
+        ..shown
+    };
     if change.values.back {
-        return change.ask(behind(&change, &shown, day, wanted, None)?);
+        return change.ask(behind(&change, &shown, &limits, day, wanted, None)?);
     }
     let day = day?;
     let found = chosen(t, &day, &shown)?;
     let done = match found.status {
+        // The question can have been open since yesterday. Whoever answers it then means somebody else.
+        _ if !day.is_near(found) => Err(refused(say!(t, "schedule.checkIn.otherDay"))),
         // The button was pressed twice, or somebody else was quicker. They are checked in, and that was asked for.
         AppointmentStatus::CheckedIn => Ok(found.clone()),
-        status if states::awaits_check_in(status) => {
+        _ if day.awaits_check_in(found) => {
             let arrives = AppointmentChange {
                 status: Some(AppointmentStatus::CheckedIn),
                 ..AppointmentChange::default()
@@ -95,31 +114,37 @@ pub(crate) async fn check_in(Asked(shown): Asked<Shown>, change: Change<Arrival>
     };
     match done {
         Ok(visit) => {
-            let text = match day.patient(&visit) {
-                Some(patient) => say!(
-                    t,
-                    "schedule.checkIn.toast.message",
-                    name = patient.name.full()
-                ),
-                None => say!(t, "schedule.checkIn.toast.messageUnassigned").to_owned(),
-            };
-            let message = Message {
-                link: Some(Link::new(
-                    say!(t, "schedule.checkIn.toast.openFlowBoard"),
-                    flow_board::of(shown.facility),
-                )),
-                ..Message::done(say!(t, "schedule.checkIn.toast.title"), text)
+            let title = say!(t, "schedule.checkIn.toast.title");
+            let message = if day.is_today() {
+                let text = match day.patient(&visit) {
+                    Some(patient) => say!(
+                        t,
+                        "schedule.checkIn.toast.message",
+                        name = patient.name.full()
+                    ),
+                    None => say!(t, "schedule.checkIn.toast.messageUnassigned").to_owned(),
+                };
+                Message {
+                    link: Some(Link::new(
+                        say!(t, "schedule.checkIn.toast.openFlowBoard"),
+                        flow_board::of(shown.facility),
+                    )),
+                    ..Message::done(title, text)
+                }
+            } else {
+                Message::done(title, say!(t, "schedule.checkIn.notOnBoard"))
             };
             // The sentence of the search is in no address, but what it was read into is.
             let there = match wanted {
                 Some(wanted) => address(&address(FIND, &shown), &wanted.limits()),
-                None => address(SCHEDULE, &shown),
+                None => address(&address(SCHEDULE, &shown), &limits),
             };
             change.done(there, message)
         }
         Err(mistakes) => {
             let form = change.form(&mistakes).named(FORM);
-            change.again(&mistakes, page(&change, &shown, Ok(day), &form, true)?)
+            let page = page(&change, &shown, &limits, Ok(day), &form, true)?;
+            change.again(&mistakes, page)
         }
     }
 }
@@ -130,10 +155,12 @@ fn chosen<'a>(t: Language, day: &'a ClinicDay, shown: &Shown) -> Answer<&'a Appo
     day.visit(shown.visit).ok_or_else(missing)
 }
 
-/// The day, with the search when that is open, and the question over both when there is one.
+/// The day, with the search when that is open, and the question over both when there is one. `limits` are those of a search
+/// that is hidden.
 fn behind(
     visit: &Visit,
     shown: &Shown,
+    limits: &Limits,
     day: Answer<ClinicDay>,
     wanted: Option<&Wanted>,
     question: Option<Html>,
@@ -142,6 +169,7 @@ fn behind(
         return finding::still_open(visit, shown, day, wanted, question);
     }
     let beside = Beside {
+        limits: limits.clone(),
         question,
         ..Beside::default()
     };
@@ -151,6 +179,7 @@ fn behind(
 fn page(
     visit: &Visit,
     shown: &Shown,
+    limits: &Limits,
     day: Answer<ClinicDay>,
     form: &Form<'_, Arrival>,
     is_refused: bool,
@@ -159,15 +188,16 @@ fn page(
     let wanted = form.values.wanted.as_ref();
     // When the day did not come, its page says so and there is nothing to ask about.
     let Ok(read) = &day else {
-        return behind(visit, shown, day, wanted, None);
+        return behind(visit, shown, limits, day, wanted, None);
     };
     let found = chosen(t, read, shown)?;
-    let is_open = states::awaits_check_in(found.status);
+    let is_open = read.awaits_check_in(found);
     if !is_open && !is_refused {
         // An address that was kept asks for nothing that has been done since. What became of the visit stands beside it.
-        return behind(visit, shown, day, wanted, None);
+        return behind(visit, shown, limits, day, wanted, None);
     }
     let described = match read.patient(found) {
+        _ if !read.is_today() => say!(t, "schedule.checkIn.notOnBoard").to_owned(),
         Some(patient) => say!(
             t,
             "schedule.checkIn.describe",
@@ -178,7 +208,7 @@ fn page(
         None => say!(t, "schedule.checkIn.describeUnassigned").to_owned(),
     };
     let label = named(t, read, found, say!(t, "schedule.checkIn.visit"));
-    let schedule = address(SCHEDULE, shown);
+    let schedule = address(&address(SCHEDULE, shown), limits);
     // The sentence is in no address, so the way back to the search sends it again.
     let back = match wanted {
         Some(_) => Press::SubmitAs {
@@ -216,7 +246,12 @@ fn page(
             ..Modal::default()
         })
     };
-    let here = address(CHECK_IN, shown);
+    // It is about this day still when somebody answers it after midnight.
+    let asked = Shown {
+        day: Some(read.day),
+        ..*shown
+    };
+    let here = address(&address(CHECK_IN, &asked), limits);
     let question = html! { (PostForm::new(t, form, &here, question)) };
-    behind(visit, shown, day, wanted, Some(question))
+    behind(visit, shown, limits, day, wanted, Some(question))
 }

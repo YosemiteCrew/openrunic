@@ -25,7 +25,10 @@ const CODES: [&str; 8] = [
 pub(crate) async fn panel(visit: &Visit, record: &Record) -> Answer<Html> {
     let t = visit.t;
     let patient = &record.patient;
-    let lived = today(visit).since((jiff::Unit::Year, *patient.birth_date));
+    // Whoever died as a child never grew up.
+    let died = patient.deceased_at.map(|died| died.day());
+    let last = died.unwrap_or_else(|| today(visit));
+    let lived = last.since((jiff::Unit::Year, *patient.birth_date));
     if lived.is_ok_and(|lived| i32::from(lived.get_years()) >= UNTIL) {
         return Ok(Html::default());
     }

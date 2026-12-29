@@ -976,6 +976,95 @@ fn sheet(version: usize, reason: &str) -> Answer {
     )
 }
 
+/// The address and the ids are the same for every record. Only the hidden field says which one it is about.
+#[test]
+fn what_somebody_types_about_one_record_does_not_come_under_the_one_after_it() {
+    let (gate, is_saved) = (Gate::default(), AtomicBool::new(false));
+    let answer = {
+        let gate = gate.clone();
+        move |request: &Request| {
+            if request.path() == "/notes" {
+                is_saved.store(true, Ordering::SeqCst);
+                return Answer::leads_to("/").held_back(&gate);
+            }
+            let record = if is_saved.load(Ordering::SeqCst) {
+                8
+            } else {
+                7
+            };
+            Answer::page(
+                "Note",
+                &format!(
+                    r#"<h1>Record {record}</h1><form id="note" method="post" action="/notes">
+                       <input type="hidden" name="record" value="{record}">
+                       <label for="words">Words</label><input id="words" name="words">
+                       <button>Save</button></form>"#
+                ),
+            )
+        }
+    };
+    on(answer, |page, server| {
+        type_into(page, "Words", "Cough")?;
+        page.press_key("Enter")?;
+        page.wait_until("it is sent", |_| Ok(!server.asked("/notes").is_empty()))?;
+        page.type_text(" at night")?;
+        gate.open();
+        page.sees(&heading("Record 8"))?;
+        page.press(&button("Save"))?;
+        page.wait_until("it is sent", |_| Ok(server.asked("/notes").len() == 2))?;
+        let sent = server.asked("/notes");
+        assert_eq!(sent[0].body, "record=7&words=Cough");
+        assert_eq!(sent[1].body, "record=8&words=");
+        Ok(())
+    });
+}
+
+/// Orders on a list. What the fields of a row are sent as goes by its place, and their ids by the order they are about.
+fn orders(numbers: &[u32]) -> Answer {
+    let rows = numbers.iter().enumerate().map(|(place, number)| {
+        format!(
+            r#"<li id="order-{number}"><input type="hidden" name="lines.{place}.number" value="{number}">
+               <label for="orders-{number}-urgency">Urgency of {number}</label>
+               <select id="orders-{number}-urgency" name="lines.{place}.urgency"><option>Routine</option>
+               <option>Stat</option></select><button name="remove" value="{number}">Remove {number}</button></li>"#
+        )
+    });
+    Answer::page(
+        "Orders",
+        &format!(
+            r#"<h1>{} orders</h1><form id="orders" method="post" action="/"><ol>{}</ol></form>"#,
+            numbers.len(),
+            rows.collect::<String>()
+        ),
+    )
+}
+
+#[test]
+fn what_somebody_chooses_in_one_row_stays_there_when_the_rows_move_up() {
+    let gate = Gate::default();
+    let answer = {
+        let gate = gate.clone();
+        move |request: &Request| match request.method.as_str() {
+            "POST" => orders(&[2, 3]).held_back(&gate),
+            _ => orders(&[1, 2, 3]),
+        }
+    };
+    on(answer, |page, server| {
+        page.press(&button("Remove 1"))?;
+        page.wait_until("it is sent", |_| Ok(server.asked("/").len() == 2))?;
+        page.choose(&field("Urgency of 2"), "Stat")?;
+        gate.open();
+        page.sees(&heading("2 orders"))?;
+        page.press(&button("Remove 3"))?;
+        page.wait_until("it is sent", |_| Ok(server.asked("/").len() == 3))?;
+        assert_eq!(
+            server.asked("/")[2].body,
+            "lines.0.number=2&lines.0.urgency=Stat&lines.1.number=3&lines.1.urgency=Routine&remove=3"
+        );
+        Ok(())
+    });
+}
+
 #[test]
 fn what_somebody_types_while_a_record_is_saved_stays_although_its_version_is_another_then() {
     let (gate, saved) = (Gate::default(), AtomicUsize::new(0));

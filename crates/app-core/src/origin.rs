@@ -8,7 +8,7 @@ const FORWARDED_HOST: HeaderName = HeaderName::from_static("x-forwarded-host");
 const FORWARDED_PROTO: HeaderName = HeaderName::from_static("x-forwarded-proto");
 
 /// The program in the browser sends this with what it asks for by itself: a board that renews itself, the
-/// question whether the server is there.
+/// question whether the server or the session is still there.
 pub(crate) const UNASKED: HeaderName = HeaderName::from_static("x-openrunic-unasked");
 
 /// A header as text. When several proxies wrote into one, the first entry is the one nearest to the

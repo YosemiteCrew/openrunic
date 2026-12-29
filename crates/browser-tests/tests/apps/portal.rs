@@ -26,6 +26,7 @@ pub fn tests(api: &StandIn) -> Vec<Test<'_>> {
     tests![
         api;
         a_private_page_opens_for_somebody_who_is_signed_in,
+        a_record_that_is_still_open_goes_when_somebody_comes_back_to_it_after_signing_out,
         the_microphone_says_what_this_browser_can_do_on_this_device,
         the_switch_for_reading_aloud_says_which_voices_this_device_has,
         an_answer_is_read_aloud_by_a_voice_of_this_device,
@@ -179,6 +180,36 @@ fn a_private_page_opens_for_somebody_who_is_signed_in(
             asked.len()
         ))),
     }
+}
+
+/// Somebody signs out in one tab, and the record is still open in another. What the page asks the server then, and
+/// what it makes of the answer, is only right when the portal and the program in the browser agree on it.
+fn a_record_that_is_still_open_goes_when_somebody_comes_back_to_it_after_signing_out(
+    page: &mut Page<'_>,
+    api: &StandIn,
+) -> Result<(), Failure> {
+    let record = record();
+    api.answers(move |request| patient_record::answer(&record, request));
+    page.tolerates("/session answered 401")?;
+    open(page, "/messages")?;
+    let result = text("Thyroid result").first();
+    page.sees(&result)?;
+    // They were away for a minute.
+    let comes_back = "{ const later = Date.now() + 60000; Date.now = () => later }
+        dispatchEvent(new Event('focus'))";
+    page.evaluate(comes_back)?;
+    page.wait_until("hear that the session is still there", |page| {
+        let answered = "performance.getEntriesByType('resource')
+            .some(asked => asked.name.endsWith('/session') && asked.responseStatus === 204)";
+        Ok(page.evaluate(answered)? == true)
+    })?;
+    page.sees(&result)?;
+    // Signing out takes the session out of the browser. On the server it stays, because the other tests have the same.
+    page.command("Network.clearBrowserCookies", json!({}))?;
+    page.sees(&result)?;
+    page.evaluate(comes_back)?;
+    page.arrives_at(matching("/sign-in"))?;
+    page.does_not_see(&result)
 }
 
 fn the_microphone_says_what_this_browser_can_do_on_this_device(
@@ -368,7 +399,7 @@ fn an_answer_arrives_where_somebody_sees_it(
     page.evaluate("scrollTo(0, document.documentElement.scrollHeight)")?;
     page.press(&button("Ask"))?;
     // The sources come after it, and then it moves no more.
-    page.sees(&text("Next appointment"))?;
+    page.sees(&text("Appointment: Next appointment"))?;
     let answer = page.area_of(&text(ANSWER))?;
     let window = page.evaluate("innerHeight")?.as_f64().unwrap_or_default();
     match answer.top >= 0.0 && answer.top + answer.height <= window {

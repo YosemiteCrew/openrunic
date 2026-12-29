@@ -2,18 +2,16 @@
 
 use maud::{Html, html};
 use openrunic_api_clinical::problems::ProblemAnswer;
-use openrunic_api_medications::statements::MedicationStatementAnswer;
 use openrunic_api_patients::appointments::AppointmentAnswer;
 use openrunic_app_core::{Answer, Visit, format};
 use openrunic_i18n::{Language, say};
-use openrunic_schema::Day;
 use openrunic_ui::{Badge, Card};
 
-use crate::chart::{NO_HISTORY, nothing};
+use crate::medicines::{self, Current};
 use crate::record::{Record, Staff, inline, missing, time, today};
 use crate::results::{self, Found};
 use crate::visits::{self, Visited};
-use crate::{medicines, problems, words};
+use crate::{problems, words};
 
 pub(crate) fn panel(
     visit: &Visit,
@@ -22,9 +20,6 @@ pub(crate) fn panel(
     found: &Answer<Vec<Found>>,
 ) -> Html {
     let t = visit.t;
-    if is_blank(record, found, today(visit)) {
-        return nothing(t, &NO_HISTORY);
-    }
     let card = |title, body| html! { (Card { title, body, ..Card::default() }) };
     html! {
         div class="or-chart-summary" {
@@ -50,29 +45,13 @@ pub(crate) fn panel(
                         Ok(known) => active_problems(t, known),
                         Err(failure) => missing(t, failure, say!(t, "chart.subject.problems")),
                     }))
-                    (card(say!(t, "chart.medications.title"), match &record.medicines {
-                        Ok(known) => active_medicines(t, known),
-                        Err(failure) => missing(t, failure, say!(t, "chart.subject.medications")),
+                    (card(say!(t, "chart.medications.title"), {
+                        medicines::current(t, record, |current| current_medicines(t, current))
                     }))
                 }
             }
         }
     }
-}
-
-/// Whether nothing at all is known, and nobody expects them today. It takes every list to say so: one that did not come
-/// may have something in it.
-fn is_blank(record: &Record, found: &Answer<Vec<Found>>, today: Day) -> bool {
-    fn is_empty<T>(rows: &Answer<Vec<T>>) -> bool {
-        rows.as_ref().is_ok_and(Vec::is_empty)
-    }
-    let booked = record.appointments.as_ref();
-    booked.is_ok_and(|booked| booked.iter().all(|one| one.start.day() != today))
-        && is_empty(&record.visits)
-        && is_empty(&record.problems)
-        && is_empty(&record.medicines)
-        && is_empty(&record.allergies)
-        && is_empty(found)
 }
 
 /// Everything that is planned for today, and whoever came without an appointment. When it is nothing, it says when they
@@ -177,20 +156,21 @@ fn active_problems(t: Language, known: &[ProblemAnswer]) -> Html {
     }
 }
 
-fn active_medicines(t: Language, known: &[MedicationStatementAnswer]) -> Html {
-    let active: Vec<_> = known
-        .iter()
-        .filter(|medicine| medicines::is_active(medicine))
-        .collect();
+fn current_medicines(t: Language, current: &[Current<'_>]) -> Html {
     html! {
-        @if active.is_empty() {
+        @if current.is_empty() {
             p class="or-body" { (say!(t, "chart.summary.noMedications")) }
         } @else {
             ul class="or-chart-list" {
-                @for medicine in active {
+                @for medicine in current {
                     li class="or-chart-item" {
-                        p class="or-chart-item__title" { (medicine.display) }
-                        p class="or-caption or-chart-item__meta" { (medicines::directions(t, medicine)) }
+                        p class="or-chart-item__title" { (medicine.name) }
+                        p class="or-caption or-chart-item__meta" { (medicine.directions) }
+                        @if let Some(state) = medicine.prescription {
+                            div class="or-chart-item__row" {
+                                (Badge { label: state, ..Badge::default() })
+                            }
+                        }
                     }
                 }
             }

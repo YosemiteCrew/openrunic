@@ -70,7 +70,8 @@ impl Draft {
             family_name: self.family_name.trim().to_owned(),
             details: UserDetails {
                 is_provider: Some(self.is_provider),
-                status: Some(UserStatus::Invited),
+                // Nobody is written to, so there is no invitation to accept, and a clinician is booked only when active.
+                status: Some(UserStatus::Active),
                 ..UserDetails::default()
             },
         })

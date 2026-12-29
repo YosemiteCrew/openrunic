@@ -5,15 +5,15 @@ use std::cmp::Reverse;
 use maud::{Html, html};
 use openrunic_api_claims::path;
 use openrunic_api_claims::remittances::{
-    ParsedRemittance, PostedRemittance, RemittanceAnswer, RemittanceLineAnswer, RemittancePosting,
-    RemittanceQuery,
+    LineQuery, ParsedRemittance, PostedRemittance, RemittanceAnswer, RemittanceLineAnswer,
+    RemittancePosting, RemittanceQuery,
 };
-use openrunic_api_core::{AdjustmentGroup, Direction, Page as Rows, Paging, PaymentAnswer};
+use openrunic_api_core::{AdjustmentGroup, Direction, Flag, Page as Rows, Paging, PaymentAnswer};
 use openrunic_api_payments::path::PAYMENTS;
 use openrunic_api_payments::payments::PaymentQuery;
 use openrunic_app_core::{
-    Answer, Asked, Change, Command, FailureKind, Form, Message as Told, Mistakes, Page, PostForm,
-    Reply, Visit, address, field, format,
+    Answer, Asked, Change, Closed, Command, FailureKind, Form, Message as Told, Mistakes, Page,
+    PostForm, Reply, Visit, address, closed, field, format,
 };
 use openrunic_database::tables::financial::{PaymentMethod, RemittanceStatus};
 use openrunic_i18n::{Language, Message, counted, message, say};
@@ -98,7 +98,7 @@ impl Posting {
 enum Step {
     #[default]
     Look,
-    /// Count the lines that still need a claim.
+    /// Count the lines that somebody has to look at.
     Read,
     /// Ask whether to post it.
     Ask,
@@ -165,6 +165,9 @@ async fn read(change: &Change<Posting>, id: Uuid) -> Result<Told, Mistakes> {
 async fn post(change: &Change<Posting>, id: Uuid) -> Result<Told, Mistakes> {
     let t = change.t;
     let method = change.values.method;
+    // Only what is not matched to a claim is left out, and the answer counts the lines that pay nothing as well. It is
+    // asked before, because afterwards a list that does not come would look as if nothing was posted.
+    let left_out = unmatched(&lines_of(change, id).await?);
     let posting = RemittancePosting { method };
     let posted: PostedRemittance = change.post(&path::post_remittance(id), &posting).await?;
     let mut text = say!(
@@ -173,8 +176,6 @@ async fn post(change: &Change<Posting>, id: Uuid) -> Result<Told, Mistakes> {
         amount = dollars(t, posted.payment.amount_cents).text(),
         allocated = dollars(t, posted.allocated_cents).text(),
     );
-    // The question before it counted the lines without a claim as well. One that pays nothing is not left out.
-    let left_out = posted.remittance.exception_count;
     if left_out > 0 {
         text.push(' ');
         text.push_str(&counted!(
@@ -187,23 +188,35 @@ async fn post(change: &Change<Posting>, id: Uuid) -> Result<Told, Mistakes> {
     Ok(Told::done(say!(t, "billing.remittance.toast.posted"), text))
 }
 
+/// The lines about accounts that are open to whoever is looking, with the number of the others. The API refuses to do anything
+/// with a remittance that has others, and says who can. A list that is refused as a whole says neither.
+async fn lines_of(visit: &Visit, id: Uuid) -> Answer<Rows<RemittanceLineAnswer>> {
+    let open = LineQuery {
+        leave_out_closed: Some(Flag::True),
+    };
+    visit.find(&path::remittance_lines(id), &open).await
+}
+
 /// The remittance that is open, with everything on it.
 struct Open {
     remittance: RemittanceAnswer,
     lines: Vec<RemittanceLineAnswer>,
+    /// How many more lines it has, about accounts that are closed to whoever is looking.
+    closed: u64,
     /// How the money came. Only the payment that was made of it knows.
     method: Option<PaymentMethod>,
 }
 
 impl Open {
     async fn of(visit: &Visit, remittance: RemittanceAnswer) -> Answer<Self> {
-        let lines: Rows<_> = visit.get(&path::remittance_lines(remittance.id)).await?;
+        let lines = lines_of(visit, remittance.id).await?;
         let method = if remittance.status == RemittanceStatus::Posted {
             let made_of_it = PaymentQuery {
                 remittance_id: Some(remittance.id),
                 ..PaymentQuery::default()
             };
-            let payments: Vec<PaymentAnswer> = visit.all(PAYMENTS, &made_of_it).await?;
+            let (payments, _): (Vec<PaymentAnswer>, _) =
+                visit.all_open(PAYMENTS, &made_of_it).await?;
             payments.first().map(|payment| payment.method)
         } else {
             None
@@ -211,23 +224,40 @@ impl Open {
         Ok(Self {
             remittance,
             lines: lines.data,
+            closed: lines.left_out.unwrap_or_default(),
             method,
         })
     }
 
-    /// The lines that nobody has settled.
-    fn exceptions(&self) -> impl Iterator<Item = &RemittanceLineAnswer> + Clone {
-        self.lines.iter().filter(|line| !line.matched)
+    /// The lines that somebody has to look at.
+    fn exceptions(&self) -> impl Iterator<Item = &RemittanceLineAnswer> {
+        self.lines.iter().filter(|line| line.is_exception())
+    }
+
+    /// How many lines somebody has to look at.
+    ///
+    /// Whoever may not read claims is not told by the lines what the claims expect, and nobody is told of a line about a
+    /// closed account. For them it is no less than what was counted when the lines were read.
+    fn count(&self) -> usize {
+        let on_lines = self.exceptions().count();
+        let is_told =
+            |line: &RemittanceLineAnswer| line.claim_id.is_none() || line.patient_id.is_some();
+        if self.closed == 0 && self.lines.iter().all(is_told) {
+            return on_lines;
+        }
+        let counted = usize::try_from(self.remittance.exception_count);
+        on_lines.max(counted.unwrap_or_default())
+    }
+
+    /// How many lines it has, with those that are not shown.
+    fn all(&self) -> usize {
+        self.lines.len() + usize::try_from(self.closed).unwrap_or(usize::MAX)
     }
 
     /// What posting hands out to the claims.
     fn allocated(&self) -> i64 {
-        let settled = |line: &&RemittanceLineAnswer| line.matched && line.patient_id.is_some();
-        sum(self
-            .lines
-            .iter()
-            .filter(settled)
-            .map(|line| line.paid_cents))
+        let theirs = self.lines.iter().filter(|line| line.has_claim());
+        sum(theirs.map(|line| line.paid_cents))
     }
 }
 
@@ -238,8 +268,35 @@ const fn can_be_posted(status: RemittanceStatus) -> bool {
     )
 }
 
+/// How many lines posting leaves out: those that nobody has matched to a claim.
+fn unmatched(lines: &[RemittanceLineAnswer]) -> usize {
+    lines.iter().filter(|line| !line.has_claim()).count()
+}
+
+/// The remittances that the list has, the latest first, and whether there are older ones that it does not have. What
+/// nobody has posted is all in it.
+pub(crate) async fn listed(visit: &Visit) -> Answer<(Vec<RemittanceAnswer>, bool)> {
+    let latest = RemittanceQuery {
+        paging: Paging {
+            page_size: ROWS,
+            ..Paging::default()
+        },
+        order: Direction::Desc,
+        ..RemittanceQuery::default()
+    };
+    let latest: Rows<RemittanceAnswer> = visit.find(path::REMITTANCES, &latest).await?;
+    let (mut list, is_short) = (latest.data, latest.page.total_pages > 1);
+    if is_short {
+        let mut older = unposted(visit).await?;
+        older.retain(|one| list.iter().all(|listed| listed.id != one.id));
+        list.extend(older);
+        list.sort_by_key(|one| Reverse(one.received_at));
+    }
+    Ok((list, is_short))
+}
+
 /// The remittances that no payment was made of yet.
-pub(crate) async fn unposted(visit: &Visit) -> Answer<Vec<RemittanceAnswer>> {
+async fn unposted(visit: &Visit) -> Answer<Vec<RemittanceAnswer>> {
     let mut all = Vec::new();
     for status in [
         RemittanceStatus::Received,
@@ -267,22 +324,7 @@ struct Desk {
 
 impl Desk {
     async fn of(visit: &Visit, sent: &Posting) -> Answer<Self> {
-        let latest = RemittanceQuery {
-            paging: Paging {
-                page: 1,
-                page_size: ROWS,
-            },
-            order: Direction::Desc,
-            ..RemittanceQuery::default()
-        };
-        let latest: Rows<RemittanceAnswer> = visit.find(path::REMITTANCES, &latest).await?;
-        let (mut list, is_short) = (latest.data, latest.page.total_pages > 1);
-        if is_short {
-            let mut older = unposted(visit).await?;
-            older.retain(|one| list.iter().all(|listed| listed.id != one.id));
-            list.extend(older);
-            list.sort_by_key(|one| Reverse(one.received_at));
-        }
+        let (mut list, is_short) = listed(visit).await?;
         if sent.only.is_some() {
             list.retain(has_exceptions);
         }
@@ -299,6 +341,12 @@ impl Desk {
             Some(remittance) => Some(Open::of(visit, remittance).await?),
             None => None,
         };
+        // About the one that is open the list says the same as the page beside it.
+        for one in &mut list {
+            if let Some(open) = open.as_ref().filter(|open| open.remittance.id == one.id) {
+                one.exception_count = i32::try_from(open.count()).unwrap_or(i32::MAX);
+            }
+        }
         let lines = open.iter().flat_map(|open| &open.lines);
         let remittances = list.iter().chain(open.iter().map(|open| &open.remittance));
         let names = Names::of(
@@ -421,6 +469,15 @@ fn filter(t: Language, sent: &Posting) -> Html {
 
 /// What can be done with the one that is open. A posted one is done.
 fn steps(t: Language, sent: &Posting, open: &Open) -> Option<Html> {
+    if open.remittance.status == RemittanceStatus::Posted {
+        return None;
+    }
+    // The API leaves it to somebody who can open every account in it.
+    if open.closed > 0 {
+        return Some(html! {
+            p class="or-caption or-billing__action-hint" { (say!(t, "billing.remittance.notYours")) }
+        });
+    }
     if can_be_posted(open.remittance.status) {
         let there = sent.address(Some(open.remittance.id), Some(true));
         let button = html! {
@@ -433,9 +490,6 @@ fn steps(t: Language, sent: &Posting, open: &Open) -> Option<Html> {
             })
         };
         return Some(action(&button, &left_out(t, open)));
-    }
-    if open.remittance.status == RemittanceStatus::Posted {
-        return None;
     }
     let button = html! {
         (Button {
@@ -456,7 +510,7 @@ const fn step(value: &str) -> Press<'_> {
 
 /// How many lines posting leaves alone.
 fn left_out(t: Language, open: &Open) -> String {
-    match open.exceptions().count() {
+    match unmatched(&open.lines) {
         0 => String::new(),
         count => counted!(
             t,
@@ -577,8 +631,9 @@ fn state(t: Language, remittance: &RemittanceAnswer) -> Html {
 fn advice(t: Language, form: &Form<'_, Posting>, open: &Open, names: &Names) -> Html {
     let one = &open.remittance;
     let reference = called(t, one);
-    let asks =
-        can_be_posted(open.remittance.status) && matches!(form.values.step, Step::Ask | Step::Post);
+    let asks = can_be_posted(open.remittance.status)
+        && open.closed == 0
+        && matches!(form.values.step, Step::Ask | Step::Post);
     let method = METHODS
         .iter()
         .find(|(method, ..)| Some(*method) == open.method);
@@ -627,11 +682,17 @@ fn advice(t: Language, form: &Form<'_, Posting>, open: &Open, names: &Names) -> 
         @if exceptions.is_empty() {
             (Card {
                 overline: say!(t, "billing.remittance.workQueue"),
-                title: say!(t, "billing.remittance.nothingToWork"),
+                title: if open.count() == 0 {
+                    say!(t, "billing.remittance.nothingToWork")
+                } else {
+                    say!(t, "billing.remittance.exceptions")
+                },
                 body: html! {
                     p class="or-body" {
-                        @if all.is_empty() {
+                        @if open.all() == 0 {
                             (say!(t, "billing.remittance.noLines"))
+                        } @else if open.count() > 0 {
+                            (say!(t, "billing.remittance.exceptionsNotYours"))
                         } @else {
                             (say!(t, "billing.remittance.allMatched", reference = reference))
                         }
@@ -676,9 +737,9 @@ fn advice(t: Language, form: &Form<'_, Posting>, open: &Open, names: &Names) -> 
 }
 
 fn summary(t: Language, open: &Open) -> Html {
-    let all = open.lines.len();
-    let exceptions = open.exceptions().count();
-    let matched = all - exceptions;
+    let all = open.all();
+    let exceptions = open.count();
+    let matched = all.saturating_sub(exceptions);
     let percent = percent(matched, all);
     let (paid, on_lines) = (
         i64::from(open.remittance.total_paid_cents),
@@ -742,8 +803,9 @@ fn summary(t: Language, open: &Open) -> Html {
     ];
     html! {
         (strip(say!(t, "billing.remittance.summary"), &readouts))
+        (closed(t, Closed::Accounts, open.closed))
         // What a payer takes off a whole payment is on none of its lines. Whoever posts it has to know that before.
-        @if paid != on_lines {
+        @if paid != on_lines && open.closed == 0 {
             p class="or-small or-billing__hint" {
                 (say!(
                     t,
@@ -844,23 +906,6 @@ fn adjusted(line: &RemittanceLineAnswer) -> i32 {
     line.charged_cents.saturating_sub(line.allowed_cents).max(0)
 }
 
-/// How much more or less was paid than expected.
-///
-/// The claim says what the payer pays for the service, once that is decided. Until then it is what the payer allows without
-/// the patient's part of it. Where nothing is allowed there is nothing to compare with, and "matched" would be wrong for a
-/// service that was refused.
-fn variance(line: &RemittanceLineAnswer) -> Option<i64> {
-    let allowed = i64::from(line.allowed_cents);
-    let expected = match line.expected_cents {
-        // The payer has refused it, and the claim says so as well. Calling that a match would hide it.
-        Some(0) if allowed == 0 && line.paid_cents == 0 => return None,
-        Some(expected) => i64::from(expected),
-        None if allowed != 0 => allowed - i64::from(line.patient_responsibility_cents),
-        None => return None,
-    };
-    Some(i64::from(line.paid_cents) - expected)
-}
-
 /// How much of it that is in a hundred. Half a percent and more rounds up, and of nothing it is nothing.
 const fn percent(part: usize, all: usize) -> usize {
     match (part * 200 + all).checked_div(2 * all) {
@@ -878,22 +923,33 @@ fn verdict(t: Language, cents: i64) -> (&'static str, BadgeTone) {
     }
 }
 
-/// The difference as a word and a number, and the payer's own code for the reason.
+/// What there is to say about a line: that nobody has matched it, the difference as a word and a number, and the payer's
+/// own code for the reason.
 fn difference(t: Language, line: &RemittanceLineAnswer) -> Html {
-    let verdict = variance(line).map(|cents| {
-        let (label, tone) = verdict(t, cents);
-        (label, tone, cents)
-    });
+    // A line that nobody has matched is not "Matched", however right the amount is.
+    let cents = line
+        .variance()
+        .filter(|cents| line.has_claim() || *cents != 0);
+    let verdict = if line.is_refused() {
+        Some((say!(t, "billing.variance.refused"), BadgeTone::Danger))
+    } else {
+        cents.map(|cents| verdict(t, cents))
+    };
     let reason = line.adjustment_reason_code.as_ref().map(|reason| {
         let group = line.adjustment_group_code.map(group);
         group.map_or_else(|| reason.clone(), |group| format!("{group}-{reason}"))
     });
     html! {
         span class="or-variance" {
-            @if let Some((label, tone, cents)) = verdict {
-                (Badge { label, tone, ..Badge::default() }) " "
-                (dollars(t, cents))
+            @if !line.has_claim() {
+                (Badge {
+                    label: say!(t, "billing.variance.unmatched"),
+                    tone: BadgeTone::Danger,
+                    ..Badge::default()
+                }) " "
             }
+            @if let Some((label, tone)) = verdict { (Badge { label, tone, ..Badge::default() }) " " }
+            @if let Some(cents) = cents { (dollars(t, cents)) }
             @for code in reason.iter().chain(&line.remark_codes) {
                 " " (Tag { label: code, mono: true, ..Tag::default() })
             }
@@ -967,28 +1023,4 @@ fn confirm(t: Language, form: &Form<'_, Posting>, open: &Open, names: &Names) ->
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_difference_has_a_word_for_each_direction() {
-        let word = |cents| verdict(Language::En, cents).0;
-        assert_eq!(word(-1), "Underpaid");
-        assert_eq!(word(0), "Matched");
-        assert_eq!(word(1), "Overpaid");
-    }
-
-    #[test]
-    fn a_part_is_said_in_a_hundred_and_of_nothing_it_is_nothing() {
-        for (part, all, hundredths) in [
-            (0, 0, 0),
-            (2, 5, 40),
-            (1, 3, 33),
-            (2, 3, 67),
-            (1, 200, 1),
-            (5, 5, 100),
-        ] {
-            assert_eq!(percent(part, all), hundredths, "{part} of {all}");
-        }
-    }
-}
+mod tests;

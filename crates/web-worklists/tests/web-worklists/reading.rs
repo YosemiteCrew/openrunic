@@ -106,7 +106,7 @@ async fn every_value_stands_beside_what_is_normal_and_what_it_was() {
 #[tokio::test]
 async fn a_value_in_words_stands_beside_the_words_of_the_laboratory() {
     let (api, mut visitor) = stand_in().await;
-    let report = panel(4);
+    let report = panel(8);
     let words = |number, name: &str, different| {
         let nothing = json!({
             "display": name, "code": "600-7", "valueNumber": null, "unit": null,
@@ -132,6 +132,23 @@ async fn a_value_in_words_stands_beside_the_words_of_the_laboratory() {
         ),
         // The unit of a value that is not there says nothing.
         words(14, "Not measured", json!({ "unit": "mmol/L" })),
+        // Without a flag nobody has said that it is normal, and the code of the laboratory does say how far from it it is.
+        words(15, "Throat swab", json!({ "valueText": "See comment" })),
+        words(
+            16,
+            "Urine culture",
+            json!({ "valueText": "Growth", "interpretationCode": "A" }),
+        ),
+        words(
+            17,
+            "Stool culture",
+            json!({ "valueText": "No growth", "interpretationCode": "N" }),
+        ),
+        words(
+            18,
+            "Ferritin",
+            json!({ "valueNumber": 40, "unit": "ng/mL", "interpretationCode": "N" }),
+        ),
     ];
     waits_with(&api, &report, &values);
     visitor.open("/results").await;
@@ -148,7 +165,7 @@ async fn a_value_in_words_stands_beside_the_words_of_the_laboratory() {
             "Nitrite 600-7",
             "POS",
             "No range recorded",
-            "Above or below range",
+            "Flagged by the laboratory",
             "No prior value",
         ],
         [
@@ -165,6 +182,34 @@ async fn a_value_in_words_stands_beside_the_words_of_the_laboratory() {
             "Not recorded",
             "No prior value",
         ],
+        [
+            "Throat swab 600-7",
+            "See comment",
+            "No range recorded",
+            "No range recorded",
+            "No prior value",
+        ],
+        [
+            "Urine culture 600-7",
+            "Growth",
+            "No range recorded",
+            "Flagged by the laboratory",
+            "No prior value",
+        ],
+        [
+            "Stool culture 600-7",
+            "No growth",
+            "No range recorded",
+            "In range",
+            "No prior value",
+        ],
+        [
+            "Ferritin 600-7",
+            "40 ng/mL",
+            "No range recorded",
+            "In range",
+            "No prior value",
+        ],
     ];
     assert_eq!(cells(&visitor), expected);
 }
@@ -172,7 +217,7 @@ async fn a_value_in_words_stands_beside_the_words_of_the_laboratory() {
 #[tokio::test]
 async fn what_the_laboratory_flags_is_said_also_when_the_limits_do_not_tell_it() {
     let (api, mut visitor) = stand_in().await;
-    let report = panel(5);
+    let report = panel(6);
     let value = |number, value: f64, flag: &str| {
         analyte(
             number,
@@ -188,6 +233,7 @@ async fn what_the_laboratory_flags_is_said_also_when_the_limits_do_not_tell_it()
         value(13, 5.4, "ABNORMAL"),
         value(14, 5.4, "CRITICAL"),
         analyte(15, &report, unlimited),
+        analyte(16, &report, json!({ "interpretationCode": "LL" })),
     ];
     waits_with(&api, &report, &values);
     visitor.open("/results").await;
@@ -202,6 +248,7 @@ async fn what_the_laboratory_flags_is_said_also_when_the_limits_do_not_tell_it()
         "Above range",
         "Above range Critical value",
         "No range recorded Flagged by the laboratory",
+        "In range Critical value",
     ];
     assert_eq!(states, expected);
 }
@@ -261,6 +308,12 @@ async fn an_earlier_value_in_another_unit_says_which() {
         earlier(json!({ "valueNumber": 16.4, "unit": "mg/dL" }), "2026-06-01T09:00:00.000Z"),
         earlier(json!({ "valueText": "haemolysed" }), "2026-05-01T09:00:00.000Z"),
         earlier(json!({ "valueNumber": 8, "valueText": ">8.0" }), "2026-04-02T09:00:00.000Z"),
+        // The number and its unit once more in words are nothing new.
+        earlier(json!({ "valueNumber": 7.9, "valueText": "7.9 mmol/L" }), "2026-03-02T09:00:00.000Z"),
+        earlier(
+            json!({ "valueNumber": 140, "valueText": "140 mg/dL", "unit": "mg/dL" }),
+            "2026-02-02T09:00:00.000Z",
+        ),
         // One from three years ago is not one of this summer.
         earlier(json!({ "valueNumber": 3.9 }), "2023-08-12T09:00:00.000Z"),
         earlier(json!({}), "2022-04-01T09:00:00.000Z"),
@@ -270,8 +323,8 @@ async fn an_earlier_value_in_another_unit_says_which() {
 
     assert_eq!(
         cells(&visitor)[0][4],
-        "4.05 on 1 Jul, 16.4 mg/dL on 1 Jun, haemolysed on 1 May, 8 (>8.0) on 2 Apr, 3.9 on 12 Aug 2023, \
-         Not recorded on 1 Apr 2022"
+        "4.05 on 1 Jul, 16.4 mg/dL on 1 Jun, haemolysed on 1 May, 8 (>8.0) on 2 Apr, 7.9 on 2 Mar, \
+         140 mg/dL on 2 Feb, 3.9 on 12 Aug 2023, Not recorded on 1 Apr 2022"
     );
 }
 

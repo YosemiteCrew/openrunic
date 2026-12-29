@@ -30,6 +30,8 @@ pub(crate) struct Hearing {
     pub(crate) loaded: String,
     pub(crate) has_crashed: bool,
     pub(crate) asked: Vec<Request>,
+    /// Whether somebody stays when the browser asks whether to leave the page.
+    pub(crate) stays: bool,
     problems: Vec<String>,
     tolerated: Vec<Regex>,
     prepared: Vec<(Regex, Answer)>,
@@ -83,12 +85,14 @@ impl Hearing {
                 self.object(format!("the browser reports an error: {said}"));
             }
             "Page.javascriptDialogOpening" => {
-                if word(told, "/type") != "beforeunload" {
+                let is_leaving = word(told, "/type") == "beforeunload";
+                if !is_leaving {
                     let said = word(told, "/message");
                     self.object(format!("the browser asked in the page's place: {said}"));
                 }
                 // The page stands still until somebody answers.
-                return Some(("Page.handleJavaScriptDialog", json!({ "accept": true })));
+                let agrees = json!({ "accept": !(is_leaving && self.stays) });
+                return Some(("Page.handleJavaScriptDialog", agrees));
             }
             "Page.frameNavigated" if is_of_the_page("/frame/id") => {
                 word(told, "/frame/loaderId").clone_into(&mut self.document);

@@ -1,5 +1,6 @@
 //! What a patient suffers from: the section, and what can be written into it.
 
+use openrunic_api_clinical::path;
 use openrunic_app_core::testing::{Role, Visitor};
 use openrunic_database::Filter;
 use openrunic_database::tables::clinical::{Condition, ConditionClinicalStatus};
@@ -229,6 +230,60 @@ async fn a_problem_can_be_ended() {
     let asthma = kept.iter().find(|one| one.id == asthma).unwrap();
     assert_eq!(asthma.clinical_status, ConditionClinicalStatus::Resolved);
     assert_eq!(asthma.abatement_date.unwrap().to_string(), "2026-08-01");
+}
+
+/// Otherwise the list of what they have now has something on it that ended last month.
+#[tokio::test]
+async fn a_problem_that_has_come_back_is_not_over_any_more() {
+    let practice = practice().await;
+    let asthma = practice.hers::<Condition>("code", "J45.909").await;
+    let page = at(practice.tess, &format!("/problems/{asthma}"));
+    let over = json!({ "clinicalStatus": "RESOLVED", "abatementDate": "2026-08-01" });
+    let clinician = practice.demo.signed_in_as("clinician");
+    let kept_now = async || {
+        let kept = kept(&practice, practice.tess).await;
+        kept.into_iter().find(|one| one.id == asthma).unwrap()
+    };
+    // Whoever only says that it is back, and whoever also takes the day away.
+    for empties_the_day in [false, true] {
+        clinician.patch(&path::problem(asthma), &over).await;
+        let mut visitor = practice.clinician(&page).await;
+        visitor.choose(Role::Combobox.named("Status"), "Recurrence");
+        if empties_the_day {
+            visitor.fill("Until", "");
+        }
+        visitor.press(Role::Button.named("Save")).await;
+        assert_eq!(visitor.address(), at(practice.tess, "?tab=problems"));
+        visitor.sees("Unspecified asthma, uncomplicated: Recurrence.");
+        let active = visitor.find(Role::Table.named("Active problems, with their codes"));
+        let rows = active.rows();
+        let row = rows.iter().find(|row| row[0].contains("asthma")).unwrap();
+        assert!(!row.iter().any(|cell| cell == "1 Aug 2026"), "{row:?}");
+        assert_eq!(kept_now().await.abatement_date, None);
+    }
+
+    // One that has been there with a last day since before can lose it, and nothing else about it changes.
+    let row = json!({ "clinicalStatus": "ACTIVE", "abatementDate": "2026-08-01" });
+    clinician.patch(&path::problem(asthma), &row).await;
+    assert!(kept_now().await.abatement_date.is_some());
+    let mut visitor = practice.clinician(&page).await;
+    visitor.fill("Until", "");
+    visitor.press(Role::Button.named("Save")).await;
+    let asthma = kept_now().await;
+    assert_eq!(asthma.abatement_date, None);
+    assert_eq!(asthma.clinical_status, ConditionClinicalStatus::Active);
+
+    // Of one that is over, the day stays until somebody writes down another.
+    clinician.patch(&path::problem(asthma.id), &over).await;
+    let mut visitor = practice.clinician(&page).await;
+    visitor.fill("Until", "");
+    visitor.press(Role::Button.named("Save")).await;
+    let mistake = visitor.find("Until").mistake();
+    assert!(
+        mistake
+            .unwrap()
+            .contains("can be replaced, and not left empty")
+    );
 }
 
 #[tokio::test]

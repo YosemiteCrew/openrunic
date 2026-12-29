@@ -525,17 +525,21 @@
 }
 
 .or-meter {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) minmax(0, 2fr) fit-content(40%);
+  align-content: start;
   gap: var(--space-3);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
+/* The rows share their columns. So every track is equally long, and the longer of two bars is the larger number whatever
+   is written beside it. Amounts in two currencies stand below each other where one line has no room for them. */
 .or-meter__row {
   display: grid;
-  grid-template-columns: minmax(120px, 1fr) minmax(0, 2fr) auto;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: center;
   gap: var(--space-3);
 }
@@ -562,7 +566,7 @@
 
 .or-meter__value {
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  text-align: right;
 }
 
 .or-meter__detail {

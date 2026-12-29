@@ -211,7 +211,7 @@ impl Document {
             let keeps = |node: &Node| has(*node, "data-keep");
             let known = |node: Node| {
                 let old = self.by_id(attribute(node, "id")?).filter(keeps)?;
-                Some((node.id(), old.id()))
+                old.has_children().then(|| (node.id(), old.id()))
             };
             target
                 .descendants()

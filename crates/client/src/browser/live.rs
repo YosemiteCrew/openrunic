@@ -4,13 +4,14 @@ pub mod saving;
 
 use std::cell::RefCell;
 
+use wasm_bindgen::JsCast;
 use web_sys::{Document, HtmlElement, HtmlFormElement};
 
 use super::asking::{UNASKED, ask, entries};
 use super::connection;
-use super::fields::Field;
+use super::fields::{self, Field};
 use super::marks::{Slow, is_busy};
-use super::page::{Timer, all, begin, is, says};
+use super::page::{Timer, all, begin, document, is, says};
 use super::visit::{self, Answer, Sending, UnderWay, Visit, has_come};
 use crate::navigation::Reason;
 
@@ -141,6 +142,19 @@ pub fn answer_while_typing(form: &HtmlFormElement, is_picked: bool) {
         live.waiting = timer;
         live.is_behind = true;
     });
+}
+
+/// The program begins on a page that somebody may be using already. What they have typed or picked is asked,
+/// because the page is no answer to it. What the server would keep is not sent: a browser also puts back what was
+/// in a field when somebody was here before.
+pub fn take_over() {
+    for form in all(&document(), "form[data-live]") {
+        let form: HtmlFormElement = form.unchecked_into();
+        if !is_kept(&form) && fields::is_written(&fields::sent(&form)) {
+            with(&form, |live| live.is_behind = true);
+        }
+    }
+    catch_up(true);
 }
 
 /// Something that somebody has typed still stands in these forms, and the rest of the page has come

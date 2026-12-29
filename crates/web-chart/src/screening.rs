@@ -7,7 +7,7 @@ use maud::{Html, html};
 use openrunic_api_medications::path;
 use openrunic_api_medications::screening::{Finding, MedicationToScreen, ScreeningAnswer};
 use openrunic_app_core::{Answer, Change, Failure, Form};
-use openrunic_database::tables::clinical::{AllergyCriticality, MedicationStatementStatus};
+use openrunic_database::tables::clinical::AllergyCriticality;
 use openrunic_i18n::{Language, say};
 use openrunic_ui::{Badge, BadgeTone, Button, ButtonVariant, Control, Modal, ModalWidth, Press};
 
@@ -23,14 +23,6 @@ pub(crate) enum Check {
     None,
     Done(ScreeningAnswer),
     Failed(Failure),
-}
-
-/// Whether somebody takes a medicine, or is about to.
-pub(crate) const fn is_taken(status: MedicationStatementStatus) -> bool {
-    matches!(
-        status,
-        MedicationStatementStatus::Active | MedicationStatementStatus::Intended
-    )
 }
 
 impl Check {

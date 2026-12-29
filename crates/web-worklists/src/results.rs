@@ -6,7 +6,7 @@ use maud::{Html, html};
 use openrunic_api_inbox::path::complete_task;
 use openrunic_api_inbox::tasks::{Completion, TaskAnswer};
 use openrunic_api_orders::path;
-use openrunic_api_orders::results::{ReportAnswer, Review, Seen};
+use openrunic_api_orders::results::{LONGEST_WITH_A_NOTE, ReportAnswer, Review, Seen};
 use openrunic_app_core::{
     Answer, Asked, Change, Command, Failure, FailureKind, Form, Message, Mistakes, Page, PostForm,
     Reply, Tone, Visit, address, field, name,
@@ -19,6 +19,7 @@ use openrunic_ui::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::inbox::what;
 use crate::people::Patients;
 use crate::queue::{self, Queue, is_for_a_batch, report_of};
 use crate::reading::{self, Reading};
@@ -35,7 +36,7 @@ const SEEN: &str = "looked-at";
 /// The id of the form that says whose results are shown.
 const WHOSE: &str = "whose";
 
-/// As long as the API takes a note.
+/// As long as a note can be. The API has room for one below the longest text that a new report can have.
 const LONGEST_NOTE: usize = 5000;
 
 /// Whose results are shown.
@@ -126,6 +127,8 @@ pub(crate) struct Signature {
     states: Vec<Instant>,
     /// The same of the open report.
     seen: Option<Instant>,
+    /// The tasks on the page that ask whoever is signed in to look at it.
+    tasks: Vec<Uuid>,
     /// What there is to say about it.
     note: String,
 }
@@ -159,17 +162,22 @@ async fn sign_one(shown: Shown, id: Uuid, change: Change<Signature>) -> Answer<R
     if change.values.seen != Some(report.updated_at) {
         return has_changed(shown, change, &report).await;
     }
-    let note = match note(&report, change.values.note.trim()) {
-        Ok(note) => note,
-        Err(room) => {
-            let mut mistakes = Mistakes::default();
-            let room = t.number(room as u64);
-            let text = say!(t, "results.note.tooLong", count = room);
-            mistakes.at(name!(change.values.note), text);
-            return again(shown, &change, &mistakes).await;
-        }
+    let typed = change.values.note.trim();
+    let review = Review {
+        note: note(&report, typed),
     };
-    let review = Review { note };
+    // A text that was corrected can be longer than that of a new report, and leaves less room.
+    let length = typed.chars().count();
+    let whole = review.note.as_deref().unwrap_or_default().chars().count();
+    let room = (LONGEST_WITH_A_NOTE + length).saturating_sub(whole);
+    let room = room.min(LONGEST_NOTE);
+    if length > room {
+        let mut mistakes = Mistakes::default();
+        let room = t.number(room as u64);
+        let text = say!(t, "results.note.tooLong", count = room);
+        mistakes.at(name!(change.values.note), text);
+        return again(shown, &change, &mistakes).await;
+    }
     match change.post(&signature_under(&report), &review).await {
         Ok(signed) => {
             let signed: ReportAnswer = signed;
@@ -198,6 +206,8 @@ async fn sign_one(shown: Shown, id: Uuid, change: Change<Signature>) -> Answer<R
 
 /// Ends the tasks that ask whoever is signed in to look at a report that is signed already, such as one that the
 /// laboratory has corrected since. A signature would end them, and there is only one.
+///
+/// Only those that were on the page. One that has come since asks for something that nobody has seen yet.
 async fn end_tasks(shown: Shown, id: Uuid, change: Change<Signature>) -> Answer<Reply> {
     let t = change.t;
     let report: ReportAnswer = match change.get(&path::result(id)).await {
@@ -210,11 +220,13 @@ async fn end_tasks(shown: Shown, id: Uuid, change: Change<Signature>) -> Answer<
     if change.values.seen != Some(report.updated_at) {
         return has_changed(shown, change, &report).await;
     }
-    let tasks = queue::tasks(&change, shown.assignment).await?;
+    let (tasks, _) = queue::tasks(&change, shown.assignment).await?;
     let done = Completion {
         outcome: Some(say!(Language::En, "results.seen.outcome").to_owned()),
     };
-    for task in tasks.iter().filter(|task| report_of(task) == Some(id)) {
+    let was_there = |task: &&TaskAnswer| change.values.tasks.contains(&task.id);
+    let about = tasks.iter().filter(|task| report_of(task) == Some(id));
+    for task in about.filter(was_there) {
         let step = complete_task(task.id);
         if let Err(mistakes) = change.post::<TaskAnswer>(&step, &done).await {
             return again(shown, &change, &mistakes).await;
@@ -224,19 +236,33 @@ async fn end_tasks(shown: Shown, id: Uuid, change: Change<Signature>) -> Answer<
     change.done(shown.closed().address(), message)
 }
 
-/// The button that ends the tasks about a report that is signed already.
-pub(crate) fn look_done(t: Language, report: &ReportAnswer, shown: Shown) -> Html {
+/// What these tasks about a report that is signed already ask for, and the button that ends them. A task can ask for
+/// more than another look, such as a call to the patient, and nobody ends one that they have not seen.
+pub(crate) fn look_done(
+    t: Language,
+    report: &ReportAnswer,
+    tasks: &[&TaskAnswer],
+    shown: Shown,
+) -> Html {
     let seen = Signature {
         seen: Some(report.updated_at),
+        tasks: tasks.iter().map(|task| task.id).collect(),
         ..Signature::default()
     };
     let form = Form::new(&seen).named(SEEN);
+    let about: Vec<String> = tasks
+        .iter()
+        .map(|task| format!("what-{}", task.id))
+        .collect();
     let button = html! {
         (field!(form.seen).hidden())
+        (field!(form.tasks).hidden())
+        @for task in tasks { p { (what(task)) } }
         (Button {
             label: say!(t, "inbox.stream.action.tasks"),
             variant: ButtonVariant::Secondary,
             icon: Some(Icon::Check),
+            described_by: &about.join(" "),
             ..Button::default()
         })
     };
@@ -252,23 +278,19 @@ fn signature_under(report: &ReportAnswer) -> String {
     address(&path::review_result(report.id), &seen)
 }
 
-/// What is recorded as the note, or how much room there is for one.
+/// What is recorded as the note.
 ///
 /// The API keeps the note where the report has its text, and in its place. What the laboratory wrote is part of the
 /// record, so it is sent back with the note below it. The note says that it is one: whoever reads the chart later would
 /// take it for the words of the laboratory.
-fn note(report: &ReportAnswer, typed: &str) -> Result<Option<String>, usize> {
+fn note(report: &ReportAnswer, typed: &str) -> Option<String> {
     if typed.is_empty() {
-        return Ok(None);
+        return None;
     }
     let wrote = report.narrative.as_deref();
     let before = wrote.map(|text| format!("{text}\n\n")).unwrap_or_default();
-    let before = format!("{before}{}: ", say!(Language::En, "results.note.label"));
-    let room = LONGEST_NOTE.saturating_sub(before.chars().count());
-    if typed.chars().count() > room {
-        return Err(room);
-    }
-    Ok(Some(format!("{before}{typed}")))
+    let label = say!(Language::En, "results.note.label");
+    Some(format!("{before}{label}: {typed}"))
 }
 
 /// The report is not any more the one that was read. Whoever signs it now signs what is on the page then.
@@ -393,9 +415,11 @@ async fn page(visit: &Visit, shown: Shown, sent: Option<&Form<'_, Signature>>) -
     };
     let (reading, pane) = match reading {
         Some(Ok(reading)) => {
-            let asks_for = |queue: &Queue| queue.asks_for(reading.report.id);
-            let is_asked_for = queue.as_ref().is_some_and(asks_for);
-            let pane = reading::draw(visit, &reading, &patients, shown.closed(), is_asked_for);
+            let tasks = queue
+                .iter()
+                .flat_map(|queue| queue.about(reading.report.id));
+            let tasks: Vec<&TaskAnswer> = tasks.collect();
+            let pane = reading::draw(visit, &reading, &patients, shown.closed(), &tasks);
             (Some(reading), pane)
         }
         Some(Err(failure)) => {
@@ -410,7 +434,7 @@ async fn page(visit: &Visit, shown: Shown, sent: Option<&Form<'_, Signature>>) -
         reports: batch.iter().map(|report| report.id).collect(),
         states: batch.iter().map(|report| report.updated_at).collect(),
         seen: reading.as_ref().map(|reading| reading.report.updated_at),
-        note: String::new(),
+        ..Signature::default()
     };
     let fresh = Form::new(&fresh).named(SIGNATURE);
     let form = sent.unwrap_or(&fresh);

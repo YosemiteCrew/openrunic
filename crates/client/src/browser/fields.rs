@@ -180,6 +180,11 @@ pub fn sent(form: &HtmlFormElement) -> Sent {
         .collect()
 }
 
+/// Whether somebody has written any of what was sent, or all of it is as the page gave it.
+pub fn is_written(sent: &Sent) -> bool {
+    sent.iter().any(|(field, text)| field.given() != *text)
+}
+
 /// Empties the fields that were sent, unless somebody has already written something else there.
 pub fn empty(sent: &Sent) {
     for (field, text) in sent {
@@ -311,6 +316,17 @@ impl Fields {
             fields: fields.collect(),
             caret,
         }
+    }
+
+    /// The same without what was just sent, and without what no form sends: that is a setting of this page and nothing
+    /// that somebody could lose.
+    pub fn without(mut self, sent: &[(Field, String)]) -> Self {
+        self.fields.retain(|noted| {
+            let is_it =
+                |(field, text): &(Field, String)| *field == noted.field && *text == noted.current;
+            noted.field.form().is_some() && !sent.iter().any(is_it)
+        });
+        self
     }
 
     /// Whether something that somebody has written, and the server has not seen, has no place in this

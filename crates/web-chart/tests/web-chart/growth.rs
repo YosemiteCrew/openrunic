@@ -115,6 +115,18 @@ async fn a_child_whose_sex_nobody_has_noted_is_on_no_chart_and_that_is_said() {
     visitor.sees("That request was refused");
 }
 
+/// Their age stopped, however long ago that was.
+#[tokio::test]
+async fn somebody_who_died_as_a_child_stays_on_the_growth_charts() {
+    let practice = practice().await;
+    let died = json!({ "birthDate": "2001-05-12", "deceasedAt": "2008-03-02T00:00:00.000Z" });
+    let child = practice.newcomer(died).await;
+    let weighed = json!({ "effectiveAt": "2007-05-12T09:00:00.000Z" });
+    practice.reading(child, WEIGHT, 21.0, weighed).await;
+    let visitor = practice.clinician(&at(child, "?tab=vitals")).await;
+    visitor.find(Role::Table.named("Weight for age, most recent first"));
+}
+
 #[tokio::test]
 async fn a_grown_up_is_on_no_growth_chart() {
     let practice = practice().await;

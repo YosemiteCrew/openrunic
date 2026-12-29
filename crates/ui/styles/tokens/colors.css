@@ -62,7 +62,7 @@
      --text-decorative at this, so a component dropped on a band needs no variant. */
   --text-inverse-decorative: var(--caramel-ink-inverse);
   --text-link: var(--terracotta-deep);
-  --text-link-hover: var(--terracotta);
+  --text-link-hover: var(--action-primary-hover);
 
   /* --- semantic action --- */
   --action-primary: var(--terracotta-deep);

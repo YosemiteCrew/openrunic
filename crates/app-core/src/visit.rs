@@ -77,16 +77,22 @@ pub struct Visit {
 
 /// What is read of one page of a list, whatever is in it.
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Rows<T> {
     data: Vec<T>,
     page: Pages,
+    left_out: Option<u64>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Pages {
+    total: u64,
     total_pages: u64,
 }
+
+/// How often a list is read when it changes each time meanwhile.
+const TIMES: usize = 5;
 
 impl Visit {
     /// The settings of this server.
@@ -133,25 +139,62 @@ impl Visit {
     /// all of them. For a list that somebody looks through use [`Visit::find`], and say on the page how many
     /// there are.
     ///
+    /// Each page is a question of its own. When something comes or goes in between, the rows behind it are on another
+    /// page than before, so one of them would be missing or there twice. So the list is read again when there are more
+    /// or fewer of them than on the first page. As many that have come as have gone are not noticed.
+    ///
     /// # Errors
     ///
-    /// As [`Visit::get`], for whichever page it is.
+    /// As [`Visit::get`], for whichever page it is, and when the list has changed each time.
     pub async fn all<T: DeserializeOwned>(
         &self,
         path: &str,
         filter: &(impl Serialize + Sync),
     ) -> Answer<Vec<T>> {
-        let mut all = Vec::new();
-        for page in 1.. {
-            let rows: Rows<T> = self.get(&nth_page(path, filter, page)).await?;
-            // An empty page ends it as well, so that an API that has lost count cannot keep us here.
-            let is_last = page >= rows.page.total_pages || rows.data.is_empty();
-            all.extend(rows.data);
-            if is_last {
-                break;
+        Ok(self.every_page(path, filter, false).await?.0)
+    }
+
+    /// The same for a list that is about many patients, such as the visits of today:
+    /// `visit.all_open::<EncounterAnswer>(path, &filter)`. What is in charts that are closed to whoever is looking is not in
+    /// it, and the number says how many rows that is.
+    ///
+    /// The API keeps the whole list back from [`Visit::all`] because of one closed chart, and hardly anybody may open every
+    /// chart of a practice. So whoever shows such a list says the number as well: [`closed`](crate::closed) does.
+    ///
+    /// # Errors
+    ///
+    /// As [`Visit::all`].
+    pub async fn all_open<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        filter: &(impl Serialize + Sync),
+    ) -> Answer<(Vec<T>, u64)> {
+        self.every_page(path, filter, true).await
+    }
+
+    async fn every_page<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        filter: &(impl Serialize + Sync),
+        open_only: bool,
+    ) -> Answer<(Vec<T>, u64)> {
+        'again: for _ in 0..TIMES {
+            let (mut all, mut total) = (Vec::new(), None);
+            for page in 1.. {
+                let address = nth_page(path, filter, page, open_only);
+                let rows: Rows<T> = self.get(&address).await?;
+                if *total.get_or_insert(rows.page.total) != rows.page.total {
+                    continue 'again;
+                }
+                // An empty page ends it as well, so that an API that has lost count cannot keep us here.
+                let is_last = page >= rows.page.total_pages || rows.data.is_empty();
+                all.extend(rows.data);
+                if is_last {
+                    return Ok((all, rows.left_out.unwrap_or_default()));
+                }
             }
         }
-        Ok(all)
+        Err(Failure::new(FailureKind::Broken))
     }
 
     /// The rows with these identifiers, for the names in a list of something else: whose results these are.
@@ -172,7 +215,7 @@ impl Visit {
         let ids: Vec<Uuid> = ids.into_iter().collect();
         let mut named = Vec::new();
         for ids in ids.chunks(ROWS) {
-            let rows: Answer<Rows<T>> = self.get(&nth_page(path, &These { ids }, 1)).await;
+            let rows: Answer<Rows<T>> = self.get(&nth_page(path, &These { ids }, 1, false)).await;
             named.extend(rows.map(|rows| rows.data).unwrap_or_default());
         }
         named

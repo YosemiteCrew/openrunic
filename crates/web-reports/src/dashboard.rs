@@ -1,7 +1,8 @@
 //! The dashboard: what waits today, where the claims are, how old the debts are, and who has notes to sign.
 //!
 //! Every number is counted in what the API answers. Whoever may not see something does not see that it is missing
-//! either: the readout is not there, because a nought in its place would be wrong.
+//! either: the readout is not there, because a nought in its place would be wrong. Hardly anybody may open every chart,
+//! so beside a number stands how much is in charts and accounts that are closed.
 
 use std::collections::BTreeMap;
 
@@ -17,9 +18,10 @@ use openrunic_api_orders::results::{ReportAnswer, ReportQuery};
 use openrunic_api_patients::appointments::{AppointmentAnswer, AppointmentQuery};
 use openrunic_api_patients::path::APPOINTMENTS;
 use openrunic_api_payments::path::WORKLIST;
-use openrunic_api_payments::worklist::{AgeingBucket, Worklist, WorklistEntry};
+use openrunic_api_payments::worklist::{AgeingBucket, Worklist, WorklistEntry, WorklistQuery};
 use openrunic_api_platform::users::UserAnswer;
-use openrunic_app_core::{Answer, Failure, FailureKind, Visit, format};
+use openrunic_app_core::format::{self, Money, beside, sums};
+use openrunic_app_core::{Answer, Failure, FailureKind, Visit};
 use openrunic_database::tables::clinical::NoteState;
 use openrunic_database::tables::financial::ClaimStatus;
 use openrunic_database::tables::orders::AbnormalFlag;
@@ -87,6 +89,19 @@ struct Today {
     /// What patients owe, as the statements page works on it.
     statements: Option<Vec<WorklistEntry>>,
     staff: Vec<UserAnswer>,
+    closed: Closed,
+}
+
+/// How much more there is of each in charts and accounts that are closed to whoever looks. It is in none of the numbers,
+/// and beside each of them stands how much that is.
+#[derive(Default, PartialEq, Eq)]
+struct Closed {
+    notes: u64,
+    results: u64,
+    drafts: u64,
+    owed: u64,
+    month: u64,
+    statements: u64,
 }
 
 impl Today {
@@ -114,6 +129,10 @@ impl Today {
             from: Some(Day::from(today.first_of_month()).begins()),
             ..ClaimQuery::default()
         };
+        let worklist = WorklistQuery {
+            leave_out_closed: Some(Flag::True),
+            ..WorklistQuery::default()
+        };
         let (weeks, months) = ([week], [month]);
         let (drafts, owed) = ([claims(ClaimStatus::Draft)], OWED.map(claims));
         // Each of them takes a while, and none needs another one.
@@ -126,22 +145,39 @@ impl Today {
             every(visit, CLAIMS, &drafts),
             every(visit, CLAIMS, &owed),
             every(visit, CLAIMS, &months),
-            visit.get::<Worklist>(WORKLIST),
+            visit.find::<Worklist>(WORKLIST, &worklist),
             staff(visit),
         );
-        let results = all?.zip(abnormal?).zip(critical?);
+        let (all, closed_results) = all?.unzip();
+        let results = all.zip(abnormal?).zip(critical?);
+        let results =
+            results.map(|((all, (abnormal, _)), (critical, _))| (all, abnormal + critical));
+        let (notes, closed_notes) = notes?.unzip();
+        let (drafts, closed_drafts) = drafts?.unzip();
+        let (owed, closed_owed) = owed?.unzip();
+        let (month, closed_month) = month?.unzip();
+        let statements = known(statements)?;
+        let closed_statements = statements.as_ref().and_then(|worklist| worklist.left_out);
         let today = Self {
-            week: week?.map(|mut week| {
+            week: week?.map(|(mut week, _)| {
                 week.retain(|visit| !called_off.contains(&visit.status));
                 week
             }),
-            notes: notes?,
-            results: results.map(|((all, abnormal), critical)| (all, abnormal + critical)),
-            drafts: drafts?,
-            owed: owed?,
-            month: month?,
-            statements: known(statements)?.map(|worklist| worklist.items),
+            notes,
+            results,
+            drafts,
+            owed,
+            month,
+            statements: statements.map(|worklist| worklist.items),
             staff: staff?,
+            closed: Closed {
+                notes: closed_notes.unwrap_or_default(),
+                results: closed_results.unwrap_or_default(),
+                drafts: closed_drafts.unwrap_or_default(),
+                owed: closed_owed.unwrap_or_default(),
+                month: closed_month.unwrap_or_default(),
+                statements: closed_statements.unwrap_or_default(),
+            },
         };
         // Whoever may see none of it must not read that there is nothing.
         if today.is_closed() {
@@ -171,6 +207,7 @@ impl Today {
             && nothing(self.month.as_ref())
             && nothing(self.statements.as_ref())
             && self.results.is_none_or(|(all, _)| all == 0)
+            && self.closed == Closed::default()
     }
 }
 
@@ -179,35 +216,39 @@ fn ago(day: Day, days: i64) -> Day {
     day.checked_sub(days.days()).map_or(day, Day::from)
 }
 
-/// The rows of several lists together, or nothing when somebody may not see one of them.
+/// The rows of several lists together and how many more are closed to whoever looks, or nothing when somebody may not see
+/// one of the lists.
 async fn every<Query: Serialize + Sync, Row: DeserializeOwned>(
     visit: &Visit,
     list: &str,
     queries: &[Query],
-) -> Answer<Option<Vec<Row>>> {
-    let mut rows = Vec::new();
+) -> Answer<Option<(Vec<Row>, u64)>> {
+    let (mut rows, mut closed) = (Vec::new(), 0);
     for query in queries {
-        let Some(more) = known(visit.all::<Row>(list, query).await)? else {
+        let Some((more, left_out)) = known(visit.all_open::<Row>(list, query).await)? else {
             return Ok(None);
         };
         rows.extend(more);
+        closed += left_out;
     }
-    Ok(Some(rows))
+    Ok(Some((rows, closed)))
 }
 
-/// How many results nobody has looked at. The list says how long it is, so one row of it is enough.
-async fn unseen(visit: &Visit, abnormal_flag: Option<AbnormalFlag>) -> Answer<Option<u64>> {
+/// How many results nobody has looked at, and how many more are in closed charts. The list says how long it is, so one row
+/// of it is enough.
+async fn unseen(visit: &Visit, abnormal_flag: Option<AbnormalFlag>) -> Answer<Option<(u64, u64)>> {
     let query = ReportQuery {
         paging: Paging {
-            page: 1,
             page_size: 1,
+            leave_out_closed: Some(Flag::True),
+            ..Paging::default()
         },
         reviewed: Some(Flag::False),
         abnormal_flag,
         ..ReportQuery::default()
     };
     let found: Option<Rows<ReportAnswer>> = known(visit.find(RESULTS, &query).await)?;
-    Ok(found.map(|found| found.page.total))
+    Ok(found.map(|found| (found.page.total, found.left_out.unwrap_or_default())))
 }
 
 /// The part of the page with the dashboard.
@@ -240,19 +281,29 @@ fn draw(visit: &Visit, today: &Today) -> Html {
         .as_ref()
         .zip(today.statements.as_ref())
         .map(|(claims, statements)| Debts::of(claims, statements, day));
+    let closed = &today.closed;
+    let closed_debts = closed.owed + closed.statements;
     let readouts = [
         today.week.as_ref().map(|week| visits(t, week, day)),
-        today.notes.as_ref().map(|notes| unsigned(visit, notes)),
-        today.results.map(|results| results_to_review(t, results)),
+        today
+            .notes
+            .as_ref()
+            .map(|notes| unsigned(visit, notes, closed.notes)),
+        today
+            .results
+            .map(|results| results_to_review(t, results, closed.results)),
         today
             .owed
             .as_ref()
             .zip(today.drafts.as_ref())
-            .map(|(owed, drafts)| attention(t, owed, drafts)),
-        debts.as_ref().map(|debts| receivable(t, debts)),
+            .map(|(owed, drafts)| attention(t, owed, drafts, closed.owed + closed.drafts)),
+        debts
+            .as_ref()
+            .map(|debts| receivable(t, debts, closed_debts)),
     ];
-    let month = today.month.as_ref().map(|month| funnel(t, month));
-    let ages = debts.as_ref().map(|debts| ageing(t, debts));
+    let month = today.month.as_ref();
+    let month = month.map(|month| funnel(t, month, closed.month));
+    let ages = debts.as_ref().map(|debts| ageing(t, debts, closed_debts));
     html! {
         p class="or-small or-report__asof" {
             (say!(t, "reports.asOf", when = format::moment(t, visit.now)))
@@ -265,7 +316,24 @@ fn draw(visit: &Visit, today: &Today) -> Html {
                 @for card in [month, ages].iter().flatten() { (card) }
             }
         }
-        @if let Some(notes) = &today.notes { (by_provider(visit, notes, &today.staff)) }
+        @if let Some(notes) = &today.notes { (by_provider(visit, notes, &today.staff, closed.notes)) }
+        @if closed.notes + closed.results > 0 {
+            p class="or-caption" { (say!(t, "common.closed.charts.who")) }
+        }
+        @if closed_debts + closed.drafts + closed.month > 0 {
+            p class="or-caption" { (say!(t, "common.closed.accounts.who")) }
+        }
+    }
+}
+
+/// Beside a number: how much more there is that is closed to whoever looks.
+fn not_counted(t: Language, closed: u64) -> Html {
+    html! {
+        @if closed > 0 {
+            p class="or-small" {
+                (counted!(t, "reports.closed.one", "reports.closed.other", closed))
+            }
+        }
     }
 }
 
@@ -278,6 +346,8 @@ struct Readout {
     /// How that is, where the practice has a target. There is none for the others, and none is made up.
     state: Option<(&'static str, BadgeTone)>,
     detail: String,
+    /// How much more there is that is closed to whoever looks.
+    closed: u64,
     /// The same number on each of the last days.
     days: Option<Vec<usize>>,
     address: &'static str,
@@ -300,6 +370,7 @@ impl Readout {
                         div class="or-stat__state" { (Badge { label, tone, ..Badge::default() }) }
                     }
                     p class="or-small or-stat__detail" { (self.detail) }
+                    (not_counted(t, self.closed))
                     @if let Some(days) = &self.days {
                         div class="or-stat__trend" {
                             (drawn::line(days))
@@ -342,6 +413,7 @@ fn visits(t: Language, week: &[AppointmentAnswer], today: Day) -> Readout {
             inRooms = count(&[AppointmentStatus::Roomed, AppointmentStatus::InProgress]),
             noShow = count(&[AppointmentStatus::Noshow])
         ),
+        closed: 0,
         days: Some(days.collect()),
         address: "/schedule",
     }
@@ -372,7 +444,7 @@ impl Waiting {
     }
 }
 
-fn unsigned(visit: &Visit, notes: &[NoteAnswer]) -> Readout {
+fn unsigned(visit: &Visit, notes: &[NoteAnswer], closed: u64) -> Readout {
     let t = visit.t;
     let oldest = notes.iter().map(|note| note.created_at).min();
     let oldest = oldest.map(|since| Waiting::of(visit, since));
@@ -383,6 +455,7 @@ fn unsigned(visit: &Visit, notes: &[NoteAnswer]) -> Readout {
             "reports.tile.notes.oldest.other",
             oldest.days,
         ),
+        None if closed > 0 => String::new(),
         None => say!(t, "reports.unsigned.none").to_owned(),
     };
     Readout {
@@ -391,18 +464,20 @@ fn unsigned(visit: &Visit, notes: &[NoteAnswer]) -> Readout {
         unit: say!(t, "reports.tile.notes.unit"),
         state: oldest.map(|oldest| oldest.state(t)),
         detail,
+        closed,
         days: None,
         address: "/inbox",
     }
 }
 
-fn results_to_review(t: Language, (waiting, abnormal): (u64, u64)) -> Readout {
+fn results_to_review(t: Language, (waiting, abnormal): (u64, u64), closed: u64) -> Readout {
     Readout {
         label: say!(t, "reports.tile.results"),
         value: t.number(waiting).to_string(),
         unit: say!(t, "reports.tile.results.unit"),
         state: None,
         detail: say!(t, "reports.tile.results.detail", count = t.number(abnormal)),
+        closed,
         days: None,
         address: "/results",
     }
@@ -410,7 +485,7 @@ fn results_to_review(t: Language, (waiting, abnormal): (u64, u64)) -> Readout {
 
 /// The claims somebody has to do something about: those that were denied or rejected, and the drafts in which something was
 /// found that keeps them from being sent.
-fn attention(t: Language, owed: &[ClaimAnswer], drafts: &[ClaimAnswer]) -> Readout {
+fn attention(t: Language, owed: &[ClaimAnswer], drafts: &[ClaimAnswer], closed: u64) -> Readout {
     let denied = with(owed, ClaimStatus::Denied);
     let rejected = with(owed, ClaimStatus::Rejected);
     let failed = drafts.iter().filter(|claim| claim.status_reason.is_some());
@@ -428,6 +503,7 @@ fn attention(t: Language, owed: &[ClaimAnswer], drafts: &[ClaimAnswer]) -> Reado
             rejected = t.number(rejected),
             failed = t.number(failed)
         ),
+        closed,
         days: None,
         address: BILLING,
     }
@@ -438,16 +514,18 @@ fn with(claims: &[ClaimAnswer], status: ClaimStatus) -> usize {
 }
 
 /// What is owed, by how old it is.
-struct Debts {
+struct Debts<'a> {
+    /// What payers owe altogether. A claim has no currency of its own, and counts in dollars.
     payers: [i64; AGES.len()],
-    patients: [i64; AGES.len()],
+    /// What patients owe: each balance with its currency.
+    patients: [Vec<(&'a str, i64)>; AGES.len()],
 }
 
-impl Debts {
-    fn of(claims: &[ClaimAnswer], statements: &[WorklistEntry], today: Day) -> Self {
+impl<'a> Debts<'a> {
+    fn of(claims: &[ClaimAnswer], statements: &'a [WorklistEntry], today: Day) -> Self {
         let mut debts = Self {
             payers: [0; AGES.len()],
-            patients: [0; AGES.len()],
+            patients: Default::default(),
         };
         for claim in claims {
             let since = claim.service_date.unwrap_or_else(|| claim.created_at.day());
@@ -467,30 +545,42 @@ impl Debts {
                 *sum += i64::from(totals.charged_cents) - settled;
             }
         }
-        for statement in statements {
+        // One that is paid is on the list as well, and nobody owes anything in its currency.
+        let open = |statement: &&WorklistEntry| statement.balance_cents != 0;
+        for statement in statements.iter().filter(open) {
             let [to_30, to_60, to_90, over_90] = &mut debts.patients;
-            let sum = match statement.bucket {
+            let balances = match statement.bucket {
                 AgeingBucket::Current | AgeingBucket::To30 => to_30,
                 AgeingBucket::To60 => to_60,
                 AgeingBucket::To90 => to_90,
                 AgeingBucket::Over90 => over_90,
             };
-            *sum += i64::from(statement.balance_cents);
+            balances.push((&statement.currency, statement.balance_cents.into()));
         }
         debts
     }
 }
 
-fn receivable(t: Language, debts: &Debts) -> Readout {
-    let patients: i64 = debts.patients.iter().sum();
-    let payers: i64 = debts.payers.iter().sum();
-    let amount = dollars(t, patients).text();
+/// What patients and payers owe together. Payers who owe nothing are no reason to speak of dollars.
+fn together<'a>(
+    t: Language,
+    patients: impl IntoIterator<Item = &'a (&'a str, i64)>,
+    payers: i64,
+) -> Vec<Money<'a>> {
+    let payers = (payers != 0).then_some(("USD", payers));
+    sums(t, patients.into_iter().copied().chain(payers))
+}
+
+fn receivable(t: Language, debts: &Debts, closed: u64) -> Readout {
+    let patients = || debts.patients.iter().flatten();
+    let amount = beside(&together(t, patients(), 0));
     Readout {
         label: say!(t, "reports.tile.owed"),
-        value: dollars(t, payers + patients).text(),
+        value: beside(&together(t, patients(), debts.payers.iter().sum())),
         unit: "",
         state: None,
         detail: say!(t, "reports.tile.owed.detail", amount = amount),
+        closed,
         days: None,
         address: BILLING,
     }
@@ -498,7 +588,7 @@ fn receivable(t: Language, debts: &Debts) -> Readout {
 
 /// How far the claims of this month have come. Each stage up to "Acknowledged" has all that ever got there, so none of them is
 /// longer than the one before it. "Paid" and "Denied" have those that are there now.
-fn funnel(t: Language, month: &[ClaimAnswer]) -> Html {
+fn funnel(t: Language, month: &[ClaimAnswer], closed: u64) -> Html {
     let reached = |has: &dyn Fn(&ClaimAnswer) -> bool| {
         let claims = month
             .iter()
@@ -555,6 +645,7 @@ fn funnel(t: Language, month: &[ClaimAnswer]) -> Html {
             body: html! {
                 p class="or-small" { (say!(t, "reports.claims.lead")) }
                 (drawn::bars(say!(t, "reports.funnel.label"), &stages))
+                (not_counted(t, closed))
                 a class="or-link" href=(BILLING) { (say!(t, "reports.claims.link")) }
             },
             ..Card::default()
@@ -562,21 +653,28 @@ fn funnel(t: Language, month: &[ClaimAnswer]) -> Html {
     }
 }
 
-fn ageing(t: Language, debts: &Debts) -> Html {
+/// How old the debts are. A bar is as long as the largest amount that is owed in one currency: two of them added up are no
+/// amount at all, and a credit in one would hide what somebody owes in the other.
+fn ageing(t: Language, debts: &Debts, closed: u64) -> Html {
     let last = AGES.len() - 1;
     let sums = debts.payers.iter().zip(&debts.patients);
     let ages = AGES.iter().zip(sums).enumerate();
-    let ages = ages.map(|(at, ((label, _), (payers, patients)))| Bar {
-        label: t.text(*label),
-        value: payers + patients,
-        words: dollars(t, payers + patients).text(),
-        detail: say!(
-            t,
-            "reports.aging.split",
-            payer = dollars(t, *payers).text(),
-            patient = dollars(t, *patients).text()
-        ),
-        is_urgent: at == last && payers + patients > 0,
+    let ages = ages.map(|(at, ((label, _), (payers, patients)))| {
+        let owed = together(t, patients, *payers);
+        let most = owed.iter().map(|sum| sum.hundredths).max();
+        let most = most.unwrap_or_default();
+        Bar {
+            label: t.text(*label),
+            value: most,
+            words: beside(&owed),
+            detail: say!(
+                t,
+                "reports.aging.split",
+                payer = dollars(t, *payers).text(),
+                patient = beside(&together(t, patients, 0))
+            ),
+            is_urgent: at == last && most > 0,
+        }
     });
     let ages: Vec<_> = ages.collect();
     let title = say!(t, "reports.aging.title");
@@ -587,6 +685,7 @@ fn ageing(t: Language, debts: &Debts) -> Html {
             body: html! {
                 p class="or-small" { (say!(t, "reports.aging.lead")) }
                 (drawn::bars(title, &ages))
+                (not_counted(t, closed))
                 a class="or-link" href=(BILLING) { (say!(t, "reports.aging.link")) }
             },
             ..Card::default()
@@ -603,7 +702,7 @@ struct Author {
 }
 
 /// Whose notes wait, the one with the oldest first.
-fn by_provider(visit: &Visit, notes: &[NoteAnswer], staff: &[UserAnswer]) -> Html {
+fn by_provider(visit: &Visit, notes: &[NoteAnswer], staff: &[UserAnswer], closed: u64) -> Html {
     let t = visit.t;
     let title = say!(t, "reports.unsigned.title");
     let mut authors: BTreeMap<Uuid, (usize, Instant)> = BTreeMap::new();
@@ -664,7 +763,7 @@ fn by_provider(visit: &Visit, notes: &[NoteAnswer], staff: &[UserAnswer]) -> Htm
             level: HeadingLevel::H2,
             body: html! {
                 @if authors.is_empty() {
-                    p class="or-body" { (say!(t, "reports.unsigned.none")) }
+                    @if closed == 0 { p class="or-body" { (say!(t, "reports.unsigned.none")) } }
                 } @else {
                     (Table {
                         caption: title,
@@ -674,6 +773,7 @@ fn by_provider(visit: &Visit, notes: &[NoteAnswer], staff: &[UserAnswer]) -> Htm
                         columns: &columns,
                     })
                 }
+                (not_counted(t, closed))
             },
             ..Card::default()
         })
@@ -681,162 +781,4 @@ fn by_provider(visit: &Visit, notes: &[NoteAnswer], staff: &[UserAnswer]) -> Htm
 }
 
 #[cfg(test)]
-mod tests {
-    use serde_json::{Value, json};
-
-    use super::*;
-
-    const NOBODY: &str = "00000000-0000-4000-8000-000000000001";
-
-    fn day(text: &str) -> Day {
-        text.parse().unwrap()
-    }
-
-    /// A claim over $100.00 whose service was on this day, of which nothing is settled unless `totals` says so.
-    fn claim(service: &str, totals: Value) -> ClaimAnswer {
-        let mut claim = json!({
-            "id": NOBODY,
-            "patientId": NOBODY,
-            "encounterId": NOBODY,
-            "coverageId": NOBODY,
-            "payerId": NOBODY,
-            "status": "SUBMITTED",
-            "frequency": "ORIGINAL",
-            "diagnosisCodes": [],
-            "totals": {
-                "chargedCents": 10_000,
-                "paidCents": 0,
-                "adjustedCents": 0,
-                "patientResponsibilityCents": 0,
-            },
-            "secondaryOfId": null,
-            "priorClaimId": null,
-            "controlNumbers": null,
-            "snapshot": null,
-            "statusReason": null,
-            "statusSince": "2026-08-01T00:00:00.000Z",
-            "serviceDate": service,
-            "submittedAt": null,
-            "acknowledgedAt": null,
-            "adjudicatedAt": null,
-            "createdAt": "2026-08-12T09:00:00.000Z",
-            "updatedAt": "2026-08-12T09:00:00.000Z",
-        });
-        for (name, cents) in totals.as_object().unwrap() {
-            claim["totals"][name] = cents.clone();
-        }
-        serde_json::from_value(claim).unwrap()
-    }
-
-    fn statement(bucket: &str, cents: i32) -> WorklistEntry {
-        let entry = json!({
-            "statementId": NOBODY,
-            "patientId": NOBODY,
-            "status": "SENT",
-            "balanceCents": cents,
-            "currency": "USD",
-            "daysOverdue": 0,
-            "bucket": bucket,
-            "noticesSent": 0,
-            "lastNoticeAt": null,
-            "action": "wait",
-            "actionableAt": null,
-            "lastPaymentAt": null,
-            "lastPaymentCents": null,
-        });
-        serde_json::from_value(entry).unwrap()
-    }
-
-    #[test]
-    fn a_payer_owes_what_nobody_has_paid_taken_off_or_left_to_the_patient() {
-        let settled = json!({
-            "paidCents": 6000,
-            "adjustedCents": 1500,
-            "patientResponsibilityCents": 2000,
-        });
-        // A payer can also add to what is owed, and that is an adjustment below nothing.
-        let more = json!({ "adjustedCents": -250 });
-        let claims = [claim("2026-08-10", settled), claim("2026-08-11", more)];
-        let debts = Debts::of(&claims, &[], day("2026-08-12"));
-        assert_eq!(debts.payers, [500 + 10_250, 0, 0, 0]);
-        assert_eq!(debts.patients, [0; 4]);
-    }
-
-    #[test]
-    fn a_claim_is_as_old_as_its_service_and_no_day_is_counted_twice() {
-        for (service, expected) in [
-            ("2026-08-20", 0),
-            ("2026-08-12", 0),
-            ("2026-07-13", 0),
-            ("2026-07-12", 1),
-            ("2026-06-13", 1),
-            ("2026-06-12", 2),
-            ("2026-05-14", 2),
-            ("2026-05-13", 3),
-            ("2020-01-01", 3),
-        ] {
-            let claims = [claim(service, json!({}))];
-            let debts = Debts::of(&claims, &[], day("2026-08-12"));
-            let mut payers = [0; 4];
-            payers[expected] = 10_000;
-            assert_eq!(debts.payers, payers, "{service}");
-        }
-    }
-
-    #[test]
-    fn a_claim_without_a_line_is_as_old_as_itself() {
-        let mut claim = claim("2020-01-01", json!({}));
-        claim.service_date = None;
-        let debts = Debts::of(&[claim], &[], day("2026-09-15"));
-        assert_eq!(debts.payers, [0, 10_000, 0, 0]);
-    }
-
-    #[test]
-    fn what_patients_owe_stands_where_the_collections_have_it() {
-        let statements = [
-            statement("current", 1),
-            statement("1-30", 20),
-            statement("31-60", 300),
-            statement("61-90", 4000),
-            statement("90+", 50_000),
-            statement("90+", 5),
-        ];
-        let debts = Debts::of(&[], &statements, day("2026-08-12"));
-        assert_eq!(debts.patients, [21, 300, 4000, 50_005]);
-        assert_eq!(debts.payers, [0; 4]);
-    }
-
-    #[test]
-    fn a_claim_that_went_back_to_be_put_right_has_come_as_far_as_before() {
-        let mut claim = claim("2026-08-10", json!({}));
-        claim.status = ClaimStatus::Draft;
-        let stages = |claim: &ClaimAnswer| {
-            let drawn = funnel(Language::En, std::slice::from_ref(claim)).into_string();
-            drawn.matches("1 claim<").count()
-        };
-        assert_eq!(stages(&claim), 1, "captured");
-        claim.submitted_at = Some(claim.created_at);
-        assert_eq!(stages(&claim), 3, "captured, scrubbed and submitted");
-    }
-
-    #[test]
-    fn a_claim_that_was_rejected_needs_somebody_as_one_that_was_denied_does() {
-        let with = |status| {
-            let mut claim = claim("2026-08-10", json!({}));
-            claim.status = status;
-            claim
-        };
-        let mut failed = with(ClaimStatus::Draft);
-        failed.status_reason = Some("The payer needs a referral.".to_owned());
-        let drafts = [failed, with(ClaimStatus::Draft)];
-        let said = |owed: &[ClaimAnswer]| {
-            let tile = attention(Language::En, owed, &drafts);
-            (tile.value, tile.detail, tile.state.is_some())
-        };
-        let (rejected, sent) = (with(ClaimStatus::Rejected), with(ClaimStatus::Submitted));
-        let detail = "0 denied, 1 rejected, 1 failed to scrub".to_owned();
-        assert_eq!(said(&[rejected, sent]), ("2".to_owned(), detail, true));
-        let detail = "0 denied, 0 rejected, 1 failed to scrub".to_owned();
-        assert_eq!(said(&[]), ("1".to_owned(), detail, false));
-    }
-}
+mod tests;

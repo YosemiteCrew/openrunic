@@ -57,8 +57,8 @@ yesterday's program. A change is still sent by the program, which loses nothing 
 ## What a server can rely on
 
 - **Requests.** `X-Openrunic-Unasked: 1` marks a request nobody asked for: a board that renews itself,
-  the question how the server is, and what somebody typed while it could not be reached and is sent
-  now. Such a request is no sign that somebody is there.
+  the question how the server is or whether the session is still there, and what somebody typed while it
+  could not be reached and is sent now. Such a request is no sign that somebody is there.
   `X-Openrunic-Stream: 1` marks the request of a `<form data-stream>`. No other request carries a
   header of ours, and without them a page is answered the same way.
 - **Answers.** HTML is shown whatever its status is: 422 with the form again, 403, 404 and 503 as pages.
@@ -80,7 +80,8 @@ yesterday's program. A change is still sent by the program, which loses nothing 
 - **Line ends.** What somebody has typed is sent with LF. A browser alone sends CRLF, so a server turns
   one into the other in every form.
 - **No copies.** Going back asks the server again, so a record is not shown to somebody who has
-  signed out in the meantime.
+  signed out in the meantime. Coming back to a tab or a window asks whether the session is still there
+  (`data-present`).
 
 ## Links and forms
 
@@ -98,12 +99,18 @@ stays while its address changes.
 </tr>
 ```
 
+The `name` of a field in a row of a form goes by the place of the row, and its `id` by what the row is about, as in
+`tender-1042-amount`. So what somebody types stays in its row when one above it is gone. `Form::known_as` writes these
+ids.
+
 **What somebody has typed** stays while the page changes around it until the server has kept it, as long as
 it is the same form: the same `action` and the same hidden fields. Everywhere else the server's value counts. So
 name the record in one of the two, and what was written about one patient never appears under another. A hidden
 field that changes while the page stands makes another form of it. Only the answer to a form is known by its `id`
-and its `action` alone, whatever it carries by then. A redirect is no answer to it, but the way to the next page. A
-field in no form keeps its text only on the same page.
+and its `action` alone, whatever it carries by then. A redirect is no answer to it, but the way to the next page, and
+the form there is a new one if it is about another record. So lead to the next record, and do not draw it as the answer
+to a form about the last one. Where somebody chooses the record in the form itself, as at the payment desk, its rows
+have ids of their own. A field in no form keeps its text only on the same page.
 
 **`data-version`** on a hidden field says that it is the state in which the page has seen the record, and not which
 record it is. After a change was accepted the form is still the same one with another state, so what somebody has
@@ -185,6 +192,9 @@ the other, and what was typed last goes before somebody goes on. A change is not
 An answer that takes away the form somebody is typing into is not shown, unless it says with 401 or with another
 address that they are signed out. When a question gets no answer the banner says so (`data-connection`), and it is
 asked again when the server is back.
+
+What somebody has typed or picked before the program is there is asked as soon as it begins. A change that the
+server would keep is not sent then, because a browser also puts back what was in a field on an earlier visit.
 
 ```html
 <form action="/patients" data-live>
@@ -355,7 +365,11 @@ was typed before, Enter does nothing until the new ones are there, unless somebo
 
 **`data-filter`** on the field has the program itself look through the options that are there. It compares what
 is typed with `data-label` or, without one, with the words of the option, and with more words in
-`data-words`. The closest match comes first in its `role="group"`, and a group without one is hidden.
+`data-words`. What is typed has to stand there as it is, because Enter chooses the first option. With
+`data-filter="apart"` its letters may also stand apart, so that "fesh" finds "Fee sheet". That is only for options
+that lead to a page: the wrong one is soon left again, whereas what a button does is done, and a link with `download`
+leaves a file on the device.
+The closest match comes first in its `role="group"`, and a group without one is hidden.
 `data-count` inside a group gets the number of its options. `data-none` is shown when nothing matches, and
 `data-typed` inside it gets what was typed. It stands in the list or right behind it, and behind it is better: a
 `listbox` that has a text and no option in it is none for a screen reader. The ranking is `openrunic_client::options`, for a server that has to
@@ -379,7 +393,7 @@ This is the command palette, with all of that in it:
       aria-expanded="true"
       aria-autocomplete="list"
       autocomplete="off"
-      data-filter
+      data-filter="apart"
       autofocus
     />
   </form>
@@ -463,20 +477,34 @@ something else, and the element stays as it is as long as somebody's text would 
 
 **`<form data-idle="900">`** is sent by the browser itself when nobody has been there for so many seconds. The
 page and its title are emptied first, whatever the network does, so a record does not stay on a screen in an
-empty room, and nothing that was still on its way is shown. Keys, presses and the wheel are signs of somebody;
-moving the pointer is not.
+empty room, and nothing that was still on its way is shown. What somebody has typed and not sent goes with it. Keys,
+presses and the wheel are signs of somebody; moving the pointer is not.
 
-**`data-present="/session"`** on the same form is told that somebody is there: a POST without a body, at most once a
+Any other form with the same `action` and `data-plain` is somebody signing out. With the press the microphone and the
+voice end, and the page and its title are emptied in the same way, before the browser sends the form. What was typed in
+the last moment into a form that saves itself is delivered before that. Somebody with a text that could not be saved is
+asked by the browser first, and whoever stays has their page as it was. No browser says what they have answered, so for
+whoever leaves all the same the page goes when the next one comes. When a browser brings an emptied page back from
+its memory, it is loaded again.
+
+**`data-present="/session"`** on the same form is told that somebody is there: a POST, at most once a
 minute, unless something else was asked for in that minute. The time counts from the last time the server
-heard of somebody, so the two never disagree. After 401 or a way to another address the session is over and the page
-is loaded again. Any other answer, or none, costs nobody what they have typed.
+heard of somebody, so the two never disagree. When somebody comes back to the page, because its tab comes into view
+or its window gets the focus, it is asked as well, with `X-Openrunic-Unasked`: they may have signed out in another tab.
+If it was asked less than three seconds before, that happens three seconds later. After 401, 409 or a way to another
+address the page is loaded again. Any other answer, or none, costs nobody what they have typed.
 
-**`data-who="..."`** on it says who is signed in, in any words that are the same on every page of theirs. The tabs of one
+**`data-who="..."`** on it says who is signed in, in any words that are the same on every page of theirs. They go with
+the POST as `who`, so that the server can answer 409 when somebody else has signed in since. The tabs of one
 browser have one session, so they tell each other when the server has heard of somebody: a tab that nobody looks at
-does not sign out whoever works in another one. A tab with the record of somebody else goes dark as ever.
+does not sign out whoever works in another one. A tab with the record of somebody else goes dark as ever, and asks
+before it sends the form. After 409 it stays dark until somebody looks at it, because whatever is loaded there would
+count as a sign of whoever is signed in now. So the form says with a field of its own whose page it was, and the server
+leaves the session of whoever has signed in since.
 
 **`data-ends="28800"`** on the same form says in how many seconds the session is over whatever somebody does. The
-page is emptied then and asked for again, also while somebody is typing.
+page is emptied then and asked for again, also while somebody is typing. A tab that nobody looks at asks first here as
+well, and after 409 it stays dark in the same way.
 
 ```html
 <form
@@ -489,6 +517,7 @@ page is emptied then and asked for again, also while somebody is typing.
   hidden
 >
   <input type="hidden" name="reason" value="idle" />
+  <input type="hidden" name="who" value="d1d3a7" />
 </form>
 ```
 
@@ -497,7 +526,8 @@ seconds, when the browser is online again, and whenever an answer fails to come.
 503 that the server is there and cannot work, and everything else that nothing answers, a redirect too. The
 words are templates, because they belong to the server. `unanswered` is for a change that was sent and got no
 answer: nobody knows whether it was made. `unfinished` is for one that was refused, or led to a question, after
-whoever sent it had gone on. While the words of one are shown, the banner has its name in
+whoever sent it had gone on. `held-back` is for a page that is not shown, because something on this one would be
+lost with it. While the words of one are shown, the banner has its name in
 `data-status`, for the stylesheet. A button with `data-check` asks at once. The words change as a whole:
 whoever has pressed it finds the focus on the button of the next words, or on `<main>` where there is none.
 
@@ -510,6 +540,7 @@ whoever has pressed it finds the focus on the button of the next words, or on `<
   <template data-state="degraded"><p>Nothing can be saved at the moment.</p></template>
   <template data-state="unanswered"><p>It is not certain whether this was saved.</p></template>
   <template data-state="unfinished"><p>Your last change was not finished.</p></template>
+  <template data-state="held-back"><p>The answer is not shown.</p></template>
 </div>
 ```
 
@@ -541,17 +572,25 @@ with `X-Openrunic-Stream: 1` and sends templates one after the other; any other 
 other. `data-into` says which element a piece belongs to and `data-how` whether to `append` it or to `replace`
 what is there.
 
+Such a form stands beside what somebody is doing. So a page in answer to it is only shown if nothing gets lost with
+the one that is there: a text that is not saved, something typed into another form, or what has come in answer to a
+form that is not done and is not at its address. Otherwise the page stays, and the banner says so (`held-back`). What is
+no page of ours is never shown, and the banner says that something is wrong. It is brought into the window for whoever
+has asked at the end of a long page.
+
 What is added to the place that the address of the form names (`action="/assistant#conversation"`) is brought into the
 window if it is not there, so that somebody who asks from the end of a long page has the answer in front of them.
 Without the program the next page begins at that place.
 
 A piece with `data-when="stopped"` or `data-when="lost"` is kept, and only used if somebody presses the button with
 `data-stop` or the connection breaks. The fields that were sent are emptied when the answer begins. From then on a
-new question ends the answer before it.
+new question ends the answer before it. A form without a text field, such as the one that closes a panel, asks nothing
+and is sent beside it: the answer goes on, as long as its form and the place for it are still on the page.
 
 **`data-keep`** on an element with an `id` leaves its content as it is when the page changes, as long as the new
-page has it too. Whoever goes to another page ends an answer, unless its form is in such an element: then the answer
-goes on beside the next page, and ends with the first one that does not have the element.
+page has it too, also with nothing in it. One that is still empty gets its content from the next page. Whoever goes to
+another page ends an answer, unless its form is in such an element: then the answer goes on beside the next page, and
+ends with the first one that does not have the element.
 
 ```html
 <div id="conversation" data-keep role="log"></div>
@@ -577,8 +616,8 @@ goes on beside the next page, and ends with the first one that does not have the
 its `maxlength`. Sending it takes the same press as ever, because a name or a number may have been heard wrongly.
 
 Only a press opens the microphone. It is closed when the record changes (`data-for`), when the language
-changes, and when nobody looks at the page any more. The control says that it listens when sound arrives and
-not before.
+changes, when somebody signs out, and when nobody looks at the page any more. The control says that it listens when
+sound arrives and not before.
 
 Speech is turned into text on the device. A browser that cannot say whether it does that is not used, because
 it would send the sound away; the control stays hidden then.
@@ -614,7 +653,8 @@ agreement that covers it, and `data-languages` the languages it was set up for. 
 the address has to be `https`. `data-mint` is an address of our own server: it is asked with POST and
 `language=en-GB`, and answers `{"endpoint": "…", "credential": "…"}` for one conversation. An answer for any
 other address than `data-service` opens no microphone. `data-turns` says who decides where a stretch of speech
-ends: `server` for the service, `manual` for the person who presses stop.
+ends: `server` for the service, `manual` for the person who presses stop. After stop it has ten seconds to write down
+the last words, however often somebody presses.
 
 ```html
 <div
@@ -635,7 +675,7 @@ ends: `server` for the service, `manual` for the person who presses stop.
 read, once, and never those that were there before the switch was turned on.
 
 An answer that was stopped is said to have been stopped, and one that could not be read is said not to have
-been. Another record (`data-for`) and a page nobody looks at end the voice, and the switch goes off.
+been. Another record (`data-for`), signing out and a page nobody looks at end the voice, and the switch goes off.
 
 `data-service`, `data-agreement` and `data-languages` name the practice's own service, as above. Its address may also be
 one of our own server, which passes the words on. It gets them and their language, as

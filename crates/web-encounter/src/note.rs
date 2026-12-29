@@ -49,7 +49,7 @@ pub(crate) async fn show(visit: Visit, Id(id): Id) -> Answer {
 /// The page of a note. `also` is what is open on it when it is signed, and means nothing before.
 pub(crate) async fn open(visit: &Visit, id: Uuid, also: Open) -> Answer {
     let t = visit.t;
-    let about = |failure: Failure| failure.about(say!(t, "encounter.boundary.subject"));
+    let about = |failure: Failure| failure.in_a_chart(say!(t, "encounter.boundary.subject"));
     let note: NoteAnswer = visit.get(&path::note(id)).await.map_err(about)?;
     if note.state == NoteState::EnteredInError {
         return Ok(nothing(t));

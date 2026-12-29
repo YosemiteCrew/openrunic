@@ -69,6 +69,37 @@ fn a_choice_is_answered_at_once() {
     });
 }
 
+/// Somebody who is quicker than the program picks this on a page that has just come.
+fn picked_before(value: &str) -> String {
+    format!(
+        "document.addEventListener('readystatechange', () => {{
+            document.querySelector('select').value = '{value}';
+        }}, {{ once: true }})"
+    )
+}
+
+#[test]
+fn a_choice_that_was_made_before_the_program_was_there_is_answered() {
+    on_with(&picked_before("nurse"), search, |page, server| {
+        page.sees(&text("Found for q=&role=nurse"))?;
+        page.arrives_at("/?q=&role=nurse")?;
+        holds(page, "document.getElementById('role').value === 'nurse'")?;
+        assert_eq!(server.asked("/").len(), 2);
+        Ok(())
+    });
+}
+
+#[test]
+fn what_the_server_keeps_is_not_sent_because_a_field_says_something_else_at_the_start() {
+    on_with(&picked_before("One"), room, |page, server| {
+        holds(page, "document.querySelector('select').value === 'One'")?;
+        page.choose(&field("Room"), "Two")?;
+        page.wait_until("the change", |_| Ok(!rooms(server).is_empty()))?;
+        assert_eq!(rooms(server), ["Two"]);
+        Ok(())
+    });
+}
+
 #[test]
 fn only_the_answer_to_the_last_letters_counts() {
     let gate = Gate::default();

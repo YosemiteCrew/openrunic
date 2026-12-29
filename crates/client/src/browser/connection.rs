@@ -12,7 +12,8 @@ use web_sys::{
 use super::asking::UNASKED;
 use super::dialogs::{self, Place};
 use super::page::{
-    Timer, all, attempt, begin, children, document, first, focused, is, remove, says, set, window,
+    Timer, all, attempt, begin, bring_into_view, children, document, first, focused, is, remove,
+    says, set, window,
 };
 use super::{Arrival, live, visit};
 use crate::connection::Connection;
@@ -28,6 +29,8 @@ const UNANSWERED: &str = "unanswered";
 /// The state of a page after somebody has sent something and gone on, and it was refused, or there was a question about
 /// it that they have not seen.
 const UNFINISHED: &str = "unfinished";
+/// The state of a page that stays although another one has come.
+const HELD_BACK: &str = "held-back";
 
 thread_local! {
     static NEXT: RefCell<Option<Timer>> = const { RefCell::new(None) };
@@ -93,6 +96,22 @@ pub async fn lost(is_change: bool) -> Option<bool> {
         show(Connection::Degraded.name());
     }
     Some(is_there)
+}
+
+/// A page has come that is not shown, because something that is only on this one would be lost with it. Has the page say
+/// so until the server is asked the next time.
+pub async fn held_back() {
+    if check().await == Some(Connection::Online) {
+        show(HELD_BACK);
+    }
+}
+
+/// Brings the banner into the window. It stands above the page, and to whoever has pressed something at the end of a long
+/// one it would seem that nothing has happened.
+pub fn come_into_view() {
+    if let Some(banner) = banner() {
+        bring_into_view(&banner);
+    }
 }
 
 /// The answer to a change has come, and it is not done: something in it was refused, or there is a question about it.

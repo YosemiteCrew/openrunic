@@ -7,6 +7,7 @@
   --or-vital-stat-state-ink: var(--status-neutral);
 
   display: grid;
+  align-content: start; /* one without a state stands on the same lines as the one beside it */
   gap: 6px; /* readout specimen gap, tighter than --space-2 so the rows read as one block */
   min-width: 0;
   font-family: var(--font-text);

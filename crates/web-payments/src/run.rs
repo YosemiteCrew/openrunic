@@ -4,14 +4,13 @@ use maud::{Html, html};
 use openrunic_api_payments::path;
 use openrunic_api_payments::statements::{SendNotice, StatementAnswer};
 use openrunic_api_payments::worklist::{NextAction, WorklistEntry};
-use openrunic_app_core::format::Money;
+use openrunic_app_core::format::{Money, beside, sums};
 use openrunic_app_core::{Answer, Change, Form, Message, Mistakes, PostForm, Reply, Visit};
 use openrunic_database::tables::financial::{StatementDelivery, StatementStatus};
 use openrunic_i18n::{Language, counted, say};
 use openrunic_ui::{
     Badge, Button, ButtonVariant, Column, Control, Drawer, DrawerWidth, Icon, Table,
 };
-use openrunic_web_claims::shared::{beside, owed};
 use uuid::Uuid;
 
 use crate::accounts::{People, worklist};
@@ -90,9 +89,9 @@ pub(crate) async fn send(change: &Change<Balances>) -> Answer<Reply> {
     let mut balances = change.values.clone();
     balances.step = Step::Look;
     let mut mistakes = Mistakes::default();
-    // Without the list nobody knows what is due. The page says that it did not come, and nothing is sent.
+    // Without the list nobody knows what is due.
     let Ok(list) = List::of(change, &balances).await else {
-        return change.ask(statements::page(change, &change.values, &mistakes).await?);
+        return statements::not_done(change, &balances).await;
     };
     let batch = Batch::of(change, &balances, &list).await;
     if batch.due.is_empty() {
@@ -114,7 +113,7 @@ pub(crate) async fn send(change: &Change<Balances>) -> Answer<Reply> {
         mistakes = refused;
         // An answer that got lost does not say what became of it, but the list does.
         let now = worklist(change).await;
-        let gone = now.map_or_else(|_| Vec::new(), |now| batch.gone(&now));
+        let gone = now.map_or_else(|_| Vec::new(), |(now, _)| batch.gone(&now));
         if gone.len() < all {
             if !gone.is_empty() {
                 mistakes = Mistakes::default();
@@ -162,7 +161,11 @@ fn went_wrong(t: Language, went: usize, left: usize) -> String {
 pub(crate) fn drawer(t: Language, balances: &Balances, batch: &Batch) -> Html {
     let form = Form::new(balances).named(RUN);
     let count = batch.due.len();
-    let total = beside(&owed(t, &batch.due));
+    let due = batch.due.iter();
+    let total = beside(&sums(
+        t,
+        due.map(|entry| (&*entry.currency, entry.balance_cents)),
+    ));
     let comes_to = counted!(
         t,
         "billing.statementDrawer.runSubtitle.one",

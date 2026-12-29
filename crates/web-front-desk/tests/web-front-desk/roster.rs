@@ -1,8 +1,10 @@
 //! The list of patients.
 
+use openrunic_api_core::Principal;
 use openrunic_api_patients::path::PATIENTS;
 use openrunic_app_core::testing::{Role, Visitor};
 use openrunic_database::Filter;
+use openrunic_database::tables::practice::Facility;
 use openrunic_database::tables::registration::Patient;
 use serde_json::json;
 
@@ -118,6 +120,17 @@ async fn the_state_of_a_record_is_written_out_and_not_only_a_colour() {
     assert_eq!(state("OR-6"), "Inactive");
 }
 
+/// The age is one of the things by which somebody checks that they have the right record. The chart has this one as well.
+#[tokio::test]
+async fn somebody_who_has_died_has_the_age_that_they_reached() {
+    let (api, _, mut visitor) = stand_in().await;
+    let died = json!({ "birthDate": "1940-03-01", "deceasedAt": "2023-05-10T00:00:00.000Z" });
+    practice_has(&api, &[patient("OR-1", "Dea", "Deadman", died)], 1);
+    visitor.open("/patients").await;
+    let row = visitor.find(Role::Row.named("OR-1"));
+    assert_eq!(row.all(Role::Cell)[3].text(), "83 y");
+}
+
 #[tokio::test]
 async fn what_is_not_known_about_somebody_is_said_and_not_left_empty() {
     let (api, _, mut visitor) = stand_in().await;
@@ -142,7 +155,14 @@ async fn somebody_is_found_by_their_name_and_by_their_number() {
     let desk = desk().await;
     desk.has(json!({})).await;
     let mut visitor = desk.at("/patients").await;
-    for words in ["Exampleson", "  Xanthippa ", "OR-900001"] {
+    for words in [
+        "Exampleson",
+        "  Xanthippa ",
+        "OR-900001",
+        // As the list writes it, and as somebody says it.
+        "Exampleson, Xanthippa",
+        "xanthippa exampleson",
+    ] {
         visitor.fill(SEARCH, words);
         visitor.press_enter(SEARCH).await;
         assert_eq!(visitor.find(Role::Table).all(Role::Row).len(), 2, "{words}");
@@ -371,4 +391,50 @@ async fn everything_on_the_page_is_a_command_as_well() {
         .await;
     assert_eq!(visitor.address(), "/patients?view=inactive");
     assert_eq!(visitor.find(SEARCH).value(), "");
+}
+
+/// The API leaves out a record that belongs to another site. An empty list that does not say so leads to a second one.
+#[tokio::test]
+async fn whoever_works_at_some_of_the_sites_is_told_whom_they_do_not_find() {
+    let desk = desk().await;
+    let here = desk.demo.id_of::<Facility>("code", "SPR").await.unwrap();
+    let who = Principal {
+        facilities: vec![here],
+        ..desk.demo.principal("front-desk")
+    };
+    let mut visitor = desk.server.signed_in_with(&desk.demo, who);
+    let others = "Patients whose record belongs to another site are not in this list.";
+    visitor.open("/patients").await;
+    visitor.sees(&format!(
+        "Everyone whose record belongs to no other site, by family name. {others}"
+    ));
+    visitor.does_not_see("Everyone in the practice");
+    visitor.press("Active patients").await;
+    visitor.sees(&format!("Patients the practice still sees. {others}"));
+
+    let everybody = desk.demo.rows::<Patient>(&Filter::default()).await.unwrap();
+    let is_from_elsewhere = |patient: &&Patient| {
+        let registered = patient.primary_facility_id;
+        registered.is_some_and(|site| site != here) && patient.active
+    };
+    let missed = everybody.iter().find(is_from_elsewhere).unwrap();
+    visitor.fill(SEARCH, &missed.mrn);
+    visitor.press_enter(SEARCH).await;
+    visitor.sees("No patient matches that search");
+    visitor.sees("ask there for their record before you register them a second time");
+    visitor.does_not_see("If this person is new to the practice");
+
+    let compared = "This is not compared with records that belong to another site.";
+    visitor.open("/patients/new").await;
+    visitor.sees(compared);
+
+    // Whoever has every site misses nobody.
+    for role in ["front-desk", "admin"] {
+        let mut visitor = desk.server.signed_in(role);
+        visitor.open("/patients").await;
+        visitor.sees("Everyone in the practice, by family name.");
+        visitor.does_not_see(others);
+        visitor.open("/patients/new").await;
+        visitor.does_not_see(compared);
+    }
 }

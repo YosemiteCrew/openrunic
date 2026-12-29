@@ -152,13 +152,28 @@ impl Clinic {
         query.replace("%3A", ":")
     }
 
-    /// Says where somebody works who is at more than one site.
+    /// Whether nobody has asked about the visits at the other sites.
+    pub fn asks_for_one_site(&self) -> bool {
+        let asked = self.api.asked();
+        let mut asked = asked
+            .iter()
+            .filter(|asked| asked.address.starts_with(APPOINTMENTS));
+        asked.all(|asked| asked.address.contains("facilityId="))
+    }
+
+    /// Says where somebody works most who may see every site.
     pub fn works_at(&self, site: Option<&str>) {
+        self.may_see(site, None);
+    }
+
+    /// Says where somebody works most, and which sites they may see.
+    pub fn may_see(&self, main: Option<&str>, sites: Option<&[&str]>) {
         let me = json!({
             "roles": ["front-desk"],
             "permissions": [],
             "userId": null,
-            "primaryFacilityId": site,
+            "primaryFacilityId": main,
+            "facilityIds": sites,
         });
         self.api.answers("GET", ME, &me);
     }

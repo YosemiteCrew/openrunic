@@ -1,8 +1,10 @@
 //! A billing office to test with: the pages, and an API behind them.
 
+use openrunic_api_core::Principal;
 use openrunic_api_core::testing::Demo;
 use openrunic_app_core::testing::{self, Element, Role, Server, StandIn, Visitor};
 use openrunic_database::tables::financial::Claim;
+use openrunic_database::tables::practice::Facility;
 use openrunic_database::tables::registration::Patient;
 use openrunic_database::{Filter, tables::Table};
 use serde_json::{Value, json};
@@ -38,6 +40,21 @@ impl Office {
     /// Somebody with this role, who has opened this page.
     pub async fn at(&self, role: &str, address: &str) -> Visitor {
         let mut visitor = self.server.signed_in(role);
+        visitor.open(address).await;
+        visitor
+    }
+
+    /// Somebody who bills at these facilities and at no other, and has opened this page.
+    pub async fn biller_only_at(&self, codes: &[&str], address: &str) -> Visitor {
+        let mut facilities = Vec::new();
+        for code in codes {
+            facilities.push(self.demo.id_of::<Facility>("code", code).await.unwrap());
+        }
+        let who = Principal {
+            facilities,
+            ..self.demo.principal("biller")
+        };
+        let mut visitor = self.server.signed_in_with(&self.demo, who);
         visitor.open(address).await;
         visitor
     }

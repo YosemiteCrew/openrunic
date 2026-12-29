@@ -1,7 +1,7 @@
 //! The audit trail: the list, its filters, one event, and the file.
 
 use axum::http::Request;
-use openrunic_app_core::testing::{Role, Visitor};
+use openrunic_app_core::testing::{Element, Role, Visitor};
 use openrunic_database::tables::records::AuditEvent;
 use openrunic_database::tables::registration::Patient;
 use serde_json::json;
@@ -112,6 +112,109 @@ async fn every_event_says_who_did_what_to_whose_chart_and_what_for() {
     row(&visitor, "Wrong one-time code").says("Refused or failed");
 }
 
+/// An order whose report is taken back is signed again, and nobody has put their name to it then.
+#[tokio::test]
+async fn a_change_is_called_a_signature_or_a_submission_only_when_it_was_one() {
+    let practice = practice().await;
+    let mut visitor = practice.admin(AUDIT).await;
+    for (action, field, was, becomes, word, choice) in [
+        (
+            "order.updated",
+            "status",
+            "DRAFT",
+            "SIGNED",
+            "Order sign",
+            "order.updated (Order sign)",
+        ),
+        (
+            "order.updated",
+            "status",
+            "PENDED",
+            "SIGNED",
+            "Order sign",
+            "order.updated (Order sign)",
+        ),
+        (
+            "order.updated",
+            "status",
+            "RESULTED",
+            "SIGNED",
+            "order.updated",
+            "order.updated (Order sign)",
+        ),
+        (
+            "order.updated",
+            "status",
+            "DRAFT",
+            "PENDED",
+            "order.updated",
+            "order.updated (Order sign)",
+        ),
+        (
+            "note.updated",
+            "state",
+            "DRAFT",
+            "SIGNED",
+            "Note sign",
+            "note.updated (Note sign)",
+        ),
+        (
+            "note.updated",
+            "state",
+            "AI_DRAFT_REVIEW",
+            "SIGNED",
+            "Note sign",
+            "note.updated (Note sign)",
+        ),
+        (
+            "note.updated",
+            "state",
+            "UNSIGNED",
+            "SIGNED",
+            "Note sign",
+            "note.updated (Note sign)",
+        ),
+        (
+            "note.updated",
+            "state",
+            "SIGNED",
+            "AMENDED",
+            "note.updated",
+            "note.updated (Note sign)",
+        ),
+        (
+            "claim.updated",
+            "status",
+            "SCRUBBED",
+            "SUBMITTED",
+            "Claim submit",
+            "claim.updated (Claim submit)",
+        ),
+        (
+            "task.updated",
+            "status",
+            "READY",
+            "SIGNED",
+            "task.updated",
+            "task.updated",
+        ),
+    ] {
+        let mut trail = many(1, 1);
+        trail["data"][0]["action"] = json!(action);
+        trail["data"][0]["metadata"] =
+            json!({ format!("{field}From"): was, format!("{field}To"): becomes });
+        practice.api.answers("GET", path::AUDIT, &trail);
+        visitor.open(AUDIT).await;
+        let cells = visitor.find(Role::Table).rows().remove(0);
+        assert_eq!(cells[2], word, "{action} from {was} to {becomes}");
+        // The API finds a change by its code. Whoever has read the word in the list finds that choice by the same word.
+        visitor.choose("Action", choice);
+        visitor.press("Export CSV").await;
+        let file = lines(&visitor);
+        assert_eq!(file[1].split(',').nth(4), Some(word), "{file:?}");
+    }
+}
+
 #[tokio::test]
 async fn emergency_access_is_marked_with_a_word() {
     let practice = practice().await;
@@ -180,6 +283,29 @@ async fn the_command_for_emergency_access_drops_the_filters_that_would_hide_it()
     );
     visitor.sees("1 event, 1 breakglass");
     assert_eq!(visitor.find("From").value(), "2026-08-10");
+}
+
+/// Whoever looks into one chart asks about the emergencies in that one. Those of everybody would look like the answer.
+#[tokio::test]
+async fn the_command_for_emergency_access_stays_with_one_chart() {
+    let practice = practice().await;
+    let patients: Vec<Patient> = practice.every().await;
+    let is_testina = |patient: &&Patient| patient.mrn == "OR-100482";
+    let testina = patients.iter().find(is_testina).unwrap().id;
+    let days = "from=2026-08-01&to=2026-08-31";
+    let address = format!("{AUDIT}?{days}&action=chart.access&patient={testina}");
+    let mut visitor = practice.admin(&address).await;
+    visitor
+        .press(Role::Option.named("Show breakglass access only"))
+        .await;
+    assert_eq!(
+        visitor.address(),
+        format!("{AUDIT}?{days}&breakglass=true&patient={testina}")
+    );
+    assert_eq!(visitor.find("Patient MRN").value(), "OR-100482");
+    // The emergency of the demo practice was in the chart of somebody else.
+    visitor.does_not_see("Restricted chart opened outside care team");
+    visitor.sees("No events match this query");
 }
 
 #[tokio::test]
@@ -253,6 +379,41 @@ async fn what_the_api_writes_down_by_itself_has_a_name_to_look_for() {
     let refused = visitor.find(Role::Table).rows();
     assert_eq!(refused.len(), 1, "one look is one refusal: {refused:?}");
     assert!(refused[0].join(" ").contains("Not permitted"));
+}
+
+/// "Nothing was recorded" reads as if it had not happened. So what the API never writes down is a choice only where it is on
+/// the page, as in the trail of the demonstration.
+#[tokio::test]
+async fn an_action_that_the_api_never_writes_is_no_choice_until_it_is_on_the_page() {
+    let practice = practice().await;
+    let mut visitor = practice.admin(AUDIT).await;
+    let choices = |visitor: &Visitor| -> Vec<String> {
+        let choices = visitor.find("Action").all(Role::Option);
+        choices.iter().map(Element::name).collect()
+    };
+    let names = [
+        "Claim submit",
+        "Setting update",
+        "Export run",
+        "Login success",
+        "Login failure",
+    ];
+    let august = choices(&visitor);
+    assert!(
+        names.iter().all(|name| august.iter().any(|it| it == name)),
+        "{august:?}"
+    );
+    visitor.choose("Action", "Login failure");
+    visitor.press("Apply the filters").await;
+    assert_eq!(visitor.find(Role::Table).rows().len(), 1);
+    visitor
+        .open("/admin/audit?from=2025-01-01&to=2025-01-31")
+        .await;
+    let quiet = choices(&visitor);
+    assert!(quiet.len() > 5, "{quiet:?}");
+    for name in names {
+        assert!(!quiet.iter().any(|it| it == name), "{name}: {quiet:?}");
+    }
 }
 
 #[tokio::test]
@@ -462,6 +623,39 @@ async fn an_event_opens_with_the_reason_and_its_place_in_the_chain() {
     assert_eq!(visitor.address(), "/admin/audit?breakglass=true");
 }
 
+/// Why somebody has opened a chart in an emergency, and why somebody was refused, is what an auditor asks first. The API
+/// makes these events, because what it writes down is what has to be found.
+#[tokio::test]
+async fn the_reason_of_an_emergency_and_of_a_refusal_is_on_the_page_and_in_the_file() {
+    let practice = practice().await;
+    let clinician = practice.demo.signed_in_as("clinician");
+    let patients: Vec<Patient> = practice.every().await;
+    let new = json!({ "reason": "Unconscious in the waiting room", "minutes": 30 });
+    for (patient, status) in [(patients[0].id, 201), (Uuid::nil(), 404)] {
+        let there = openrunic_api_patients::path::break_glass(patient);
+        assert_eq!(clinician.post(&there, &new).await.status, status);
+    }
+    let chart = openrunic_api_patients::path::patient(patients[0].id);
+    assert_eq!(clinician.get(&chart).await.status, 200);
+    let events = practice.demo.trail().await.unwrap();
+    let mut visitor = practice.admin("/admin/audit/export?to=2999-12-31").await;
+    let file = lines(&visitor);
+    assert!(file[0].contains(",Breakglass,Reason,"), "{}", file[0]);
+    for (action, reason) in [
+        ("chart.access.breakGlass", "Unconscious in the waiting room"),
+        ("breakGlass.created", "Unconscious in the waiting room"),
+        ("breakGlass.denied", "no-such-patient"),
+    ] {
+        let event = events.iter().rfind(|event| event.action == action).unwrap();
+        let is_it = |line: &&String| line.starts_with(&format!("{},", event.seq));
+        let line = file.iter().find(is_it).unwrap();
+        assert!(line.contains(&format!(",{reason},")), "{action}: {line}");
+        visitor.open(&format!("{AUDIT}/{}", event.id)).await;
+        let page = visitor.find(Role::Dialog).text();
+        assert_eq!(page.matches(reason).count(), 1, "{action}: {page}");
+    }
+}
+
 /// "48,211" is what a number becomes that is counted. This one is copied into a letter, and has to be found again.
 #[tokio::test]
 async fn the_number_of_an_event_is_written_as_it_is_kept() {
@@ -482,17 +676,83 @@ async fn a_long_trail_is_turned_page_by_page_and_says_where_it_is() {
     visitor.finds_no("Newer events");
     practice.api.answers("GET", path::AUDIT, &many(250, 3));
     visitor.press("Older events").await;
-    assert_eq!(visitor.address(), "/admin/audit?purpose=TREAT&page=2");
+    // The pages after the first are those of the trail as it was then: reading it is written down in it as well.
+    assert_eq!(
+        visitor.address(),
+        "/admin/audit?purpose=TREAT&page=2&up_to=250"
+    );
     let asked = practice.asked(path::AUDIT);
     assert!(
         asked
             .iter()
-            .any(|asked| asked.contains("page=2&pageSize=100")),
+            .any(|asked| asked.contains("page=2&pageSize=100") && asked.contains("upToSeq=250")),
         "{asked:?}"
     );
     visitor.sees("Events 201 to 250 of 250");
     visitor.finds_no("Older events");
-    visitor.find("Newer events");
+    practice.api.answers("GET", path::AUDIT, &many(250, 2));
+    visitor.press("Newer events").await;
+    assert_eq!(
+        visitor.address(),
+        "/admin/audit?purpose=TREAT&page=2&up_to=250"
+    );
+    // The first page is always the one with the newest, and another question begins there.
+    visitor.choose("Purpose of use", "Payment");
+    visitor.press("Apply the filters").await;
+    assert!(
+        !visitor.address().contains("up_to"),
+        "{}",
+        visitor.address()
+    );
+    visitor
+        .open("/admin/audit?purpose=TREAT&page=2&up_to=250")
+        .await;
+    visitor.press("Newer events").await;
+    assert_eq!(visitor.address(), "/admin/audit?purpose=TREAT");
+    // Whoever types the address of a later page has not seen the first. The newest event on it is not the newest of all,
+    // and the pages after it must not begin there.
+    practice.api.answers("GET", path::AUDIT, &many(350, 2));
+    visitor.open("/admin/audit?page=2").await;
+    visitor.press("Older events").await;
+    assert_eq!(visitor.address(), "/admin/audit?page=3");
+}
+
+/// Whoever reads the trail is written down in it, so it grows while somebody turns its pages or a file is made of it. An event
+/// that stands there twice looks like two.
+#[tokio::test]
+async fn every_event_stands_once_on_the_pages_and_once_in_the_file() {
+    let practice = practice().await;
+    let auditor = practice.demo.signed_in_as("auditor");
+    for _ in practice.demo.trail().await.unwrap().len()..=200 {
+        assert_eq!(auditor.get(path::AUDIT).await.status, 200);
+    }
+    let all_of_them = |numbers: Vec<i64>| {
+        assert!(numbers.len() > 200, "{}", numbers.len());
+        let expected: Vec<i64> = (1..=numbers[0]).rev().collect();
+        assert_eq!(numbers, expected);
+    };
+    let period = "from=2000-01-01&to=2999-12-31";
+    let mut visitor = practice.admin(&format!("{AUDIT}/export?{period}")).await;
+    let in_the_file = |visitor: &Visitor| {
+        let number = |line: &String| line.split(',').next().unwrap().parse().unwrap();
+        lines(visitor)[1..].iter().map(number).collect::<Vec<i64>>()
+    };
+    all_of_them(in_the_file(&visitor));
+    visitor.open(&format!("{AUDIT}?{period}")).await;
+    let mut numbers = Vec::new();
+    for page in 1..=3 {
+        if page > 1 {
+            visitor.press("Older events").await;
+        }
+        let rows = visitor.find(Role::Table).rows();
+        let number = |row: &Vec<String>| row[0].split_once('#').unwrap().1.parse().unwrap();
+        numbers.extend(rows.iter().map(number).collect::<Vec<i64>>());
+    }
+    visitor.finds_no("Older events");
+    all_of_them(numbers.clone());
+    // A file that is asked for here has the events of these pages, and none that came since.
+    visitor.press("Export these events").await;
+    assert_eq!(in_the_file(&visitor), numbers);
 }
 
 /// Somebody has kept the address of a page, and a new month has begun since.

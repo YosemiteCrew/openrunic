@@ -36,8 +36,12 @@ impl Patients {
 ///
 /// Whoever asks for tasks has to name them. A question without a name is answered with the tasks of everybody.
 pub(crate) async fn me(visit: &Visit) -> Answer<Option<Uuid>> {
-    let me: MeAnswer = visit.get(path::ME).await?;
-    Ok(me.user_id)
+    Ok(whoami(visit).await?.user_id)
+}
+
+/// Who is asking, and what they may do.
+pub(crate) async fn whoami(visit: &Visit) -> Answer<MeAnswer> {
+    visit.get(path::ME).await
 }
 
 /// Somebody of the staff with their credential.

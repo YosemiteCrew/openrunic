@@ -1,8 +1,13 @@
+use openrunic_client::options::Letters::{Apart, Together};
 use openrunic_client::options::{Move, answering, closeness};
 
 #[test]
 fn everything_is_offered_before_anything_is_typed() {
-    let entries = [("Fee sheet", ""), ("Patients", ""), ("Reports", "")];
+    let entries = [
+        ("Fee sheet", "", Together),
+        ("Patients", "", Together),
+        ("Reports", "", Apart),
+    ];
     assert_eq!(answering(entries, ""), [0, 1, 2]);
     assert_eq!(answering(entries, "  "), [0, 1, 2]);
 }
@@ -10,48 +15,73 @@ fn everything_is_offered_before_anything_is_typed() {
 #[test]
 fn the_closest_entry_comes_first() {
     let entries = [
-        ("Assign a room", ""),
-        ("New patient", "register"),
-        ("Room list", ""),
-        ("Reports of today", "mail"),
+        ("Assign a room", "", Apart),
+        ("New patient", "register", Apart),
+        ("Room list", "", Apart),
+        ("Reports of today", "mail", Apart),
     ];
-    assert_eq!(closeness("Room list", "", "room"), Some(0));
-    assert_eq!(closeness("Assign a room", "", "room"), Some(1));
-    assert_eq!(closeness("Bathroom", "", "room"), Some(2));
-    assert_eq!(closeness("Reports of today", "mail", "room"), Some(3));
-    assert_eq!(closeness("New patient", "register", "room"), None);
+    assert_eq!(closeness("Room list", "", Apart, "room"), Some(0));
+    assert_eq!(closeness("Assign a room", "", Apart, "room"), Some(1));
+    assert_eq!(closeness("Bathroom", "", Apart, "room"), Some(2));
+    assert_eq!(
+        closeness("Reports of today", "mail", Apart, "room"),
+        Some(3)
+    );
+    assert_eq!(closeness("New patient", "register", Apart, "room"), None);
     assert_eq!(answering(entries, "room"), [2, 0, 3]);
 }
 
+/// Enter chooses the first entry that answers, so a test that is not in a catalogue must not become another one.
 #[test]
-fn letters_in_the_right_order_are_enough() {
-    assert_eq!(closeness("Fee sheet", "", "fesh"), Some(3));
-    assert_eq!(closeness("Fee sheet", "", "shef"), None);
-    assert_eq!(closeness("Fee sheet", "", "feeee"), Some(3));
+fn what_is_typed_has_to_stand_in_an_entry_as_it_is() {
+    let panel = "Basic metabolic panel";
+    let words = "LAB-BMP, lab, bmp, electrolytes, sodium, potassium";
+    for (typed, together, apart) in [
+        ("basic", Some(0), Some(0)),
+        ("PANEL", Some(1), Some(1)),
+        ("bmp", Some(2), Some(2)),
+        ("PSA", None, Some(3)),
+        ("CRP", None, Some(3)),
+        ("calcium", None, Some(3)),
+        ("glucose", None, None),
+    ] {
+        let found = [Together, Apart].map(|letters| closeness(panel, words, letters, typed));
+        assert_eq!(found, [together, apart], "{typed}");
+    }
+}
+
+#[test]
+fn letters_may_stand_apart_where_the_entry_says_so() {
+    assert_eq!(closeness("Fee sheet", "", Apart, "fesh"), Some(3));
+    assert_eq!(closeness("Fee sheet", "", Apart, "shef"), None);
+    assert_eq!(closeness("Fee sheet", "", Apart, "feeee"), Some(3));
     assert_eq!(
-        closeness("Fee sheet", "", "feeeee"),
+        closeness("Fee sheet", "", Apart, "feeeee"),
         None,
         "every letter counts once"
     );
+    let entries = [("Print", "", Together), ("Reports", "", Apart)];
+    assert_eq!(answering(entries, "prt"), [1]);
 }
 
 #[test]
 fn an_entry_is_found_by_its_other_words() {
-    assert_eq!(closeness("Fee sheet", "charge superbill", "bill"), Some(2));
+    let found = closeness("Fee sheet", "charge superbill", Together, "bill");
+    assert_eq!(found, Some(2));
 }
 
 #[test]
 fn it_does_not_matter_how_it_is_written() {
-    assert_eq!(closeness("Fee sheet", "", " FEE "), Some(0));
-    assert_eq!(closeness("fee\u{a0}Sheet", "", "she"), Some(1));
+    assert_eq!(closeness("Fee sheet", "", Together, " FEE "), Some(0));
+    assert_eq!(closeness("fee\u{a0}Sheet", "", Together, "she"), Some(1));
 }
 
 #[test]
 fn entries_that_answer_equally_well_keep_their_order() {
     let entries = [
-        ("Patient list", ""),
-        ("Patient search", ""),
-        ("Patient letters", ""),
+        ("Patient list", "", Together),
+        ("Patient search", "", Together),
+        ("Patient letters", "", Together),
     ];
     assert_eq!(answering(entries, "patient"), [0, 1, 2]);
 }

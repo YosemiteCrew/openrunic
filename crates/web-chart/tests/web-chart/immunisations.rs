@@ -11,7 +11,7 @@ use crate::support::{Practice, at, practice, with};
 const VACCINE: &str = "Vaccine";
 const CODE: &str = "CVX code";
 
-async fn given(practice: &Practice, patient: Uuid, different: Value) -> Uuid {
+pub async fn given(practice: &Practice, patient: Uuid, different: Value) -> Uuid {
     let row = json!({
         "patientId": patient,
         "status": "COMPLETED",
@@ -33,6 +33,14 @@ async fn kept(practice: &Practice, patient: Uuid) -> Vec<Immunization> {
         .rows::<Immunization>(&Filter::default().is("patientId", patient))
         .await
         .unwrap()
+}
+
+/// A vaccine against tetanus that somebody did not want this morning.
+fn refused_today() -> Value {
+    json!({
+        "status": "NOT_DONE", "refusalReasonCode": "PATOBJ", "cvxCode": "115", "display": "Tetanus",
+        "administeredAt": "2026-08-12T09:10:00.000Z",
+    })
 }
 
 fn tetanus(visitor: &mut Visitor) {
@@ -199,6 +207,82 @@ async fn a_vaccine_needs_a_name_a_code_a_day_and_a_dose_with_its_unit() {
         "This vaccine is on the chart for this day already. Change that entry instead."
     );
     assert_eq!(kept(&practice, patient).await.len(), 1);
+}
+
+/// What somebody does not want before they have asked their questions, they may want afterwards.
+#[tokio::test]
+async fn a_vaccine_that_was_refused_can_be_given_later_on_the_same_day() {
+    let practice = practice().await;
+    let patient = practice.newcomer(json!({})).await;
+    given(&practice, patient, refused_today()).await;
+    let today = json!({ "administeredAt": "2026-08-12T09:10:00.000Z" });
+    given(&practice, patient, today).await;
+    let new = at(patient, "/immunisations/new");
+    let is_there = "This vaccine is on the chart for this day already. Change that entry instead.";
+    for (vaccine, code, status, answer) in [
+        ("Tetanus", "115", "Not given", Some(is_there)),
+        ("Tetanus", "115", "Given", None),
+        ("Tetanus", "115", "Given", Some(is_there)),
+        // Nobody refuses what they have had.
+        ("Influenza", "150", "Not given", Some(is_there)),
+    ] {
+        let mut visitor = practice.clinician(&new).await;
+        visitor.fill(Role::TextBox.named(VACCINE), vaccine);
+        visitor.fill(Role::TextBox.named(CODE), code);
+        visitor.choose(Role::Combobox.named("Status"), status);
+        visitor.press(Role::Button.named("Record")).await;
+        match answer {
+            None => visitor.sees("Tetanus: Given."),
+            Some(_) => assert_eq!(
+                visitor.find("Date").mistake().as_deref(),
+                answer,
+                "{vaccine}"
+            ),
+        }
+    }
+    let kept = kept(&practice, patient).await;
+    let tetanus = kept.iter().filter(|one| one.cvx_code == "115");
+    let tetanus = tetanus.map(|one| (one.status, one.refusal_reason_code.as_deref()));
+    let mut tetanus: Vec<_> = tetanus.collect();
+    tetanus.sort_by_key(|(_, reason)| reason.is_none());
+    assert_eq!(
+        tetanus,
+        [
+            (ImmunizationStatus::NotDone, Some("PATOBJ")),
+            (ImmunizationStatus::Completed, None),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_refusal_that_becomes_a_dose_leaves_its_reason_behind() {
+    let practice = practice().await;
+    let patient = practice.newcomer(json!({})).await;
+    let refused = given(&practice, patient, refused_today()).await;
+    let address = at(patient, &format!("/immunisations/{refused}"));
+    let mut visitor = practice.clinician(&address).await;
+    let reason = Role::Combobox.named("Why it was not given");
+    // As long as it is a refusal, its reason can be put right.
+    visitor.choose(reason, "Medical reason");
+    visitor.press(Role::Button.named("Save")).await;
+    visitor.sees("Tetanus: Not given.");
+    visitor.open(&address).await;
+    visitor.choose(Role::Combobox.named("Status"), "Given");
+    visitor.choose(reason, "Immune already");
+    visitor.press(Role::Button.named("Save")).await;
+    assert_eq!(
+        visitor.find(reason).mistake().as_deref(),
+        Some("A reason belongs to a vaccine that was not given.")
+    );
+    visitor.choose(reason, "Medical reason");
+    visitor.press(Role::Button.named("Save")).await;
+    visitor.sees("Tetanus: Given.");
+    visitor.does_not_see("Medical reason");
+    let kept = kept(&practice, patient).await;
+    assert_eq!(
+        (kept[0].status, kept[0].refusal_reason_code.as_deref()),
+        (ImmunizationStatus::Completed, None)
+    );
 }
 
 #[tokio::test]

@@ -270,7 +270,8 @@ fn first_covering(
         .min_by_key(|coverage| place(coverage.rank))
 }
 
-/// What the patient has paid towards the visit: the parts of their payments that went to a charge of it.
+/// What the patient has paid towards the visit in dollars, as the charges are: the parts of their payments that went to a
+/// charge of it.
 async fn collected(visit: &Visit, encounter: &EncounterAnswer) -> Answer<i64> {
     let payments = PaymentQuery {
         patient_id: Some(encounter.patient_id),
@@ -281,10 +282,11 @@ async fn collected(visit: &Visit, encounter: &EncounterAnswer) -> Answer<i64> {
     let mut payments: Vec<PaymentAnswer> = visit.all(PAYMENTS, &payments).await?;
     // What they pay online comes through a partner. Everything else is from an insurer.
     payments.retain(|payment| {
-        matches!(
-            payment.source,
-            PaymentSource::Patient | PaymentSource::Adapter
-        )
+        payment.currency.eq_ignore_ascii_case("USD")
+            && matches!(
+                payment.source,
+                PaymentSource::Patient | PaymentSource::Adapter
+            )
     });
     let mut collected = 0;
     for payment in payments {
@@ -406,12 +408,4 @@ pub(crate) fn pointer(place: usize) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::pointer;
-
-    #[test]
-    fn diagnoses_have_the_letters_of_a_claim_form() {
-        let letters: Vec<_> = (0..12).map(pointer).collect();
-        assert_eq!(letters.concat(), "ABCDEFGHIJKL");
-    }
-}
+mod tests;

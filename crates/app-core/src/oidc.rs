@@ -9,6 +9,7 @@ use aws_lc_rs::rand;
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use jiff::{SignedDuration, Timestamp};
+use openrunic_schema::{Place, is_https_or_within};
 use reqwest::Client;
 use reqwest::header::{ACCEPT, CONTENT_TYPE};
 use serde::{Deserialize, Serialize};
@@ -61,11 +62,20 @@ pub(crate) struct Flow {
 impl SignInServer {
     /// `None` without an issuer, a client and an address to come back to. With one of them missing every
     /// sign-in would fail at the other end, where nobody can say why, so it is not offered and the
-    /// log says what is missing.
+    /// log says what is missing. It is not offered either when the issuer is reached without https, unless it
+    /// is on this computer.
     pub fn read(given: impl Fn(&str) -> Option<String>, remarks: &mut Vec<String>) -> Option<Self> {
         let names = ["OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_REDIRECT_URI"];
         let [issuer, client, back] = names.map(&given);
         match (issuer, client, back) {
+            (Some(issuer), Some(_), Some(_)) if !is_https_or_here(&issuer) => {
+                remarks.push(
+                    "OIDC_ISSUER is not an address that begins with https://, so signing in with the sign-in server \
+                     is not offered"
+                        .to_owned(),
+                );
+                None
+            }
             (Some(issuer), Some(client), Some(back)) => Some(Self {
                 issuer: without_slashes(&issuer).to_owned(),
                 client,
@@ -105,6 +115,10 @@ impl SignInServer {
         let published: Published = read(request, "description").await?;
         if without_slashes(&published.issuer) != self.issuer {
             return Err("the description is one of another issuer".to_owned());
+        }
+        let addresses = [&published.authorization_endpoint, &published.token_endpoint];
+        if !addresses.iter().all(|address| is_https_or_here(address)) {
+            return Err("its description has an address without https".to_owned());
         }
         // The other method sends the verifier itself instead of its hash, which is what PKCE is there
         // to prevent. Falling back to it would look like protection and be none.
@@ -210,10 +224,11 @@ impl SignInServer {
     /// Whether the id token was made by this server, for this application, for this sign-in, and is
     /// not over.
     ///
-    /// Its signature is not checked, and need not be: it came from the token endpoint itself, in the
-    /// answer to a request that carried the verifier, and never went through the browser. What is in it
-    /// is a name for the corner of the page. What opens a chart is the access token, and the API
-    /// checks that one, signature included.
+    /// Its signature is not checked, and need not be: it came from the token endpoint itself, over https
+    /// or from this computer, in the answer to a request that carried the verifier, and never went through
+    /// the browser. What is in it is a name for the corner of the page, and a number that tells whoever is
+    /// signed in from the next person. What opens a chart is the access token, and the API checks that one,
+    /// signature included.
     fn check(
         &self,
         claims: &Map<String, Value>,
@@ -257,6 +272,12 @@ impl Flow {
     pub fn is_over(&self, now: Timestamp) -> bool {
         now - self.started > PATIENCE
     }
+}
+
+/// Whether nobody on the way can read or change what is said to this address. The code, the secret of the application and
+/// a token go there.
+fn is_https_or_here(address: &str) -> bool {
+    is_https_or_within(address, Place::ThisComputer)
 }
 
 fn without_slashes(issuer: &str) -> &str {

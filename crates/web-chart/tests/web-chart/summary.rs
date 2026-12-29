@@ -5,6 +5,9 @@ use openrunic_database::tables::orders::{DiagnosticReport, ResultObservation};
 use serde_json::json;
 use uuid::Uuid;
 
+use crate::immunisations::given;
+use crate::rail::owes;
+use crate::sections::{document, report};
 use crate::support::{Practice, at, practice, with};
 
 async fn result(
@@ -264,4 +267,79 @@ async fn whoever_is_expected_today_is_there_without_the_visits() {
     visitor
         .find(Role::TabPanel)
         .says("the visits of this patient did not load");
+}
+
+/// Whoever reads that nothing has been recorded looks no further.
+#[tokio::test]
+async fn a_chart_with_one_entry_is_not_called_empty_whatever_that_entry_is() {
+    let practice = practice().await;
+    let newcomer = |mrn| practice.newcomer(json!({ "mrn": mrn }));
+    let vaccinated = newcomer("OR-900001").await;
+    given(&practice, vaccinated, json!({})).await;
+    let with_a_letter = newcomer("OR-900002").await;
+    document(&practice, with_a_letter, "Letter", json!({})).await;
+    let weighed = newcomer("OR-900003").await;
+    practice.reading(weighed, "29463-7", 71.5, json!({})).await;
+    let prescribed = newcomer("OR-900004").await;
+    practice
+        .prescription(prescribed, "Warfarin 5 mg oral tablet", json!({}))
+        .await;
+    // It is on the list of the results, and what it said does not count.
+    let with_a_mistake = newcomer("OR-900005").await;
+    let mistake = json!({ "status": "ENTERED_IN_ERROR" });
+    report(&practice, with_a_mistake, "Haemoglobin", mistake).await;
+    let with_a_bill = newcomer("OR-900006").await;
+    owes(&practice, with_a_bill, "SENT", 8450).await;
+    for (patient, entry) in [
+        (vaccinated, "a vaccine"),
+        (with_a_letter, "a document"),
+        (weighed, "a vital sign"),
+        (prescribed, "a prescription"),
+        (with_a_mistake, "a report"),
+        (with_a_bill, "a bill"),
+    ] {
+        // A clinician does not see the bill, and this role may read everything.
+        let visitor = practice.signed_in("read-only", &at(patient, "")).await;
+        let page = visitor.text();
+        assert!(page.contains("Recent visits"), "{entry}: {page}");
+        for never in ["No history yet", "Nothing has been recorded"] {
+            assert!(!page.contains(never), "{entry}: {page}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_chart_is_only_called_empty_when_every_list_of_it_came() {
+    use openrunic_api_clinical::path as clinical;
+    use openrunic_api_medications::path as medications;
+    for (path, tab) in [
+        (clinical::ENCOUNTERS, "Visits"),
+        (clinical::NOTES, "Visits"),
+        (openrunic_api_orders::path::RESULTS, "Results"),
+        (medications::STATEMENTS, "Medications"),
+        (medications::PRESCRIPTIONS, "Medications"),
+        (openrunic_api_inbox::path::DOCUMENTS, "Documents"),
+        (clinical::PROBLEMS, "Problems"),
+        (clinical::ALLERGIES, "Allergies"),
+        (clinical::IMMUNISATIONS, "Immunisations"),
+        // None of these has a number at any time.
+        (clinical::OBSERVATIONS, "Vital signs"),
+        (openrunic_api_patients::path::APPOINTMENTS, "Summary"),
+        (openrunic_api_payments::path::STATEMENTS, "Summary"),
+    ] {
+        let practice = practice().await;
+        let patient = practice.newcomer(json!({})).await;
+        // That they will come next week is no history.
+        let next_week = "2026-08-19T14:00:00.000Z";
+        practice.appointment(patient, next_week, json!({})).await;
+        // A clinician does not see the bills, and this role may read everything.
+        let mut visitor = practice.signed_in("read-only", &at(patient, "")).await;
+        visitor.sees("No history yet");
+        practice.api.is_silent("GET", path);
+        visitor.reload().await;
+        assert_eq!(visitor.status(), 200, "{path}");
+        assert!(!visitor.text().contains("No history yet"), "{path}");
+        // A nought on the tab would say the same.
+        visitor.find(Role::Tab.named(tab));
+    }
 }

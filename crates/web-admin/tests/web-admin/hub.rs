@@ -31,7 +31,11 @@ async fn every_part_of_the_administration_is_a_link_with_one_sentence() {
             "/admin/audit",
             "Every access to patient data",
         ),
-        ("Integrations", "/admin/integrations", "The partner seams"),
+        (
+            "Integrations",
+            "/admin/integrations",
+            "Where partners will be connected",
+        ),
         (
             "Developer platform",
             "/admin/developer",

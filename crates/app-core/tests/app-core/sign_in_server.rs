@@ -619,6 +619,7 @@ async fn a_sign_in_server_that_does_not_describe_itself_is_not_used() {
         said
     };
     let unreadable = "its description cannot be read";
+    let without_https = "its description has an address without https";
     let descriptions = [
         (None, "it did not send its description: "),
         (
@@ -639,6 +640,18 @@ async fn a_sign_in_server_that_does_not_describe_itself_is_not_used() {
         (
             Some(("code_challenge_methods_supported", json!(["plain"]))),
             "it does not support the code challenge method S256",
+        ),
+        // The code and the secret go to the one, and whoever signs in goes to the other.
+        (
+            Some(("token_endpoint", json!("http://id.example.org/token"))),
+            without_https,
+        ),
+        (
+            Some((
+                "authorization_endpoint",
+                json!("http://id.example.org/authorize"),
+            )),
+            without_https,
         ),
     ];
     for (place, (change, why)) in descriptions.into_iter().enumerate() {

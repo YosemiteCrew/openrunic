@@ -157,6 +157,27 @@ fn a_field_filters_its_list_and_puts_the_best_match_first() {
 }
 
 #[test]
+fn enter_chooses_no_option_that_does_not_say_what_was_typed() {
+    on(
+        |_| Answer::page("Rooms", ROOMS),
+        |page, server| {
+            page.press(&selector("#find"))?;
+            // The letters are all in "Laboratory", in this order and with others between them.
+            page.type_text("lot")?;
+            page.sees(&text("There is no lot"))?;
+            holds(page, &format!("{SHOWN} === ''"))?;
+            page.press_key("Enter")?;
+            // What is typed next is the next thing the program does, and it has asked for nothing until then.
+            page.type_text("s")?;
+            page.sees(&text("There is no lots"))?;
+            holds(page, "document.getElementById('find').value === 'lots'")?;
+            assert!(server.asked("/lab").is_empty());
+            Ok(())
+        },
+    );
+}
+
+#[test]
 fn a_field_keeps_what_it_filters_when_the_page_changes_around_it() {
     let answer = |request: &Request| {
         let more = r#"<section id="board" data-every="1"><p id="time">"#;

@@ -12,6 +12,10 @@
 /// who reads for twenty minutes asks it nothing.
 const TELL_AFTER: f64 = 60_000.0;
 
+/// How long the server is not asked again whether the session is still there, in milliseconds. A tab
+/// that somebody chooses comes into view and gets the focus as well.
+pub const ASK_AFTER: f64 = 3_000.0;
+
 /// What a key, a press or a turn of the wheel means.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sign {
@@ -30,6 +34,7 @@ pub enum Sign {
 pub struct Presence {
     limit: f64,
     told: f64,
+    asked: f64,
     ends: f64,
 }
 
@@ -41,6 +46,7 @@ impl Presence {
         Self {
             limit: limit_seconds * 1000.0,
             told: now,
+            asked: now,
             ends: f64::INFINITY,
         }
     }
@@ -61,6 +67,18 @@ impl Presence {
     /// The server was asked for something somebody wanted, so it knows.
     pub fn told(&mut self, now: f64) {
         self.told = now;
+    }
+
+    /// Somebody has come back to the page, which is no sign of them yet. Says whether the server has
+    /// to be asked at once if the session is still there: they may have signed out in another tab.
+    /// When it was asked a moment ago, it is asked again after [`ASK_AFTER`].
+    pub fn has_to_ask(&mut self, now: f64) -> bool {
+        // After a clock was put back, nobody knows how long ago the last time was.
+        let is_known = (0.0..ASK_AFTER).contains(&(now - self.asked));
+        if !is_known {
+            self.asked = now;
+        }
+        !is_known
     }
 
     /// The session itself is over in so many seconds, however much somebody does until then.

@@ -472,6 +472,44 @@ async fn every_mistake_stands_at_its_field_and_above_the_form_with_a_way_there()
     assert_eq!(visitor.address(), "/booking#form-lines-1-unitCount");
 }
 
+/// A list can lose a row while somebody is choosing something in another one.
+#[test]
+fn a_row_can_have_ids_that_say_what_it_is_about() {
+    let line = |code: &str| Line {
+        code: code.to_owned(),
+        ..Line::default()
+    };
+    let booking = Booking {
+        lines: vec![line("ecg"), line("ferritin")],
+        ..Booking::default()
+    };
+    let mut mistakes = Mistakes::default();
+    mistakes.at("lines.1.unitCount", "Enter a number.");
+    let form = Form::sent(&booking, &mistakes).named("booking");
+    let fields: Vec<_> = rows!(form.lines)
+        .map(|line| {
+            let code = &line.values.code;
+            let line = line.known_as(code);
+            let units = field!(line.unit_count);
+            units.draw("Units");
+            [units.name, units.id]
+        })
+        .collect();
+    // What it is sent as still goes by its place, or nobody could read the list.
+    assert_eq!(
+        fields,
+        [
+            ["lines.0.unitCount", "booking-ecg-unitCount"],
+            ["lines.1.unitCount", "booking-ferritin-unitCount"]
+        ]
+    );
+    let summary = form.summary(Language::En).into_string();
+    assert!(
+        summary.contains("\"#booking-ferritin-unitCount\""),
+        "{summary}"
+    );
+}
+
 #[tokio::test]
 async fn a_form_with_a_single_field_has_the_cursor_in_it_and_no_list() {
     let (_, mut visitor) = desk().await;

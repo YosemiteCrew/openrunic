@@ -51,7 +51,7 @@ async fn what_is_not_known_about_somebody_is_said() {
     let practice = practice().await;
     let visitor = practice.admin(USERS).await;
     let junie = row(&visitor, "Junie Oyelowo");
-    junie.says("Never");
+    junie.says("Not recorded");
     junie.says("Invited");
     let stocka = row(&visitor, "Stocka Shelfward");
     stocka.says("No role yet");

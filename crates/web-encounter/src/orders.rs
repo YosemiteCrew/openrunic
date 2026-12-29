@@ -2,7 +2,7 @@
 
 use jiff::{SignedDuration, Timestamp};
 use maud::{Html, html};
-use openrunic_api_core::{Direction, Nothing, Page as Rows, Paging, Permission};
+use openrunic_api_core::{Direction, Flag, Nothing, Page as Rows, Paging, Permission};
 use openrunic_api_orders::orders::{OrderAnswer, OrderQuery, OrderSort};
 use openrunic_api_orders::path;
 use openrunic_api_patients::path::PATIENTS;
@@ -11,8 +11,8 @@ use openrunic_api_platform::path::{ME, USERS};
 use openrunic_api_platform::session::MeAnswer;
 use openrunic_api_platform::users::{UserAnswer, UserQuery};
 use openrunic_app_core::{
-    Answer, Asked, Change, Command, Form, Id, Message, Mistakes, Page, PostForm, Reply, Visit,
-    address, field, format,
+    Answer, Asked, Change, Command, Failure, Form, Id, Message, Mistakes, Page, PostForm, Reply,
+    Visit, address, field, format,
 };
 use openrunic_database::tables::orders::{OrderPriority, ServiceRequestStatus as Status};
 use openrunic_i18n::{Language, Message as Words, counted, message, say};
@@ -113,8 +113,7 @@ pub(crate) async fn cancel(asked: Asked<Shown>, id: Id, change: Change<()>) -> A
 
 /// The list with a question about one of its orders.
 async fn ask(visit: &Visit, Asked(shown): Asked<Shown>, Id(id): Id, act: Act) -> Answer {
-    let about =
-        |failure: openrunic_app_core::Failure| failure.about(say!(visit.t, "orders.one.subject"));
+    let about = |failure: Failure| failure.in_a_chart(say!(visit.t, "orders.one.subject"));
     let order: OrderAnswer = visit.get(&path::order(id)).await.map_err(about)?;
     let question = if act.is_open_to(order.status) {
         question(visit, &order, shown, act, &Form::new(&())).await
@@ -231,8 +230,10 @@ async fn page(visit: &Visit, shown: Shown, question: Html) -> Answer {
     let t = visit.t;
     let query = OrderQuery {
         paging: Paging {
-            page: 1,
             page_size: ROWS,
+            // One closed chart would keep the orders of all the others back.
+            leave_out_closed: Some(Flag::True),
+            ..Paging::default()
         },
         status: shown.status,
         sort: OrderSort::RequestedAt,
@@ -240,12 +241,23 @@ async fn page(visit: &Visit, shown: Shown, question: Html) -> Answer {
         ..OrderQuery::default()
     };
     let found = visit.find::<Rows<OrderAnswer>>(path::ORDERS, &query).await;
-    let names = Names::of(visit, found.as_deref().unwrap_or_default()).await;
+    let orders = found.as_ref().map(|found| &**found);
+    let names = Names::of(visit, orders.unwrap_or_default()).await;
     let list = visit.part(say!(t, "orders.list.subject"), found, |found| {
-        if found.is_empty() {
-            nothing(t, shown)
-        } else {
-            table(visit, &found, &names, shown)
+        let closed = found.left_out.unwrap_or_default();
+        html! {
+            @if !found.is_empty() {
+                (table(visit, &found, &names, shown))
+            } @else if closed == 0 {
+                (nothing(t, shown))
+            }
+            @if closed > 0 {
+                p class="or-caption" {
+                    strong { (counted!(t, "orders.list.closedOne", "orders.list.closedOther", closed)) }
+                    " "
+                    (say!(t, "common.closed.charts.who"))
+                }
+            }
         }
     })?;
     let body = html! {
@@ -427,9 +439,10 @@ fn table(visit: &Visit, orders: &Rows<OrderAnswer>, names: &Names, shown: Shown)
     }
 }
 
-/// What was ordered, and why: the diagnoses it is for, or what was noted when it was cancelled.
+/// What was ordered, and the diagnoses it is for. Nobody is asked why an order is cancelled, so the note of one stands
+/// below them under its own name.
 fn what(t: Language, order: &OrderAnswer) -> Html {
-    let why = order
+    let note = order
         .note
         .as_deref()
         .filter(|_| order.status == Status::Cancelled);
@@ -438,13 +451,15 @@ fn what(t: Language, order: &OrderAnswer) -> Html {
             span { (order.display) } " "
             span class="or-mono or-muted" { (order.code) } " "
             span class="or-small or-muted or-order__typed" {
-                @if let Some(why) = why {
-                    (why)
-                } @else if order.reason_codes.is_empty() {
+                @if order.reason_codes.is_empty() {
                     (say!(t, "orders.list.noDiagnosis"))
                 } @else {
                     (order.reason_codes.join(", "))
                 }
+            }
+            @if let Some(note) = note {
+                " "
+                span class="or-small or-muted or-order__typed" { (say!(t, "orders.draft.note", note = note)) }
             }
         }
     }

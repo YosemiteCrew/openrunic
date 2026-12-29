@@ -1,15 +1,16 @@
-//! Two things a page of the staff app can only get wrong where it is really laid out.
+//! What a page of the staff app can only get wrong where it is really laid out.
 
 use crate::Stage;
 use crate::support::{open, tests};
 use openrunic_browser_tests::{Failure, Page, Test, any, role, selector};
 
-/// Each at every size, because both went wrong on wide screens and not on narrow ones.
+/// Each at every size, because the first two went wrong on wide screens and not on narrow ones.
 pub fn tests<'a>(stage: &'a Stage<'a>) -> Vec<Test<'a>> {
     tests![
         stage;
         no_message_in_the_inbox_is_squeezed_by_what_stands_beside_it,
         a_screen_without_a_context_rail_gets_its_width,
+        the_longer_of_two_bars_is_the_larger_number,
     ]
 }
 
@@ -78,4 +79,42 @@ fn a_screen_without_a_context_rail_gets_its_width(
             )))
         }
     }
+}
+
+/// Two bars can be compared when what they lie in is equally long. An amount in two currencies is as long as two, and must
+/// not take that room from the bar beside it. Nor may it run out of its row on a phone.
+fn the_longer_of_two_bars_is_the_larger_number(
+    page: &mut Page<'_>,
+    stage: &Stage<'_>,
+) -> Result<(), Failure> {
+    stage.practice(page, "biller")?;
+    open(page, "/reports")?;
+    let rows = any("listitem").inside(&role("list", "Accounts receivable by age"));
+    let part = |class: &str, number| selector(class).inside(&rows.clone().at(number));
+    let long = "€1,012,500.00 + $2,057,000.00";
+    let long = format!(r#"<span class="or-meter__value or-mono">{long}</span>"#);
+    page.replace(&part(".or-meter__value", 0), &long)?;
+    let mut tracks = Vec::new();
+    for number in 0..page.count(&rows)? {
+        let row = page.area_of(&rows.clone().at(number))?;
+        let value = page.area_of(&part(".or-meter__value", number))?;
+        let over = value.left + value.width - row.left - row.width;
+        if over.round() > 0.0 {
+            return Err(Failure::Found(format!(
+                "what stands beside bar {number} runs {over} pixels out of its row"
+            )));
+        }
+        tracks.push(
+            page.area_of(&part(".or-meter__track", number))?
+                .width
+                .round(),
+        );
+    }
+    // One of them is not there when somebody has renamed what this looks for.
+    let first = tracks.first().copied().unwrap_or_default();
+    if first < 24.0 || tracks.iter().any(|track| *track != first) {
+        let why = format!("the bars lie in tracks of {tracks:?} pixels");
+        return Err(Failure::Found(why));
+    }
+    Ok(())
 }

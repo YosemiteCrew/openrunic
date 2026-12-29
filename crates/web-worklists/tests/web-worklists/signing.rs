@@ -143,34 +143,67 @@ async fn a_report_without_a_text_has_the_note_alone_and_none_when_nothing_was_wr
 }
 
 #[tokio::test]
-async fn a_note_has_as_much_room_as_the_report_leaves() {
+async fn a_note_has_the_same_room_however_long_the_report_is() {
     let clinic = clinic().await;
     let film = clinic.report("Chest X-ray, two views").await;
-    let wrote = film.narrative.as_ref().unwrap().chars().count();
-    let room = 5000 - "\n\nNote for the record: ".len() - wrote;
+    // A new report cannot have a longer text.
+    let wrote = "ö".repeat(20_000);
+    let laboratory = clinic.demo.signed_in_as("clinician");
+    let answer = laboratory
+        .patch(&result(film.id), &json!({ "narrative": wrote }))
+        .await;
+    assert_eq!(answer.status, 200, "{}", answer.text());
     let mut visitor = clinic
         .doctor(&format!("/results?report={}&ask=note", film.id))
         .await;
-    let long = "ä".repeat(room + 1);
+    let long = "ä".repeat(5001);
     visitor.fill(NOTE, &long);
     visitor.press(Role::Button.named("Sign with note")).await;
 
     assert_eq!(visitor.status(), 422);
     let field = visitor.find(NOTE);
     let mistake = field.mistake().unwrap();
-    let left = format!(
-        "there is room for {},{:03} characters",
-        room / 1000,
-        room % 1000
+    assert!(
+        mistake.contains("There is room for 5,000 characters."),
+        "{mistake}"
     );
-    assert!(mistake.contains(&left), "{mistake}");
     assert_eq!(field.value(), long);
     assert!(clinic.report_now(film.id).await.reviewed_at.is_none());
 
-    visitor.fill(NOTE, &"ä".repeat(room));
+    let note = "ä".repeat(5000);
+    visitor.fill(NOTE, &note);
     visitor.press(Role::Button.named("Sign with note")).await;
     let signed = clinic.report_now(film.id).await.narrative.unwrap();
-    assert_eq!(signed.chars().count(), 5000);
+    assert!(signed == format!("{wrote}\n\nNote for the record: {note}"));
+}
+
+/// A program can correct a report, and make its text longer than that of a new one.
+#[tokio::test]
+async fn a_note_below_a_longer_text_is_told_how_much_room_is_left() {
+    let clinic = clinic().await;
+    let film = clinic.report("Chest X-ray, two views").await;
+    let wrote = "ö".repeat(24_000);
+    let laboratory = clinic.demo.signed_in_as("clinician");
+    let answer = laboratory
+        .patch(&result(film.id), &json!({ "narrative": wrote }))
+        .await;
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let mut visitor = clinic
+        .doctor(&format!("/results?report={}&ask=note", film.id))
+        .await;
+    visitor.fill(NOTE, &"ä".repeat(1078));
+    visitor.press(Role::Button.named("Sign with note")).await;
+    assert_eq!(visitor.status(), 422);
+    let mistake = visitor.find(NOTE).mistake().unwrap();
+    assert!(
+        mistake.contains("There is room for 1,077 characters."),
+        "{mistake}"
+    );
+    let note = "ä".repeat(1077);
+    visitor.fill(NOTE, &note);
+    visitor.press(Role::Button.named("Sign with note")).await;
+    let signed = clinic.report_now(film.id).await.narrative.unwrap();
+    assert!(signed == format!("{wrote}\n\nNote for the record: {note}"));
 }
 
 #[tokio::test]
@@ -603,6 +636,56 @@ async fn whoever_was_asked_to_look_again_at_a_signed_report_can_say_that_they_di
         .open(&format!("/results?assignment=everyone&report={}", panel.id))
         .await;
     visitor.finds_no("Mark done");
+}
+
+/// A program can ask for a look at the same report again while its page is open. Nobody has seen yet what it asks for, also
+/// when the report is still the same.
+#[tokio::test]
+async fn an_item_that_comes_while_a_signed_report_is_open_stays_open() {
+    let clinic = clinic().await;
+    let panel = clinic.report("Lipid panel").await;
+    let first: Task = clinic.one("subjectId", &panel.id.to_string()).await;
+    let colleague = clinic.demo.signed_in_as("clinician");
+    let signed = colleague.post(&review_result(panel.id), &json!({})).await;
+    assert_eq!(signed.status, 200, "{signed}");
+    let asks = json!({
+        "type": "RESULT", "title": "Lipid panel corrected", "assigneeType": "USER",
+        "assigneeUserId": first.assignee_user_id, "patientId": panel.patient_id,
+        "subjectType": "DiagnosticReport", "subjectId": panel.id, "priority": "NORMAL",
+    });
+    let corrected: Task = clinic.demo.insert(&asks).await.unwrap();
+    let unit = with(asks.clone(), json!({ "title": "Unit of LDL corrected" }));
+    let unit: Task = clinic.demo.insert(&unit).await.unwrap();
+    let mut visitor = clinic
+        .doctor(&format!("/results?report={}", panel.id))
+        .await;
+    visitor.sees("Signed ");
+    let call = json!({
+        "title": "The patient has called about this value",
+        "description": "She asks whether to go on with the tablets.",
+    });
+    let later: Task = clinic.demo.insert(&with(asks, call)).await.unwrap();
+
+    // The button says what it ends, and ends no more than that.
+    let ends = |visitor: &Visitor| visitor.find(Role::Button.named("Mark done")).description();
+    let before = ends(&visitor);
+    assert!(before.contains(&corrected.title), "{before}");
+    assert!(before.contains(&unit.title), "{before}");
+    visitor.press("Mark done").await;
+    visitor.find(Role::Status).says("Task closed");
+    let states = async || {
+        let corrected = clinic.task_now(corrected.id).await.status;
+        let unit = clinic.task_now(unit.id).await.status;
+        [corrected, unit, clinic.task_now(later.id).await.status]
+    };
+    let [done, open] = [TaskStatus::Done, TaskStatus::Open];
+    assert_eq!(states().await, [done, done, open]);
+    // What the other one asks for is on the page that has come back, and so it can be ended there.
+    assert_eq!(ends(&visitor), later.title);
+    visitor.sees("She asks whether to go on with the tablets.");
+    visitor.press("Mark done").await;
+    visitor.find(Role::Status).says("Task closed");
+    assert_eq!(states().await, [done; 3]);
 }
 
 #[tokio::test]

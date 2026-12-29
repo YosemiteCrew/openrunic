@@ -2,6 +2,7 @@
 
 use axum::http::{Request, Response};
 use openrunic_api_clinical::notes::NoteAnswer;
+use openrunic_api_core::DEMO_FACILITY;
 use openrunic_api_core::testing::Demo;
 use openrunic_api_platform::path::ME;
 use openrunic_app_core::address;
@@ -9,7 +10,7 @@ use openrunic_app_core::testing::{self, Asked, Named, Role, Server, StandIn, Vis
 use openrunic_database::Filter;
 use openrunic_database::tables::clinical::{ClinicalNote, Encounter, NoteAddendum};
 use openrunic_database::tables::orders::ServiceRequest;
-use openrunic_database::tables::practice::User;
+use openrunic_database::tables::practice::{Facility, User};
 use openrunic_database::tables::registration::Patient;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -161,6 +162,22 @@ impl Practice {
         });
         let row = with(row, different);
         self.demo.insert::<ServiceRequest>(&row).await.unwrap().id
+    }
+
+    /// Somebody whom Bjorn saw over a year ago and nobody since, so that their chart is closed to everybody else.
+    pub async fn long_gone(&self) -> Uuid {
+        let row = json!({
+            "mrn": "OR-100999", "givenName": "Exampla", "familyName": "Newcomer", "birthDate": "1990-02-03",
+        });
+        let patient: Patient = self.demo.insert(&row).await.unwrap();
+        let visit = json!({
+            "patientId": patient.id,
+            "facilityId": self.demo.id_of::<Facility>("name", DEMO_FACILITY).await.unwrap(),
+            "providerId": self.bjorn,
+            "startedAt": "2025-11-20T09:00:00.000Z",
+        });
+        let _: Encounter = self.demo.insert(&visit).await.unwrap();
+        patient.id
     }
 
     /// Everything that was ordered for somebody with this code, the newest first.

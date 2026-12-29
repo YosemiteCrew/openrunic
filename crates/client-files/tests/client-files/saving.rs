@@ -14,7 +14,7 @@ const LONG_PAUSE: &str = "const later = window.setTimeout;
 /// The words for a text that may not be saved, on the page and as somebody sees them.
 const UNSAVED: &str = "This may not be saved yet.";
 
-/// A text that is saved while somebody writes, and the ways to other pages.
+/// A text that is saved while somebody writes, the ways to other pages, and an assistant beside it.
 fn note(request: &Request, said: &str) -> Answer {
     let typed = request.value("text");
     Answer::page(
@@ -30,7 +30,9 @@ fn note(request: &Request, said: &str) -> Answer {
                  <a id="discard" href="/note" data-discard>Give it up</a>
                  <button id="save" name="step" value="save">Save</button>
                </form>
-               <a id="next" href="/next">Next</a> <a id="last" href="/last">Last</a></main>"#
+               <a id="next" href="/next">Next</a> <a id="last" href="/last">Last</a></main>
+               <form method="post" action="/ask" data-stream><label for="question">Question</label>
+                 <textarea id="question" name="question"></textarea><button>Ask</button></form>"#
         ),
     )
 }
@@ -150,6 +152,94 @@ fn a_text_that_was_refused_stays_until_somebody_gives_it_up() {
 }
 
 #[test]
+fn a_question_that_the_server_cannot_answer_takes_no_note_away_that_is_not_saved() {
+    let not_now = "<h1>Not now</h1>";
+    for (cannot, is_a_page) in [
+        (Answer::page("Not now", not_now).with_status(503), true),
+        // A page of somebody else, and no answer at all.
+        (Answer::foreign_page(not_now).with_status(413), false),
+        (Answer::silence(), false),
+    ] {
+        let answer = notes(&Arc::new(AtomicU16::new(422)));
+        let answer = move |request: &Request| match request.path() {
+            "/ask" => cannot.clone(),
+            _ => answer(request),
+        };
+        on(answer, |page, server| {
+            for problem in ["422", "503", "413", "ERR_EMPTY_RESPONSE"] {
+                page.tolerates(problem)?;
+            }
+            write(page, "Rash")?;
+            page.sees(&text("Refused: Rash."))?;
+            page.fill(&field("Question"), "Why?")?;
+            page.press(&button("Ask"))?;
+            if is_a_page {
+                // Whoever has asked hears why the page stays.
+                page.sees(&text(UNSAVED))?;
+                has_focus(page, "unsaved")?;
+            }
+            // The next one is not left to the browser either.
+            page.press(&button("Ask"))?;
+            page.wait_until("it is asked", |_| Ok(server.asked("/ask").len() == 2))?;
+            wait(300);
+            holds(page, "location.pathname === '/note'")?;
+            holds(page, "document.getElementById('text').value === 'Rash'")?;
+            holds(page, "document.getElementById('question').value === 'Why?'")
+        });
+    }
+}
+
+/// The note of the app is a part of its page, and only that part changes when it was sent.
+#[test]
+fn a_note_that_is_saved_after_all_keeps_no_page_away() {
+    let status = Arc::new(AtomicU16::new(422));
+    let answer = {
+        let status = Arc::clone(&status);
+        move |request: &Request| {
+            if request.path() == "/ask" {
+                return Answer::page("Sign in", "<h1>Sign in</h1>").with_status(401);
+            }
+            let (typed, is_sent) = (request.value("text"), request.method == "POST");
+            let status = if is_sent {
+                status.load(Ordering::Relaxed)
+            } else {
+                200
+            };
+            let said = if status < 400 { "Saved" } else { "Refused" };
+            let said = format!("{said}: {typed}.");
+            Answer::page(
+                "Note",
+                &format!(
+                    r##"<form id="note" method="post" action="/note" data-live data-saves data-into="#note">
+                        <label for="text">Text</label><textarea id="text" name="text">{typed}</textarea>
+                        <p role="status">{said} <span id="unsaved" data-unsaved hidden>{UNSAVED}</span></p>
+                        <button name="step" value="save">Save</button></form>
+                        <form method="post" action="/ask" data-stream><label for="question">Question</label>
+                        <textarea id="question" name="question"></textarea><button>Ask</button></form>"##
+                ),
+            )
+            .with_status(status)
+        }
+    };
+    on_with(LONG_PAUSE, answer, |page, server| {
+        page.tolerates("422")?;
+        page.tolerates("401")?;
+        page.fill(&field("Text"), "Rash")?;
+        page.press(&button("Save"))?;
+        page.sees(&text("Refused: Rash."))?;
+        page.fill(&field("Question"), "Why?")?;
+        page.press(&button("Ask"))?;
+        page.sees(&text(UNSAVED))?;
+        assert_eq!(server.asked("/ask").len(), 1);
+        status.store(200, Ordering::Relaxed);
+        page.press(&button("Save"))?;
+        page.sees(&text("Saved: Rash."))?;
+        page.press(&button("Ask"))?;
+        page.sees(&heading("Sign in"))
+    });
+}
+
+#[test]
 fn what_was_never_sent_can_be_given_up_as_well() {
     let status = Arc::new(AtomicU16::new(200));
     on_with(LONG_PAUSE, notes(&status), |page, server| {
@@ -254,6 +344,57 @@ fn the_browser_takes_along_what_is_not_saved_when_it_leaves() {
         assert_eq!(sent(server), ["Rash %26 fever"]);
         let last = server.asked("/note").pop().unwrap();
         assert_eq!(last.header("Sec-Fetch-Site"), Some("same-origin"));
+        Ok(())
+    });
+}
+
+/// The pause after the last key is over when a test says so, by its number.
+const PAUSES: &str = "{
+    const { setTimeout, clearTimeout } = window;
+    window.pauses = [];
+    window.setTimeout = (then, pause) =>
+        pause === 200 ? -pauses.push(then) : setTimeout.call(window, then, pause);
+    window.clearTimeout = number =>
+        number < 0 ? pauses[-number - 1] = null : clearTimeout.call(window, number);
+    window.isOver = number => { const then = pauses[number]; if (then) then() };
+}";
+
+#[test]
+fn what_was_typed_just_before_somebody_signs_out_is_delivered_and_only_once() {
+    let gate = Gate::default();
+    let answer = slowly(200, &gate);
+    let answer = move |request: &Request| match (request.path(), request.value("text").as_str()) {
+        ("/", _) => Answer::page("Home", r#"<a id="open" href="/note">Open</a>"#),
+        // The browser stays where it is, so that a test can look at the page.
+        ("/sign-out", _) => Answer::text("").with_status(204),
+        ("/note", typed) if request.method == "GET" => Answer::page(
+            "Note",
+            &format!(
+                r#"<form id="note" method="post" action="/note" data-live data-saves>
+                   <label for="text">Text</label><textarea id="text" name="text">{typed}</textarea></form>
+                   <form id="idle" method="post" action="/sign-out" data-idle="900" hidden></form>
+                   <form method="post" action="/sign-out" data-plain><button>Sign out</button></form>"#
+            ),
+        ),
+        _ => answer(request),
+    };
+    on_with(PAUSES, answer, |page, server| {
+        write(page, "a")?;
+        page.evaluate("isOver(0)")?;
+        page.wait_until("it is sent", |_| Ok(sent(server) == ["a"]))?;
+        // This waits for the answer to that.
+        page.type_text("b")?;
+        page.evaluate("isOver(1)")?;
+        page.type_text("c")?;
+        page.press(&button("Sign out"))?;
+        page.wait_until("the last letter is delivered", |_| {
+            Ok(sent(server) == ["a", "abc"])
+        })?;
+        page.evaluate("isOver(2)")?;
+        gate.open();
+        wait(500);
+        assert_eq!(sent(server), ["a", "abc"]);
+        assert_eq!(server.asked("/sign-out").len(), 1);
         Ok(())
     });
 }

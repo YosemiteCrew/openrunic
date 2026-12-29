@@ -22,7 +22,9 @@ each, because each is sent, put on hold and given up by itself.
 **A payment brings its statement along.** The API keeps the balance of a statement as it was written down. Asked with
 `settles`, it moves that balance in the same step as the payment, so there is never one without the other. It moves it by
 what has changed on the visits and never sets it to what they come to: a visit at a site that the reader has no access to
-is not in that sum, and a balance from another program has no visits at all.
+is not in that sum, and a balance from another program has no visits at all. The payment remembers that it did. One from
+before 0.6.0 lowered none, so taking it back raises only the statements that were made after it, because these count it
+already.
 
 **The form knows what it was filled in for.** Two hidden fields say whose visits were on the page and how much was
 open on them when somebody began. When that has changed nothing is recorded, and the page comes back with what is open
@@ -39,6 +41,17 @@ in a field presses the first button of its form, so the first one is hidden and 
 **A receipt opens over what is typed.** With nothing typed the way to a receipt is an address. Once there is something,
 it is a button of the form. The program in the browser takes what comes back for this form as the server's own word, so a
 link to another page of it would empty every field.
+
+**How somebody pays stays for the next payment.** Whoever counts the cash of a morning says once that it is cash. So the
+address says how the next payment is paid, beside who is paying. It says neither a name nor an amount, and the number of a
+check goes with the payment that it belongs to.
+
+**A payment through a payment service has a receipt like any other.** Whoever paid that way comes to the desk with a
+question about it as well. So "Recent" has the newest of both kinds, and one that has not come yet or has failed says so.
+"Taken today" has only what was taken at the desk, because somebody counts the drawer against it.
+
+**Two currencies are two amounts.** Nobody here knows what one of them is worth in another, so every sum has one amount for
+each: `sums` in `openrunic_app_core::format`.
 
 **A comma is not an amount.** `1,50` is one and a half to some people and a hundred and fifty to others. `cents` in
 `crates/web-claims` refuses what can mean two things.
@@ -74,8 +87,13 @@ day. No page uses it.
 **A run asks what became of it.** Every statement is sent by itself. When one of them fails the list is read once
 more, because an answer that got lost does not say whether the statement went out. What did not go out stays ticked.
 
+**Whoever presses a button is told when nothing became of it.** Something that is needed for it may not have come, such
+as the list of what is due. Then nothing is sent or recorded, and the page says so and has everything that was typed and
+ticked, also when it could read all of it itself a moment later.
+
 **A search posts its words.** They are most often the name of a patient. Once there are words or ticks, every way on
-takes them along in a form, and there is no link that would lose them.
+is a form, and there is no link that would lose the words. The ticks go along too, except with a chip and with the command
+for the oldest balances: one bucket would hide some of them.
 
 **Only what somebody sees is in a run.** A search or another page of the list can hide what is ticked. It stays ticked and is
 there again afterwards, but until then it does not count.

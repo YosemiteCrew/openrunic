@@ -315,7 +315,8 @@ fn table(visit: &Visit, shown: &Shown, staff: &Staff) -> Html {
                         span class="or-small" {
                             @match user.last_login_at {
                                 Some(at) => (format::recent_moment(t, *at, visit.now)),
-                                None => (say!(t, "admin.users.neverActive")),
+                                // Nothing notes it down yet, so it says nothing about the person.
+                                None => (say!(t, "common.notRecorded")),
                             }
                         }
                     },

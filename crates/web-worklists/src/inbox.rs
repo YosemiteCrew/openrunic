@@ -2,9 +2,9 @@
 
 use maud::{Html, html};
 use openrunic_api_clinical::notes::NoteAnswer;
-use openrunic_api_clinical::path::cosign_note;
-use openrunic_api_core::Flag;
-use openrunic_api_inbox::messages::{MessageAnswer, NewMessage};
+use openrunic_api_clinical::path::{cosign_note, note as path_of_note};
+use openrunic_api_core::{Flag, Permission};
+use openrunic_api_inbox::messages::{self, MessageAnswer, NewMessage, ThreadAnswer};
 use openrunic_api_inbox::path;
 use openrunic_api_inbox::tasks::{
     Completion, Seen, TaskAnswer, TaskChange, TaskDetails, TaskQuery, TaskSort,
@@ -15,12 +15,13 @@ use openrunic_app_core::{
 };
 use openrunic_database::tables::Table;
 use openrunic_database::tables::clinical::ClinicalNote;
+use openrunic_database::tables::forms::FormSubmission;
 use openrunic_database::tables::inbox::{MessageThread, TaskAssigneeType, TaskStatus};
 use openrunic_i18n::{Language, counted, say};
 use openrunic_schema::Instant;
 use openrunic_ui::{
-    Button, ButtonVariant, Card, CardTone, Control, EmptyState, Icon, Modal, Press, Size, Symbol,
-    Tag, Textarea,
+    Button, ButtonVariant, Card, CardTone, Control, EmptyState, Icon, Modal, ModalWidth, Press,
+    Size, Symbol, Tag, Textarea,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -29,6 +30,7 @@ use crate::people::{self, Patients};
 use crate::queue::report_of;
 use crate::results::{self, Assignment};
 use crate::stream::{Due, Stream};
+use crate::written::{self, Filled, Said};
 
 /// The address of the inbox.
 pub(crate) const INBOX: &str = "/inbox";
@@ -45,7 +47,7 @@ const ITEMS: &str = "items";
 /// The id of the form that gives an item back. Only its address says which team had the item.
 const BACK: &str = "back";
 
-/// The id of the form with the answer to a message.
+/// The id of the form in the dialog, from which somebody answers a message or closes what they have read.
 const REPLY: &str = "answer";
 
 /// The id of the form with the streams.
@@ -71,8 +73,10 @@ pub(crate) struct Shown {
     /// The one stream that is shown. Without it all of them are.
     stream: Option<Stream>,
     assignment: Option<Assignee>,
-    /// The item whose message somebody is answering.
+    /// The item whose conversation somebody is reading, to answer it.
     reply: Option<Uuid>,
+    /// The item with a form whose answers somebody is reading.
+    answers: Option<Uuid>,
     /// The item of which everything is done but closing it.
     halfway: Option<Uuid>,
     /// The item that somebody has just taken, and the team that can have it back.
@@ -93,6 +97,21 @@ impl Shown {
             ..Self::default()
         }
     }
+
+    /// The same list, with the item in it that somebody has just taken from the team. Without the address nobody would
+    /// know which one that is, and it is no item of the team any more.
+    fn list_with_taken(&self) -> Self {
+        Self {
+            taken: self.taken,
+            team: self.team.clone(),
+            ..self.list()
+        }
+    }
+
+    /// The item whose words somebody is reading.
+    fn open(&self) -> Option<Uuid> {
+        self.reply.or(self.answers)
+    }
 }
 
 /// What somebody does with an item. One of them is there: a button sends its own name and the item.
@@ -109,6 +128,8 @@ pub(crate) struct Act {
     reply: Option<Uuid>,
     /// What the answer says.
     body: String,
+    /// When the conversation was changed last, as far as somebody has read it.
+    read: Option<Instant>,
 }
 
 /// The next page after something was done: what it shows and what it says.
@@ -134,7 +155,7 @@ pub(crate) async fn act(Asked(shown): Asked<Shown>, change: Change<Act>) -> Answ
         Ok(done) => change.done(done.shown.address(), done.message),
         Err(mistakes) => {
             let form = change.form(&mistakes);
-            let form = form.named(if act.reply.is_some() { REPLY } else { ITEMS });
+            let form = form.named(shown.open().map_or(ITEMS, |_| REPLY));
             change.again(&mistakes, page(&change, &shown, Some(&form)).await?)
         }
     }
@@ -148,8 +169,7 @@ fn went_well(shown: &Shown, title: &str, text: String) -> Done {
     }
 }
 
-/// The work is done and only the item is still open. The page says so and offers to close it, because whoever does the
-/// work again does it twice.
+/// The work is done and only the item is still open. The page says so, and offers to close it and nothing else.
 fn went_halfway(shown: &Shown, task: &TaskAnswer, title: &str, text: &str) -> Done {
     Done {
         shown: Shown {
@@ -164,9 +184,40 @@ fn went_halfway(shown: &Shown, task: &TaskAnswer, title: &str, text: &str) -> Do
 }
 
 /// What a task is about, when that is of this kind.
-fn subject<T: Table>(task: &TaskAnswer) -> Option<Uuid> {
+pub(crate) fn subject<T: Table>(task: &TaskAnswer) -> Option<Uuid> {
     let is_one = task.subject_type.as_deref() == Some(T::NAME);
     task.subject_id.filter(|_| is_one)
+}
+
+/// Why nothing was done with an item. It stands where somebody has typed an answer, and otherwise above the list.
+fn stays(change: &Change<Act>, why: &str) -> Mistakes {
+    let name = if change.values.reply.is_some() {
+        name!(change.values.body)
+    } else {
+        name!(change.values.finish)
+    };
+    let mut mistakes = Mistakes::default();
+    mistakes.at(name, why);
+    mistakes
+}
+
+/// Makes sure that what a task is about belongs to the patient whom the task names, if both name one.
+///
+/// Nothing compares the two when a program makes a task. The page has the name from the task, and whoever reads, writes or
+/// signs goes by that name.
+pub(crate) fn same_patient(
+    t: Language,
+    task: &TaskAnswer,
+    patient: Option<Uuid>,
+) -> Result<(), Failure> {
+    match (task.patient_id, patient) {
+        (Some(named), Some(other)) if named != other => {
+            let mut why = Failure::new(FailureKind::Refused);
+            say!(t, "inbox.list.otherPatient").clone_into(&mut why.detail);
+            Err(why)
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Whether there is still something to do with an item.
@@ -186,41 +237,65 @@ async fn waiting(change: &Change<Act>, id: Uuid) -> Result<(Uuid, TaskAnswer), M
     let me = people::me(change).await?;
     let me = me.ok_or_else(|| Failure::new(FailureKind::Forbidden))?;
     let task: TaskAnswer = change.get(&path::task(id)).await?;
-    let is_a_reply = change.values.reply.is_some();
     let why = if !is_open(&task) {
-        if is_a_reply {
+        if change.values.reply.is_none() {
+            say!(t, "inbox.list.over")
+        } else if task.completed_by_id == Some(me) {
+            // Their message has arrived before, and only the answer to it was lost. Or they have pressed twice.
+            say!(t, "inbox.reply.sentAlready")
+        } else {
             // A second answer can say something else than the first, and the patient has both.
             say!(t, "inbox.reply.answered")
-        } else {
-            say!(t, "inbox.list.over")
         }
     } else if task.assignee_user_id.is_some_and(|theirs| theirs != me) {
         say!(t, "inbox.list.takenAlready")
     } else {
         return Ok((me, task));
     };
-    let mut mistakes = Mistakes::default();
-    let name = if is_a_reply {
-        name!(change.values.body)
-    } else {
-        name!(change.values.finish)
-    };
-    mistakes.at(name, why);
-    Err(mistakes)
+    Err(stays(change, why))
 }
 
-/// Gives an item to somebody else, if it is still the one that was looked at.
+/// Something that stands at the box for the answer.
+fn at_the_answer(change: &Change<Act>, why: &str) -> Mistakes {
+    let mut mistakes = Mistakes::default();
+    mistakes.at(name!(change.values.body), why);
+    mistakes
+}
+
+/// The conversation that an item is about, if whoever sends this has read all of it.
+///
+/// A patient can write while somebody answers them. That there is something new to read is said by the item alone, and the
+/// item is over with the answer.
+async fn read_to_the_end(
+    change: &Change<Act>,
+    task: &TaskAnswer,
+) -> Result<ThreadAnswer, Mistakes> {
+    let conversation = written::conversation(change, task).await?;
+    let is_theirs = same_patient(change.t, task, conversation.patient_id);
+    is_theirs.map_err(|why| at_the_answer(change, &why.detail))?;
+    if change.values.read == Some(conversation.updated_at) {
+        Ok(conversation)
+    } else {
+        Err(at_the_answer(change, say!(change.t, "inbox.reply.changed")))
+    }
+}
+
+/// Where something about an item is sent, as long as the item is still the one that was looked at.
+fn unless_changed(there: &str, task: &TaskAnswer) -> String {
+    let seen = Seen {
+        unchanged_since: Some(task.updated_at),
+    };
+    address(there, &seen)
+}
+
+/// Gives an item to somebody else.
 async fn hand_over(
     change: &Change<Act>,
     task: &TaskAnswer,
     to: &TaskChange,
 ) -> Result<TaskAnswer, Mistakes> {
-    let seen = Seen {
-        unchanged_since: Some(task.updated_at),
-    };
-    change
-        .patch(&address(&path::task(task.id), &seen), to)
-        .await
+    let there = unless_changed(&path::task(task.id), task);
+    change.patch(&there, to).await
 }
 
 async fn close(
@@ -228,8 +303,22 @@ async fn close(
     task: &TaskAnswer,
     outcome: Option<String>,
 ) -> Result<TaskAnswer, Mistakes> {
-    let step = path::complete_task(task.id);
+    let step = unless_changed(&path::complete_task(task.id), task);
     change.post(&step, &Completion { outcome }).await
+}
+
+/// Why nothing could be done with an item about a conversation that was open a moment ago.
+///
+/// Somebody was faster since the look at it, or what was sent has arrived and only the answer was lost. The item knows
+/// which, and what the API says is about the states of a task. Or it was the patient who was faster. When neither the item
+/// nor the conversation comes now, what went wrong first is all that is known.
+async fn overtaken(change: &Change<Act>, task: &TaskAnswer, refusal: Mistakes) -> Mistakes {
+    let is_known = Mistakes::are_in_fields;
+    if let Some(why) = waiting(change, task.id).await.err().filter(is_known) {
+        return why;
+    }
+    let read = read_to_the_end(change, task).await;
+    read.err().filter(is_known).unwrap_or(refusal)
 }
 
 /// Finishes an item from the list.
@@ -243,6 +332,9 @@ async fn finish(change: &Change<Act>, shown: &Shown, id: Uuid) -> Result<Done, M
         Some(Stream::Cosign) if !is_halfway => {
             let note = subject::<ClinicalNote>(&task);
             let note = note.ok_or_else(|| Failure::new(FailureKind::NotFound))?;
+            let text: NoteAnswer = change.get(&path_of_note(note)).await?;
+            let is_theirs = same_patient(t, &task, Some(text.patient_id));
+            is_theirs.map_err(|why| stays(change, &why.detail))?;
             change.post::<NoteAnswer>(&cosign_note(note), &()).await?;
             Ok(match close(change, &task, None).await {
                 Ok(task) => went_well(shown, say!(t, "inbox.stream.done.cosign"), task.title),
@@ -261,13 +353,21 @@ async fn finish(change: &Change<Act>, shown: &Shown, id: Uuid) -> Result<Done, M
             let text = say!(t, "inbox.stream.done.refillsMessage", summary = task.title);
             Ok(went_well(shown, say!(t, "inbox.stream.done.refills"), text))
         }
-        Some(Stream::Cosign | Stream::Messages | Stream::Tasks) => {
-            let task = close(change, &task, None).await?;
-            Ok(went_well(
-                shown,
-                say!(t, "inbox.stream.done.tasks"),
-                task.title,
-            ))
+        Some(stream @ (Stream::Cosign | Stream::Messages | Stream::Tasks)) => {
+            let closed = if stream == Stream::Messages {
+                if !change.values.body.trim().is_empty() {
+                    return Err(at_the_answer(change, say!(t, "inbox.reply.unsent")));
+                }
+                read_to_the_end(change, &task).await?;
+                match close(change, &task, None).await {
+                    Err(refusal) => Err(overtaken(change, &task, refusal).await),
+                    closed => closed,
+                }
+            } else {
+                close(change, &task, None).await
+            };
+            let title = say!(t, "inbox.stream.done.tasks");
+            Ok(went_well(shown, title, closed?.title))
         }
     }
 }
@@ -315,28 +415,24 @@ async fn reply(change: &Change<Act>, shown: &Shown, id: Uuid) -> Result<Done, Mi
     let t = change.t;
     let body = change.values.body.trim();
     if body.is_empty() {
-        let mut mistakes = Mistakes::default();
-        mistakes.at(name!(change.values.body), say!(t, "inbox.reply.missing"));
-        return Err(mistakes);
+        return Err(at_the_answer(change, say!(t, "inbox.reply.missing")));
     }
     let (_, task) = waiting(change, id).await?;
-    let thread = subject::<MessageThread>(&task);
-    let thread = thread.ok_or_else(|| Failure::new(FailureKind::NotFound))?;
+    let conversation = read_to_the_end(change, &task).await?;
+    // An item that stayed open after its answer was sent would be answered once more, so both are one request.
     let answer = NewMessage {
         body: body.to_owned(),
+        task_id: Some(task.id),
     };
-    change
-        .post::<MessageAnswer>(&path::messages(thread), &answer)
-        .await?;
-    Ok(match close(change, &task, None).await {
-        Ok(task) => went_well(shown, say!(t, "inbox.stream.done.messages"), task.title),
-        Err(_) => went_halfway(
-            shown,
-            &task,
-            say!(t, "inbox.halfway.replyTitle"),
-            say!(t, "inbox.halfway.replyMessage"),
-        ),
-    })
+    let seen = messages::Seen {
+        unchanged_since: Some(conversation.updated_at),
+    };
+    let there = address(&path::messages(conversation.id), &seen);
+    if let Err(refusal) = change.post::<MessageAnswer>(&there, &answer).await {
+        return Err(overtaken(change, &task, refusal).await);
+    }
+    let title = say!(t, "inbox.stream.done.messages");
+    Ok(went_well(shown, title, task.title))
 }
 
 /// What waits, and how much of it has another place than this one.
@@ -346,12 +442,18 @@ struct Items {
     all: Vec<(Stream, TaskAnswer)>,
     /// How many items of the office there are.
     office: u64,
+    /// How many more items are in charts that are closed to whoever is asking.
+    closed: u64,
     /// What somebody has just taken from the team, when these are the items of the team.
     taken: Option<(Stream, TaskAnswer)>,
+    /// What whoever is asking may do.
+    may: Vec<Permission>,
 }
 
 async fn items(visit: &Visit, shown: &Shown) -> Answer<Items> {
-    let Some(me) = people::me(visit).await? else {
+    let me = people::whoami(visit).await?;
+    let may = me.permissions;
+    let Some(me) = me.user_id else {
         return Ok(Items::default());
     };
     let asked = TaskQuery {
@@ -364,8 +466,9 @@ async fn items(visit: &Visit, shown: &Shown) -> Answer<Items> {
         sort: TaskSort::DueAt,
         ..TaskQuery::default()
     };
-    // All of them, because the numbers above the list are about all of them.
-    let tasks: Vec<TaskAnswer> = visit.all(path::TASKS, &asked).await?;
+    // All of them, because the numbers above the list are about all of them. What patients send in is for everybody here, and
+    // nobody looks after every patient.
+    let (tasks, closed) = visit.all_open::<TaskAnswer>(path::TASKS, &asked).await?;
     let count = tasks.len();
     let mut all: Vec<_> = tasks
         .into_iter()
@@ -381,7 +484,13 @@ async fn items(visit: &Visit, shown: &Shown) -> Answer<Items> {
     // An address can be old, or be made up. What is over or has gone to somebody else is not theirs to act on.
     let taken = taken.filter(|task| is_open(task) && task.assignee_user_id == Some(me));
     let taken = taken.and_then(|task| Some((Stream::of(task.kind)?, task)));
-    Ok(Items { all, office, taken })
+    Ok(Items {
+        all,
+        office,
+        closed,
+        taken,
+        may,
+    })
 }
 
 /// The one that is longest overdue first. What was not promised for any time comes last.
@@ -392,6 +501,17 @@ fn promised(task: &TaskAnswer) -> (bool, Option<Instant>) {
 impl Items {
     fn everything(&self) -> impl Iterator<Item = &(Stream, TaskAnswer)> {
         self.all.iter().chain(&self.taken)
+    }
+
+    /// Whether whoever is asking may finish an item. Once they have taken one it is in no other inbox, so nobody is offered
+    /// what they could not finish.
+    fn is_for_them(&self, stream: Stream, task: &TaskAnswer) -> bool {
+        // Whoever closes a form has read it.
+        let form = subject::<FormSubmission>(task).map(|_| Permission::FormRead);
+        let mut needed = [Permission::TaskWrite, stream.needs()]
+            .into_iter()
+            .chain(form);
+        needed.all(|permission| self.may.contains(&permission))
     }
 
     /// Those of the stream that is picked, in their order.
@@ -411,30 +531,27 @@ impl Items {
 async fn page(visit: &Visit, shown: &Shown, sent: Option<&Form<'_, Act>>) -> Answer {
     let t = visit.t;
     let items = items(visit, shown).await;
-    let mut about = Vec::new();
-    for (_, task) in items.iter().flat_map(Items::everything) {
-        about.extend(task.patient_id);
-    }
-    let patients = Patients::of(visit, about).await;
+    let is_open = shown.open().is_some();
+    let from_the_dialog = sent.filter(|_| is_open);
+    let opened = opened(visit, shown, &items, from_the_dialog.is_some()).await;
+    let listed = items.iter().flat_map(Items::everything);
+    let listed = listed.map(|(_, task)| task);
+    let named = listed.chain(opened.iter().flatten());
+    let patients = Patients::of(visit, named.filter_map(|task| task.patient_id)).await;
 
     let nothing = Act::default();
-    let is_reply = sent.is_some_and(|sent| sent.values.reply.is_some());
     let fresh = Form::new(&nothing).named(ITEMS);
-    let list = sent.filter(|_| !is_reply).unwrap_or(&fresh);
+    let list = sent.filter(|_| !is_open).unwrap_or(&fresh);
     let back = Form::new(&nothing).named(BACK);
     let blank = Form::new(&nothing).named(REPLY);
-    let answer = sent.filter(|_| is_reply).unwrap_or(&blank);
-
-    let replied = shown.reply.and_then(|id| {
-        let all = items.iter().flat_map(|items| &items.all);
-        let mut tasks = all.map(|(_, task)| task);
-        tasks.find(|task| task.id == id && subject::<MessageThread>(task).is_some())
-    });
-    // What somebody has typed comes back, also when the item is not in the list any more.
-    let dialog = shown
-        .reply
-        .filter(|_| replied.is_some() || is_reply)
-        .map(|id| question(t, shown, answer, id, replied, &patients));
+    let answer = from_the_dialog.unwrap_or(&blank);
+    let dialog = match &opened {
+        Some(task) if shown.reply.is_some() => {
+            Some(question(visit, shown, answer, task, &patients).await?)
+        }
+        Some(task) => Some(reading(visit, shown, answer, task, &patients).await?),
+        None => None,
+    };
 
     let rail = items.as_ref().ok().map(|items| rail(visit, shown, items));
     let body = visit.part(say!(t, "inbox.subject"), items, |items| {
@@ -443,6 +560,13 @@ async fn page(visit: &Visit, shown: &Shown, sent: Option<&Form<'_, Act>>) -> Ans
             // Its address stays the same whatever is done with an item. With another one it would be another form to the
             // browser, and whoever works without a mouse would lose their place in the list.
             (PostForm::new(t, list, &shown.list().address(), rows(visit, shown, &items, &patients)))
+            @if items.closed > 0 {
+                p class="or-caption" {
+                    strong { (counted!(t, "inbox.list.closedOne", "inbox.list.closedOther", items.closed)) }
+                    " "
+                    (say!(t, "common.closed.charts.who"))
+                }
+            }
             @if shown.taken.is_some() {
                 (PostForm::new(t, &back, &shown.address(), Html::default()))
             }
@@ -458,6 +582,30 @@ async fn page(visit: &Visit, shown: &Shown, sent: Option<&Form<'_, Act>>) -> Ans
             html! { (body) @if let Some(dialog) = dialog { (dialog) } },
         )
     })
+}
+
+/// The item whose words are open in the dialog.
+///
+/// An old address opens nothing: the item has to be in the inbox, and there has to be something to read. What somebody has
+/// sent from the dialog comes back in it whatever has become of the item. They have typed something, and when a colleague
+/// was faster, what that colleague has answered is there to be read.
+async fn opened(
+    visit: &Visit,
+    shown: &Shown,
+    items: &Answer<Items>,
+    was_sent: bool,
+) -> Option<Answer<TaskAnswer>> {
+    let id = shown.open()?;
+    let has_words = |task: &TaskAnswer| match shown.reply {
+        Some(_) => subject::<MessageThread>(task).is_some(),
+        None => subject::<FormSubmission>(task).is_some(),
+    };
+    let mut listed = items.iter().flat_map(Items::everything);
+    match listed.find(|(_, task)| task.id == id && has_words(task)) {
+        Some((_, task)) => Some(Ok(task.clone())),
+        None if was_sent => Some(visit.get(&path::task(id)).await),
+        None => None,
+    }
 }
 
 /// Whose items are shown, for the top bar.
@@ -518,6 +666,10 @@ fn rows(visit: &Visit, shown: &Shown, items: &Items, patients: &Patients) -> Htm
         None => say!(t, "inbox.filter.everything").to_owned(),
     };
     let listed = items.listed(shown);
+    if listed.is_empty() && items.closed > 0 {
+        // The line below says that something waits, and of which kind it is nobody here can know.
+        return Html::default();
+    }
     if listed.is_empty() {
         let (title, message) = match &words {
             Some(words) => (
@@ -551,7 +703,7 @@ fn rows(visit: &Visit, shown: &Shown, items: &Items, patients: &Patients) -> Htm
             tone: CardTone::Cream,
             body: html! {
                 ul class="or-inbox__list" aria-label=(say!(t, "inbox.list.label")) {
-                    @for (stream, task) in listed.into_iter().take(ROWS) { (row(visit, shown, *stream, task, patients)) }
+                    @for item in listed.into_iter().take(ROWS) { (row(visit, shown, items, item, patients)) }
                 }
             },
             ..Card::default()
@@ -562,8 +714,8 @@ fn rows(visit: &Visit, shown: &Shown, items: &Items, patients: &Patients) -> Htm
 fn row(
     visit: &Visit,
     shown: &Shown,
-    stream: Stream,
-    task: &TaskAnswer,
+    items: &Items,
+    (stream, task): &(Stream, TaskAnswer),
     patients: &Patients,
 ) -> Html {
     let t = visit.t;
@@ -591,10 +743,7 @@ fn row(
                     }
                 }
                 " "
-                span class="or-inbox__summary" id={ "what-" (task.id) } { (task.title) } " "
-                @if let Some(more) = &task.description {
-                    span class="or-small or-muted" { (more) } " "
-                }
+                (what(task))
                 span class="or-caption or-muted" { (say!(t, "inbox.list.received", when = received)) }
             }
             " "
@@ -610,7 +759,23 @@ fn row(
                 })
             }
             " "
-            span class="or-inbox__actions" { (actions(t, shown, stream, task)) }
+            span class="or-inbox__actions" {
+                @if items.is_for_them(*stream, task) {
+                    (actions(t, shown, *stream, task))
+                } @else {
+                    span class="or-caption" { (say!(t, "inbox.list.notForThisRole")) }
+                }
+            }
+        }
+    }
+}
+
+/// What an item asks for, in one line, and what else there is to know.
+pub(crate) fn what(task: &TaskAnswer) -> Html {
+    html! {
+        span class="or-inbox__summary" id={ "what-" (task.id) } { (task.title) } " "
+        @if let Some(more) = &task.description {
+            span class="or-small or-muted" { (more) } " "
         }
     }
 }
@@ -661,11 +826,19 @@ fn actions(t: Language, shown: &Shown, stream: Stream, task: &TaskAnswer) -> Htm
         Stream::Messages if subject::<MessageThread>(task).is_some() => {
             let reply = Shown {
                 reply: Some(task.id),
-                ..shown.list()
+                ..shown.list_with_taken()
             };
             open(label, &reply.address())
         }
         Stream::Cosign if subject::<ClinicalNote>(task).is_some() => html! { (finish(label)) },
+        // Whoever closes this has read it. So it is closed where the answers are.
+        Stream::Tasks if subject::<FormSubmission>(task).is_some() => {
+            let answers = Shown {
+                answers: Some(task.id),
+                ..shown.list_with_taken()
+            };
+            open(say!(t, "inbox.answers.action"), &answers.address())
+        }
         Stream::Messages | Stream::Cosign => Html::default(),
         Stream::Refills | Stream::Tasks => html! { (finish(label)) },
     };
@@ -691,6 +864,9 @@ fn actions(t: Language, shown: &Shown, stream: Stream, task: &TaskAnswer) -> Htm
 }
 
 /// How the day looks: how much there is, what is late, and what is not in the list.
+///
+/// It counts the items of every stream, whichever is picked: "Nothing is overdue" beside the messages would hide a refill
+/// that is. Only the list is about the one stream, so what is said about its length names that.
 fn rail(visit: &Visit, shown: &Shown, items: &Items) -> Html {
     let t = visit.t;
     let now = Instant::from(visit.now);
@@ -726,14 +902,29 @@ fn rail(visit: &Visit, shown: &Shown, items: &Items) -> Html {
                     }
                 }
                 @if listed > ROWS {
+                    @let total = t.number(listed as u64);
                     p class="or-caption" {
-                        (counted!(
-                            t,
-                            "inbox.rail.windowOne",
-                            "inbox.rail.windowOther",
-                            ROWS as u64,
-                            total = t.number(listed as u64),
-                        ))
+                        @match shown.stream {
+                            Some(stream) => {
+                                (counted!(
+                                    t,
+                                    "inbox.rail.streamWindowOne",
+                                    "inbox.rail.streamWindowOther",
+                                    ROWS as u64,
+                                    total = total,
+                                    stream = t.text(stream.words().inline),
+                                ))
+                            }
+                            None => {
+                                (counted!(
+                                    t,
+                                    "inbox.rail.windowOne",
+                                    "inbox.rail.windowOther",
+                                    ROWS as u64,
+                                    total = total,
+                                ))
+                            }
+                        }
                     }
                 }
                 @if items.office > 0 {
@@ -755,28 +946,71 @@ fn rail(visit: &Visit, shown: &Shown, items: &Items) -> Html {
     }
 }
 
-/// The answer to a message. It names the patient who will read it.
-fn question(
-    t: Language,
-    shown: &Shown,
-    form: &Form<'_, Act>,
-    id: Uuid,
-    task: Option<&TaskAnswer>,
-    patients: &Patients,
-) -> Html {
+/// The patient whom the item is about that is open.
+fn name_of(t: Language, task: &Answer<TaskAnswer>, patients: &Patients) -> String {
+    let task = task.as_ref().ok();
     let patient = task.and_then(|task| patients.find(task.patient_id?));
     let nobody = || say!(t, "inbox.list.unnamedPatient").to_owned();
-    let patient = patient.map_or_else(nobody, |patient| patient.name.full());
-    let id = id.to_string();
+    patient.map_or_else(nobody, |patient| patient.name.full())
+}
+
+/// The button in a dialog that closes the item and does nothing else.
+fn mark_done(t: Language, id: &str, variant: ButtonVariant) -> Html {
+    html! {
+        (Button {
+            label: say!(t, "inbox.stream.action.tasks"),
+            variant,
+            press: Press::SubmitAs { name: "finish", value: id },
+            ..Button::default()
+        })
+    }
+}
+
+/// Everything that was said in a conversation, and the answer to it. It names the patient, and says whether they will read
+/// that.
+async fn question(
+    visit: &Visit,
+    shown: &Shown,
+    form: &Form<'_, Act>,
+    task: &Answer<TaskAnswer>,
+    patients: &Patients,
+) -> Answer<Html> {
+    let t = visit.t;
+    let patient = name_of(t, task, patients);
+    let id = shown.open().unwrap_or_default().to_string();
     let back = shown.list().address();
     let press = Press::Open(&back);
     let body = field!(form.body);
+    let said = match task {
+        Ok(task) => Said::read(visit, task, patients).await,
+        Err(failure) => Err(failure.clone()),
+    };
+    // It is what stands above the box, and not what somebody had read when they sent this the last time.
+    let so_far = Act {
+        read: said.as_ref().ok().map(|said| said.until),
+        ..Act::default()
+    };
+    let so_far = Form::new(&so_far);
+    let is_among_the_staff = said.as_ref().is_ok_and(|said| !said.is_with_the_patient);
+    let (title, description) = if is_among_the_staff {
+        (
+            say!(t, "inbox.reply.staffTitle", patient = patient),
+            say!(t, "inbox.reply.staffDescription"),
+        )
+    } else {
+        (
+            say!(t, "inbox.reply.title", patient = patient),
+            say!(t, "inbox.reply.description"),
+        )
+    };
+    let said = visit.part(say!(t, "inbox.said.subject"), said, |said| said.draw(visit))?;
     let dialog = html! {
         (Modal {
-            title: &say!(t, "inbox.reply.title", patient = patient),
-            description: say!(t, "inbox.reply.description"),
+            title: &title,
+            description,
             body: Some(html! {
-                (form.summary(t))
+                (field!(so_far.read).version())
+                div class="or-filled" { (form.summary(t)) (said) }
                 (Textarea {
                     placeholder: say!(t, "inbox.reply.placeholder"),
                     rows: 4,
@@ -793,6 +1027,7 @@ fn question(
                     closes: true,
                     ..Button::default()
                 })
+                (mark_done(t, &id, ButtonVariant::Secondary))
                 (Button {
                     label: say!(t, "inbox.reply.send"),
                     press: Press::SubmitAs { name: "reply", value: &id },
@@ -800,10 +1035,56 @@ fn question(
                     ..Button::default()
                 })
             }),
+            width: ModalWidth::Form,
             ..Modal::default()
         })
     };
-    html! { (PostForm { kept: true, ..PostForm::new(t, form, &shown.address(), dialog) }) }
+    Ok(html! { (PostForm { kept: true, ..PostForm::new(t, form, &shown.address(), dialog) }) })
+}
+
+/// What somebody has filled in. Without it there is no button that closes the item: nobody would have read it.
+async fn reading(
+    visit: &Visit,
+    shown: &Shown,
+    form: &Form<'_, Act>,
+    task: &Answer<TaskAnswer>,
+    patients: &Patients,
+) -> Answer<Html> {
+    let t = visit.t;
+    let patient = name_of(t, task, patients);
+    let id = shown.open().unwrap_or_default().to_string();
+    let back = shown.list().address();
+    let press = Press::Open(&back);
+    let (title, filled) = match task {
+        Ok(task) => (task.title.as_str(), Filled::read(visit, task).await),
+        Err(failure) => (say!(t, "inbox.answers.action"), Err(failure.clone())),
+    };
+    let filled_in = filled.as_ref().ok();
+    let about = filled_in.map(|filled| filled.about(visit, &patient));
+    let filled = visit.part(say!(t, "inbox.answers.subject"), filled, |filled| {
+        filled.draw(t)
+    })?;
+    let dialog = html! {
+        (Modal {
+            title,
+            description: about.as_deref().unwrap_or_default(),
+            body: Some(html! { div class="or-filled" { (form.summary(t)) (filled) } }),
+            close: Some(Control { label: say!(t, "common.close"), press }),
+            footer: Some(html! {
+                (Button {
+                    label: say!(t, "common.close"),
+                    variant: ButtonVariant::Ghost,
+                    press,
+                    closes: true,
+                    ..Button::default()
+                })
+                @if about.is_some() { (mark_done(t, &id, ButtonVariant::default())) }
+            }),
+            width: ModalWidth::Reading,
+            ..Modal::default()
+        })
+    };
+    Ok(html! { (PostForm::new(t, form, &shown.address(), dialog)) })
 }
 
 /// What the palette can do here.

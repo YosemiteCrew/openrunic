@@ -29,8 +29,9 @@ fn page_for(whom: &str, more: &str) -> Answer {
         &format!(
             r##"<h1>{whom}</h1><a href="/1">One</a> <a href="/2">Two</a> <a href="/es">Three</a>
             <a href="/home">Home</a>
+            <form method="post" action="/close" data-stream><button>Close</button></form>
             <label for="question">Question</label><textarea id="question" maxlength="30"></textarea>
-            <div id="dictate" hidden data-dictate="#question" data-for="{whom}" {more}
+            <div id="place"><div id="dictate" hidden data-dictate="#question" data-for="{whom}" {more}
                 data-hint="Speech stays on this device."
                 data-hint-service="Speech goes to Example Voice."
                 data-starting="Allow the microphone."
@@ -46,7 +47,7 @@ fn page_for(whom: &str, more: &str) -> Answer {
             <button type="button" id="start" data-part="start">Speak</button>
             <button type="button" id="stop" data-part="stop" hidden>Stop</button>
             <output data-part="status"></output><p id="heard" data-part="heard" hidden></p>
-            <p data-part="note"></p></div>"##
+            <p data-part="note"></p></div></div>"##
         ),
     )
 }
@@ -56,6 +57,10 @@ fn app(request: &Request) -> Answer {
         "/" => page_for("/1", ""),
         "/es" => page_for("/1", r#"lang="es""#),
         "/home" => Answer::page("Home", "<h1>Home</h1>"),
+        "/close" => Answer::in_pieces(&[(
+            0,
+            r##"<template data-into="#place" data-how="replace"></template>"##,
+        )]),
         path => page_for(path, ""),
     }
 }
@@ -181,6 +186,11 @@ fn a_page_without_the_control_closes_the_microphone() {
     closes_the_microphone(|page| {
         page.press(&link("Home"))?;
         page.sees(&heading("Home"))
+    });
+    // The same goes for a panel that is closed, which only takes a part of the page away.
+    closes_the_microphone(|page| {
+        page.press(&button("Close"))?;
+        page.does_not_see(&button("Speak"))
     });
 }
 
@@ -418,6 +428,22 @@ fn nobody_waits_for_ever_for_the_last_words() {
         page.evaluate("writes('a', 'Yes.')")?;
         holds(page, &format!("{QUESTION} === 'Yes.'"))?;
         page.does_not_see(&button("Speak"))?;
+        page.evaluate("deadlines[0]()")?;
+        page.sees(&button("Speak"))
+    });
+}
+
+#[test]
+fn whoever_presses_stop_again_does_not_wait_any_longer_for_the_last_words() {
+    on_with(SERVICE, with_a_service(), |page, _| {
+        page.press(&button("Speak"))?;
+        page.sees(&text("Listening."))?;
+        // The service says nothing at all.
+        page.press(&button("Stop"))?;
+        holds(page, "deadlines.length === 1")?;
+        page.press(&button("Stop"))?;
+        wait(100);
+        holds(page, "deadlines.length === 1 && deadlines[0] !== null")?;
         page.evaluate("deadlines[0]()")?;
         page.sees(&button("Speak"))
     });

@@ -4,16 +4,16 @@ use maud::{Html, html};
 use openrunic_api_core::{Flag, Permission};
 use openrunic_api_platform::facilities::{
     AddressDetails, FacilityAnswer, FacilityChange, FacilityDetails, FacilityQuery, FacilitySort,
-    NewFacility, Seen,
+    NewFacility, Seen as Unchanged,
 };
 use openrunic_api_platform::path;
 use openrunic_api_platform::session::MeAnswer;
 use openrunic_app_core::{
     Answer, Asked, Change, Command, Failure, FailureKind, Form, Id, Message, Mistakes, Page,
     PostForm, Reply, Visit, address, field, name,
+    seen::{self, Seen},
 };
 use openrunic_i18n::{Language, say};
-use openrunic_schema::Instant;
 use openrunic_ui::{
     Alert, AlertTone, Badge, BadgeTone, Button, ButtonVariant, Card, CardTone, Control, Drawer,
     DrawerWidth, EmptyState, HeadingLevel, Icon, Input, Press, Select, Size, Tag,
@@ -61,8 +61,8 @@ pub(crate) struct Draft {
     state: String,
     postal_code: String,
     timezone: String,
-    /// When the facility was changed last, as somebody saw it who began to type.
-    seen: Option<Instant>,
+    /// The facility as it was when somebody began to type.
+    seen: Seen,
 }
 
 impl Draft {
@@ -82,7 +82,7 @@ impl Draft {
             state: known(&address.state),
             postal_code: known(&address.postal_code),
             timezone: facility.timezone.clone(),
-            seen: Some(facility.updated_at),
+            seen: Seen::default(),
         }
     }
 
@@ -235,13 +235,13 @@ pub(crate) async fn save(
     if change.values.is_saved(&before) {
         return saved(change, shown, &before);
     }
-    if change.values.seen != Some(before.updated_at) {
+    if !change.values.seen.is_of(before.updated_at) {
         return overtaken(change, shown, &before).await;
     }
     let mut mistakes = change.values.emptied(change.t, &Draft::of(&before));
     if mistakes.is_empty() {
-        let seen = Seen {
-            unchanged_since: change.values.seen,
+        let seen = Unchanged {
+            unchanged_since: Some(before.updated_at),
         };
         let new = FacilityChange {
             name: Some(change.values.name.trim().to_owned()),
@@ -274,12 +274,15 @@ async fn again(
     change.again(mistakes, editing(change, shown, places, open, &form)?)
 }
 
-/// Somebody else was faster. Nothing is written over, what was typed stays, and it stands beside what they have saved.
-/// Whoever saves again now has seen it, and theirs counts.
+/// Somebody else was faster. Nothing is written over: what was typed stays, beside what they have saved, and every other
+/// field says that. Whoever saves again now has seen it, and theirs counts.
 async fn overtaken(mut change: Change<Draft>, shown: Shown, now: &FacilityAnswer) -> Answer<Reply> {
-    change.values.seen = Some(now.updated_at);
+    let theirs = Draft::of(now);
+    if let Some(typed) = seen::laid_over(&change.values, &theirs) {
+        change.values = typed;
+    }
     let open = Open {
-        newer: Some(Draft::of(now)),
+        newer: Some(theirs),
         ..Open::new(now)
     };
     again(&change, shown, open, &Mistakes::default()).await
@@ -559,6 +562,11 @@ fn editing(
     // Whoever has sent the form was offered it.
     let may_change = known.is_none_or(Places::may_change);
     let list = address(FACILITIES, &shown);
+    // When it did not come, the form is still the one that was opened.
+    let there = open.facility.map_or_else(
+        || form.values.seen.clone(),
+        |there| Seen::of(there.updated_at, &Draft::of(there)),
+    );
     let drawer = Drawer {
         title: open
             .facility
@@ -576,7 +584,7 @@ fn editing(
                     })
                 }
                 @if !may_change { p class="or-body" { (say!(t, "admin.facilities.readOnly")) } }
-                (field!(form.seen).hidden())
+                (there.hidden())
                 (fields(t, form, known, Some(&open)))
             }
         },

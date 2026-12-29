@@ -2,7 +2,8 @@
 
 use openrunic_api_claims::path;
 use openrunic_app_core::testing::{Role, Visitor};
-use openrunic_database::tables::registration::{Coverage, CoverageRank, Payer};
+use openrunic_database::Filter;
+use openrunic_database::tables::registration::{Coverage, CoverageRank, Patient, Payer};
 use serde_json::{Value, json};
 
 use crate::support::{Office, office};
@@ -207,6 +208,46 @@ async fn two_policies_with_the_same_rank_can_be_put_in_order() {
     assert_eq!(rank(&office, "ZZ-4471-08").await, CoverageRank::Secondary);
 }
 
+/// There are three ranks, so the third policy and every one after it have the same. Changing places with the neighbour
+/// would change nothing about them.
+#[tokio::test]
+async fn the_fourth_policy_moves_to_the_last_place_with_a_better_rank() {
+    use CoverageRank::{Primary, Secondary, Tertiary};
+    let office = office().await;
+    has_a_second(&office, "Patientsson", json!({})).await;
+    let payers = office.every::<Payer>().await;
+    for (payer, member) in [
+        ("Birchwood State Plan", "ZZ-THIRD"),
+        ("Northfield Benefit", "ZZ-FOURTH"),
+    ] {
+        let payer = payers.iter().find(|one| one.name == payer).unwrap().id;
+        let third = json!({ "payerId": payer, "memberId": member, "rank": "TERTIARY" });
+        has_a_second(&office, "Patientsson", third).await;
+    }
+    let ranks = async || {
+        let mut ranks = Vec::new();
+        for member in ["ZZ-4471-08", "ZZ-SECOND", "ZZ-THIRD", "ZZ-FOURTH"] {
+            ranks.push(rank(&office, member).await);
+        }
+        ranks
+    };
+    assert_eq!(ranks().await, [Primary, Secondary, Tertiary, Tertiary]);
+
+    let mut visitor = insurance(&office, "Patientsson").await;
+    let (up, down) = (
+        "Move Northfield Benefit up the priority order",
+        "Move Birchwood State Plan down the priority order",
+    );
+    assert!(visitor.find(down).is_disabled());
+    visitor.press(up).await;
+    visitor.sees("Northfield Benefit is now the secondary coverage. Claims bill in this order.");
+    assert_eq!(ranks().await, [Primary, Tertiary, Tertiary, Secondary]);
+    visitor.press(up).await;
+    visitor.sees("Northfield Benefit is now the primary coverage. Claims bill in this order.");
+    assert_eq!(ranks().await, [Secondary, Tertiary, Tertiary, Primary]);
+    assert!(visitor.find(up).is_disabled());
+}
+
 #[tokio::test]
 async fn nothing_moves_past_the_end_or_past_a_policy_that_is_over() {
     let office = office().await;
@@ -261,6 +302,9 @@ async fn a_patient_that_nobody_knows_has_no_insurance_page() {
         .biller(&format!("/patients/{unknown}/insurance"))
         .await;
     assert_eq!(visitor.status(), 404);
+    // The list of patients leads to this page also when the chart is closed, and both have the same answer.
+    visitor.sees("openrunic could not find this patient, or the chart is closed to you.");
+    visitor.sees("Whoever has seen the patient or is in their care team can open such a chart");
 }
 
 #[tokio::test]
@@ -292,4 +336,17 @@ async fn whoever_may_not_change_insurance_is_told_that_nothing_moved() {
     assert_eq!(visitor.status(), 422);
     visitor.sees("Your role cannot open this");
     assert_eq!(rank(&office, "ZZ-SECOND").await, CoverageRank::Secondary);
+}
+
+#[tokio::test]
+async fn somebody_who_has_died_has_the_age_that_they_reached() {
+    let office = office().await;
+    let died = json!({ "birthDate": "1940-03-01", "deceasedAt": "2023-05-10T00:00:00.000Z" });
+    let patient = office.patient("Patientsson").await;
+    let database = office.demo.open().await.unwrap();
+    let this = Filter::default().is("id", patient.id);
+    database.update::<Patient>(&this, &died).await.unwrap();
+    database.commit().await.unwrap();
+    let visitor = insurance(&office, "Patientsson").await;
+    visitor.sees(&format!("{} · 83 y · born 1 Mar 1940", patient.mrn));
 }

@@ -1,6 +1,7 @@
 //! The page: whose chart it is, its ten sections, and what can be done from it.
 
-use openrunic_app_core::testing::Role;
+use openrunic_app_core::testing::{Role, Visitor};
+use openrunic_database::tables::registration::Patient;
 use serde_json::json;
 
 use crate::support::{at, practice, tabs};
@@ -50,6 +51,32 @@ async fn every_section_has_its_place_and_says_how_much_is_in_it() {
     assert_eq!((count(0), count(5)), ("", ""));
 }
 
+/// Their name stands in the list of patients, and it leads here.
+#[tokio::test]
+async fn somebody_who_has_come_to_a_closed_chart_reads_who_can_open_it() {
+    let practice = practice().await;
+    let stranger = json!({
+        "mrn": "OR-900002",
+        "givenName": "Nova",
+        "familyName": "Blankley",
+        "birthDate": "1980-02-03",
+    });
+    let stranger = practice.demo.insert::<Patient>(&stranger).await.unwrap();
+    let visitor = practice.clinician(&at(stranger.id, "")).await;
+    assert_eq!(visitor.status(), 404);
+    visitor.sees("openrunic could not find this patient, or the chart is closed to you.");
+    visitor.sees(
+        "everybody who works at a site where the patient is booked or was within the last year",
+    );
+    visitor.does_not_see("Blankley");
+}
+
+/// How many rows the section that is shown has.
+fn rows(visitor: &Visitor) -> usize {
+    let tables = visitor.all(Role::Table);
+    tables.iter().map(|table| table.rows().len()).sum()
+}
+
 #[tokio::test]
 async fn a_tab_counts_what_its_section_lists() {
     let practice = practice().await;
@@ -75,15 +102,30 @@ async fn a_tab_counts_what_its_section_lists() {
             json!({ "status": "ON_HOLD" }),
         )
         .await;
-    let visitor = practice.clinician(&at(patient, "?tab=medications")).await;
+    let mut visitor = practice.clinician(&at(patient, "?tab=medications")).await;
     // Two of them are not active. A tab that counted only what is active would hide that there is more to see.
     visitor.find(Role::Tab.named("Medications3"));
-    let rows: usize = visitor
-        .all(Role::Table)
-        .iter()
-        .map(|table| table.rows().len())
-        .sum();
-    assert_eq!(rows, 3);
+    assert_eq!(rows(&visitor), 3);
+    // What was prescribed has a table of its own in the same section.
+    practice
+        .prescription(patient, "Warfarin 5 mg oral tablet", json!({}))
+        .await;
+    visitor.reload().await;
+    visitor.find(Role::Tab.named("Medications4"));
+    assert_eq!(rows(&visitor), 4);
+}
+
+/// Whoever reads a nought there does not open the section.
+#[tokio::test]
+async fn a_prescription_alone_counts_on_the_tab_as_well() {
+    let practice = practice().await;
+    let patient = practice.newcomer(json!({})).await;
+    practice
+        .prescription(patient, "Warfarin 5 mg oral tablet", json!({}))
+        .await;
+    let visitor = practice.clinician(&at(patient, "?tab=medications")).await;
+    visitor.find(Role::Tab.named("Medications1"));
+    assert_eq!(rows(&visitor), 1);
 }
 
 #[tokio::test]
@@ -202,12 +244,6 @@ async fn an_empty_chart_says_in_every_section_what_will_be_there() {
             "/orders",
         ),
         (
-            "documents",
-            "No documents filed",
-            "Go to the inbox",
-            "/inbox",
-        ),
-        (
             "problems",
             "No problems recorded",
             "Record a problem",
@@ -240,6 +276,12 @@ async fn an_empty_chart_says_in_every_section_what_will_be_there() {
         let link = link.unwrap_or_else(|| panic!("{tab} has no {action}: {}", panel.text()));
         assert!(link.attribute("href").unwrap().ends_with(leads_to), "{tab}");
     }
+    // A button to a page without any documents would send somebody to look for what is not there.
+    visitor.open(&at(patient, "?tab=documents")).await;
+    let panel = visitor.find(Role::TabPanel);
+    panel.says("No documents filed");
+    panel.says("For now they are added through the API.");
+    assert!(panel.all(Role::Link).is_empty());
 }
 
 #[tokio::test]

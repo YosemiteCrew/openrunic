@@ -17,9 +17,11 @@ use openrunic_ui::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::duplicates::{self, Match, is_certain};
+use crate::duplicates::{self, Compared};
+use crate::finding::FIND;
+use crate::roster::misses_a_site;
 use crate::roster::{PATIENTS, sensitivity, sex};
-use crate::{chart, step};
+use crate::step;
 
 /// The address of the form.
 pub(crate) const NEW: &str = "/patients/new";
@@ -143,12 +145,6 @@ impl Draft {
             _ => {}
         }
         match self.email.trim() {
-            "" if self.portal_enabled => {
-                mistakes.at(
-                    name!(self.email),
-                    say!(t, "patients.validation.emailForPortal"),
-                );
-            }
             "" => {}
             email if !is_email(email) => {
                 mistakes.at(name!(self.email), say!(t, "patients.validation.emailShape"));
@@ -232,12 +228,13 @@ fn is_email(text: &str) -> bool {
 }
 
 pub(crate) async fn blank(visit: Visit) -> Answer {
-    empty(&visit)
+    empty(&visit).await
 }
 
-fn empty(visit: &Visit) -> Answer {
+async fn empty(visit: &Visit) -> Answer {
     let draft = Draft::blank(visit.now);
-    page(visit, &Form::new(&draft).named(FORM), Ok(Vec::new()), false)
+    let form = Form::new(&draft).named(FORM);
+    page(visit, &form, Ok(Compared::default()), false).await
 }
 
 /// Looks over what is there while somebody types. Nothing is recorded.
@@ -249,30 +246,31 @@ pub(crate) async fn check(change: Change<Draft>) -> Answer<Reply> {
         .err()
         .unwrap_or_default();
     let form = change.form_so_far(&mistakes).named(FORM);
-    change.ask(page(&change, &form, known, false)?)
+    change.ask(page(&change, &form, known, false).await?)
 }
 
 pub(crate) async fn register(change: Change<Draft>) -> Answer<Reply> {
     let draft = &change.values;
     if draft.step == Step::Clear {
-        return change.ask(empty(&change)?);
+        return change.ask(empty(&change).await?);
     }
     let known = duplicates::find(&change, draft).await;
-    let is_held = known.as_ref().is_ok_and(|known| is_certain(known)) && !draft.is_another_person;
+    let is_held = known.as_ref().is_ok_and(Compared::is_certain) && !draft.is_another_person;
     let none = Mistakes::default();
     let new = match draft.checked(change.t, change.now) {
         Ok(new) => new,
         Err(mistakes) => {
             let form = change.form(&mistakes).named(FORM);
-            return change.again(&mistakes, page(&change, &form, known, false)?);
+            return change.again(&mistakes, page(&change, &form, known, false).await?);
         }
     };
     let form = change.form(&none).named(FORM);
     if is_held {
-        return change.again(&none, page(&change, &form, known, false)?);
+        return change.again(&none, page(&change, &form, known, false).await?);
     }
     if draft.step != Step::Confirm {
-        return change.ask(page(&change, &form, known, draft.step == Step::Review)?);
+        let asks = draft.step == Step::Review;
+        return change.ask(page(&change, &form, known, asks).await?);
     }
     match change.post::<PatientAnswer>(path::PATIENTS, &new).await {
         Ok(patient) => change.done(NEW, registered(change.t, &patient)),
@@ -280,7 +278,7 @@ pub(crate) async fn register(change: Change<Draft>) -> Answer<Reply> {
             // What is wrong with a field has to be put right in the form, and the question covers that.
             let asks = !mistakes.are_in_fields();
             let form = change.form(&mistakes).named(FORM);
-            change.again(&mistakes, page(&change, &form, known, asks)?)
+            change.again(&mistakes, page(&change, &form, known, asks).await?)
         }
     }
 }
@@ -290,20 +288,22 @@ fn registered(t: Language, patient: &PatientAnswer) -> Message {
     let (name, mrn) = (patient.name.full(), format::mrn(&patient.mrn));
     let text = say!(t, "patients.register.toastMessage", name = name, mrn = mrn);
     Message {
-        link: Some(Link::new(
-            say!(t, "patients.register.openChart"),
-            chart(patient.id),
-        )),
+        link: Some(Link::new(say!(t, "patients.register.findTime"), FIND)),
         ..Message::done(say!(t, "patients.register.toastTitle"), text)
     }
 }
 
 /// The page with the form. `known` are the people that might be the same person, and `asks` whether it asks if all of
 /// it is right.
-fn page(visit: &Visit, form: &Form<'_, Draft>, known: Answer<Vec<Match>>, asks: bool) -> Answer {
+async fn page(
+    visit: &Visit,
+    form: &Form<'_, Draft>,
+    known: Answer<Compared>,
+    asks: bool,
+) -> Answer {
     let t = visit.t;
-    let is_held =
-        known.as_ref().is_ok_and(|known| is_certain(known)) && !form.values.is_another_person;
+    let misses_some = misses_a_site(visit).await;
+    let is_held = known.as_ref().is_ok_and(Compared::is_certain) && !form.values.is_another_person;
     // When nobody could be compared, the page says so. No duplicates would look the same as no answer.
     let known = visit.part(say!(t, "patients.roster.subject"), known, |known| {
         if known.is_empty() {
@@ -320,6 +320,7 @@ fn page(visit: &Visit, form: &Form<'_, Draft>, known: Answer<Vec<Match>>, asks: 
         }
     };
     let fields = html! {
+        @if misses_some { p class="or-caption" { (say!(t, "patients.register.ownSites")) } }
         (known)
         (group(required, say!(t, "patients.section.identity"), identity(t, form)))
         (group(required, say!(t, "patients.section.contact"), contact(t, form)))
@@ -334,6 +335,7 @@ fn page(visit: &Visit, form: &Form<'_, Draft>, known: Answer<Vec<Match>>, asks: 
     let body = html! {
         (PostForm {
             live: CHECK,
+            kept: true,
             class: "or-register",
             heading: say!(t, "patients.register.errorSummaryTitle"),
             ..PostForm::new(t, form, NEW, fields)

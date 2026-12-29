@@ -13,15 +13,18 @@
 //! let (born, today) = ("1991-04-17", "2026-08-12");
 //! let (born, today): (Day, Day) = (born.parse()?, today.parse()?);
 //! assert_eq!(format::date(Language::En, born), "17 Apr 1991");
-//! assert_eq!(format::age(Language::En, born, today), "35 y");
-//! assert_eq!(format::age(Language::En, None, today), "Not recorded");
+//! assert_eq!(format::age(Language::En, born, None, today), "35 y");
+//! assert_eq!(format::age(Language::En, None, None, today), "Not recorded");
 //! # Ok::<(), openrunic_schema::Unreadable>(())
 //! ```
+
+use std::collections::BTreeMap;
 
 use jiff::{SignedDuration, Timestamp, tz::Offset};
 use maud::{Output, ToHtml, html};
 use openrunic_i18n::{Language, say};
-use openrunic_schema::Day;
+pub use openrunic_schema::unit_in_words as unit;
+use openrunic_schema::{Day, Instant, words_beside};
 use openrunic_ui::BadgeTone;
 
 /// What stands in the place of something that nobody has written down.
@@ -71,7 +74,11 @@ pub fn recent_moment(t: Language, at: impl Into<Option<Timestamp>>, now: Timesta
 
 /// How old somebody is, in the unit in which people at a practice say it: "35 y", "7 mo" below two years, "12 d"
 /// below a month.
-pub fn age(t: Language, born: impl Into<Option<Day>>, today: Day) -> String {
+///
+/// Nobody grows older after they have died. So it takes the moment of the death from every page, and from then on it is
+/// the age that they reached.
+pub fn age(t: Language, born: impl Into<Option<Day>>, died: Option<Instant>, today: Day) -> String {
+    let today = died.map_or(today, |died| died.day().min(today));
     let Some(born) = born.into().filter(|born| *born <= today) else {
         return absent(t);
     };
@@ -135,37 +142,6 @@ pub fn with_credential(name: &str, credential: Option<&str>) -> String {
     match credential.filter(|credential| !credential.is_empty()) {
         Some(credential) => format!("{name}, {credential}"),
         None => name.to_owned(),
-    }
-}
-
-/// A unit the way people write it: "mmHg" for `mm[Hg]`, "°C" for `Cel`, "x10^9/L" for `10*9/L`.
-///
-/// The API has the codes of UCUM. A machine can take them apart, and nobody at a practice says them. One that is not
-/// known here stays as it is: a unit that looks odd makes somebody ask, and one that is left out makes another value.
-#[must_use]
-pub fn unit(code: &str) -> String {
-    const WORDS: [(&str, &str); 9] = [
-        ("mm[Hg]", "mmHg"),
-        ("Cel", "°C"),
-        ("[degF]", "°F"),
-        ("[lb_av]", "lb"),
-        ("[oz_av]", "oz"),
-        ("[ft_i]", "ft"),
-        ("[in_i]", "in"),
-        ("mL/min/{1.73_m2}", "mL/min/1.73 m2"),
-        ("%{HemoglobinA1C}", "%"),
-    ];
-    if let Some((_, words)) = WORDS.iter().find(|(known, _)| *known == code) {
-        return (*words).to_owned();
-    }
-    // What is in braces is a remark, and when there is nothing else it is the unit: `{dose}`.
-    let remark = code
-        .strip_prefix('{')
-        .and_then(|rest| rest.strip_suffix('}'));
-    let code = remark.unwrap_or(code).replace("[IU]", "IU");
-    match code.strip_prefix("10*") {
-        Some(power) => format!("x10^{power}"),
-        None => code,
     }
 }
 
@@ -267,6 +243,42 @@ impl ToHtml for Money<'_> {
     }
 }
 
+/// What these amounts come to. There is one sum for each currency, in the order of their codes, because nobody here knows
+/// what one of them is worth in another. Where there is no amount at all, that is nothing, in dollars.
+///
+/// ```
+/// use openrunic_app_core::format::{beside, sums};
+/// use openrunic_i18n::Language;
+///
+/// let owed = [("USD", 3800), ("EUR", 500), ("USD", 200)];
+/// assert_eq!(beside(&sums(Language::En, owed)), "€5.00 + $40.00");
+/// ```
+#[must_use]
+pub fn sums<'a>(
+    t: Language,
+    amounts: impl IntoIterator<Item = (&'a str, impl Into<i64>)>,
+) -> Vec<Money<'a>> {
+    let mut sums: BTreeMap<String, (&str, i64)> = BTreeMap::new();
+    for (currency, hundredths) in amounts {
+        // Another program may write the three letters small. It is the same money.
+        let code = currency.to_ascii_uppercase();
+        sums.entry(code).or_insert((currency, 0)).1 += hundredths.into();
+    }
+    if sums.is_empty() {
+        return vec![Money::new(t, 0, "USD")];
+    }
+    let sums = sums.into_values();
+    sums.map(|(currency, hundredths)| Money::new(t, hundredths, currency))
+        .collect()
+}
+
+/// These amounts beside each other, for a sentence: "€5.00 + $40.00".
+#[must_use]
+pub fn beside(amounts: &[Money<'_>]) -> String {
+    let amounts: Vec<_> = amounts.iter().map(Money::text).collect();
+    amounts.join(" + ")
+}
+
 /// Something that was measured, and what is normal: a vital sign, a result from the laboratory.
 ///
 /// The value never stands without its unit, and never without the word for whether it is normal. The colour
@@ -355,14 +367,15 @@ impl Reading<'_> {
     /// It has a point in every language, as long as the words around it are English.
     #[must_use]
     pub fn value(&self, t: Language) -> String {
-        match (self.measured(), self.text) {
-            (None, None) => absent(t),
-            (None, Some(text)) => text.to_owned(),
-            // "7.90" says the same as 7.9.
-            (Some(number), Some(text)) if text.trim().parse() != Ok(number) => {
-                format!("{number} ({text})")
-            }
-            (Some(number), _) => number.to_string(),
+        let Some(number) = self.measured() else {
+            return self.text.map_or_else(|| absent(t), ToOwned::to_owned);
+        };
+        let words = self
+            .text
+            .and_then(|text| words_beside(number, text, Some(self.unit)));
+        match words {
+            Some(words) => format!("{number} ({words})"),
+            None => number.to_string(),
         }
     }
 

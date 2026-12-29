@@ -14,9 +14,9 @@ use openrunic_api_patients::patients::{PatientAnswer, PatientQuery};
 use openrunic_app_core::{
     Answer, Change, Command, FailureKind, Form, Page, PostForm, Reply, Visit, field, option,
 };
-use openrunic_client::options::answering;
+use openrunic_client::options::{Letters, answering};
 use openrunic_i18n::{Language, say};
-use openrunic_ui::{Icon, Input, InputKind, Press};
+use openrunic_ui::{Icon, Input, Press};
 use serde::Deserialize;
 
 use crate::navigation::{Place, places};
@@ -81,9 +81,10 @@ async fn results(visit: &Visit, q: &str) -> Answer {
     let t = visit.t;
     let patients = patients(visit, q).await?;
     let all = places();
+    // Each of them only opens a page, as in the list that the program in the browser looks through.
     let texts = all
         .iter()
-        .map(|place| (t.text(place.label), t.text(place.words)));
+        .map(|place| (t.text(place.label), t.text(place.words), Letters::Apart));
     let found: Vec<_> = answering(texts, q)
         .into_iter()
         .filter_map(|at| all.get(at).copied())
@@ -101,8 +102,8 @@ async fn patients(visit: &Visit, q: &str) -> Answer<Vec<Html>> {
         q: Some(q.to_owned()),
         active: Some(Flag::True),
         paging: Paging {
-            page: 1,
             page_size: PATIENTS,
+            ..Paging::default()
         },
         ..PatientQuery::default()
     };
@@ -175,13 +176,15 @@ fn list(
             live: PALETTE,
             into: "#palette-patients",
             ..PostForm::new(t, &form, PALETTE, html! {
+                // Not a field to look for something (`InputKind::Search`), because a browser empties one of these with the
+                // first Escape and closes nothing.
                 (Input {
-                    kind: InputKind::Search,
                     placeholder: say!(t, "shell.palette.searchPlaceholder"),
                     icon: Some(Icon::Search),
                     autocomplete: "off",
                     options: "palette-options",
                     filters: true,
+                    letters_apart: true,
                     autofocus: true,
                     ..field!(form.q).input(say!(t, "shell.palette.searchLabel"))
                 })

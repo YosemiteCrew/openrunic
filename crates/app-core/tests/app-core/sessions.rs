@@ -1,12 +1,22 @@
 //! How long somebody is signed in, and what the browser keeps for it.
 
-use axum::http::{Request, Response};
-use jiff::SignedDuration;
-use openrunic_app_core::testing::{Server, StandIn, Visitor};
-use openrunic_app_core::{IDLE, LONGEST, Person, is_same_token};
-use serde_json::json;
+use std::time::Duration;
 
-use crate::support::{ME, PEOPLE, api, app, made_up};
+use axum::http::{Request, Response};
+use axum::routing::get;
+use jiff::SignedDuration;
+use maud::Html;
+use openrunic_app_core::testing::{Server, StandIn, Visitor};
+use openrunic_app_core::{
+    Answer, App, Change, Frame, IDLE, LONGEST, Message, Page, Person, Reply, Visit, is_same_token,
+};
+use serde_json::json;
+use tokio::sync::Notify;
+use tokio::time::timeout;
+
+use crate::support::{ME, NewPerson, PEOPLE, api, app, made_up};
+
+const FORM: &str = "application/x-www-form-urlencoded";
 
 async fn server() -> (Server, StandIn) {
     let api = api().await;
@@ -131,6 +141,33 @@ async fn the_program_in_the_browser_says_that_somebody_is_there() {
     assert_eq!(server.visitor().send(present()).await.status(), 401);
 }
 
+#[tokio::test]
+async fn a_page_can_ask_whether_it_is_still_that_of_whoever_is_signed_in() {
+    let (server, _) = server().await;
+    let mut visitor = server.signed_in("clinician");
+    let asks = |who: &str| {
+        let request = Request::post("/session")
+            .header("sec-fetch-site", "same-origin")
+            .header("x-openrunic-unasked", "1");
+        request.body(format!("who={who}")).unwrap()
+    };
+    server.passes(SignedDuration::from_mins(10));
+    for (who, status) in [
+        ("subject-of-clinician", 204),
+        // Somebody else had signed in before in the same browser, and has left a page open.
+        ("subject-of-frontdesk", 409),
+        // A page does not have to say whose it is.
+        ("", 204),
+    ] {
+        let answer = visitor.send(asks(who)).await;
+        assert_eq!(answer.status(), status, "{who}");
+        assert!(!answer.headers().contains_key("set-cookie"), "{who}");
+    }
+    server.passes(SignedDuration::from_mins(5));
+    let answer = visitor.send(asks("subject-of-clinician")).await;
+    assert_eq!(answer.status(), 401, "a question is no sign of somebody");
+}
+
 /// Presses the button that every page has for it.
 async fn signs_out(visitor: &mut Visitor) -> Response<Vec<u8>> {
     let request = Request::post("/sign-out").header("sec-fetch-site", "same-origin");
@@ -153,7 +190,7 @@ async fn signing_out_ends_the_session_and_every_copy_of_its_cookie() {
     assert_eq!(answer.headers().get_all("set-cookie").iter().count(), 1);
     assert!(visitor.cookies().is_empty());
     assert!(!is_in(&mut visitor).await);
-    // An answer that was on its way brings the cookie back, and so does whoever has copied it.
+    // Whoever has copied the cookie can bring it back.
     let mut comes_back = async || {
         for (name, value) in &copy {
             visitor.plant(name, value);
@@ -166,6 +203,105 @@ async fn signing_out_ends_the_session_and_every_copy_of_its_cookie() {
     // It stays over when others go home as well.
     signs_out(&mut at_another_desk).await;
     assert!(!comes_back().await);
+}
+
+/// Somebody else signs in at the same computer, without anybody having signed out before.
+async fn makes_room(visitor: &mut Visitor) -> Response<Vec<u8>> {
+    let request = Request::post("/sign-in")
+        .header("sec-fetch-site", "same-origin")
+        .header("content-type", FORM)
+        .body(format!("token={}", made_up()));
+    visitor.send(request.unwrap()).await
+}
+
+/// Says that somebody is waiting for a page, and has them wait until the test lets it go on.
+async fn takes_a_while() {
+    IS_WAITED_FOR.notify_one();
+    GOES_ON.notified().await;
+}
+
+static IS_WAITED_FOR: Notify = Notify::const_new();
+static GOES_ON: Notify = Notify::const_new();
+
+async fn slow(_: Visit) -> Answer {
+    takes_a_while().await;
+    Ok(Page::new("Slow", Html::default()))
+}
+
+async fn quick(_: Visit) -> Answer {
+    Ok(Page::new("Quick", Html::default()))
+}
+
+async fn slowly_done(change: Change<NewPerson>) -> Answer<Reply> {
+    takes_a_while().await;
+    change.done(
+        "/about",
+        Message::done("Added", "Tess Patientsson is on the list."),
+    )
+}
+
+/// Two tabs of one browser. What is in it afterwards is the business of whoever sits there then.
+#[tokio::test]
+async fn nothing_that_is_still_on_its_way_stays_in_the_browser_of_whoever_has_left() {
+    let pages = || {
+        let app = app();
+        let pages = app.pages.route("/slow", get(slow).post(slowly_done));
+        let pages = pages.route("/quick", get(quick));
+        App { pages, ..app }
+    };
+    // What stands around a page is asked for after the page itself.
+    let frame: Frame = |visit, page| {
+        Box::pin(async move {
+            takes_a_while().await;
+            (app().frame)(visit, page).await
+        })
+    };
+    let around = App { frame, ..pages() };
+    for (asks, app, idle, is_followed) in [
+        ("GET /slow", pages(), 0, false),
+        ("POST /slow", pages(), 0, false),
+        ("GET /quick", around, 0, false),
+        // Their quarter of an hour was over before they left, and not yet when they opened the page.
+        ("GET /slow", pages(), 10, false),
+        ("GET /slow", pages(), 10, true),
+    ] {
+        let api = StandIn::start().await;
+        let boris = json!({ "subject": "u-2", "name": "Boris Testov" });
+        api.answers("GET", ME, &boris);
+        let server = Server::new(app, &api);
+        let mut visitor = server.signed_in("clinician");
+        let mut other_tab = server.visitor();
+        for (name, value) in visitor.cookies() {
+            other_tab.plant(&name, &value);
+        }
+        server.passes(SignedDuration::from_mins(10));
+        let (method, address) = asks.split_once(' ').unwrap();
+        let request = Request::builder()
+            .method(method)
+            .uri(address)
+            .header("sec-fetch-site", "same-origin")
+            .header("content-type", FORM)
+            .body("fullName=Tess".to_owned());
+        let (late, left) = tokio::join!(other_tab.send(request.unwrap()), async {
+            let is_waited_for = timeout(Duration::from_secs(60), IS_WAITED_FOR.notified());
+            is_waited_for.await.unwrap();
+            server.passes(SignedDuration::from_mins(idle));
+            let answer = if is_followed {
+                makes_room(&mut visitor).await
+            } else {
+                signs_out(&mut visitor).await
+            };
+            GOES_ON.notify_one();
+            answer
+        });
+        let case = format!("{asks}, after {idle} minutes more, {is_followed}");
+        assert_eq!(left.status(), 303, "{case}");
+        // Whoever comes after them has a session, and nobody else.
+        assert_eq!(visitor.cookies().len(), usize::from(is_followed), "{case}");
+        let is_done = if method == "GET" { 200 } else { 303 };
+        assert_eq!(late.status(), is_done, "{case}");
+        assert!(!late.headers().contains_key("set-cookie"), "{case}");
+    }
 }
 
 #[tokio::test]
@@ -184,6 +320,40 @@ async fn an_empty_room_is_signed_out_with_the_way_back_to_the_page() {
         "/sign-in?next=%2Fpeople%3Fpage%3D2&reason=idle"
     );
     assert!(visitor.cookies().is_empty());
+}
+
+/// Boris has left a page open, and somebody else works in another tab of the same browser. The word that this tells the
+/// tabs is not for his page, so its time runs out.
+#[tokio::test]
+async fn a_page_that_somebody_else_has_left_open_signs_nobody_out() {
+    let (server, _) = server().await;
+    let mut visitor = server.signed_in("clinician");
+    visitor.open("/people?page=2").await;
+    let mut runs_out = async |who: &str, page: Option<&str>| {
+        let form = Request::post("/sign-out")
+            .header("sec-fetch-site", "same-origin")
+            .header("content-type", "application/x-www-form-urlencoded");
+        let form = match page {
+            Some(page) => form.header("referer", format!("https://openrunic.example.org{page}")),
+            None => form,
+        };
+        let form = form.body(format!("reason=idle&who={who}")).unwrap();
+        let answer = visitor.send(form).await;
+        assert_eq!(answer.status(), 303);
+        (
+            answer.headers()["location"].clone(),
+            visitor.cookies().len(),
+        )
+    };
+    // Whoever is there now has not asked for this page, and gets the first one of the app.
+    let page = Some("/people?page=2");
+    for page in [page, None] {
+        let first = "/people".parse().unwrap();
+        assert_eq!(runs_out("boris", page).await, (first, 1));
+    }
+    let (address, cookies) = runs_out("subject-of-clinician", page).await;
+    assert_eq!(address, "/sign-in?next=%2Fpeople%3Fpage%3D2&reason=idle");
+    assert_eq!(cookies, 0);
 }
 
 #[tokio::test]

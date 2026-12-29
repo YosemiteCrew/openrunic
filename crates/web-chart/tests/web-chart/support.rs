@@ -6,7 +6,7 @@ use openrunic_database::Filter;
 use openrunic_database::tables::Table;
 use openrunic_database::tables::care::{CareTeam, CareTeamParticipant};
 use openrunic_database::tables::clinical::{
-    AllergyIntolerance, Condition, MedicationStatement, Observation,
+    AllergyIntolerance, Condition, MedicationRequest, MedicationStatement, Observation,
 };
 use openrunic_database::tables::practice::{Facility, User};
 use openrunic_database::tables::registration::Patient;
@@ -155,6 +155,29 @@ impl Practice {
             .id
     }
 
+    /// Something that was prescribed here on 3 August, and that the pharmacy has.
+    pub async fn prescription(&self, patient: Uuid, display: &str, different: Value) -> Uuid {
+        let written = "2026-08-03T09:00:00.000Z";
+        let row = json!({
+            "patientId": patient,
+            "prescriberId": self.provider,
+            "display": display,
+            "sig": {},
+            "sigText": "One tablet daily",
+            "quantity": 30,
+            "quantityUnit": "tablet",
+            "refills": 0,
+            "status": "TRANSMITTED",
+            "writtenAt": written,
+            "transmittedAt": written,
+        });
+        self.demo
+            .insert::<MedicationRequest>(&with(row, different))
+            .await
+            .unwrap()
+            .id
+    }
+
     pub async fn reading(&self, patient: Uuid, code: &str, value: f64, different: Value) -> Uuid {
         let row = json!({
             "patientId": patient,
@@ -194,14 +217,14 @@ impl Practice {
             .id
     }
 
-    /// A visit, and the note about it when `note` says what state it is in.
+    /// A visit, and the note about it when `note` says what state it is in. It was begun when the visit was.
     pub async fn visit(
         &self,
         patient: Uuid,
         started: &str,
         note: Option<&str>,
     ) -> (Uuid, Option<Uuid>) {
-        use openrunic_database::tables::clinical::{ClinicalNote, Encounter};
+        use openrunic_database::tables::clinical::Encounter;
         let row = json!({
             "facilityId": self.facility,
             "patientId": patient,
@@ -215,6 +238,12 @@ impl Practice {
         let Some(state) = note else {
             return (visit, None);
         };
+        (visit, Some(self.note(patient, visit, state, started).await))
+    }
+
+    /// A note about a visit, begun at this moment.
+    pub async fn note(&self, patient: Uuid, visit: Uuid, state: &str, begun: &str) -> Uuid {
+        use openrunic_database::tables::clinical::ClinicalNote;
         let row = json!({
             "patientId": patient,
             "encounterId": visit,
@@ -222,12 +251,9 @@ impl Practice {
             "title": "Office visit note",
             "blocks": [],
             "state": state,
-            "createdAt": started,
+            "createdAt": begun,
         });
-        (
-            visit,
-            Some(self.demo.insert::<ClinicalNote>(&row).await.unwrap().id),
-        )
+        self.demo.insert::<ClinicalNote>(&row).await.unwrap().id
     }
 }
 

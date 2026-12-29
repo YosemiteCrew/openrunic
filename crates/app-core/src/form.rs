@@ -1,6 +1,7 @@
 //! Forms: what somebody typed, what is wrong with it, and how both get back onto the page.
 
 use std::borrow::Cow;
+use std::fmt::Display;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use maud::{Html, Output, ToHtml, html};
@@ -114,6 +115,8 @@ pub struct Form<'a, V> {
     is_typed_into: bool,
     /// What the names of its fields begin with. Rows of a list have one: `lines.0.`
     prefix: String,
+    /// What their ids have there. It is the same, unless the row is [known as](Form::known_as) something else.
+    known_as: String,
     /// What their ids begin with. It is also the id of the form, for a button that stands outside of it.
     pub id: &'a str,
     drawn: Shared,
@@ -157,6 +160,7 @@ impl<'a, V> Form<'a, V> {
             left: None,
             is_typed_into: false,
             prefix: String::new(),
+            known_as: String::new(),
             id: "form",
             drawn: Shared::default(),
         }
@@ -180,14 +184,29 @@ impl<'a, V> Form<'a, V> {
         Self { id, ..self }
     }
 
+    /// The same row of a list with ids that say what it is about, and not at which place it stands:
+    /// `composer-7-priority` instead of `composer-lines-0-priority`. Its fields are sent by their place all the same.
+    ///
+    /// The program in the browser finds a field again by its id. With this, what somebody chooses while an answer is on
+    /// its way stays with the order or the visit it was chosen for, also when a row above it is gone by then. A list that
+    /// can lose a row needs it, and an id for the element around each row.
+    #[must_use]
+    pub fn known_as(self, what: impl Display) -> Self {
+        Self {
+            known_as: format!("{what}."),
+            ..self
+        }
+    }
+
     /// One of its fields by its name. [`field!`](crate::field) is the way to one that is a field of a
     /// struct. This is for a name that is only known when the program runs, such as a question of a form
     /// that the practice has made.
     pub fn field<T>(&self, name: &str, value: &'a T) -> Field<'a, T> {
+        let id = format!("{}{name}", self.known_as).replace('.', "-");
         let name = format!("{}{name}", self.prefix);
         let counts = self.left.is_none_or(|left| left.contains(&name));
         Field {
-            id: format!("{}-{}", self.id, name.replace('.', "-")),
+            id: format!("{}-{id}", self.id),
             mistake: self.mistakes.of(&name).filter(|_| counts),
             name,
             value,
@@ -200,12 +219,14 @@ impl<'a, V> Form<'a, V> {
     #[doc(hidden)]
     pub fn rows<Row>(&self, name: &str, rows: &'a [Row]) -> impl Iterator<Item = Form<'a, Row>> {
         let list = format!("{}{name}", self.prefix);
+        let known_as = format!("{}{name}", self.known_as);
         rows.iter().enumerate().map(move |(row, values)| Form {
             values,
             mistakes: self.mistakes,
             left: self.left,
             is_typed_into: self.is_typed_into,
             prefix: format!("{list}.{row}."),
+            known_as: format!("{known_as}.{row}."),
             id: self.id,
             drawn: Arc::clone(&self.drawn),
         })
@@ -592,6 +613,9 @@ pub struct PostForm<'a, V> {
     /// Whether what somebody has typed outlives their session. When it has ended, the answer is a page that has all of
     /// it, and that can send it again once they have signed in. Without this it is the page for signing in, and what
     /// was typed is gone. A form that [saves](Self::saves) itself does this in any case.
+    ///
+    /// It keeps what is sent. After fifteen minutes without a sign of anybody, which is [`IDLE`](crate::IDLE), the program in
+    /// the browser empties the page, and what was only typed until then is not kept.
     pub kept: bool,
     /// The one element that the program in the browser takes from the answer, as `"#its-id"`, or `""` for all of the
     /// page.

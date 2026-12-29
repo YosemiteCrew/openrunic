@@ -210,6 +210,8 @@ async fn the_program_is_told_when_the_session_is_over() {
             .split_once(r#"<form id="idle""#)
             .expect("somebody is signed in")
             .1;
+        let whose = r#"<input type="hidden" name="who" value="subject-of-clinician">"#;
+        assert!(form.split_once("</form>").unwrap().0.contains(whose));
         form.split_once('>').unwrap().0.to_owned()
     };
     let begun = clocks(&mut visitor).await;
@@ -257,6 +259,7 @@ async fn what_there_is_to_say_when_the_connection_is_gone_is_on_the_page_before_
             "Look whether it is there before you enter it again.",
         ),
         ("unfinished", "Your last change was not finished"),
+        ("held-back", "You may have been signed out."),
     ] {
         let text = banner
             .split_once(&format!(r#"<template data-state="{state}">"#))
@@ -303,7 +306,13 @@ async fn a_patient_is_told_in_other_words_that_the_connection_is_gone() {
         assert!(page.contains(&description), "{page}");
     }
     let page = html(&mut visitor, "/my-day").await;
-    for state in ["offline", "degraded", "unanswered", "unfinished"] {
+    for state in [
+        "offline",
+        "degraded",
+        "unanswered",
+        "unfinished",
+        "held-back",
+    ] {
         assert!(page.contains(&format!(r#"<template data-state="{state}">"#)));
     }
     assert!(!page.contains("Tell whoever looks after"), "{page}");

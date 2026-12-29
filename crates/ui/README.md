@@ -69,6 +69,10 @@ let vitals = html! {
 - **Depth is paper.** Bone is the page, cream a card, white a table or a field. A white card may lie
   in a cream one, and otherwise there are no boxes in boxes. At most one thing on a screen throws a
   shadow.
+- **The look leaves things out on purpose.** No frosted glass, no noise or grain, and no gradient but the one at the
+  edge of a table that goes on. No emoji. No runes or other northern motifs, in spite of the name, and no cross,
+  caduceus or rod of Asclepius. A logo does not lie on a photograph without a solid panel behind it. A button, a row
+  or a link that the pointer is on gets darker and never lighter, and nothing grows or bounces. There is no dark theme.
 - **What has to stay is an `Alert`, what passes by is a `Toast`.** Something went wrong and somebody
   has to act: an alert.
 - **A placeholder is no label.** It is gone with the first letter. If there is no room for a label,

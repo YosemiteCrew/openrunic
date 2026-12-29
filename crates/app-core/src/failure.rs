@@ -15,12 +15,16 @@ pub struct Failure {
     pub kind: FailureKind,
     /// What the API said about it, in its own words and for a person: "No such patient."
     pub detail: String,
+    /// Which reason the API gave, where it has several: `facility` when something is at a site that they have no access to.
+    pub reason: Option<Box<str>>,
     /// What was wrong with what was sent, piece by piece.
     pub issues: Vec<Issue>,
     /// The number under which the API's log has it.
     pub request: Option<String>,
     /// What there was to see: see [`Failure::about`].
     pub(crate) subject: Option<String>,
+    /// Whether it stands in the chart of one patient: see [`Failure::in_a_chart`].
+    pub(crate) is_in_a_chart: bool,
 }
 
 /// The kinds a page tells apart.
@@ -62,9 +66,11 @@ impl Failure {
         Self {
             kind,
             detail: String::new(),
+            reason: None,
             issues: Vec::new(),
             request: None,
             subject: None,
+            is_in_a_chart: false,
         }
     }
 
@@ -86,6 +92,16 @@ impl Failure {
         Self { subject, ..self }
     }
 
+    /// The same for a chart, or something in it such as a note. When the API finds none, it can be there in a chart that
+    /// is closed to whoever asks. Somebody who comes from a list with the name in it has to know that, and who can open it.
+    #[must_use]
+    pub fn in_a_chart(self, subject: &str) -> Self {
+        Self {
+            is_in_a_chart: true,
+            ..self.about(subject)
+        }
+    }
+
     /// What went wrong, in words for whoever wanted to see `subject`: a title, and a sentence.
     ///
     /// `?` and [`Visit::part`](crate::Visit::part) say it by themselves. This is for a place where neither fits, such
@@ -98,9 +114,25 @@ impl Failure {
                 say!(t, "common.error.session.title"),
                 say!(t, "common.error.session.message").to_owned(),
             ),
-            FailureKind::Forbidden => (
-                say!(t, "common.error.forbidden.title"),
-                say!(t, "common.error.forbidden.message", subject = subject),
+            FailureKind::Forbidden => match (self.reason.as_deref(), detail) {
+                (Some("facility"), _) => (
+                    say!(t, "common.error.site.title"),
+                    say!(t, "common.error.site.message", subject = subject),
+                ),
+                // It is not their role, and the API said what it is.
+                (Some(_), Some(detail)) => (say!(t, "common.error.refused.title"), detail.clone()),
+                _ => (
+                    say!(t, "common.error.forbidden.title"),
+                    say!(t, "common.error.forbidden.message", subject = subject),
+                ),
+            },
+            FailureKind::NotFound if self.is_in_a_chart => (
+                say!(t, "common.error.notFound.title"),
+                format!(
+                    "{} {}",
+                    say!(t, "common.error.chart.message", subject = subject),
+                    say!(t, "common.closed.charts.who"),
+                ),
             ),
             FailureKind::NotFound => (
                 say!(t, "common.error.notFound.title"),
@@ -146,6 +178,7 @@ impl Failure {
         struct Problem {
             title: String,
             detail: Option<String>,
+            reason: Option<Box<str>>,
             #[serde(default)]
             errors: Vec<Issue>,
             request_id: Option<String>,
@@ -163,9 +196,10 @@ impl Failure {
             Ok(problem) => Self {
                 kind,
                 detail: problem.detail.unwrap_or(problem.title),
+                reason: problem.reason,
                 issues: problem.errors,
                 request: problem.request_id,
-                subject: None,
+                ..Self::new(kind)
             },
         }
     }

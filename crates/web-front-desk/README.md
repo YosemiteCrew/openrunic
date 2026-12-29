@@ -30,6 +30,11 @@ must not change the view.
 **The list has at most 100 people,** which is as many as the API gives at once. The line below it says how
 many there are in all. Whoever looks for one of the others types a name.
 
+**Whoever works at some of the sites is told whom they do not find.** The API leaves out every record that belongs to
+another site, from the list, from a search and from what a new record is compared with. The sentence is there before
+somebody looks, because an empty list says "not registered yet", and the second record follows. Nobody hears it who has
+every site.
+
 **The number of a new record comes from the clock.** Two desks that open the form in the same minute get the
 same one. The API refuses the second, and the question then says so with everything still filled in.
 
@@ -38,6 +43,12 @@ person. The date of birth and the given name count most, because families share 
 who share everything but the given name are not held, and somebody whose name has one letter wrong is still
 shown. When nobody could be compared the page says that, and does not look as if there were no duplicates.
 Registering is still possible then, because a patient is waiting.
+
+**The API is asked twice who is there already.** Once for the family name: the first 50 people who have it in
+their name are compared, and when there are more the page says so. And once for the date of birth, which finds
+somebody whose family name was heard wrongly or is in many others. Nobody is held without the same date of
+birth, so this misses nobody who would be. Somebody who shares only the birthday is not shown. When the second
+answer does not come, whoever the first one has found still counts, and the page says that there may be others.
 
 **Whether it is somebody else is not written down anywhere yet.** The API has no field for it, so the page does
 not say that it is.
@@ -48,12 +59,19 @@ not say that it is.
 A day without some of its visits would show times as free that are not, so the page says that it did not come. Only
 names may be missing, and then the visit says so.
 
+**A clinician is at one site at a time.** Every clinician can be booked at every site. So whoever looks for a time gets
+the day with the visits at every site, and no time is free at which the clinician is somewhere else. Only those of the
+site are shown, and a day that is only looked at does not ask for the others. The API tells nobody about a site that they
+may not see, so a visit there is not known here either. The day of such a site does not come at all. A question about
+every site only leaves it out, so a day without a visit is asked for by its site as well.
+
 **Every time is in UTC,** as on all other pages, whatever the computer at the desk is set to. A site has a time zone, and
 no page goes by it yet. The visits that are booked already were booked like that, so this changes on all pages together,
 and somebody has to say then what becomes of them.
 
 **Somebody sees the site where they work.** With several sites the address says which one is shown. Without an address
-it is the main one of whoever is signed in, and not the first of the alphabet.
+it is the main one of whoever is signed in, and not the first of the alphabet. A site that they may not use is not
+offered.
 
 **The place of a visit is a class.** It is computed, and the pages of this app have no style of their own, because the
 browser is told not to accept one. So `places` writes a rule for each of the 144 rows, 30 lanes, 10 minutes and 6
@@ -63,18 +81,37 @@ colours that there can be. A row is ten minutes.
 each other otherwise, because the grid has nothing smaller than ten minutes. "Double-booked" stands only on those that
 are at the same time.
 
-**While the search is open, everything on the page sends its form.** A sentence such as "tomorrow with Okafor" can have
+**While the search is open, the buttons of the page send its form.** A sentence such as "tomorrow with Okafor" can have
 the name of a patient in it and stands in no address. If the other day were a link, it would be gone when somebody goes
 there. The question that books and the one that checks somebody in have the search in their own form, for the way back.
-Only after a change is the sentence gone, because that page has an address, and what it was read into is still there.
+Only after a change, and when somebody hides the search, is the sentence gone, because the page that comes then has an
+address. What it was read into is still there.
 What the search remembers is in fields that are not shown, and not in ones of the type `hidden`: the program in the
 browser would take it for another form after each sentence, and put the cursor in front of what somebody has typed.
 Enter presses the first button of a form, and that would be the one for the day before. So a button that nobody sees
 stands before all the others: Enter reads a new sentence, and never turns the page.
 
+**A search that was hidden is opened again with its fields.** The page of the day has the clinician, the length and the
+two times in its address then, and so has every form on it. Somebody on the telephone hides the search to see the day,
+goes to another day or looks at a visit, checks in whoever comes to the desk, and still finds what the caller asked for. A
+search that nobody has touched leaves nothing in the address.
+
 **What the sentence leaves open is asked.** A name that two clinicians have, or "after 2", is said beside the fields
-until somebody has answered. A time that was guessed looks like an answer. When the sentence names another day than the
-one that is shown, no time is offered until somebody has said which one is meant.
+until somebody has answered. A time that was guessed looks like an answer. "After 9 in the morning" leaves nothing open
+and says nothing about the end of the day, as "morning" by itself does. "From 2 until 5 in the afternoon" says it for
+both. When the sentence names another day than the one that is shown, no time is offered until somebody has said which
+one is meant, whatever else they correct meanwhile. Only a length is not asked for: when hours and minutes stand apart,
+as in "1 hour, not 30 minutes", neither is read, and the field keeps what it had.
+When the sentence is gone, a day that is still open stands in the address and is asked about again. A name or an hour is
+not, because only the sentence says what is open about it.
+
+**A second sentence changes what it mentions.** The other fields keep what they have, so "after 10" still looks for
+Okafor and for 45 minutes. One thing it takes away: when "in the morning" was read before and "after 2 pm" comes now, the
+noon at which that morning ended would leave no time, and the field is emptied.
+
+**Of days, a sentence knows today and tomorrow.** A date or the name of a weekday is passed over, and the times are those
+of the day that is shown. The hint below the field says so. The 15 of "after 15 August" or "after 15/8" is a day and not
+three in the afternoon.
 
 **The button that books has a name on it, and books nobody else.** It sends whom it names. When somebody has chosen
 another patient without the program in the browser, the button still has the old name, and pressing it only draws the
@@ -82,6 +119,13 @@ question again. Enter does the same.
 
 **A free time has its length with it.** Somebody without an appointment gets the usual twenty minutes, also while the
 panel looks for an hour. If the length came from the panel, the question would say one end and the API would get another.
+
+**Whoever stands at the desk is there now.** Somebody without an appointment is booked on the page of today and on no
+other one. Somebody who is expected is checked in less than twelve hours before or after the visit begins, whatever the
+date is by then: all times are universal, so in the west of America the next day begins in the afternoon. The flow board
+only has the visits of today, so for a visit on the other side of midnight nobody is said to be on it. When a question
+has been open for longer, its button is refused, and the page says why. That is why the question before a check-in sends
+its day along, although the address of today has none.
 
 **What somebody presses is compared with how it is now.** The API accepts two visits at the same time and any change of
 a state, because a practice needs both. So a time is looked up again before somebody is booked into it, and a visit

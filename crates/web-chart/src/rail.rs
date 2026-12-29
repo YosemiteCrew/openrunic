@@ -3,7 +3,6 @@
 use maud::{Html, html};
 use openrunic_api_clinical::allergies::AllergyAnswer;
 use openrunic_api_clinical::problems::ProblemAnswer;
-use openrunic_api_medications::statements::MedicationStatementAnswer;
 use openrunic_api_patients::appointments::AppointmentAnswer;
 use openrunic_api_patients::patients::PatientAnswer;
 use openrunic_api_payments::statements::StatementAnswer;
@@ -19,7 +18,7 @@ use uuid::Uuid;
 
 use crate::allergies;
 use crate::chart::{Tab, at};
-use crate::medicines;
+use crate::medicines::{self, Current};
 use crate::problems;
 use crate::record::{Record, inline, missing, today};
 use crate::visits;
@@ -67,9 +66,8 @@ pub(crate) fn beside(visit: &Visit, record: &Record) -> Html {
             Ok(known) => problem_list(t, known),
             Err(failure) => missing(t, failure, say!(t, "chart.subject.problems")),
         }))
-        (section(Tab::Medications, say!(t, "chart.section.medications"), match &record.medicines {
-            Ok(known) => medicine_list(t, known),
-            Err(failure) => missing(t, failure, say!(t, "chart.subject.medications")),
+        (section(Tab::Medications, say!(t, "chart.section.medications"), {
+            medicines::current(t, record, |current| medicine_list(t, current))
         }))
         (documentation(visit, record).map_or_else(Html::default, |body| {
             section(Tab::Visits, say!(t, "chart.section.documentation"), body)
@@ -114,8 +112,7 @@ fn identity(t: Language, patient: &PatientAnswer, today: Day) -> Html {
                     (say!(
                         t,
                         "chart.rail.identity.demographics",
-                        // Nobody grows older after they have died.
-                        age = format::age(t, patient.birth_date, died.unwrap_or(today)),
+                        age = format::age(t, patient.birth_date, patient.deceased_at, today),
                         birthDate = format::date(t, patient.birth_date),
                         sex = t.text(words::sex(patient.sex_at_birth)),
                     ))
@@ -217,28 +214,24 @@ fn problem_list(t: Language, known: &[ProblemAnswer]) -> Html {
     }
 }
 
-fn medicine_list(t: Language, known: &[MedicationStatementAnswer]) -> Html {
-    let active: Vec<_> = known
-        .iter()
-        .filter(|medicine| medicines::is_active(medicine))
-        .collect();
+fn medicine_list(t: Language, current: &[Current<'_>]) -> Html {
     html! {
         p class="or-small or-rail__line" {
-            @if active.is_empty() {
+            @if current.is_empty() {
                 (say!(t, "chart.rail.medications.none"))
             } @else {
                 (counted!(
                     t,
                     "chart.rail.medications.count.one",
                     "chart.rail.medications.count.other",
-                    active.len() as u64,
+                    current.len() as u64,
                 ))
             }
         }
-        @if !active.is_empty() {
+        @if !current.is_empty() {
             ul class="or-rail__list" {
-                @for medicine in active.iter().take(NAMES) {
-                    li class="or-caption or-rail__meta" { (medicine.display) }
+                @for medicine in current.iter().take(NAMES) {
+                    li class="or-caption or-rail__meta" { (medicine.name) }
                 }
             }
         }
@@ -249,8 +242,9 @@ fn medicine_list(t: Language, known: &[MedicationStatementAnswer]) -> Html {
 fn documentation(visit: &Visit, record: &Record) -> Option<Html> {
     let t = visit.t;
     let unsigned: Vec<_> = visits::unsigned(record.visits.as_ref().ok()?).collect();
-    let newest = unsigned.first()?;
-    let day = format::recent_date(t, newest.created_at.day(), visit.now);
+    let (visited, newest) = unsigned.first()?;
+    // The day of the visit says which one it is about. It may have been begun days later.
+    let day = format::recent_date(t, visited.day(), visit.now);
     Some(html! {
         p class="or-small or-rail__line" {
             (counted!(
@@ -346,10 +340,10 @@ fn owed(statements: &[StatementAnswer]) -> Vec<(&str, i64)> {
             StatementStatus::Paid => cents.min(0),
             _ => continue,
         };
-        match owed
-            .iter_mut()
-            .find(|(currency, _)| *currency == statement.currency)
-        {
+        // Another program may write the three letters small. It is the same money.
+        let same =
+            |(currency, _): &&mut (&str, i64)| currency.eq_ignore_ascii_case(&statement.currency);
+        match owed.iter_mut().find(same) {
             Some((_, sum)) => *sum += counts,
             None => owed.push((&statement.currency, counts)),
         }

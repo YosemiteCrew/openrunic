@@ -120,6 +120,14 @@ fn page(guest: &Guest, form: &Form<WithToken>, notice: Html) -> Page {
     let settings = guest.settings();
     let next = form.values.next.as_deref();
     let minutes = t.number(IDLE.as_mins());
+    // It takes the tokens of the demo people alone. Beside the way in of a practice it would refuse everybody who tries.
+    let takes_tokens = !people(settings).is_empty() || !settings.has_sign_in_server();
+    // Where the server of the practice is the only way in, it is the button of the page.
+    let way_in = if takes_tokens {
+        "or-auth__sso-link"
+    } else {
+        "or-btn or-btn--primary or-btn--md"
+    };
     let body = html! {
         main class="or-auth" id=(MAIN) tabindex="-1" {
             div class="or-auth__panel" {
@@ -128,10 +136,10 @@ fn page(guest: &Guest, form: &Form<WithToken>, notice: Html) -> Page {
                     p class="or-auth__lede" { (say!(t, "auth.signIn.lede", minutes = minutes)) }
                 }
                 (notice)
-                (with_a_token(guest, form))
+                @if takes_tokens { (with_a_token(guest, form)) }
                 @if settings.has_sign_in_server() {
                     div class="or-auth__sso" {
-                        a class="or-auth__sso-link" href=(sign_in_server_address(next)) data-plain {
+                        a class=(way_in) href=(sign_in_server_address(next)) data-plain {
                             (say!(t, "auth.signIn.provider"))
                         }
                         p class="or-auth__lede" { (say!(t, "auth.signIn.providerLede")) }

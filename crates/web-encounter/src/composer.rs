@@ -523,7 +523,7 @@ pub(crate) async fn show(visit: Visit, Asked(mut shown): Asked<Shown>) -> Answer
         )
     });
     if let Some(id) = shown.order {
-        let about = |failure: Failure| failure.about(say!(t, "orders.one.subject"));
+        let about = |failure: Failure| failure.in_a_chart(say!(t, "orders.one.subject"));
         let order: OrderAnswer = visit.get(&path::order(id)).await.map_err(about)?;
         shown.patient = Some(order.patient_id);
         if is_unsigned(order.status) {
@@ -763,8 +763,8 @@ impl<'a> Sheet<'a> {
         let find = draft.find.trim();
         let query = PatientQuery {
             paging: Paging {
-                page: 1,
                 page_size: LISTED,
+                ..Paging::default()
             },
             q: (!find.is_empty()).then(|| find.to_owned()),
             active: Some(Flag::True),
@@ -787,7 +787,8 @@ impl<'a> Sheet<'a> {
             clinical_status: Some(ConditionClinicalStatus::Active),
             ..ProblemQuery::default()
         };
-        let about = |failure: Failure| failure.about(say!(visit.t, "orders.new.patientSubject"));
+        let subject = say!(visit.t, "orders.new.patientSubject");
+        let about = |failure: Failure| failure.in_a_chart(subject);
         let is_other = |order: &OrderAnswer| !draft.lines.iter().any(|line| line.is(order));
         let orders = earlier(visit, patient).await;
         Self {
@@ -898,7 +899,7 @@ impl<'a> Sheet<'a> {
             let age = say!(
                 t,
                 "orders.new.rail.ageValue",
-                age = format::age(t, patient.birth_date, today),
+                age = format::age(t, patient.birth_date, patient.deceased_at, today),
                 birthDate = format::date(t, patient.birth_date),
             );
             rail(t, patient, &age, &problems, no_problems.as_ref())
@@ -1024,7 +1025,7 @@ fn ordering_for(
                 })
             })
         }
-        form id=(PATIENT) class="or-composer__patient" method="get" action=(NEW) data-live="" {
+        form id=(PATIENT) class="or-stack" method="get" action=(NEW) data-live="" {
             // It changes together with the list, and says how many there are without somebody having to open it.
             @if let Some(found) = found {
                 p class="or-caption" id="patients-found" role="status" { (found) }
@@ -1289,7 +1290,10 @@ fn drafts(t: Language, form: &Form<'_, Draft>, problems: &[ProblemAnswer]) -> Ht
         @if !form.values.lines.is_empty() {
             ol class="or-drafts" aria-label=(say!(t, "orders.draft.listLabel")) {
                 @for (row, line) in rows!(form.lines).enumerate() {
-                    li { (draft(t, row + 1, &line, problems)) }
+                    @let number = line.values.number;
+                    li id={ "draft-line-" (number) } {
+                        (draft(t, row + 1, &line.known_as(number), problems))
+                    }
                 }
             }
             div class="or-cluster" {
@@ -1443,8 +1447,9 @@ fn needs_diagnosis(t: Language) -> Html {
 fn warnings(t: Language, form: &Form<'_, Draft>, known: &[OrderAnswer], now: Timestamp) -> Html {
     let lines: Vec<_> = rows!(form.lines)
         .map(|line| {
+            let number = line.values.number;
             let warning = line.values.warning(known, now);
-            (line, warning)
+            (line.known_as(number), warning)
         })
         .collect();
     let mut raises: Vec<_> = lines
@@ -1486,7 +1491,7 @@ fn raised(t: Language, line: &Form<'_, Line>, warning: &Warning<'_>) -> Html {
     );
     let is_critical = warning.tier == Tier::Critical;
     html! {
-        section class={ "or-alert or-alert--" (class) } role=(role) aria-label=(label) {
+        section id={ "draft-warning-" (number) } class={ "or-alert or-alert--" (class) } role=(role) aria-label=(label) {
             p class="or-overline or-alert__tier" { (tier) }
             h3 class="or-small or-alert__title" { (title) }
             p class="or-small or-alert__detail" { (warning.detail(t)) }

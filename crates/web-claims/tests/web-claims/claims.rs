@@ -13,7 +13,7 @@ use crate::support::{Office, amounts, names, nothing, office, row, stand_in};
 
 const CLAIMS: &str = "/billing/claims";
 const SCRUB: &str = "Scrub selected claims";
-const SUBMIT: &str = "Submit selected claims";
+const SUBMIT: &str = "Mark selected claims as submitted";
 
 /// The states in which nobody waits for anything any more.
 const OVER: [ClaimStatus; 3] = [ClaimStatus::Paid, ClaimStatus::Rebilled, ClaimStatus::Void];
@@ -111,6 +111,41 @@ async fn thousands_of_paid_claims_are_counted_and_not_read() {
     assert_eq!(paid(&api).len(), 2);
 }
 
+/// Whoever looks for a paid claim looks for one of these days, and not for the first that was ever paid.
+#[tokio::test]
+async fn of_what_is_over_the_latest_hundred_are_listed() {
+    let office = office().await;
+    let long_ago = office.every::<Claim>().await;
+    let long_ago = long_ago.iter().find(|claim| {
+        claim.status == ClaimStatus::Paid
+            && claim.control_numbers["patientControlNumber"].is_string()
+    });
+    let long_ago = long_ago.unwrap();
+    let practice = office.demo.open().await.unwrap();
+    for minute in 0..100 {
+        let another = json!({
+            "patientId": long_ago.patient_id,
+            "encounterId": long_ago.encounter_id,
+            "coverageId": long_ago.coverage_id,
+            "payerId": long_ago.payer_id,
+            "status": "PAID",
+            "diagnosisCodes": ["J06.9"],
+            "controlNumbers": { "patientControlNumber": format!("LATELY-{minute:03}") },
+            "createdAt": format!("2026-12-26T{:02}:{:02}:00Z", 8 + minute / 60, minute % 60),
+        });
+        practice.insert::<Claim>(&another).await.unwrap();
+    }
+    practice.commit().await.unwrap();
+
+    let visitor = office.biller("/billing/claims?state=PAID").await;
+    assert_eq!(visitor.all(Role::Row).len(), 100 + 1);
+    for minute in 0..100 {
+        row(&visitor, &format!("LATELY-{minute:03}"));
+    }
+    let number = &long_ago.control_numbers["patientControlNumber"];
+    visitor.does_not_see(number.as_str().unwrap());
+}
+
 #[tokio::test]
 async fn a_chip_narrows_the_queue_down_to_one_state() {
     let office = office().await;
@@ -173,6 +208,7 @@ async fn a_selection_is_scrubbed_and_the_page_says_what_moved() {
     visitor.tick("Select claim CLM-24118");
     visitor.press(Role::Button.named(SCRUB)).await;
     visitor.sees("1 claim scrubbed");
+    visitor.does_not_see("openrunic does not send claims itself");
     assert_eq!(
         states(&office, &["CLM-24118"]).await,
         [ClaimStatus::Scrubbed]
@@ -234,6 +270,7 @@ async fn everything_that_is_free_is_submitted_at_once() {
     visitor.sees("3 selected.");
     visitor.press(Role::Button.named(SUBMIT)).await;
     visitor.sees("3 claims submitted");
+    visitor.sees("openrunic does not send claims itself, so pass them on to the payer the way you usually do.");
     let moved = states(&office, &["CLM-24112", "CLM-24113", "CLM-24114"]).await;
     assert_eq!(moved, [ClaimStatus::Submitted; 3]);
 }
@@ -251,6 +288,7 @@ async fn whoever_ticked_a_claim_that_is_not_there_any_more_is_told() {
     visitor.open(CLAIMS).await;
     visitor.sees("No claim was moved");
     visitor.sees("1 claim stays where it is: only scrubbed claims can take this step.");
+    visitor.does_not_see("openrunic does not send claims itself");
 }
 
 #[tokio::test]
@@ -423,6 +461,104 @@ async fn a_denied_claim_says_why_and_is_replaced_once() {
         office.rows::<Claim>("priorClaimId", denied.id).await.len(),
         1
     );
+}
+
+/// No payer has seen a claim that was rejected on its way. One that says it replaces another would be turned back again,
+/// because the payer has nothing to replace.
+#[tokio::test]
+async fn a_rejected_claim_is_billed_again_as_an_original() {
+    let office = office().await;
+    let rejected = [
+        office.claim("CLM-24098").await,
+        office.claim("CLM-24099").await,
+    ];
+    for claim in &rejected {
+        let why = "A7: The subscriber was not found.";
+        let turned_back = json!({ "status": "REJECTED", "statusReason": why });
+        office.changes(claim, turned_back).await;
+    }
+    let there = format!("{CLAIMS}?claim={}", rejected[0].id);
+    let mut visitor = office.biller(&there).await;
+    visitor.sees("The subscriber was not found.");
+    visitor.press("Correct and rebill").await;
+    visitor.sees("Correct and rebill CLM-24098 to");
+    visitor.press("Rebill claim").await;
+    visitor.sees("CLM-24098 rebilled");
+
+    // The same for many of them at once.
+    visitor.open("/billing/claims?state=REJECTED").await;
+    visitor.press("Select every claim in this view").await;
+    visitor
+        .press(Role::Button.named("Correct and rebill selected claims"))
+        .await;
+    visitor.sees("1 claim rebilled");
+    for claim in &rejected {
+        let again: Vec<Claim> = office.rows("priorClaimId", claim.id).await;
+        let [again] = again.as_slice() else {
+            panic!("{again:?}");
+        };
+        assert_eq!(again.status, ClaimStatus::Draft);
+        assert_eq!(again.frequency, ClaimFrequency::Original);
+        assert_eq!(again.total_charged_cents, claim.total_charged_cents);
+    }
+    assert_eq!(
+        states(&office, &["CLM-24098", "CLM-24099"]).await,
+        [ClaimStatus::Rebilled; 2]
+    );
+}
+
+/// Nothing has gone out yet, so whoever finds a mistake after the check can still put it right.
+#[tokio::test]
+async fn a_scrubbed_claim_is_taken_back_and_corrected() {
+    let office = office().await;
+    let claim = office.claim("CLM-24112").await;
+    let there = format!("{CLAIMS}?claim={}", claim.id);
+    let locked = "This visit is in the claim pipeline.";
+    let sheet = format!("/billing/charges?visit={}&correct=true", claim.encounter_id);
+    let mut visitor = office.biller(&sheet).await;
+    visitor.sees(locked);
+    visitor.open(&there).await;
+    visitor.press("Take back to correct").await;
+    visitor.sees("CLM-24112 taken back");
+    assert_eq!(states(&office, &["CLM-24112"]).await, [ClaimStatus::Draft]);
+    assert_eq!(visitor.address(), sheet);
+    visitor.does_not_see(locked);
+
+    // One that somebody has sent in the meantime is on its way.
+    let sent = office.claim("CLM-24113").await;
+    let there = format!("{CLAIMS}?claim={}", sent.id);
+    visitor.open(&there).await;
+    let biller = office.demo.signed_in_as("biller");
+    let answer = biller.post(&path::submit_claim(sent.id), &json!({})).await;
+    assert_eq!(answer.status, 200);
+    visitor.press("Take back to correct").await;
+    assert_eq!(visitor.status(), 422);
+    let quicker = "This claim did not move: somebody has changed it in the meantime.";
+    visitor.find(Role::Alert).says(quicker);
+    visitor.does_not_see("expected one of");
+    visitor.finds_no("Take back to correct");
+    assert_eq!(
+        states(&office, &["CLM-24113"]).await,
+        [ClaimStatus::Submitted]
+    );
+}
+
+/// Two people have the same claim open, and one of them gives it up. The other one's page still asks whether to bill it again.
+#[tokio::test]
+async fn a_claim_that_was_voided_in_the_meantime_is_not_billed_again() {
+    let office = office().await;
+    let claim = office.claim("CLM-24061").await;
+    let mut visitor = office.biller(&format!("{CLAIMS}?claim={}", claim.id)).await;
+    visitor.press("Correct and rebill").await;
+    let biller = office.demo.signed_in_as("biller");
+    let void = json!({ "status": "VOID", "source": "user" });
+    let answer = biller.post(&path::claim_status(claim.id), &void).await;
+    assert_eq!(answer.status, 200, "{answer}");
+    visitor.press("Rebill claim").await;
+    assert_eq!(visitor.status(), 422);
+    visitor.sees("This claim did not move: somebody has changed it in the meantime.");
+    visitor.does_not_see("expected one of");
+    assert_eq!(states(&office, &["CLM-24061"]).await, [ClaimStatus::Void]);
 }
 
 #[tokio::test]

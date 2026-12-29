@@ -87,6 +87,32 @@ fn a_page_without_a_problem_is_well() {
 }
 
 #[test]
+fn whoever_is_asked_before_they_leave_a_page_can_stay() {
+    const PAGES: &[(&str, &str)] = &[
+        (
+            "/",
+            "<button onclick=\"location='/two'\">On</button>
+             <script>asked=0;onbeforeunload=event=>{asked++;event.preventDefault()}</script>",
+        ),
+        ("/two", "<h1>Two</h1>"),
+    ];
+    on_server(&site(PAGES), Situation::default(), |page| {
+        page.open("/").unwrap();
+        page.stays_when_asked(true);
+        page.press(&button("On")).unwrap();
+        page.wait_until("the browser has asked", |page| {
+            Ok(page.evaluate("asked")? == 1)
+        })
+        .unwrap();
+        page.sees(&button("On")).unwrap();
+        page.stays_when_asked(false);
+        page.press(&button("On")).unwrap();
+        page.sees(&text("Two")).unwrap();
+        page.is_well().unwrap();
+    });
+}
+
+#[test]
 fn a_problem_a_test_expects_is_none() {
     let markup = "<script>console.error('known 1');console.error('known 2')</script>";
     on(markup, |page| {

@@ -291,7 +291,7 @@ async fn a_list_that_has_to_be_complete_is_read_to_its_end() {
         api.answers(
             "GET",
             &address,
-            &json!({ "data": rows, "page": { "totalPages": all } }),
+            &json!({ "data": rows, "page": { "total": 4, "totalPages": all } }),
         );
     };
     page(1, 3, &[1, 2]);
@@ -316,6 +316,29 @@ async fn a_list_that_has_to_be_complete_is_read_to_its_end() {
     visitor.open("/all").await;
     assert_eq!(visitor.status(), 503);
     visitor.does_not_see("[1, 2");
+}
+
+/// Whoever signs one of the first hundred results moves everything behind it one place forward, and the first row of the
+/// next page is on none.
+#[tokio::test]
+async fn a_list_that_changes_while_it_is_read_is_read_again() {
+    let (api, server) = server().await;
+    let mut visitor = server.signed_in("clinician");
+    let address = |page: u32| format!("{NUMBERS}?page={page}&pageSize=100");
+    let page = |total: u32, rows: &[u32]| json!({ "data": rows, "page": { "total": total, "totalPages": 2 } });
+    // The 2 has gone when the second page is asked for, so the 4 is on the first one by then.
+    api.answers("GET", &address(1), &page(4, &[1, 3, 4]));
+    api.answers("GET", &address(2), &page(4, &[5]));
+    api.answers_once("GET", &address(1), &page(5, &[1, 2, 3]));
+    visitor.open("/all").await;
+    visitor.sees("[1, 3, 4, 5]");
+    assert_eq!(api.asked().len(), 4);
+    // One that never holds still is not taken for a whole one, and nobody waits for it for ever.
+    api.answers("GET", &address(1), &page(5, &[1, 2, 3]));
+    visitor.open("/all").await;
+    assert_eq!(visitor.status(), 500);
+    visitor.does_not_see("[1, ");
+    assert_eq!(api.asked().len(), 4 + 10);
 }
 
 #[tokio::test]
@@ -402,7 +425,7 @@ async fn the_names_for_a_list_are_one_question() {
     api.answers(
         "GET",
         NAMES,
-        &json!({ "data": ["Tess", "Boris"], "page": { "totalPages": 1 } }),
+        &json!({ "data": ["Tess", "Boris"], "page": { "total": 2, "totalPages": 1 } }),
     );
     visitor.open("/named?many=2").await;
     visitor.sees("Tess and Boris");
@@ -429,7 +452,7 @@ async fn the_names_for_a_list_are_one_question() {
 async fn the_names_for_a_long_list_are_as_many_questions_as_it_takes() {
     let (api, server) = server().await;
     let mut visitor = server.signed_in("clinician");
-    let rows = |names: &[&str]| json!({ "data": names, "page": { "totalPages": 1 } });
+    let rows = |names: &[&str]| json!({ "data": names, "page": { "total": names.len(), "totalPages": 1 } });
     api.answers("GET", NAMES, &rows(&["Tess"]));
     visitor.open("/named?many=250").await;
     visitor.sees("Tess and Tess and Tess");
@@ -461,7 +484,7 @@ fn ids_in(address: &str) -> Vec<String> {
 async fn a_stand_in_can_change_its_answer_after_the_next_question() {
     let (api, server) = server().await;
     let mut visitor = server.signed_in("clinician");
-    let names = |name: &str| json!({ "data": [name], "page": { "totalPages": 1 } });
+    let names = |name: &str| json!({ "data": [name], "page": { "total": 1, "totalPages": 1 } });
     api.answers("GET", NAMES, &names("Boris"));
     api.answers_once("GET", NAMES, &names("Tess"));
     for name in ["Tess", "Boris", "Boris"] {

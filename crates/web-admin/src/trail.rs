@@ -18,21 +18,15 @@ use uuid::Uuid;
 
 use crate::users::name;
 
-/// The actions that have a name. The trail may hold any other, and that one stands as the code that it is: a name that is
-/// nearly right would be a wrong record.
-pub(crate) const ACTIONS: [(&str, Message); 15] = [
+/// The names of what the API writes down by itself. The trail may hold any other action, and that one stands as the code
+/// that it is: a name that is nearly right would be a wrong record.
+pub(crate) const ACTIONS: [(&str, Message); 10] = [
     ("chart.access", message!("admin.auditAction.patientRead")),
     ("phi.read", message!("admin.auditAction.dataRead")),
     (
         "patient.updated",
         message!("admin.auditAction.patientUpdate"),
     ),
-    ("claim.submitted", message!("admin.auditAction.claimSubmit")),
-    (
-        "organisation.updated",
-        message!("admin.auditAction.settingUpdate"),
-    ),
-    ("audit.exported", message!("admin.auditAction.exportRun")),
     (
         "export.created",
         message!("admin.auditAction.exportOrdered"),
@@ -42,11 +36,6 @@ pub(crate) const ACTIONS: [(&str, Message); 15] = [
         message!("admin.auditAction.exportDownloaded"),
     ),
     ("audit.verified", message!("admin.auditAction.chainChecked")),
-    (
-        "session.created",
-        message!("admin.auditAction.loginSuccess"),
-    ),
-    ("session.denied", message!("admin.auditAction.loginFailure")),
     (
         "chart.access.breakGlass",
         message!("admin.auditAction.breakglassRead"),
@@ -65,6 +54,53 @@ pub(crate) const ACTIONS: [(&str, Message); 15] = [
     ),
 ];
 
+/// The names of what stands in the trail of the demonstration and is never written by the API. It can be looked for only
+/// where it is on the page: anywhere else the answer would be empty, and read as if it had not happened.
+const OTHERS: [(&str, Message); 5] = [
+    ("claim.submitted", message!("admin.auditAction.claimSubmit")),
+    (
+        "organisation.updated",
+        message!("admin.auditAction.settingUpdate"),
+    ),
+    ("audit.exported", message!("admin.auditAction.exportRun")),
+    (
+        "session.created",
+        message!("admin.auditAction.loginSuccess"),
+    ),
+    ("session.denied", message!("admin.auditAction.loginFailure")),
+];
+
+/// A change that is a signature or a submission. It is written down like any other, and only what the record was and what
+/// it has become tell them apart.
+struct Step {
+    action: &'static str,
+    was: &'static [&'static str],
+    becomes: &'static str,
+    word: Message,
+}
+
+/// An order whose report is taken back is signed again as well. Nobody has put their name to it then, so that is no step.
+const STEPS: [Step; 3] = [
+    Step {
+        action: "note.updated",
+        was: &["DRAFT", "AI_DRAFT_REVIEW", "UNSIGNED"],
+        becomes: "SIGNED",
+        word: message!("admin.auditAction.noteSign"),
+    },
+    Step {
+        action: "order.updated",
+        was: &["DRAFT", "PENDED"],
+        becomes: "SIGNED",
+        word: message!("admin.auditAction.orderSign"),
+    },
+    Step {
+        action: "claim.updated",
+        was: &["SCRUBBED"],
+        becomes: "SUBMITTED",
+        word: message!("admin.auditAction.claimSubmit"),
+    },
+];
+
 /// What people may be there for, by the codes of HL7.
 pub(crate) const PURPOSES: [(&str, Message); 5] = [
     ("TREAT", message!("admin.purposeOfUse.treatment")),
@@ -75,8 +111,12 @@ pub(crate) const PURPOSES: [(&str, Message); 5] = [
 ];
 
 /// The word for a code, or the code when it has none.
-pub(crate) fn word<'a>(t: Language, words: &[(&str, Message)], code: &'a str) -> &'a str {
-    let word = words.iter().find(|(known, _)| *known == code);
+pub(crate) fn word<'a, 'w>(
+    t: Language,
+    words: impl IntoIterator<Item = &'w (&'static str, Message)>,
+    code: &'a str,
+) -> &'a str {
+    let word = words.into_iter().find(|(known, _)| *known == code);
     word.map_or(code, |(_, word)| t.text(*word))
 }
 
@@ -85,17 +125,34 @@ pub(crate) fn said<'a>(event: &'a AuditEventAnswer, about: &str) -> Option<&'a s
     event.metadata.as_ref()?.get(about)?.as_str()
 }
 
-/// What somebody did. A signature and a submission are changes like any other, and only what the record has become tells
-/// them apart.
+/// What somebody did.
 pub(crate) fn action(t: Language, event: &AuditEventAnswer) -> &str {
     // A note has a state, and everything else a status.
-    let becomes = said(event, "statusTo").or_else(|| said(event, "stateTo"));
-    match (event.action.as_str(), becomes) {
-        ("note.updated", Some("SIGNED")) => say!(t, "admin.auditAction.noteSign"),
-        ("order.updated", Some("SIGNED")) => say!(t, "admin.auditAction.orderSign"),
-        ("claim.updated", Some("SUBMITTED")) => say!(t, "admin.auditAction.claimSubmit"),
-        (action, _) => word(t, &ACTIONS, action),
-    }
+    let noted = |status, state| said(event, status).or_else(|| said(event, state));
+    let was = noted("statusFrom", "stateFrom");
+    let becomes = noted("statusTo", "stateTo");
+    let is_it = |step: &&Step| {
+        step.action == event.action
+            && was.is_some_and(|was| step.was.contains(&was))
+            && becomes == Some(step.becomes)
+    };
+    let step = STEPS.iter().find(is_it);
+    step.map_or_else(|| name_of(t, &event.action), |step| t.text(step.word))
+}
+
+/// What an action is called where somebody looks for it. The API finds a signature with everything else that was changed,
+/// so the code stands there as well as the word.
+pub(crate) fn choice(t: Language, action: &str) -> String {
+    let step = STEPS.iter().find(|step| step.action == action);
+    step.map_or_else(
+        || name_of(t, action).to_owned(),
+        |step| format!("{action} ({})", t.text(step.word)),
+    )
+}
+
+/// The name of an action, or its code when it has none.
+fn name_of(t: Language, action: &str) -> &str {
+    word(t, ACTIONS.iter().chain(&OTHERS), action)
 }
 
 /// Whether what somebody wanted was refused, or did not work.

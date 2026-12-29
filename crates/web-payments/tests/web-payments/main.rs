@@ -1,6 +1,8 @@
 //! Taking payments and sending statements, as somebody in the billing office does it.
 
 #[cfg(test)]
+mod closed;
+#[cfg(test)]
 mod payments;
 #[cfg(test)]
 mod receipts;

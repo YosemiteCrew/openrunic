@@ -15,16 +15,16 @@ It needs Chrome or Chromium, `curl` and `tar`, and in `DATABASE_URL` the Postgre
 nothing running. What it saw is in `target/browser-tests`: `report.json`, and for each test that failed a picture, the
 words of the page and the steps up to there.
 
-| Suite            | Where                                  | What                                                                       |
-| ---------------- | -------------------------------------- | -------------------------------------------------------------------------- |
-| `clinical-day`   | desk, tablet, phone                    | A scene for each act, from booking to the audit trail, with the axe rules. |
-| `layout`         | desk, tablet, phone                    | The rail beside a screen, and the rows of the inbox.                       |
-| `staff`          | desk, tablet, phone                    | Signing in on the page, and the assistant beside a chart.                  |
-| `portal`         | 1280 by 720                            | Being signed in, dictation, and reading an answer aloud.                   |
-| `portal-answer`  | phone, and a desk at 200 %             | An answer of the assistant arrives inside the window.                      |
-| `portal-layout`  | desk                                   | What may be broken over two lines and what may not.                        |
-| `portal-screens` | desk, phone, and 320 pixels in Spanish | No screen is wider than the window, whatever the record holds.             |
-| `components`     | desk, phone                            | Every example of the design system's gallery, with every axe rule.         |
+| Suite            | Where                                  | What                                                                                                |
+| ---------------- | -------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `clinical-day`   | desk, tablet, phone                    | A scene for each act, from booking to the audit trail, with the axe rules.                          |
+| `layout`         | desk, tablet, phone                    | The rail beside a screen, the rows of the inbox, and bars to compare.                               |
+| `staff`          | desk, tablet, phone                    | Signing in on the page, the assistant beside a chart, two people at one entry, and what Enter adds. |
+| `portal`         | 1280 by 720                            | Being signed in and out, dictation, and reading an answer aloud.                                    |
+| `portal-answer`  | phone, and a desk at 200 %             | An answer of the assistant arrives inside the window.                                               |
+| `portal-layout`  | desk                                   | What may be broken over two lines and what may not.                                                 |
+| `portal-screens` | desk, phone, and 320 pixels in Spanish | No screen is wider than the window, whatever the record holds.                                      |
+| `components`     | desk, phone                            | Every example of the design system's gallery, with every axe rule.                                  |
 
 It ends with 0 if everything was well, with 1 if a page was wrong, and with 2 if nothing can be said, because there is
 no browser, no database or no gallery, or the accessibility rules could not be fetched. Nothing is skipped in silence:
@@ -67,6 +67,8 @@ page.sees(&dialog("Book appointment"))
   gone, something with a name must not be read out by a screen reader either.
 - **What nobody expected fails as well**: an error in the console, a script that throws, a request that fails or
   is answered with 400 or more. A test that is about such a thing says so with `tolerates`.
+- **Somebody whom the browser asks before it leaves a page** leaves it. `stays_when_asked` is for a test in which they
+  do not.
 - **A broken accessibility rule fails at the end** and not at once, because the day behind it is worth knowing
   about, too. `Wanted::tolerated` takes a rule together with the reason, and both are in the report.
 

@@ -26,6 +26,11 @@ which have their days with them), and the border above which it is bad. The one 
 the API, and a role sees only some of them. A tile that somebody may not see is not there. When one that they may see did
 not come, the whole dashboard says so. A nought in its place would be read as good news.
 
+**A number without what is closed says so.** Hardly anybody may open every chart and every account of a practice. What is
+closed to whoever looks is in no number, beside each number stands how much that is, and below them who can open it. The
+report cannot tell which of its visits are in closed charts. So one that somebody came to, and for which nothing is
+found, says "Not shown" while there are any, and not that nothing was charged.
+
 **The dashboard and the report fail each for itself.** The filters stay where they are, and one can be read without the
 other.
 
@@ -36,17 +41,25 @@ it.
 
 **Money is added in whole cents,** and becomes an amount only when it is written.
 
+**Two currencies are two amounts.** What patients owe has the currency of each statement, and the amounts stand beside each
+other. A bar is as long as the largest of them, and "Over 90 days" is marked when anything is owed in one of them, so a credit
+in one currency hides no debt in another. Claims have no currency, and what payers owe counts in dollars.
+
 **The report asks for every visit between two days,** so it covers at most 92 of them. The table shows the first 100. The
 sums and the file have all of them, and the page says so.
 
 **A name is there also for whoever sees no patients any more.** Names come from everybody who works or has worked here. Only
 the filter leaves out who does not see patients.
 
+**The claims are asked for by the visits,** a hundred at a time, and not by a day. A claim can be made long after its
+visit, and all of them since the first day would be the whole of a year for a week of it.
+
 **The state of a claim is the one of the latest that was not voided.** A visit that was charged for and has no claim yet is
 "captured".
 
 **A file has all of the visits or there is no file.** A spreadsheet with half of them would look whole. There is none about
-more than 92 days either: it would look as if nobody had come.
+more than 92 days either: it would look as if nobody had come. Nothing on the page says that it was saved, because the browser
+does, and how many visits are in it stands above the table.
 
 **A day is a day in UTC.** The practice has several sites, and one dashboard for all of them.
 

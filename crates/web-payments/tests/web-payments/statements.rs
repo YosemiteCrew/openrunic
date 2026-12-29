@@ -6,7 +6,7 @@ use openrunic_app_core::testing::{Role, Visitor};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::support::{Office, markup, office, office_today, page, stand_in};
+use crate::support::{NOT_DONE, Office, markup, office, office_today, page, stand_in};
 
 const STATEMENTS: &str = "/billing/statements";
 const BALANCES: Role = Role::Table;
@@ -68,6 +68,13 @@ async fn balances_in_two_currencies_are_two_amounts() {
     let in_euros = strip.text().matches('€').count();
     assert_eq!(in_euros, 1, "{}", strip.text());
     strip.says("€38.00 + $");
+    // What she paid last was in dollars, whatever she owes.
+    let rows = visitor.find(BALANCES.named("Patient balances")).rows();
+    let hers = rows
+        .iter()
+        .find(|row| row[2].contains("38.00 euros"))
+        .unwrap();
+    assert!(hers[5].ends_with("$30.00"), "{hers:?}");
 }
 
 #[tokio::test]
@@ -147,6 +154,46 @@ async fn the_palette_goes_to_the_oldest_bucket_and_back() {
     assert_eq!(names(&visitor), ["Stubbins, Dummonde"]);
     visitor.press("Show every balance").await;
     assert_eq!(names(&visitor).len(), 11);
+}
+
+/// The palette is another way to the buttons of the page, and no way out of a search.
+#[tokio::test]
+async fn the_palette_keeps_the_words_and_leaves_no_hidden_tick() {
+    let mut visitor = office_today().await.at(STATEMENTS).await;
+    visitor.fill("Search balances", "patientsson");
+    visitor.leave("Search balances").await;
+    visitor.press("Show balances over 90 days").await;
+    assert_eq!(visitor.find("Search balances").value(), "patientsson");
+    visitor.sees("No balances in 91 days and over");
+    visitor.press("Show every balance").await;
+    assert_eq!(visitor.find("Search balances").value(), "patientsson");
+    assert_eq!(names(&visitor), ["Patientsson, Tess", "Patientsson, Tess"]);
+    // The words are in the way of an address, so they were sent along.
+    assert_eq!(visitor.address(), STATEMENTS);
+
+    visitor.fill("Search balances", "fakel");
+    visitor.leave("Search balances").await;
+    visitor.tick("Select Fakeley, Syntheta");
+    visitor.leave("Select Fakeley, Syntheta").await;
+    visitor.press("Show every balance").await;
+    assert_eq!(names(&visitor), ["Fakeley, Syntheta"]);
+    assert!(visitor.find("Select Fakeley, Syntheta").is_on());
+}
+
+/// Every balance hides no tick, so all of them stay. One bucket would hide some, so none of them does, as with a chip.
+#[tokio::test]
+async fn the_palette_keeps_what_is_ticked_when_it_shows_every_balance() {
+    let mut visitor = office_today().await.at(STATEMENTS).await;
+    visitor.press("91 days and over $310.00").await;
+    visitor.tick("Select Stubbins, Dummonde");
+    visitor.leave("Select Stubbins, Dummonde").await;
+    visitor.press("Show every balance").await;
+    assert_eq!(names(&visitor).len(), 11);
+    assert!(visitor.find("Select Stubbins, Dummonde").is_on());
+    visitor.sees("1 selected.");
+    visitor.press("Show balances over 90 days").await;
+    assert_eq!(names(&visitor), ["Stubbins, Dummonde"]);
+    visitor.sees("Select accounts to run statements for.");
 }
 
 #[tokio::test]
@@ -263,6 +310,18 @@ async fn what_is_ticked_is_still_ticked_when_the_balances_come_back() {
     assert!(visitor.find("Select Fakeley, Syntheta").is_on());
 }
 
+#[tokio::test]
+async fn whoever_ticks_everything_is_told_when_nothing_became_of_it() {
+    let office = office().await;
+    let mut visitor = office.at(STATEMENTS).await;
+    visitor.tick("Select Fakeley, Syntheta");
+    office.api.says_once("GET", WORKLIST, 503, &json!({}));
+    visitor.press("Select every account in this view").await;
+    assert_eq!(visitor.status(), 422);
+    visitor.sees(NOT_DONE);
+    visitor.sees("1 selected.");
+}
+
 /// Until when a balance is on hold is in no address, and neither is why. So whichever of them was typed is sent once
 /// more with everything else.
 #[tokio::test]
@@ -302,7 +361,7 @@ async fn nothing_is_owed_says_so() {
     let (_, _, mut visitor) = stand_in().await;
     visitor.open(STATEMENTS).await;
     visitor.sees("Patient balances, how old they are, and how to collect them.");
-    visitor.sees("No balances Patient responsibility arrives here from remittance advice.");
+    visitor.sees("No balances Nothing is outstanding in this view. A balance appears here once a statement has been made");
     let on = visitor.find(Role::Link.named("Go to remittance"));
     assert_eq!(on.attribute("href"), Some("/billing/remittance"));
     visitor.open("/billing/statements?bucket=61-90").await;
@@ -320,9 +379,13 @@ async fn balances_that_did_not_come_are_not_an_empty_list() {
         again.attribute("href"),
         Some("/billing/statements?bucket=91")
     );
+    visitor.find(Role::Option.named("Show every balance"));
     // Words are in no address, so they are sent once more.
     visitor.fill("Search balances", "fakeley");
     visitor.press_enter("Search balances").await;
+    // The palette has no way on that would lose them.
+    visitor.finds_no(Role::Option.named("Show every balance"));
+    visitor.finds_no(Role::Option.named("Show balances over 90 days"));
     visitor.press(Role::Button.named("Try again")).await;
     assert_eq!(visitor.find("Search balances").value(), "fakeley");
 }

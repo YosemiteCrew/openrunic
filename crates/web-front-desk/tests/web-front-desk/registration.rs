@@ -60,7 +60,7 @@ async fn the_form_is_in_four_groups_and_says_which_can_wait() {
     visitor.find("Email").says("");
     assert_eq!(
         visitor.find("Email").description(),
-        "Needed only for portal access and email reminders."
+        "Can be left out. openrunic sends nothing to it."
     );
 }
 
@@ -199,17 +199,21 @@ async fn an_address_for_email_is_only_refused_when_nothing_could_arrive_there() 
 }
 
 #[tokio::test]
-async fn an_invitation_to_the_portal_needs_an_address() {
-    let (_, _, mut visitor) = nobody_yet("/patients/new").await;
+async fn the_portal_can_be_opened_to_somebody_without_an_address() {
+    let desk = desk().await;
+    let mut visitor = desk.at("/patients/new").await;
     fill_in(&mut visitor);
-    visitor.tick("Invite to the patient portal");
-    visitor.press(REGISTER).await;
-    let says = "Portal access needs an email address to send the invitation to.";
-    assert_eq!(visitor.find("Email").mistake().as_deref(), Some(says));
-    assert!(visitor.find("Invite to the patient portal").is_on());
-    visitor.fill("Email", "kai@example.org");
+    let hint = visitor.find("Email").description();
+    assert_eq!(hint, "Can be left out. openrunic sends nothing to it.");
+    visitor.fill("Medical record number", "OR-775500");
+    visitor.tick("Open the patient portal to them");
     visitor.press(REGISTER).await;
     visitor.find(Role::AlertDialog);
+    visitor.press(REGISTER).await;
+    let [kai] = &*desk.with_number("OR-775500").await else {
+        panic!("one record, and only one")
+    };
+    assert_eq!((kai.portal_enabled, kai.email.as_deref()), (true, None));
 }
 
 #[tokio::test]
@@ -284,11 +288,16 @@ async fn somebody_is_registered_from_four_fields_and_a_question() {
     visitor
         .find(Role::Status)
         .says("Kai Mockstrom is in the practice under OR-775500 and can be booked.");
-    let chart = visitor.find(Role::Link.named("Open the chart"));
+    // Nobody has seen them yet, so their chart is still closed to everybody. This leads to what comes next.
+    visitor
+        .press(Role::Link.named("Find a time for them"))
+        .await;
     assert_eq!(
-        chart.attribute("href"),
-        Some(&*format!("/patients/{}", kai.id))
+        (visitor.status(), visitor.address()),
+        (200, "/schedule/find")
     );
+    visitor.find("Ask for a slot");
+    visitor.open("/patients/new").await;
 
     // The form is there for the next one, and the message is not said twice.
     assert_eq!(visitor.find("Given name").value(), "");
@@ -317,7 +326,7 @@ async fn everything_typed_reaches_the_record_without_the_spaces_around_it() {
     visitor.fill("Postal code", " 97031 ");
     visitor.choose("Preferred language", "Spanish (US)");
     visitor.choose("Record sensitivity", "Restricted");
-    visitor.tick("Invite to the patient portal");
+    visitor.tick("Open the patient portal to them");
     visitor.press(REGISTER).await;
     visitor
         .find(Role::AlertDialog)
@@ -455,6 +464,25 @@ async fn an_answer_that_was_lost_is_not_called_a_refusal() {
     visitor.find(Role::Alert);
     visitor.finds_no(Role::Status);
     assert_eq!(visitor.status(), 422);
+}
+
+#[tokio::test]
+async fn what_was_typed_is_kept_when_the_session_ends_before_it_is_sent() {
+    let (api, server, mut visitor) = nobody_yet("/patients/new").await;
+    fill_in(&mut visitor);
+    server.passes(openrunic_app_core::IDLE);
+    visitor.press(REGISTER).await;
+    assert_eq!(visitor.status(), 401);
+    visitor.does_not_see("Mockstrom");
+    for (name, value) in server.signed_in("front-desk").cookies() {
+        visitor.plant(&name, &value);
+    }
+    visitor.press("Send it again").await;
+    // It goes on where it was: with the question, and nobody is registered before the answer.
+    visitor.find(Role::AlertDialog).says("Kai Mockstrom");
+    assert!(api.asked().iter().all(|asked| asked.method == "GET"));
+    visitor.press("Cancel").await;
+    assert_eq!(visitor.find("Mobile number").value(), "+1 555 0142 900");
 }
 
 #[tokio::test]

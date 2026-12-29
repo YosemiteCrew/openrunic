@@ -59,7 +59,7 @@ async fn what_an_account_does_not_say_is_not_left_blank() {
     let dialog = visitor.find(Role::Dialog.named("Junie Oyelowo"));
     dialog.says("NPI Not recorded");
     dialog.says("Taxonomy Not recorded");
-    dialog.says("Last active Never");
+    dialog.says("Last active Not recorded");
 
     let stocka = practice.user("Shelfward").await;
     let visitor = practice.admin(&page_of(stocka.id)).await;

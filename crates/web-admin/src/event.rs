@@ -17,7 +17,7 @@ use crate::trail::{self, PURPOSES, People};
 use crate::{Line, details};
 
 /// What stands somewhere else on the page already. Everything beside it is shown under the name that the trail has for it.
-const ELSEWHERE: [&str; 3] = ["label", "reason", "requestId"];
+const ELSEWHERE: [&str; 2] = ["label", "requestId"];
 
 /// The address of an event.
 pub(crate) fn event(id: Uuid) -> String {
@@ -151,8 +151,10 @@ fn facts<'a>(t: Language, event: &'a AuditEventAnswer, people: &People) -> Vec<L
             trail::said(event, "requestId").unwrap_or(absent),
         ),
     ];
+    // The reason of an emergency stands above them, and any other reason only here.
+    let is_above = |name: &str| event.breakglass && name == "reason";
     let others = event.metadata.iter().flatten();
-    let others = others.filter(|(name, _)| !ELSEWHERE.contains(&name.as_str()));
+    let others = others.filter(|(name, _)| !ELSEWHERE.contains(&name.as_str()) && !is_above(name));
     facts.extend(others.map(|(name, value)| match value {
         Value::String(value) => Line::new(name, text(value)),
         value => Line::code(name, &value.to_string()),

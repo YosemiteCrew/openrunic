@@ -251,6 +251,27 @@
   font-size: var(--text-body);
 }
 
+/* The words behind an item, in its dialog: a conversation, or what somebody has filled in. What went wrong stands above
+   them in the same column, so that it keeps its distance. */
+.or-said,
+.or-filled {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.or-said {
+  margin: 0 0 var(--space-4);
+  padding: 0;
+  list-style: none;
+}
+
+/* Somebody has typed this. It has lines of its own, and a word in it can be longer than the dialog is wide. */
+.or-written {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
 .or-inbox__state,
 .or-inbox__actions {
   display: flex;

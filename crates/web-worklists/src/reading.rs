@@ -1,6 +1,7 @@
 //! One report with everything that has to be read before somebody signs it.
 
 use maud::{Html, html};
+use openrunic_api_inbox::tasks::TaskAnswer;
 use openrunic_api_orders::orders::OrderAnswer;
 use openrunic_api_orders::path;
 use openrunic_api_orders::results::{AnalyteAnswer, AnalyteQuery, EarlierValue, ReportAnswer};
@@ -11,12 +12,12 @@ use openrunic_database::tables::orders::{AbnormalFlag, DiagnosticReportStatus};
 use openrunic_i18n::{Language, counted, say};
 use openrunic_schema::Instant;
 use openrunic_ui::{
-    Badge, BadgeTone, Button, ButtonVariant, Card, CardTone, Column, Icon, Press, Size, Table,
+    Badge, Button, ButtonVariant, Card, CardTone, Column, Icon, Press, Size, Table,
 };
 use uuid::Uuid;
 
 use crate::people::{self, Patients};
-use crate::queue::{badges, flag_badge, signed_badge, status_badge, was_taken_back};
+use crate::queue::{badges, flag_badge, marked_badge, signed_badge, status_badge, was_taken_back};
 use crate::results::{self, Ask, Shown};
 
 /// Where a next order for the same patient is written. The page belongs to another area.
@@ -81,13 +82,13 @@ impl Reading {
     }
 }
 
-/// The report beside the queue. `is_asked_for` says whether a task asks whoever is signed in to look at it.
+/// The report beside the queue. `tasks` are those that ask whoever is signed in to look at it.
 pub(crate) fn draw(
     visit: &Visit,
     reading: &Reading,
     patients: &Patients,
     shown: Shown,
-    is_asked_for: bool,
+    tasks: &[&TaskAnswer],
 ) -> Html {
     let t = visit.t;
     let report = &reading.report;
@@ -127,7 +128,7 @@ pub(crate) fn draw(
                             }
                         }
                         // Nobody signs it a second time. Whoever was asked to look at it again says here that they did.
-                        @if is_asked_for { (results::look_done(t, report, shown)) }
+                        @if !tasks.is_empty() { (results::look_done(t, report, tasks, shown)) }
                     } @else {
                         (steps(t, reading, shown))
                     }
@@ -358,31 +359,31 @@ impl<'a> Row<'a> {
 
     /// Where the value is, and what the laboratory says about it when that is more than the limits tell.
     fn distance(&self, t: Language) -> Html {
-        let flag = self.analyte.abnormal_flag;
-        if self.is_in_words() {
-            return flag_badge(t, flag);
-        }
+        let judged = self.analyte.judged();
         let measured = self.measured();
         let range = measured.range();
+        let is_normal = judged == Some(AbnormalFlag::Normal);
+        // Without limits to compare with it is as far from normal as the laboratory says.
+        let is_said = self.is_in_words() || range == Range::Unknown && is_normal;
+        if let Some(flag) = judged.filter(|_| is_said) {
+            return match flag {
+                AbnormalFlag::Abnormal => marked_badge(t),
+                AbnormalFlag::Normal | AbnormalFlag::Critical => flag_badge(t, flag),
+            };
+        }
         let is_out = matches!(range, Range::Above | Range::Below);
+        let word = if self.is_in_words() {
+            say!(t, "clinical.range.none")
+        } else {
+            measured.word(t)
+        };
         html! {
-            (Badge {
-                label: measured.word(t),
-                tone: range.tone(),
-                text_only: true,
-                ..Badge::default()
-            })
+            (Badge { label: word, tone: range.tone(), text_only: true, ..Badge::default() })
             " "
-            @if flag == AbnormalFlag::Critical {
-                (flag_badge(t, flag))
-            } @else if flag == AbnormalFlag::Abnormal && !is_out {
-                // The laboratory knows more than the two limits, such as what the value was yesterday.
-                (Badge {
-                    label: say!(t, "results.reading.flagged"),
-                    tone: BadgeTone::Danger,
-                    icon: Some(Icon::TriangleAlert),
-                    ..Badge::default()
-                })
+            @if judged == Some(AbnormalFlag::Critical) {
+                (flag_badge(t, AbnormalFlag::Critical))
+            } @else if judged == Some(AbnormalFlag::Abnormal) && !is_out {
+                (marked_badge(t))
             }
         }
     }
@@ -401,16 +402,17 @@ impl<'a> Row<'a> {
     fn before(&self, visit: &Visit, earlier: &EarlierValue) -> String {
         let t = visit.t;
         let text = earlier.value_text.as_deref();
+        let unit = written(earlier.unit.as_deref());
         let value = Measured {
             value: earlier.value_number,
             text: text.or(earlier.value_code.as_deref()),
+            unit: &unit,
             ..Measured::default()
         };
         let value = value.value(t);
         // Beside a value of today in another unit a bare number is a mistake that nobody notices.
-        let unit = earlier.unit.as_ref();
-        let unit = unit.filter(|_| earlier.unit != self.analyte.unit);
-        let unit = written(unit.map(String::as_str));
+        let is_the_same = earlier.unit == self.analyte.unit;
+        let unit = if is_the_same { "" } else { &unit };
         let value = format!("{value} {unit}").trim().to_owned();
         let at = format::recent_date(t, earlier.effective_at.day(), visit.now);
         say!(t, "results.reading.prior", value = value, at = at)

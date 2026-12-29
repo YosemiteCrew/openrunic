@@ -21,7 +21,7 @@ pub struct Settings {
     pub demonstration: bool,
     /// `OPENRUNIC_API_INTERNAL_URL`: where this server finds the API. No slash at the end.
     pub api: String,
-    /// `OPENRUNIC_HOSTED_VOICE_...`: who reads texts aloud when the browser cannot.
+    /// `OPENRUNIC_HOSTED_VOICE_...`: who reads texts aloud in place of the device.
     pub voice: Option<Voice>,
     /// What somebody reading the log should know: settings that are there and have no effect.
     pub remarks: Vec<String>,

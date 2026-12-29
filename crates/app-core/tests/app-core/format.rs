@@ -2,8 +2,8 @@
 
 use jiff::Timestamp;
 use openrunic_app_core::format::{
-    BelowZero, Money, Range, Reading, age, csv, date, elapsed, moment, mrn, recent_date,
-    recent_moment, unit, with_credential,
+    BelowZero, Money, Range, Reading, age, beside, csv, date, elapsed, moment, mrn, recent_date,
+    recent_moment, sums, unit, with_credential,
 };
 use openrunic_i18n::Language::{En, Es};
 use openrunic_schema::Day;
@@ -23,7 +23,7 @@ fn what_nobody_knows_is_said_the_same_way_everywhere() {
     for (t, said) in [(En, "Not recorded"), (Es, "No registrado")] {
         assert_eq!(date(t, None), said);
         assert_eq!(moment(t, None), said);
-        assert_eq!(age(t, None, today), said);
+        assert_eq!(age(t, None, None, today), said);
         assert_eq!(elapsed(t, None, now), said);
         let nothing = Reading {
             label: "BMI",
@@ -32,7 +32,7 @@ fn what_nobody_knows_is_said_the_same_way_everywhere() {
         };
         assert_eq!((nothing.value(t).as_str(), nothing.word(t)), (said, said));
         // Two clocks that disagree, and a birth that was typed wrong, are not known either.
-        assert_eq!(age(t, day("2026-08-13"), today), said);
+        assert_eq!(age(t, day("2026-08-13"), None, today), said);
         assert_eq!(elapsed(t, at("2026-08-12T10:20:01Z"), now), said);
     }
 }
@@ -104,6 +104,8 @@ fn a_text_beside_a_number_stays_because_the_two_are_not_the_same() {
     for (value, text, written) in [
         (Some(500.0), Some(">500"), "500 (>500)"),
         (Some(8.0), Some(" 8.00 "), "8"),
+        // The unit stands behind it in any case.
+        (Some(142.0), Some("142 mg/dL"), "142"),
         (Some(7.9), None, "7.9"),
         (None, Some("Positive"), "Positive"),
         // A machine that could not measure.
@@ -146,10 +148,30 @@ fn an_age_is_told_in_the_unit_that_matters_at_that_age() {
         ("1987-08-12", "39 y", "39 a"),
     ] {
         assert_eq!(
-            (age(En, day(born), today), age(Es, day(born), today)),
+            (
+                age(En, day(born), None, today),
+                age(Es, day(born), None, today)
+            ),
             (english.into(), spanish.into()),
             "{born}"
         );
+    }
+}
+
+#[test]
+fn an_age_stops_on_the_day_on_which_somebody_dies() {
+    let born = day("1940-03-01");
+    for (died, looked_at, said) in [
+        (None, "2026-08-12", "86 y"),
+        (Some("2023-05-10T00:00:00Z"), "2026-08-12", "83 y"),
+        // It was the last day before their birthday.
+        (Some("2023-02-28T23:59:59Z"), "2026-08-12", "82 y"),
+        // On the day of an earlier visit they were as old as they were.
+        (Some("2023-05-10T00:00:00Z"), "2019-02-28", "78 y"),
+    ] {
+        let died = died.map(|died| at(died).into());
+        let age = age(En, born, died, day(looked_at));
+        assert_eq!(age, said, "{died:?}, {looked_at}");
     }
 }
 
@@ -199,6 +221,40 @@ fn an_amount_below_zero_says_what_that_means() {
         credit.spoken(),
         "38,00 dólares estadounidenses de saldo a favor"
     );
+}
+
+/// Nobody here knows what an amount in one currency is worth in another.
+#[test]
+fn amounts_in_two_currencies_stand_beside_each_other() {
+    for (case, amounts, expected) in [
+        ("one currency", vec![("GBP", 5), ("GBP", 100)], "£1.05"),
+        (
+            "in the order of their codes, however they come",
+            vec![("USD", 3_800), ("EUR", 1_000), ("USD", 200)],
+            "€10.00 + $40.00",
+        ),
+        (
+            "whichever way the letters are written, it is the same money",
+            vec![("usd", 200), ("EUR", 1_000), ("USD", 3_800)],
+            "€10.00 + $40.00",
+        ),
+        (
+            "a credit in one takes nothing off the other",
+            vec![("EUR", -3_800), ("USD", 3_800)],
+            "(€38.00) + $38.00",
+        ),
+        (
+            "one that comes to nothing is still there",
+            vec![("EUR", 500), ("EUR", -500), ("USD", 1)],
+            "€0.00 + $0.01",
+        ),
+        ("no amount", Vec::new(), "$0.00"),
+    ] {
+        assert_eq!(beside(&sums(En, amounts)), expected, "{case}");
+    }
+    // Each of them can be more than one amount has room for.
+    let most = [("USD", i32::MAX), ("USD", i32::MAX)];
+    assert_eq!(sums(En, most)[0].hundredths, 2 * i64::from(i32::MAX));
 }
 
 #[tokio::test]

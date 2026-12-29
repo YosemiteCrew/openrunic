@@ -81,13 +81,22 @@ form left it out, correcting the telephone number would change it in passing.
 ## The audit trail: what somebody would otherwise undo
 
 **An action has a word only when that is exactly what it was.** The trail holds codes, and there are more of them than words.
-A note that was changed is not a note that was signed, so the word depends on what the note has become. Every other code
-stands as it was written down. A word that is nearly right would be a wrong record. What the API writes down by itself has a
-word in the list from the beginning: an auditor looks for a refusal before one is on the page.
+A note that was changed is not a note that was signed, and an order that is signed again because its report was taken back
+was signed by nobody. So the word depends on what the record was and on what it has become. Every other code stands as it was
+written down. A word that is nearly right would be a wrong record.
+
+**Nothing is offered that the API never writes.** The answer would be empty, and read as if it had not happened. What the API
+writes down by itself has a word in the list of actions from the beginning, because an auditor looks for a refusal before one
+is on the page. Every other action is a choice only where it is on the page. The API finds a signature with everything else
+that was changed, so its choice has the code and the word.
+
+**A reason is never left out.** The one that somebody gave for an emergency stands above the facts of the event, and why
+somebody was refused stands among them. The file has a column for both.
 
 **A question about one chart is never answered with all of them.** An MRN that nobody has finds no events, on the page and in
 the file. When the address asks for one chart and the field for the MRN cannot say so, because whoever looks may not know
-the patient, a box that is ticked does. And a look at a list is an event about several charts, not about none.
+the patient, a box that is ticked does. The command for emergency access keeps the chart and the days, and drops every other
+filter. And a look at a list is an event about several charts, not about none.
 
 **Nothing says "verified" before somebody has checked.** The check reads the chain from its beginning, and not all of it
 when it is long. The page says how far it came. One event says where it stands in the chain, and not that the chain is in
@@ -96,8 +105,12 @@ order.
 **An MRN is typed into a form of its own.** It names a patient, so it is posted, and the address has the identifier of the
 patient after that. Everything else that is asked for stands in the address.
 
-**A file has every event that was found, or there is none.** It is not the page that somebody sees. Above 10,000 events the
-page asks for a shorter time, because a file in which something is missing would look whole.
+**A file has every event that was found, and each of them once, or there is none.** It is not the page that somebody sees.
+Above 10,000 events the page asks for a shorter time, because a file in which something is missing would look whole.
+
+**The pages after the first one are those of the trail as it was then.** Whoever reads the trail is written down in it, and
+each new event would move an old one to the next page. So the address says in `up_to` which was the newest, and a file that is
+asked for there ends with the same event. One that is asked for on the first page ends with the newest of that moment.
 
 **The page does not say that the export was written down.** The API writes down that the events were read, and knows nothing
 of a file.

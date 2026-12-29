@@ -4,6 +4,9 @@ use maud::{Html, html};
 use openrunic_api_core::{Direction, Flag, Page as Rows, Paging};
 use openrunic_api_patients::path;
 use openrunic_api_patients::patients::{PatientAnswer, PatientQuery, PatientSort};
+use openrunic_api_platform::facilities::{FacilityAnswer, FacilityQuery};
+use openrunic_api_platform::path::{FACILITIES, ME};
+use openrunic_api_platform::session::MeAnswer;
 use openrunic_app_core::{
     Answer, Asked, Change, Command, Form, Page, PostForm, Reply, Visit, address, field, format,
 };
@@ -111,8 +114,8 @@ impl Search {
         };
         PatientQuery {
             paging: Paging {
-                page: 1,
                 page_size: ROWS,
+                ..Paging::default()
             },
             q: (!words.is_empty()).then(|| words.to_owned()),
             active: match self.view {
@@ -139,13 +142,28 @@ pub(crate) async fn search(change: Change<Search>) -> Answer<Reply> {
     change.ask(page(&change, &change.values).await?)
 }
 
+/// Whether there are patients whom somebody does not find here, because their record belongs to another site. Whoever
+/// does not hear of it registers them a second time.
+pub(crate) async fn misses_a_site(visit: &Visit) -> bool {
+    let me: Answer<MeAnswer> = visit.get(ME).await;
+    let Some(theirs) = me.ok().and_then(|me| me.facility_ids) else {
+        return false;
+    };
+    let every = FacilityQuery::default();
+    let sites: Answer<Vec<FacilityAnswer>> = visit.all(FACILITIES, &every).await;
+    let is_missed = |site: &FacilityAnswer| !theirs.contains(&site.id);
+    sites.is_ok_and(|sites| sites.iter().any(is_missed))
+}
+
 async fn page(visit: &Visit, search: &Search) -> Answer {
     let t = visit.t;
     let form = Form::new(search).named(SEARCH);
     let words = search.q.trim();
+    let misses_some = misses_a_site(visit).await;
     let view = VIEWS.iter().find(|view| view.view == search.view);
-    let (label, description) = view.map_or(("", ""), |view| {
-        (t.text(view.label), t.text(view.description))
+    let (label, description) = view.map_or(("", ""), |view| match view.view {
+        View::All if misses_some => (t.text(view.label), say!(t, "patients.view.all.ownSites")),
+        _ => (t.text(view.label), t.text(view.description)),
     });
 
     let found = visit
@@ -153,7 +171,7 @@ async fn page(visit: &Visit, search: &Search) -> Answer {
         .await;
     let list = form.part(visit, say!(t, "patients.roster.subject"), found, |found| {
         if found.is_empty() {
-            return nobody(t, words);
+            return nobody(t, words, misses_some);
         }
         let caption = match words {
             "" => label.to_owned(),
@@ -186,7 +204,10 @@ async fn page(visit: &Visit, search: &Search) -> Answer {
                     })
                 })
                 (views(t, search))
-                p class="or-caption or-roster__view-note" { (description) }
+                p class="or-caption or-roster__view-note" {
+                    (description)
+                    @if misses_some { " " (say!(t, "patients.roster.ownSites")) }
+                }
             },
             ..Card::default()
         })
@@ -269,11 +290,16 @@ fn commands(t: Language, search: &Search) -> Html {
 }
 
 /// Nobody is there: either nobody is called so, or there is nobody of this kind.
-fn nobody(t: Language, words: &str) -> Html {
+fn nobody(t: Language, words: &str, misses_some: bool) -> Html {
     let (title, message) = if words.is_empty() {
         (
             say!(t, "patients.roster.emptyViewTitle"),
             say!(t, "patients.roster.emptyViewMessage"),
+        )
+    } else if misses_some {
+        (
+            say!(t, "patients.roster.emptySearchTitle"),
+            say!(t, "patients.roster.emptySearchOwnSites"),
         )
     } else {
         (
@@ -324,7 +350,9 @@ fn table(visit: &Visit, found: &Rows<PatientAnswer>, caption: &str) -> Html {
                 Column {
                     header: say!(t, "patients.table.age"),
                     numeric: true,
-                    cell: &|patient| html! { (format::age(t, patient.birth_date, today)) },
+                    cell: &|patient| html! {
+                        (format::age(t, patient.birth_date, patient.deceased_at, today))
+                    },
                     ..Column::default()
                 },
                 Column {

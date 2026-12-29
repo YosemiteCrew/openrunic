@@ -42,38 +42,50 @@ async fn every_order_says_whose_it_is_and_how_far_it_has_got() {
             "Cedar Clinic, in-house",
             "Signed",
             "14 min",
-            "Transmit Cancel",
+            "Mark as sent Cancel",
         ]
     );
     let of = |code: &str| rows.iter().find(|row| row[0].contains(code)).unwrap();
     assert_eq!(of("LAB-CREAT")[5], "Pended");
     assert_eq!(of("LAB-CMP")[5], "Resulted Urgent");
-    assert_eq!(of("IMG-ANKLE")[5], "Transmitted Urgent");
+    assert_eq!(of("IMG-ANKLE")[5], "Sent Urgent");
     // Nothing is made up where nothing was recorded.
     assert!(of("LAB-URINE")[0].ends_with("No diagnosis linked"));
 }
 
-/// A cancelled order says why it was cancelled, and any other one what it is for, also when it has a note.
+/// Nobody is asked why an order is cancelled. Its note was written for another purpose, so it stands under its own name
+/// and never in the place of what the order was for.
 #[tokio::test]
-async fn a_note_takes_the_place_of_the_diagnosis_only_when_the_order_was_cancelled() {
+async fn a_cancelled_order_shows_its_diagnoses_like_any_other_and_its_note_as_a_note() {
     let practice = practice().await;
-    for (code, status) in [("LAB-ONE", "SIGNED"), ("LAB-TWO", "CANCELLED")] {
+    let repeated = "Ordered again: The first specimen was rejected by the lab.";
+    for (code, status, note, reasons) in [
+        ("LAB-1", "SIGNED", Some(repeated), vec!["D50.9"]),
+        ("LAB-2", "CANCELLED", Some(repeated), vec!["D50.9", "E03.9"]),
+        ("LAB-3", "CANCELLED", Some("Told to fast"), vec![]),
+        ("LAB-4", "CANCELLED", None, vec!["D50.9"]),
+    ] {
         let order = json!({
             "code": code,
             "status": status,
-            "note": "Told to fast",
-            "reasonCodes": ["D50.9"],
+            "note": note,
+            "reasonCodes": reasons,
             "requestedAt": "2026-08-12T10:19:00.000Z",
         });
         practice.order(order).await;
     }
     let visitor = practice.clinician("/orders").await;
     let rows = visitor.find(Role::Table.named(LIST)).rows();
-    let mut newest: Vec<_> = rows[..2].iter().map(|row| row[0].as_str()).collect();
+    let mut newest: Vec<_> = rows[..4].iter().map(|row| row[0].as_str()).collect();
     newest.sort_unstable();
     assert_eq!(
         newest,
-        ["Ferritin LAB-ONE D50.9", "Ferritin LAB-TWO Told to fast"]
+        [
+            "Ferritin LAB-1 D50.9",
+            "Ferritin LAB-2 D50.9, E03.9 Note: Ordered again: The first specimen was rejected by the lab.",
+            "Ferritin LAB-3 No diagnosis linked Note: Told to fast",
+            "Ferritin LAB-4 D50.9",
+        ]
     );
 }
 
@@ -153,7 +165,7 @@ async fn the_list_can_be_narrowed_to_one_state_and_the_address_says_so() {
             "Draft",
             "Pended",
             "Signed",
-            "Transmitted",
+            "Sent",
             "In progress",
             "Resulted",
             "Completed",
@@ -179,7 +191,7 @@ async fn the_palette_narrows_the_list_as_well_and_leads_to_a_new_order() {
     let mut visitor = practice.clinician("/orders").await;
     for (command, address) in [
         ("Show pended orders", "/orders?status=PENDED"),
-        ("Show transmitted orders", "/orders?status=TRANSMITTED"),
+        ("Show orders that were sent", "/orders?status=TRANSMITTED"),
         ("Show orders in every status", "/orders"),
     ] {
         visitor.press(Role::Option.named(command)).await;
@@ -238,6 +250,40 @@ async fn whoever_reads_a_long_list_knows_that_there_is_more() {
 }
 
 #[tokio::test]
+async fn one_closed_chart_does_not_hide_the_orders_of_the_others() {
+    let practice = practice().await;
+    let gone = practice.long_gone().await;
+    let who = "Whoever has seen the patient or is in their care team can open such a chart, and so can everybody who \
+        works at a site where the patient is booked or was within the last year.";
+    let only =
+        format!("1 order is in a chart that is closed to you, so it is not shown here. {who}");
+    practice
+        .order(json!({ "patientId": gone, "status": "DRAFT", "display": "Unseen order" }))
+        .await;
+    let mut visitor = practice.clinician("/orders").await;
+    assert_eq!(visitor.find(Role::Table.named(LIST)).rows().len(), 100);
+    visitor.sees(&only);
+    visitor.does_not_see("Unseen order");
+
+    // It is about the state that is shown. An empty list does not say that no order is in it, because one is.
+    visitor.open("/orders?status=DRAFT").await;
+    visitor.sees(&only);
+    visitor.finds_no(Role::Table);
+    visitor.does_not_see("No draft orders");
+    visitor.open("/orders?status=PENDED").await;
+    assert_eq!(visitor.find(Role::Table.named(LIST)).rows().len(), 1);
+    visitor.does_not_see("closed to you");
+
+    practice
+        .order(json!({ "patientId": gone, "status": "SIGNED" }))
+        .await;
+    visitor.open("/orders").await;
+    visitor.sees(&format!(
+        "2 orders are in charts that are closed to you, so they are not shown here. {who}"
+    ));
+}
+
+#[tokio::test]
 async fn when_the_list_does_not_come_the_page_says_so_and_offers_to_try_again() {
     let practice = practice().await;
     practice.api.is_silent("GET", "/bff/v0/orders");
@@ -250,23 +296,24 @@ async fn when_the_list_does_not_come_the_page_says_so_and_offers_to_try_again() 
 }
 
 #[tokio::test]
-async fn a_signed_order_that_did_not_go_out_can_be_sent() {
+async fn a_signed_order_that_did_not_go_out_can_be_marked_as_sent() {
     let practice = practice().await;
     let mut visitor = practice.clinician("/orders?status=SIGNED").await;
-    visitor.press("Transmit Spirometry").await;
-    let question = visitor.find(Role::AlertDialog.named("Transmit this order"));
+    visitor.press("Mark Spirometry as sent").await;
+    let question = visitor.find(Role::AlertDialog.named("Mark this order as sent"));
     question.says(
-        "Spirometry for Tess Patientsson (OR-100482) is signed and has not gone out yet. It goes to Cedar Clinic, in-house.",
+        "Spirometry for Tess Patientsson (OR-100482) is signed, and its destination is Cedar Clinic, in-house. \
+         openrunic does not send it.",
     );
     assert_eq!(
         practice.ordered(practice.tess, "PRC-SPIRO").await[0].status,
         Status::Signed
     );
-    visitor.press(button("Transmit")).await;
+    visitor.press(button("Mark as sent")).await;
     assert_eq!(visitor.address(), "/orders?status=SIGNED");
-    visitor.sees("Spirometry transmitted");
-    visitor.sees("It went to Cedar Clinic, in-house.");
-    visitor.finds_no("Transmit Spirometry");
+    visitor.sees("Spirometry marked as sent");
+    visitor.sees("Its destination is Cedar Clinic, in-house.");
+    visitor.finds_no("Mark Spirometry as sent");
     assert_eq!(
         practice.ordered(practice.tess, "PRC-SPIRO").await[0].status,
         Status::Transmitted
@@ -281,10 +328,10 @@ async fn an_order_without_a_destination_can_go_out_and_the_page_says_that_none_i
         .clinician(&format!("/orders/{order}/transmit"))
         .await;
     visitor
-        .find(Role::AlertDialog.named("Transmit this order"))
-        .says("is signed and has not gone out yet. No destination is recorded for it.");
-    visitor.press(button("Transmit")).await;
-    visitor.sees("Ferritin transmitted");
+        .find(Role::AlertDialog.named("Mark this order as sent"))
+        .says("is signed, and no destination is recorded for it. openrunic does not send it.");
+    visitor.press(button("Mark as sent")).await;
+    visitor.sees("Ferritin marked as sent");
     visitor.sees("No destination is recorded for it.");
 }
 
@@ -314,12 +361,12 @@ async fn an_order_is_cancelled_only_after_a_question() {
 async fn somebody_who_was_too_slow_is_told_and_changes_nothing() {
     let practice = practice().await;
     let mut visitor = practice.clinician("/orders?status=SIGNED").await;
-    visitor.press("Transmit Spirometry").await;
+    visitor.press("Mark Spirometry as sent").await;
     let spirometry = practice.ordered(practice.tess, "PRC-SPIRO").await[0].id;
     let clinician = practice.demo.signed_in_as("clinician");
     let cancel = format!("/bff/v0/orders/{spirometry}/cancel");
     assert_eq!(clinician.post(&cancel, &json!({})).await.status, 200);
-    visitor.press(button("Transmit")).await;
+    visitor.press(button("Mark as sent")).await;
     assert_eq!(visitor.status(), 422);
     visitor.find(Role::Alert).says("Fix these first");
     assert_eq!(
@@ -373,7 +420,7 @@ async fn every_state_offers_what_can_still_be_done() {
     let expected = [
         ("DRAFT", "Sign Cancel"),
         ("PENDED", "Sign Cancel"),
-        ("SIGNED", "Transmit Cancel"),
+        ("SIGNED", "Mark as sent Cancel"),
         ("TRANSMITTED", "Cancel"),
         ("IN_PROGRESS", "Cancel"),
         ("RESULTED", result),

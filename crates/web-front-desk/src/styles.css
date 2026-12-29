@@ -6,6 +6,13 @@
   gap: var(--space-4);
 }
 
+/* Above the fields of a question, with what came of the search below it. */
+.or-fd-finder {
+  display: grid;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+}
+
 /* The list of patients ------------------------------------------------------ */
 
 .or-roster__views {
@@ -23,10 +30,6 @@
 .or-roster__link {
   color: var(--text-link);
   font-weight: var(--wght-medium);
-}
-
-.or-roster__link:hover {
-  color: var(--action-primary-hover);
 }
 
 .or-roster__count {

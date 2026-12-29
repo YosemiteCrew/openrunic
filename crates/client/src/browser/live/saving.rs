@@ -65,10 +65,21 @@ pub fn go_on() {
         return;
     }
     visit::stay();
+    say_why(form);
+}
+
+/// The page stays because of this form. Whoever wanted something else hears why.
+fn say_why(form: &HtmlFormElement) {
     if let Some(words) = first(form, UNSAVED) {
         remove(&words, "hidden");
         dialogs::go_to(&words);
     }
+}
+
+/// Says what would get lost if this page came now, and whether there is anything.
+pub fn is_in_the_way_of(visit: &Visit) -> bool {
+    let unsaved = unsaved(visit.form.as_ref());
+    unsaved.first().inspect(|form| say_why(form)).is_some()
 }
 
 /// Writes down whether the server has what was in a form that saves itself, and has the page say so
@@ -108,12 +119,16 @@ pub fn give_up(link: &HtmlElement) {
     }
 }
 
+/// Whether there is something on the page that could not be saved.
+pub fn is_in_trouble() -> bool {
+    !forms(|live| live.is_in_trouble && live.form.is_connected()).is_empty()
+}
+
 /// The browser is about to leave a page with something that could not be saved. It asks in its own
 /// words. When the time is over nobody is asked, because nobody is there and the screen has to go
 /// dark.
 fn ask_before_leaving(event: &Event) {
-    let is_in_trouble = !forms(|live| live.is_in_trouble && live.form.is_connected()).is_empty();
-    if is_in_trouble && !presence::is_over() {
+    if is_in_trouble() && !presence::is_over() {
         event.prevent_default();
         // An older browser asks only when this says something.
         attempt(Reflect::set(
@@ -135,6 +150,11 @@ pub fn hand_over() {
         live.waiting.is_some() && is_kept(&live.form) && !saves(&live.form)
     }));
     for form in left {
+        // The page may be there for a while yet, and nothing goes out a second time.
+        with(&form, |live| {
+            live.waiting = None;
+            live.next = None;
+        });
         if let Some(visit) = question(&form, Vec::new()) {
             let body = visit.body.as_ref().map(JsCast::unchecked_ref);
             let navigator = window().navigator();

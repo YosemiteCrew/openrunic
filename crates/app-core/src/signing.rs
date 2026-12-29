@@ -18,6 +18,7 @@ use crate::failure::Failure;
 use crate::oidc::{Flow, SignInServer};
 use crate::origin;
 use crate::page::{Answer, Drawn, Reply};
+use crate::session::Person;
 use crate::visit::{Asked, Entry, Guest};
 use crate::{Form, PostForm, field};
 
@@ -25,7 +26,7 @@ use crate::{Form, PostForm, field};
 /// showing a picture with this address.
 pub const SIGN_OUT: &str = "/sign-out";
 
-/// The program in the browser asks this while somebody works on one page for longer.
+/// The program in the browser asks this while somebody works on one page for longer, and when they come back to it.
 pub(crate) const PRESENT: &str = "/session";
 
 pub(crate) const START: &str = "/auth/start";
@@ -61,21 +62,54 @@ pub(crate) fn language(headers: &HeaderMap) -> Language {
 pub(crate) struct Leave {
     /// `idle` when nobody was there and the browser did it.
     reason: Option<Reason>,
+    /// Whose page it comes from.
+    who: Whose,
 }
 
 pub(crate) async fn leave(headers: HeaderMap, leave: Entry<Leave>) -> Reply {
-    let address = match leave.values.reason {
+    let Leave { reason, who } = &leave.values;
+    let page = origin::page_before(&headers);
+    let address = match reason {
+        // Nobody has touched this page for a while, and somebody else has signed in since in another tab of the same
+        // browser. Their session goes on. They have not asked for this page, which may be a chart, so they get their own
+        // first one.
+        Some(Reason::Idle) if leave.person.as_ref().is_some_and(|person| !who.is(person)) => {
+            let home = leave.server.app.home.to_owned();
+            return Reply::new(Drawn::Go(StatusCode::SEE_OTHER, home));
+        }
         // Whoever comes back goes on where they were.
-        Some(Reason::Idle) => sign_in(origin::page_before(&headers), Some(Reason::Idle)),
+        Some(Reason::Idle) => sign_in(page, Some(Reason::Idle)),
         _ => SIGN_IN.to_owned(),
     };
     Reply::new(Drawn::End(address))
 }
 
+/// For whom a page was made that is still open somewhere: the subject of a person, or nothing when it does not say so.
+#[derive(Default, Deserialize)]
+#[serde(transparent)]
+struct Whose(String);
+
+impl Whose {
+    fn is(&self, person: &Person) -> bool {
+        self.0.is_empty() || self.0 == person.subject
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct Present {
+    /// Whose page asks.
+    who: Whose,
+}
+
+/// Whether the session is still there, and still that of whoever the page is for: in another tab of the same browser
+/// somebody else may have signed in since.
+///
 /// The quarter of an hour begins anew with this as with everything else that somebody does, which is for `serve` to see to.
-pub(crate) async fn present(guest: Guest) -> Reply {
-    let status = match guest.person {
-        Some(_) => StatusCode::NO_CONTENT,
+pub(crate) async fn present(page: Entry<Present>) -> Reply {
+    let status = match &page.person {
+        Some(person) if page.values.who.is(person) => StatusCode::NO_CONTENT,
+        Some(_) => StatusCode::CONFLICT,
         None => StatusCode::UNAUTHORIZED,
     };
     Reply::raw(status, "text/plain", "")

@@ -11,7 +11,7 @@ written.
 
 ```rust
 pub(crate) async fn blank(visit: Visit) -> Answer {
-    empty(&visit)
+    empty(&visit).await
 }
 ```
 
@@ -43,8 +43,10 @@ pub fn pages() -> Router {
 ```
 
 It depends on this crate, on `openrunic-ui` for the components, on `openrunic-i18n` for the texts, and
-on the crates of the API whose types it reads, and never on another area. It knows the address of a
-page in another area, and nothing else about it. How the app gets one more area is in the README of
+on the crates of the API whose types it reads. It knows the address of a page in another area, and
+nothing else about it. Three areas use a piece of another one, so that two pages say the same thing in the
+same way: a note shows what the chart shows, payments use the money and the queue of the claims, and the
+administration uses the shell of a report. How the app gets one more area is in the README of
 `crates/web`.
 
 ## A page
@@ -66,6 +68,8 @@ page in another area, and nothing else about it. How the app gets one more area 
 - **`visit.now` is the time,** and nothing else is. Times are written in UTC, and today is
   `Instant::from(visit.now).day()`. `openrunic_app_core::format` writes dates, ages, amounts and
   readings.
+- **Two currencies are two amounts.** `format::sums` gives one sum for each, and `format::beside` writes them beside each
+  other for a sentence.
 - **A date in a list has its year when that is not this one:** `format::recent_date` and `format::recent_moment`. "12 Aug"
   about a value from last year reads as one of this summer.
 - **Ask for everything first and draw then.** A table that is half drawn cannot wait for an answer. The compiler says so
@@ -91,9 +95,19 @@ An identifier in the path comes as `Id`, and what is none is an address that doe
 | `visit.get(path)`          | one thing                                                               |
 | `visit.find(path, &query)` | what matches, with the query struct of the API's own crate              |
 | `visit.all(path, &query)`  | every page of a list, for a sum, a file, or medicines: never half of it |
+| `visit.all_open(…)`        | the same without what is closed to whoever looks, and how much that is  |
 | `visit.named(path, ids)`   | the names for the rows of another list, a hundred in one question       |
 
 The path and the types are those of the crate of the API. Nobody writes them down a second time.
+
+A list that grows or shrinks while `visit.all` reads it is read again from the beginning. When it has changed
+five times in a row, that is a failure and not a list with a gap.
+
+Hardly anybody may open every chart of a practice, and the API keeps a whole list back because of one that is closed.
+So a page about many patients asks with `visit.all_open`, or with `leave_out_closed` in the `Paging` of `visit.find`.
+Both say how many rows are missing, and the page has to say it as well: `closed(t, Closed::Charts, count)` draws the
+line, with who can open them. A sum says what it is without, and nothing may say "there is nothing to do" while
+something is closed.
 
 ```rust
     let found = visit
@@ -139,6 +153,7 @@ The number of the page stands in the address. The API says how many there are.
             &Paging {
                 page,
                 page_size: 25,
+                ..Paging::default()
             },
         )
         .await?;
@@ -211,12 +226,16 @@ single field has none, and the cursor is in the field.
     let body = html! {
         (PostForm {
             live: CHECK,
+            kept: true,
             class: "or-register",
             heading: say!(t, "patients.register.errorSummaryTitle"),
             ..PostForm::new(t, form, NEW, fields)
         })
     };
 ```
+
+In a list that can lose a row, each row has an `id` with what it is about, and so have its fields:
+`line.known_as(number)`. What somebody chooses in one of them then stays there when another one is gone.
 
 Checking it gives what the API is to have, or the mistakes. Then there is no way to send something that
 nobody has checked.
@@ -239,7 +258,7 @@ with a question, or another page with a message.
         Ok(new) => new,
         Err(mistakes) => {
             let form = change.form(&mistakes).named(FORM);
-            return change.again(&mistakes, page(&change, &form, known, false)?);
+            return change.again(&mistakes, page(&change, &form, known, false).await?);
         }
     };
 ```
@@ -281,15 +300,17 @@ function at that address changes nothing and draws the same page.
 
 ```rust
     let form = change.form_so_far(&mistakes).named(FORM);
-    change.ask(page(&change, &form, known, false)?)
+    change.ask(page(&change, &form, known, false).await?)
 ```
 
 A text that somebody works on for long has `saves: true`. The program in the browser then sends it while they type,
 again whenever that did not work, and before they leave the page. What arrives has to be kept as a draft that they
 can still change. `kept: true` is for every other form that nobody wants to fill in twice: when the session ends
 before it is sent, the answer is a page that still has everything, and sends it once they have signed in again.
-Nobody else can read it there or send it. A page that answers with less than all of it while somebody types asks
-`change.is_sent_again()`, because what comes from there needs the whole page.
+Nobody else can read it there or send it. It keeps what somebody sends: after fifteen minutes without a key or a press
+the program in the browser empties the page, and a form that does not save itself is gone. A page that answers with
+less than all of it while somebody types asks `change.is_sent_again()`, because what comes from there needs the whole
+page.
 
 `form_so_far` keeps quiet about the fields that nobody has come to yet. Once the form was sent and came
 back, every field speaks, and what is put right goes away while somebody types. What the API has said
@@ -343,10 +364,7 @@ fn registered(t: Language, patient: &PatientAnswer) -> Message {
     let (name, mrn) = (patient.name.full(), format::mrn(&patient.mrn));
     let text = say!(t, "patients.register.toastMessage", name = name, mrn = mrn);
     Message {
-        link: Some(Link::new(
-            say!(t, "patients.register.openChart"),
-            chart(patient.id),
-        )),
+        link: Some(Link::new(say!(t, "patients.register.findTime"), FIND)),
         ..Message::done(say!(t, "patients.register.toastTitle"), text)
     }
 }
@@ -471,7 +489,7 @@ async fn a_list_that_did_not_come_says_so_and_is_asked_for_once_more() {
 
 It is slower, because it lays out a whole practice, so one test for each thing that is saved is enough.
 The clock of a page stands at 12 August 2026, 10:20, in the middle of the day of that practice, until
-`server.passes(…)`. What the API writes has the time of the computer.
+`server.passes(…)`. What the API writes has the time of the computer, on the day that all tests live on.
 
 **What to look for:**
 
@@ -502,8 +520,12 @@ This crate does it for every page, and there is no switch for it:
 - A change goes out under the name on the page. When somebody else has signed in since, nothing is changed and the
   answer says so, and a form with `kept` or `saves` waits for whoever has typed it.
 - An address with a slash too many, such as `/patients/`, leads to the page without it.
+- Whoever signs out stays signed out. What is still on its way by then leaves nothing in the browser.
+- A page that somebody has left open signs out nobody but them. When its time runs out and somebody else has signed in
+  since, it stays dark until somebody looks at it, and then leads to the first page of whoever is there now.
 - The token of the API stays on the server. The browser has a cookie that only this server can read.
-- Pages of a session are not kept by the browser, so "back" shows nothing after signing out.
+- Pages of a session are not kept by the browser, so "back" shows nothing after signing out. A page that was left open
+  in another tab leads to sign in as soon as somebody comes back to it.
 - A page may only run what comes from this server, and no other website can show it inside its own.
 - A panic takes one page with it. It says a number that is in the log, too.
 - The log has addresses without what is after the `?`, and never a name, a form or an answer. When the API or the
@@ -520,6 +542,10 @@ This crate does it for every page, and there is no switch for it:
 | `OPENRUNIC_DEMO_MODE`                                                                     | `true` makes it a demonstration that anybody may look at                  |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_REDIRECT_URI`, `OIDC_CLIENT_SECRET`, `OIDC_SCOPES` | The sign-in server of the practice                                        |
 | `OPENRUNIC_HOSTED_VOICE_ENDPOINT`, `…_AGREEMENT`, `…_LANGUAGES`                           | A service that reads aloud, once there is an agreement with it            |
+
+`OIDC_ISSUER` begins with `https://`, unless the sign-in server runs on this computer. With another address signing in
+there is not offered, and the log says so. What the sign-in server publishes about itself is held to the same, before
+anybody is sent there.
 
 An app is an `App` and one line:
 

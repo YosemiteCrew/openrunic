@@ -4,9 +4,10 @@ use openrunic_api_inbox::path::TASKS;
 use openrunic_api_patients::path::PATIENTS;
 use openrunic_api_platform::path::ME;
 use openrunic_app_core::testing::{Role, Visitor};
+use openrunic_database::tables::inbox::Task;
 use serde_json::{Value, json};
 
-use crate::support::{MYSELF, clinic, id, item, lists, page, queries, rows, stand_in};
+use crate::support::{MYSELF, clinic, id, item, lists, page, queries, rows, stand_in, with};
 
 const ITEMS: &str = "Inbox items";
 
@@ -188,6 +189,7 @@ async fn the_api_is_asked_for_everything_that_waits_for_somebody() {
             has("open=true") && has(&format!("inboxFor={MYSELF}")),
             "{asked}"
         );
+        assert!(has("leaveOutClosed=true"), "{asked}");
         assert!(!asked.contains("type="), "{asked}");
         match expected {
             Some(part) => assert!(has(part), "{asked}"),
@@ -202,6 +204,8 @@ async fn an_empty_inbox_says_so_and_leads_to_the_day() {
     lists(&api, TASKS, &[]);
     visitor.open("/inbox").await;
     visitor.sees("Inbox zero, for now");
+    visitor.sees("What patients write to you and the forms they send in land here as they arrive");
+    visitor.sees("New results are in the results queue.");
     visitor.sees("Nothing is overdue.");
     let schedule = visitor.find(Role::Link.named("Go to the schedule"));
     assert_eq!(schedule.attribute("href"), Some("/schedule"));
@@ -209,10 +213,56 @@ async fn an_empty_inbox_says_so_and_leads_to_the_day() {
     // One stream with nothing in it is not an empty inbox.
     lists(&api, TASKS, &[item(20, "GENERAL", json!({}))]);
     visitor.open("/inbox?stream=refills").await;
+    // Nobody has promised when it will be done, so nobody says that there is still time.
+    visitor.sees("Nothing is overdue. An item without a due time says when it was received.");
     visitor.sees("No refills waiting");
     visitor.does_not_see("Inbox zero");
     visitor.press("Everything 1").await;
     assert_eq!(rows(&visitor, ITEMS).len(), 1);
+}
+
+/// What a patient sends in is for whoever is there, and nobody looks after every patient.
+#[tokio::test]
+async fn one_closed_chart_does_not_hide_the_rest_of_the_inbox() {
+    let clinic = clinic().await;
+    let mut visitor = clinic.doctor("/inbox").await;
+    let open = rows(&visitor, ITEMS);
+    visitor.does_not_see("closed to you");
+    let gone = clinic.long_gone().await;
+    let sent_in = json!({
+        "type": "GENERAL", "title": "Sleep diary", "patientId": gone,
+        "assigneeType": "TEAM", "assigneeTeamKey": "nursing",
+    });
+    let _: Task = clinic.demo.insert(&sent_in).await.unwrap();
+    visitor.open("/inbox").await;
+    assert_eq!(rows(&visitor, ITEMS), open);
+    visitor.sees(
+        "1 item is in a chart that is closed to you, so it is not shown here. \
+         Whoever has seen the patient or is in their care team can open such a chart",
+    );
+    visitor.does_not_see("Sleep diary");
+}
+
+#[tokio::test]
+async fn an_inbox_is_not_called_empty_while_something_is_left_out_of_it() {
+    let (api, mut visitor) = stand_in().await;
+    let nothing = with(page(&[], 0), json!({ "leftOut": 2 }));
+    api.answers("GET", TASKS, &nothing);
+    for (address, empty) in [
+        ("/inbox", "Inbox zero"),
+        ("/inbox?stream=refills", "No refills waiting"),
+    ] {
+        visitor.open(address).await;
+        visitor.sees("2 items are in charts that are closed to you, so they are not shown here.");
+        visitor.does_not_see(empty);
+    }
+    // Who can help is said in the language of the rest of the page.
+    visitor.reads("es");
+    visitor.open("/inbox").await;
+    visitor.sees(
+        "2 elementos están en historias clínicas cerradas para usted, así que no se muestran aquí. \
+         Quien haya atendido al paciente o forme parte de su equipo asistencial puede abrir una historia clínica así",
+    );
 }
 
 #[tokio::test]
@@ -367,6 +417,41 @@ async fn a_long_inbox_shows_what_was_promised_first_and_says_how_much_there_is()
 }
 
 #[tokio::test]
+async fn a_long_stream_is_named_where_only_its_items_are_counted() {
+    let (api, mut visitor) = stand_in().await;
+    let mut tasks: Vec<_> = (100..220)
+        .map(|number| item(number, "MESSAGE", json!({})))
+        .collect();
+    tasks.extend((220..329).map(|number| item(number, "GENERAL", json!({}))));
+    let late = json!({ "dueAt": "2026-08-12T09:20:00.000Z" });
+    tasks.push(item(329, "REFILL", late));
+    let messages = "/inbox?stream=messages";
+    api.answers("GET", TASKS, &page(&tasks[..100], tasks.len()));
+    visitor.open(messages).await;
+    let first = queries(&api, TASKS).remove(0);
+    for (number, rows) in (1..).zip(tasks.chunks(100)) {
+        let query = first.replace("page=1&", &format!("page={number}&"));
+        let rows = page(rows, tasks.len());
+        api.answers("GET", &format!("{TASKS}?{query}"), &rows);
+    }
+    visitor.open(messages).await;
+    assert_eq!(rows(&visitor, ITEMS).len(), 100);
+    // The refill is late, whatever stream somebody looks at.
+    visitor.sees("230 open items");
+    visitor.sees("1 past its due time. The oldest is overdue by 1 h.");
+    visitor.sees(
+        "100 of 120 items in the messages stream. The rest are on pages this screen cannot reach.",
+    );
+
+    visitor.press("Everything 230").await;
+    visitor.sees("100 of 230 items. The rest are on pages this screen cannot reach.");
+    visitor.reads("es");
+    visitor.open(messages).await;
+    visitor.sees("230 elementos abiertos");
+    visitor.sees("100 de 120 elementos del flujo de mensajes.");
+}
+
+#[tokio::test]
 async fn an_item_offers_only_what_can_be_done_with_it() {
     let (api, mut visitor) = stand_in().await;
     let about = |kind: &str| json!({ "subjectType": kind, "subjectId": id(50) });
@@ -380,6 +465,7 @@ async fn an_item_offers_only_what_can_be_done_with_it() {
         item(25, "COSIGN", json!({})),
         item(26, "REFILL", json!({})),
         item(27, "GENERAL", json!({})),
+        item(28, "GENERAL", about("FormSubmission")),
     ];
     lists(&api, TASKS, &tasks);
     visitor.open("/inbox").await;
@@ -394,7 +480,7 @@ async fn an_item_offers_only_what_can_be_done_with_it() {
             names
         })
         .collect();
-    let expected: [&[&str]; 8] = [
+    let expected: [&[&str]; 9] = [
         &["Review result"],
         &[],
         &["Reply"],
@@ -403,6 +489,8 @@ async fn an_item_offers_only_what_can_be_done_with_it() {
         &[],
         &["Approve refill"],
         &["Mark done"],
+        // Nobody closes what somebody has filled in without the answers in front of them.
+        &["Read answers"],
     ];
     assert_eq!(offered, expected);
 }

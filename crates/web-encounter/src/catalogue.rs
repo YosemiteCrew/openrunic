@@ -1,6 +1,7 @@
 //! What can be ordered from the list: the tests, scans and procedures that this practice asks for.
 
 use openrunic_api_clinical::problems::ProblemAnswer;
+use openrunic_client::options::{Letters, closeness};
 use openrunic_database::tables::orders::ServiceRequestCategory::{self, Imaging, Lab, Procedure};
 
 /// The list that the codes in [`CATALOGUE`] come from.
@@ -101,26 +102,21 @@ impl Entry {
         [self.code, category, self.words].join(", ")
     }
 
-    /// Whether what somebody has typed stands anywhere in its name or its other words. The program in the browser
-    /// goes by the same words.
+    /// How closely it answers what somebody has typed: the lower, the closer. The program in the browser compares the
+    /// same words with the same function, so the list looks the same with it and without it.
+    fn closeness(&self, typed: &str) -> Option<u8> {
+        closeness(self.name, &self.other_words(), Letters::Together, typed)
+    }
+
+    /// Whether what somebody has typed stands in its name or its other words.
     pub fn is_meant(&self, typed: &str) -> bool {
-        let typed = typed.trim().to_lowercase();
-        let words = format!("{}, {}", self.name, self.other_words());
-        words.to_lowercase().contains(&typed)
+        self.closeness(typed).is_some()
     }
 
     /// The problem of the patient that it is most likely ordered for.
     pub fn reason<'a>(&self, problems: &'a [ProblemAnswer]) -> Option<&'a ProblemAnswer> {
         let is_reason = |problem: &&ProblemAnswer| self.problems.contains(&problem.code.as_str());
         problems.iter().find(is_reason)
-    }
-
-    fn rank(&self, typed: &str, problems: &[ProblemAnswer]) -> u8 {
-        // While nothing is typed every name begins with it, and the rest decides.
-        let typed = typed.trim().to_lowercase();
-        let is_named = self.name.to_lowercase().starts_with(&typed);
-        let is_likely = self.reason(problems).is_some();
-        8 * u8::from(is_named) + 4 * u8::from(is_likely) + 2 * u8::from(self.is_favourite)
     }
 }
 
@@ -129,10 +125,14 @@ pub(crate) fn entry(code: &str) -> Option<&'static Entry> {
     CATALOGUE.iter().find(|entry| entry.code == code)
 }
 
-/// The whole list, with what fits this patient best at the top: what begins with what was typed, then what the problems
-/// of the patient make likely, then what is asked for most often.
+/// The whole list, with what fits best at the top: what answers most closely what was typed, then what the problems of
+/// the patient make likely, then what is asked for most often. What does not answer is at the end.
 pub(crate) fn ranked(typed: &str, problems: &[ProblemAnswer]) -> Vec<&'static Entry> {
     let mut entries: Vec<_> = CATALOGUE.iter().collect();
-    entries.sort_by_key(|entry| std::cmp::Reverse(entry.rank(typed, problems)));
+    entries.sort_by_key(|entry| {
+        let closeness = entry.closeness(typed).unwrap_or(u8::MAX);
+        let is_likely = entry.reason(problems).is_some();
+        (closeness, !is_likely, !entry.is_favourite)
+    });
     entries
 }

@@ -3,10 +3,10 @@
 
 use maud::{Html, html};
 use openrunic_api_clinical::observations::ObservationAnswer;
-use openrunic_api_orders::results::AnalyteAnswer;
+use openrunic_api_orders::results::{AnalyteAnswer, judged};
 use openrunic_app_core::format::{self, Range, Reading};
 use openrunic_database::tables::orders::AbnormalFlag;
-use openrunic_i18n::{Language, say};
+use openrunic_i18n::{Language, Message, message, say};
 use openrunic_ui::{BadgeTone, StatusTone, VitalStat};
 
 /// A value from the lab or from the scales.
@@ -23,6 +23,9 @@ pub(crate) struct Measured<'a> {
     /// What is normal in the words of the lab, where there are no two limits.
     normal: Option<&'a str>,
     flag: AbnormalFlag,
+    /// What is said of one that is marked and not out of its limits. It can be within them, because they do not know what
+    /// the value was yesterday. Or there are none.
+    marked: Message,
 }
 
 impl<'a> From<&'a AnalyteAnswer> for Measured<'a> {
@@ -39,13 +42,21 @@ impl<'a> From<&'a AnalyteAnswer> for Measured<'a> {
             low: analyte.reference_low,
             high: analyte.reference_high,
             normal: analyte.reference_range_text.as_deref(),
-            flag: analyte.abnormal_flag,
+            flag: analyte.judged().unwrap_or(AbnormalFlag::Normal),
+            marked: message!("results.reading.flagged"),
         }
     }
 }
 
 impl<'a> From<&'a ObservationAnswer> for Measured<'a> {
     fn from(observation: &'a ObservationAnswer) -> Self {
+        // Nobody at the practice marks what they measure. A program that sends it can.
+        let flag = judged(
+            AbnormalFlag::Normal,
+            observation.interpretation_code.as_deref(),
+            observation.value_number,
+            (observation.reference_low, observation.reference_high),
+        );
         Self {
             label: &observation.display,
             number: observation.value_number,
@@ -58,7 +69,8 @@ impl<'a> From<&'a ObservationAnswer> for Measured<'a> {
             low: observation.reference_low,
             high: observation.reference_high,
             normal: None,
-            flag: AbnormalFlag::Normal,
+            flag: flag.unwrap_or(AbnormalFlag::Normal),
+            marked: message!("chart.reading.flagged"),
         }
     }
 }
@@ -120,11 +132,14 @@ impl Measured<'_> {
     pub fn states(&self, t: Language) -> Vec<(BadgeTone, &'static str)> {
         let reading = self.reading();
         let range = reading.range();
-        let is_outside = matches!(range, Range::Above | Range::Below);
-        let marked = match self.flag {
-            AbnormalFlag::Critical => Some(say!(t, "results.flag.critical")),
-            AbnormalFlag::Abnormal if !is_outside => Some(say!(t, "results.flag.abnormal")),
-            AbnormalFlag::Abnormal | AbnormalFlag::Normal => None,
+        let marked = match (self.flag, range) {
+            (AbnormalFlag::Critical, _) => Some(say!(t, "results.flag.critical")),
+            (AbnormalFlag::Abnormal, Range::In | Range::Unknown | Range::Absent) => {
+                Some(t.text(self.marked))
+            }
+            (AbnormalFlag::Abnormal, Range::Above | Range::Below) | (AbnormalFlag::Normal, _) => {
+                None
+            }
         };
         let marked = marked.map(|words| (BadgeTone::Danger, words));
         let compared = match range {

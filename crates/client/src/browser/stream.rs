@@ -14,7 +14,7 @@ use super::dialogs::Place;
 use super::fields::{Change, Field, empty, sent};
 use super::marks::{Busy, Slow};
 use super::page::{
-    all, around, attempt, begin, bring_into_view, document, first, focused, is, mark, named, says,
+    all, around, attempt, begin, bring_into_view, document, first, focused, mark, named, says,
 };
 use super::visit::{self, Visit};
 use super::{Arrival, as_a_whole, change, connection, presence, settle};
@@ -31,12 +31,13 @@ extern "C" {
     fn value(this: &Chunk) -> Option<js_sys::Uint8Array>;
 }
 
-/// The answer that is arriving. There is one at a time.
+/// An answer that is arriving. There is one at a time to a question, and beside it one to what opens or closes the panel
+/// with the conversation: what was asked goes on while nobody looks at it.
 struct Arriving {
+    /// The number of its visit.
+    number: u32,
     stop: AbortController,
     form: HtmlFormElement,
-    /// What somebody used to ask. What opens with the answer gives the focus back to it when it closes.
-    opener: Option<HtmlElement>,
     /// Pieces that only count if it ends early, and how it has to end for that.
     if_it_ends: Vec<(String, HtmlTemplateElement)>,
 }
@@ -48,25 +49,27 @@ impl Drop for Arriving {
 }
 
 thread_local! {
-    static ARRIVING: RefCell<Option<Arriving>> = const { RefCell::new(None) };
+    static ARRIVING: RefCell<Vec<Arriving>> = const { RefCell::new(Vec::new()) };
 }
 
-/// The button that stops an answer is only there while one arrives.
+/// The button that stops an answer is only there while one to a question arrives.
 pub fn prepare(page: &Document) {
-    let is_arriving = is_arriving(|_| true);
+    let is_arriving = is_arriving(is_question);
     for button in all(page, "[data-stop]") {
         mark(&button, "hidden", !is_arriving);
     }
 }
 
-/// Sends a question. The one before is over with it.
+/// Sends a form whose answer can come in pieces. A question ends the answer to the one before, and what opens or closes a
+/// panel ends only what did that before it.
 pub fn ask_for(
     form: &HtmlFormElement,
     button: Option<HtmlElement>,
     address: String,
     body: JsValue,
 ) {
-    stop();
+    let asks = is_question(form);
+    end(Some("stopped"), |before| is_question(&before.form) == asks);
     let Some(stop) = attempt(AbortController::new()) else {
         return;
     };
@@ -76,27 +79,31 @@ pub fn ask_for(
         body: Some(body),
         form: Some(form.clone()),
         sent: sent(form),
+        // What opens with the answer gives the focus back to it when it closes.
+        pressed: focused().or(button),
         ..Visit::to(address, Reason::Sent)
     };
-    ARRIVING.set(Some(Arriving {
+    let arriving = Arriving {
+        number: visit.number,
         stop,
         form: form.clone(),
-        opener: focused().or(button),
         if_it_ends: Vec::new(),
-    }));
+    };
+    ARRIVING.with_borrow_mut(|every| every.push(arriving));
     prepare(&document());
     visit::somebody_asks(&visit);
     begin(async move {
         let body = visit.body.as_ref();
         let answer = ask(&visit.address, body, Some(IN_PIECES), Some(&signal)).await;
         drop(marks);
+        let is_it = |arriving: &Arriving| arriving.number == visit.number;
         match answer {
             _ if signal.aborted() => {}
             Ok(answer) if is_in_pieces(&answer) => {
                 empty(&visit.sent);
-                let is_whole = show(&answer).await;
+                let is_whole = show(&visit, &answer).await;
                 if !signal.aborted() {
-                    end((!is_whole).then_some("lost"));
+                    end((!is_whole).then_some("lost"), is_it);
                     if !is_whole {
                         connection::check().await;
                     }
@@ -106,8 +113,8 @@ pub fn ask_for(
             answer => {
                 let answer = visit::read(&visit, answer).await;
                 if !signal.aborted() {
-                    end(None);
-                    visit::take_in(&visit, answer).await;
+                    end(None, is_it);
+                    visit::take_in_beside(&visit, answer).await;
                 }
             }
         }
@@ -120,7 +127,7 @@ fn is_in_pieces(answer: &Response) -> bool {
 }
 
 /// Puts the pieces on the page as they arrive. Says whether all of them did.
-async fn show(answer: &Response) -> bool {
+async fn show(visit: &Visit, answer: &Response) -> bool {
     let Some(body) = answer.body() else {
         return true;
     };
@@ -136,27 +143,29 @@ async fn show(answer: &Response) -> bool {
             let page = attempt(parse(&piece));
             let template = page.and_then(|page| first(&page, "template"));
             if let Some(template) = template {
-                take(template.unchecked_into());
+                take(visit, template.unchecked_into());
             }
         }
     }
     false
 }
 
-fn take(template: HtmlTemplateElement) {
+fn take(visit: &Visit, template: HtmlTemplateElement) {
     let when = says(&template, "data-when");
     if when.is_empty() {
-        apply(&template);
+        apply(&template, Some(visit));
         return;
     }
-    ARRIVING.with_borrow_mut(|arriving| {
-        if let Some(arriving) = arriving {
+    ARRIVING.with_borrow_mut(|every| {
+        let mut every = every.iter_mut();
+        if let Some(arriving) = every.find(|arriving| arriving.number == visit.number) {
             arriving.if_it_ends.push((when, template));
         }
     });
 }
 
-fn apply(template: &HtmlTemplateElement) {
+/// Puts a piece on the page. `visit` is what it answers, and `None` when that is over.
+fn apply(template: &HtmlTemplateElement, visit: Option<&Visit>) {
     let document = document();
     let target = named(&document, &says(template, "data-into"));
     let Some(target) = target.filter(|_| !presence::is_over()) else {
@@ -174,7 +183,7 @@ fn apply(template: &HtmlTemplateElement) {
         }
     });
     let arrival = Arrival {
-        opener: ARRIVING.with_borrow(|arriving| arriving.as_ref()?.opener.clone()),
+        opener: visit.and_then(|visit| visit.pressed.clone()),
         ..Arrival::default()
     };
     settle(&arrival, place);
@@ -182,82 +191,79 @@ fn apply(template: &HtmlTemplateElement) {
     // been longer than what has come, and whoever asked from the end of the page would find themselves below it.
     let begins_here =
         |form: &HtmlFormElement| says(form, "action").ends_with(&format!("#{}", target.id()));
+    let form = visit.and_then(|visit| visit.form.as_ref());
     if is_added
-        && is_arriving(begins_here)
+        && form.is_some_and(begins_here)
         && let Some(new) = target.last_element_child()
     {
         bring_into_view(&new);
     }
 }
 
-/// The answer is over. `early` says why, if it is not complete.
-fn end(early: Option<&str>) {
-    let Some(mut arriving) = ARRIVING.take() else {
-        return;
-    };
-    for (when, piece) in std::mem::take(&mut arriving.if_it_ends) {
-        if Some(when.as_str()) == early {
-            apply(&piece);
+/// These answers are over. `early` says why, if they are not complete.
+fn end(early: Option<&str>, which: impl Fn(&Arriving) -> bool) {
+    let over: Vec<Arriving> = ARRIVING.with_borrow_mut(|every| {
+        let over = every.extract_if(.., |arriving| which(arriving));
+        over.collect()
+    });
+    for mut arriving in over {
+        for (when, piece) in std::mem::take(&mut arriving.if_it_ends) {
+            if Some(when.as_str()) == early {
+                apply(&piece, None);
+            }
+        }
+        let had_focus = first(&document(), "[data-stop]:focus").is_some();
+        prepare(&document());
+        // The button that was pressed is gone, and the next question is written there.
+        let field = first(&arriving.form, "textarea, input:not([type=hidden])");
+        if let Some(field) = field.filter(|_| had_focus) {
+            attempt(field.focus());
         }
     }
-    let had_focus = first(&document(), "[data-stop]:focus").is_some();
-    prepare(&document());
-    // The button that was pressed is gone, and the next question is written there.
-    let field = first(&arriving.form, "textarea, input:not([type=hidden])");
-    if let Some(field) = field.filter(|_| had_focus) {
-        attempt(field.focus());
-    }
-}
-
-/// Ends the answer that is arriving, because somebody pressed the button, asked something else or
-/// went to another page.
-pub fn stop() {
-    end(Some("stopped"));
 }
 
 /// Says whether an answer is arriving whose form is like this.
-pub fn is_arriving(form: impl FnOnce(&HtmlFormElement) -> bool) -> bool {
-    ARRIVING.with_borrow(|arriving| {
-        arriving
-            .as_ref()
-            .is_some_and(|arriving| form(&arriving.form))
-    })
+pub fn is_arriving(form: impl Fn(&HtmlFormElement) -> bool) -> bool {
+    ARRIVING.with_borrow(|every| every.iter().any(|arriving| form(&arriving.form)))
 }
 
 /// Somebody goes to another page and does not wait for the rest of an answer, unless its form is kept:
 /// then the conversation goes on beside the next page.
 pub fn leave() {
-    if is_arriving(|form| around(form, "[data-keep]").is_none()) {
-        stop();
-    }
+    end(Some("stopped"), |arriving| {
+        around(&arriving.form, "[data-keep]").is_none()
+    });
 }
 
 /// Another page is there. An answer whose form is gone has nowhere to arrive any more. A piece can take
 /// its form away as well, such as the button that opens a panel, and then the rest still comes.
 pub fn look_for_form() {
-    if is_arriving(|form| !form.is_connected()) {
-        stop();
-    }
+    end(Some("stopped"), |arriving| !arriving.form.is_connected());
 }
 
-/// Says whether somebody pressed the button that stops an answer.
+/// Says whether somebody pressed the button that stops the answer to a question.
 pub fn click(target: &Element) -> bool {
     let is_stop = around(target, "[data-stop]").is_some();
     if is_stop {
-        stop();
+        end(Some("stopped"), |arriving| is_question(&arriving.form));
     }
     is_stop
 }
 
+/// What somebody writes in a form.
+fn texts(form: &HtmlFormElement) -> Vec<HtmlElement> {
+    all(form, "textarea, [type=text]")
+}
+
+/// Whether somebody asks something with this form. One without a text only opens or closes something.
+fn is_question(form: &HtmlFormElement) -> bool {
+    !texts(form).is_empty()
+}
+
 /// Whether there is nothing to ask: nobody has written anything but spaces.
 pub fn is_blank(form: &HtmlFormElement) -> bool {
-    let fields = all(form, "textarea, input");
-    let mut texts = fields
-        .iter()
-        .filter(|field| is(field, "textarea, [type=text]"))
-        .peekable();
-    texts.peek().is_some()
-        && texts.all(|field| {
+    is_question(form)
+        && texts(form).iter().all(|field| {
             let text = field.unchecked_ref::<Field>().value();
             crate::text::trimmed(&text.unwrap_or_default()).is_empty()
         })

@@ -337,6 +337,12 @@ impl<'browser> Page<'browser> {
         Ok(())
     }
 
+    /// Whether somebody stays from here on when the browser asks them before it leaves the page. Without that,
+    /// they leave.
+    pub fn stays_when_asked(&mut self, stays: bool) {
+        self.hearing.stays = stays;
+    }
+
     /// Fails unless everything on this page went well, also what no step looked at. Once told, a
     /// problem is not told again.
     pub fn is_well(&mut self) -> Result<(), Failure> {

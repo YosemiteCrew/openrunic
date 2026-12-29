@@ -7,9 +7,10 @@ use std::num::NonZeroUsize;
 
 use maud::{Html, html};
 use openrunic_api_payments::worklist::{AgeingBucket, NextAction, WorklistEntry};
-use openrunic_app_core::format::{self, Money};
+use openrunic_app_core::format::{self, Money, beside, sums};
 use openrunic_app_core::{
-    Answer, Asked, Change, Command, Form, Mistakes, Page, PostForm, Reply, Visit, address, field,
+    Answer, Asked, Change, Closed, Command, Form, Mistakes, Page, PostForm, Reply, Visit, address,
+    closed, field,
 };
 use openrunic_database::tables::financial::StatementStatus;
 use openrunic_i18n::{Language, Message, message, say};
@@ -17,7 +18,7 @@ use openrunic_ui::{
     Align, Badge, BadgeTone, Button, ButtonVariant, Card, Checkbox, Column, EmptyState, Icon,
     Input, InputKind, Press, Size, StatusTone, Table, VitalStat,
 };
-use openrunic_web_claims::shared::{Chip, action, beside, chips, owed, strip, who};
+use openrunic_web_claims::shared::{Chip, action, chips, strip, who};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -49,6 +50,9 @@ pub(crate) enum Bucket {
     #[serde(rename = "91")]
     Over90,
 }
+
+/// The name of the oldest one, which the palette shows as well.
+const OVER_90: &str = "91";
 
 /// A bucket, with its name in addresses and what the page says about it.
 struct Age {
@@ -83,7 +87,7 @@ const AGES: [Age; 4] = [
     },
     Age {
         bucket: Bucket::Over90,
-        id: "91",
+        id: OVER_90,
         label: message!("billing.bucket.days91Plus"),
         verdict: message!("billing.bucketState.chase"),
         tone: StatusTone::Danger,
@@ -175,6 +179,8 @@ pub(crate) enum Step {
     /// Show what the words, the bucket and the ticks say.
     #[default]
     Look,
+    /// Show every balance, whichever bucket it was.
+    Every,
     /// Close what lies open.
     Close,
     /// Tick everything that is listed.
@@ -279,6 +285,8 @@ fn ticks<'a>(statements: impl IntoIterator<Item = &'a String>) -> Html {
 pub(crate) struct List {
     /// All of it, for the sums above the list.
     pub(crate) every: Vec<WorklistEntry>,
+    /// How many more balances there are, in accounts that are closed to whoever is looking.
+    closed: u64,
     /// The rows of this page.
     rows: Vec<WorklistEntry>,
     /// How many rows there are on all pages.
@@ -289,7 +297,7 @@ pub(crate) struct List {
 
 impl List {
     pub(crate) async fn of(visit: &Visit, balances: &Balances) -> Answer<Self> {
-        let mut every = worklist(visit).await?;
+        let (mut every, closed) = worklist(visit).await?;
         every.retain(|entry| entry.action != NextAction::Settled);
         // Whoever owes the most stands at the top, and of two who owe the same whoever has owed it longer.
         every.sort_by_key(|entry| std::cmp::Reverse(entry.balance_cents));
@@ -313,6 +321,7 @@ impl List {
         };
         Ok(Self {
             every,
+            closed,
             rows,
             total,
             page,
@@ -341,7 +350,10 @@ impl List {
             .every
             .iter()
             .filter(|entry| Bucket::of(entry) == bucket);
-        beside(&owed(t, inside))
+        beside(&sums(
+            t,
+            inside.map(|entry| (&*entry.currency, entry.balance_cents)),
+        ))
     }
 }
 
@@ -364,15 +376,16 @@ pub(crate) async fn act(change: Change<Balances>) -> Answer<Reply> {
         Step::Send => return statement::send(&change).await,
         Step::Hold => return statement::hold(&change).await,
         Step::WriteOff => return statement::write_off(&change).await,
+        Step::Every => balances.bucket = None,
         Step::Close => (balances.statement, balances.step) = (None, Step::Look),
-        // When the list does not come the page says so, and has everything that was ticked.
         Step::All => {
-            if let Ok(list) = List::of(&change, &balances).await {
-                let rows = list.rows.iter();
-                let rows = rows.filter(|entry| !change.values.has_ticked(entry));
-                let rows = rows.map(|entry| entry.statement_id.to_string());
-                balances.chosen.extend(rows);
-            }
+            let Ok(list) = List::of(&change, &balances).await else {
+                return not_done(&change, &balances).await;
+            };
+            let rows = list.rows.iter();
+            let rows = rows.filter(|entry| !change.values.has_ticked(entry));
+            let rows = rows.map(|entry| entry.statement_id.to_string());
+            balances.chosen.extend(rows);
         }
         Step::AskRun => {
             let list = List::of(&change, &balances).await;
@@ -398,6 +411,16 @@ pub(crate) async fn act(change: Change<Balances>) -> Answer<Reply> {
         _ => {}
     }
     change.ask(page(&change, &balances, &mistakes).await?)
+}
+
+/// The page with everything that was chosen and typed, when something could not be read without which nothing can be sent
+/// or recorded. The page reads it once more, and by then it may be there, so only this sentence says that nothing became
+/// of what somebody has pressed.
+pub(crate) async fn not_done(change: &Change<Balances>, balances: &Balances) -> Answer<Reply> {
+    let mut mistakes = Mistakes::default();
+    mistakes.at("", say!(change.t, "billing.statements.notDone"));
+    let page = page(change, balances, &mistakes).await?;
+    change.again(&mistakes, page)
 }
 
 pub(crate) async fn page(visit: &Visit, balances: &Balances, mistakes: &Mistakes) -> Answer {
@@ -428,14 +451,18 @@ pub(crate) async fn page(visit: &Visit, balances: &Balances, mistakes: &Mistakes
         _ => say!(t, "billing.statementDrawer.runTitle"),
     };
     let has_rows = list.as_ref().is_ok_and(|list| !list.rows.is_empty());
+    let has_come = list.is_ok();
     let search = Form::new(balances).named(SEARCH);
-    let controls = looking(t, balances, &search, list.is_ok());
+    let controls = looking(t, balances, &search, has_come);
     let subject = say!(t, "billing.statements.subject");
     let draw = |list: List| {
         html! {
             (by_age(t, balances, &list))
+            // The sums are without them as well.
+            (closed(t, Closed::Accounts, list.closed))
             @if list.rows.is_empty() {
-                (nothing(t, balances))
+                // With all of them in closed accounts nobody can say that nothing is owed.
+                @if !list.every.is_empty() || list.closed == 0 { (nothing(t, balances)) }
             } @else {
                 (PostForm {
                     live: STATEMENTS,
@@ -489,7 +516,7 @@ pub(crate) async fn page(visit: &Visit, balances: &Balances, mistakes: &Mistakes
             };
             action(&button, &hint)
         }),
-        commands: Some(commands(t, has_rows)),
+        commands: Some(commands(t, balances, has_rows, has_come)),
         ..Page::new(say!(t, "billing.statements.title"), body)
     })
 }
@@ -522,12 +549,15 @@ fn looking(t: Language, balances: &Balances, form: &Form<'_, Balances>, has_come
     }
 }
 
-fn commands(t: Language, has_rows: bool) -> Html {
+/// What the palette can do. It keeps the words, as the chips do. The oldest balances alone would hide some of what is ticked,
+/// so they come without the ticks, and every balance hides none and comes with them.
+fn commands(t: Language, balances: &Balances, has_rows: bool, has_come: bool) -> Html {
     let over_90 = Balances {
         bucket: Some(Bucket::Over90),
         ..Balances::default()
     }
     .address(None, None);
+    let fits = balances.fits_address();
     html! {
         @if has_rows {
             (Command {
@@ -546,24 +576,33 @@ fn commands(t: Language, has_rows: bool) -> Html {
                 )
             })
         }
-        (Command {
-            words: say!(t, "billing.statements.command.over90.keywords"),
-            ..Command::new(
-                "over-90",
-                Icon::TriangleAlert,
-                say!(t, "billing.statements.command.over90"),
-                Press::Open(&over_90),
-            )
-        })
-        (Command {
-            words: say!(t, "billing.statements.command.all.keywords"),
-            ..Command::new(
-                "every-balance",
-                Icon::List,
-                say!(t, "billing.statements.command.all"),
-                Press::Open(STATEMENTS),
-            )
-        })
+        // Without the list there are no chips, and only trying again takes the words and the ticks along.
+        @if fits || has_come {
+            (Command {
+                words: say!(t, "billing.statements.command.over90.keywords"),
+                form: if fits { "" } else { BUCKETS },
+                ..Command::new(
+                    "over-90",
+                    Icon::TriangleAlert,
+                    say!(t, "billing.statements.command.over90"),
+                    if fits {
+                        Press::Open(&over_90)
+                    } else {
+                        Press::SubmitAs { name: "bucket", value: OVER_90 }
+                    },
+                )
+            })
+            (Command {
+                words: say!(t, "billing.statements.command.all.keywords"),
+                form: if fits { "" } else { SEARCH },
+                ..Command::new(
+                    "every-balance",
+                    Icon::List,
+                    say!(t, "billing.statements.command.all"),
+                    if fits { Press::Open(STATEMENTS) } else { step("every") },
+                )
+            })
+        }
     }
 }
 
@@ -717,10 +756,12 @@ fn last_payment(visit: &Visit, entry: &WorklistEntry) -> Html {
     let t = visit.t;
     html! {
         @if let Some((at, cents)) = entry.last_payment_at.zip(entry.last_payment_cents) {
+            // Whoever owes euros may have paid dollars last.
+            @let currency = entry.last_payment_currency.as_ref().unwrap_or(&entry.currency);
             span class="or-claim-age" {
                 span { (format::recent_date(t, at.day(), visit.now)) }
                 " "
-                span class="or-mono or-caption" { (Money::new(t, cents, &entry.currency).text()) }
+                span class="or-mono or-caption" { (Money::new(t, cents, currency).text()) }
             }
         } @else {
             (say!(t, "billing.statements.noneRecorded"))

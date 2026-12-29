@@ -266,7 +266,7 @@ fn the_clinician_places_an_order(page: &mut Page<'_>, stage: &Stage<'_>) -> Resu
 
         page.press(&button(matching(r"^Sign \d+ order")).last())?;
         let signing = dialog("Sign these orders");
-        page.press(&button("Sign and transmit").inside(&signing))?;
+        page.press(&button("Sign and mark as sent").inside(&signing))?;
         sees_message(page, matching("(?i)order.* signed"))
     })
 }
@@ -321,7 +321,7 @@ fn the_biller_submits_a_claim(page: &mut Page<'_>, stage: &Stage<'_>) -> Result<
 fn submits_a_claim(page: &mut Page<'_>) -> Result<(), Failure> {
     // Claims are sent together only once a list shows claims in the same state.
     page.press(&button(matching("^Scrubbed")))?;
-    let submit = button("Submit selected claims");
+    let submit = button("Mark selected claims as submitted");
     page.sees(&submit)?;
     // The box somebody sees is drawn around one nobody can point at, so this goes by keyboard.
     page.focus(&role("checkbox", format!("Select claim {}", CLAIM)))?;

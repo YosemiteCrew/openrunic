@@ -21,7 +21,7 @@ use crate::chart::{Tab, add, at, change as link_to, changeable, nothing_yet, of}
 use crate::codes::{self, Lookup, Step};
 use crate::entry::{Changing, Entry, SavedAtOnce};
 use crate::record::{Record, or_missing, rows, today};
-use crate::sheet::{self, Reader, buttons, choices, ended, typed};
+use crate::sheet::{self, Reader, Seen, buttons, choices, ended, typed};
 use crate::words;
 
 /// The code list that a vaccine is chosen from.
@@ -237,8 +237,8 @@ pub(crate) struct Draft {
     pick: String,
     taken: String,
     step: Step,
-    /// When the row that is on the page was changed last.
-    seen: Option<Instant>,
+    /// The row that is on the page.
+    seen: Seen,
 }
 
 impl Draft {
@@ -288,8 +288,14 @@ impl Draft {
         read.text(name!(self.administered_at), &self.administered_at, day);
         let day = read.day(name!(self.administered_at), &self.administered_at);
         let known = read.known(known, say!(t, "chart.subject.immunisations"));
+        let counts = |status| match status {
+            ImmunizationStatus::Completed => true,
+            // Whoever did not want a vaccine can have it later on the same day, and both are true.
+            ImmunizationStatus::NotDone => self.status == Some(ImmunizationStatus::NotDone),
+            ImmunizationStatus::EnteredInError => false,
+        };
         let is_known = |known: &ImmunisationAnswer| {
-            known.status != ImmunizationStatus::EnteredInError
+            counts(known.status)
                 && known.cvx_code == code
                 && Some(known.administered_at.day()) == day
         };
@@ -349,7 +355,7 @@ impl Draft {
         known: &ImmunisationAnswer,
     ) -> Result<ImmunisationChange, Mistakes> {
         let mut read = Reader::new(visit, record);
-        read.seen(self.seen, known.updated_at);
+        read.seen(&self.seen, known.updated_at);
         let lot = known.lot_number.as_deref();
         let expires = read.any_day(name!(self.expiration_date), &self.expiration_date);
         let expires = read.new_value(name!(self.expiration_date), expires, known.expiration_date);
@@ -363,6 +369,11 @@ impl Draft {
             &self.refusal_reason_code,
             reason,
         );
+        // The one that is recorded goes by itself, because the API takes it away once they got the vaccine.
+        if self.status == Some(ImmunizationStatus::Completed) && reason.is_some() {
+            let mistake = say!(visit.t, "chart.immunisations.mistake.reason");
+            read.mistakes.at(name!(self.refusal_reason_code), mistake);
+        }
         let change = ImmunisationChange {
             status: self.status.filter(|new| *new != known.status),
             details: ImmunisationDetails {
@@ -511,7 +522,7 @@ impl Entry for ImmunisationAnswer {
             form,
             action: one(record.patient.id, self.id),
             name: &self.display,
-            updated_at: self.updated_at,
+            seen: sheet::seen(self.updated_at, &self.draft()),
             now: table(t, "now", say!(t, "chart.form.now"), &[self], false),
             fields: html! {
                 (details(t, form, Some(self)))

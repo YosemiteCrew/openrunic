@@ -239,7 +239,17 @@ fn a_field_with_a_list_below_it_says_where_the_list_is() {
     );
     // Without this the server finds the matches, and the browser program leaves the list alone.
     assert!(!field(false).has("[data-filter]"));
-    assert!(field(true).has("input[data-filter]"));
+    assert_eq!(field(true).attribute("input", "data-filter"), Some(""));
+    // Letters may only stand apart where the page says so.
+    let apart = Input {
+        filters: true,
+        letters_apart: true,
+        ..input
+    };
+    assert_eq!(
+        shown(apart).attribute("input", "data-filter"),
+        Some("apart")
+    );
     // The browser would lay what was typed here before over the list, unless the page asks for that.
     assert!(field(false).has("input[autocomplete=off]"));
     let asked = Input {
@@ -407,14 +417,47 @@ fn a_menu_offers_every_option_and_says_which_one_is_chosen() {
 }
 
 #[test]
-fn a_menu_outside_of_its_form_says_which_one_it_belongs_to() {
-    let filter = shown(Select {
-        label: "Provider",
-        name: "provider",
-        form: "filters",
+fn a_menu_can_go_on_in_parts_that_have_a_heading_each() {
+    let menu = shown(Select {
+        label: "Visit",
+        name: "visit",
+        value: "v2",
+        options: vec![Choice::new("v1", "Testersen")],
+        groups: vec![
+            ("Earlier", vec![Choice::new("v2", "Newcomer")]),
+            ("Later", Vec::new()),
+        ],
         ..Select::default()
     });
-    assert!(filter.has("select[name=provider][form=filters]"));
+    assert_eq!(menu.texts("option"), ["Testersen", "Newcomer"]);
+    assert_eq!(
+        menu.texts("select > optgroup[label=Earlier] > option"),
+        ["Newcomer"]
+    );
+    assert_eq!(menu.text("option[selected]"), "Newcomer");
+    // A heading with nothing below it would only be in the way.
+    assert_eq!(menu.all("optgroup").len(), 1);
+}
+
+#[test]
+fn a_field_outside_of_its_form_says_which_one_it_belongs_to() {
+    let (label, name, form) = ("Provider", "provider", "filters");
+    for field in [
+        shown(Select {
+            label,
+            name,
+            form,
+            ..Select::default()
+        }),
+        shown(Input {
+            label,
+            name,
+            form,
+            ..Input::default()
+        }),
+    ] {
+        assert!(field.has("[name=provider][form=filters]"));
+    }
     assert!(!provider("p1").has("[form]"));
 }
 

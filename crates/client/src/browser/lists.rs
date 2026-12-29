@@ -13,7 +13,7 @@ use super::page::{
     all, around, attempt, bring_into_view, document, first, is, mark, named, remove, says, set,
     write,
 };
-use crate::options::{Move, answering};
+use crate::options::{Letters, Move, answering};
 use crate::slash;
 use crate::text::{length, trimmed};
 
@@ -225,8 +225,18 @@ fn renew(field: &HtmlElement, is_moving: bool) {
     };
     if field.has_attribute("data-filter") {
         let typed = field.unchecked_ref::<Field>().value().unwrap_or_default();
+        let may_stand_apart = says(field, "data-filter") == "apart";
         filter(&list, trimmed(&typed), |entries, typed| {
-            let entries = entries.iter().map(|(label, words)| (&**label, &**words));
+            let entries = entries.iter().map(|entry| {
+                // The wrong page is soon left again, whereas what a button does is done, and a file stays on the
+                // device.
+                let letters = if may_stand_apart && entry.is_page {
+                    Letters::Apart
+                } else {
+                    Letters::Together
+                };
+                (&*entry.label, &*entry.words, letters)
+            });
             answering(entries, typed)
         });
     }
@@ -236,8 +246,14 @@ fn renew(field: &HtmlElement, is_moving: bool) {
     activate(field, &list, option.or(options.first()), is_moving);
 }
 
-/// What an option can be found by: its label, and more words.
-type Entry = (String, String);
+/// What an option can be found by, and what choosing it leads to.
+struct Entry {
+    label: String,
+    /// More words.
+    words: String,
+    /// Whether it leads to a page, and neither does something nor saves a file.
+    is_page: bool,
+}
 
 /// Shows the options that answer what was typed, and says how many do. `answer` says which ones, by
 /// their place, and in which order.
@@ -295,7 +311,11 @@ fn choose_among(
     answer: &impl Fn(&[Entry], &str) -> Vec<usize>,
 ) -> usize {
     let given = in_given_order(options);
-    let entry = |option: &HtmlElement| (label(option), says(option, "data-words"));
+    let entry = |option: &HtmlElement| Entry {
+        label: label(option),
+        words: says(option, "data-words"),
+        is_page: is(&pressable(option), "a:not([download])"),
+    };
     let entries: Vec<Entry> = given.iter().map(entry).collect();
     let found = answer(&entries, typed);
     for (place, option) in given.iter().enumerate() {
@@ -484,8 +504,9 @@ fn draw_commands() {
             .find(|counter| says(counter, "data-found").trim_start_matches('#') == list.id());
         if let Some(typed) = &typed {
             let count = filter(&list, typed, |entries, typed| {
-                let answers =
-                    |(_, (label, name)): &(usize, &Entry)| slash::answers(name, label, typed);
+                let answers = |(_, entry): &(usize, &Entry)| {
+                    slash::answers(&entry.words, &entry.label, typed)
+                };
                 let entries = entries.iter().enumerate().filter(answers);
                 entries.map(|(place, _)| place).collect()
             });

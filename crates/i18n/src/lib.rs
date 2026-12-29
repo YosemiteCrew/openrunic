@@ -41,6 +41,8 @@ mod message;
 mod number;
 mod placeholder;
 mod plural;
+#[cfg(test)]
+mod tests;
 
 pub use choice::LANGUAGE_COOKIE;
 pub use language::{Coverage, Language};

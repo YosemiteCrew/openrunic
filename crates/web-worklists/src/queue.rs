@@ -8,8 +8,8 @@ use openrunic_api_core::{Direction, Flag, Ids, Page as Rows, Paging};
 use openrunic_api_inbox::path::TASKS;
 use openrunic_api_inbox::tasks::{TaskAnswer, TaskQuery};
 use openrunic_api_orders::path;
-use openrunic_api_orders::results::{ReportAnswer, ReportQuery};
-use openrunic_app_core::format::{self, Reading};
+use openrunic_api_orders::results::{Finding, ReportAnswer, ReportQuery};
+use openrunic_app_core::format::{self, Range, Reading};
 use openrunic_app_core::{Answer, FailureKind, Visit};
 use openrunic_database::tables::Table;
 use openrunic_database::tables::inbox::{TaskAssigneeType, TaskType};
@@ -34,14 +34,19 @@ const ROWS: usize = 100;
 pub(crate) struct Queue {
     /// The reports on the page.
     pub(crate) rows: Vec<ReportAnswer>,
-    /// How many of all of them nobody has signed yet.
+    /// How many of all of them nobody has signed yet. In the queue of everyone those in closed charts count as well.
     pub(crate) waiting: u64,
     /// How many there are, also beyond the page.
     total: u64,
     /// How many tasks ask for a report that did not come.
     missing: u64,
-    /// The reports that a task asks whoever is signed in to look at.
-    asked: BTreeSet<Uuid>,
+    /// How many more there are in charts that are closed to whoever is signed in: reports in the queue of everyone, and
+    /// in the other queues the tasks that ask for one.
+    closed: u64,
+    /// How many of those reports nobody has signed yet. A task does not say it.
+    closed_unsigned: Option<u64>,
+    /// The tasks that ask whoever is signed in to look at a report.
+    tasks: Vec<TaskAnswer>,
 }
 
 impl Queue {
@@ -72,13 +77,16 @@ impl Queue {
             waiting: waiting as u64,
             total,
             missing: 0,
-            asked: BTreeSet::new(),
+            closed: 0,
+            closed_unsigned: None,
+            tasks: Vec::new(),
         }
     }
 
-    /// Whether a task asks whoever is signed in to look at this report.
-    pub(crate) fn asks_for(&self, report: Uuid) -> bool {
-        self.asked.contains(&report)
+    /// The tasks that ask whoever is signed in to look at this report.
+    pub(crate) fn about(&self, report: Uuid) -> Vec<&TaskAnswer> {
+        let about = |task: &&TaskAnswer| report_of(task) == Some(report);
+        self.tasks.iter().filter(about).collect()
     }
 
     /// Those that can be signed together, without opening each one.
@@ -107,16 +115,17 @@ pub(crate) fn flag(report: &ReportAnswer) -> AbnormalFlag {
 /// Whether a report can be signed together with others. Whatever is out of its range is read one at a time. So is what
 /// is not final, because nobody is asked for a second signature when the rest of it comes, and a report with a gap: what
 /// could not be measured is not in range. A report that is only a text has no range at all, and nobody knows what it
-/// says before they have read it.
+/// says before they have read it. That is so for a value in words as well, unless the laboratory has judged it.
 pub(crate) fn is_for_a_batch(report: &ReportAnswer) -> bool {
     let is_final = report.status == Status::Final || was_corrected(report.status);
     let is_complete = is_final && report.unsettled_count == 0;
     report.reviewed_at.is_none() && is_complete && is_in_range(report)
 }
 
-/// Whether there are values in a report, and none of them is out of its range.
+/// Whether there are values in a report, and each of them is known to be in its range.
 fn is_in_range(report: &ReportAnswer) -> bool {
-    report.analyte_count > 0 && flag(report) == AbnormalFlag::Normal
+    let is_judged = report.analyte_count > 0 && report.unjudged_count == 0;
+    is_judged && flag(report) == AbnormalFlag::Normal
 }
 
 /// Whether the laboratory has changed a report that was final.
@@ -138,16 +147,16 @@ pub(crate) fn report_of(task: &TaskAnswer) -> Option<Uuid> {
     task.subject_id.filter(|_| is_about_a_report)
 }
 
-/// The open tasks that ask whoever is signed in, or a team of theirs, to look at a report. The queue of everyone is not
-/// made of tasks.
-pub(crate) async fn tasks(visit: &Visit, assignment: Assignment) -> Answer<Vec<TaskAnswer>> {
+/// The open tasks that ask whoever is signed in, or a team of theirs, to look at a report, and how many more of them are
+/// in closed charts. The queue of everyone is not made of tasks.
+pub(crate) async fn tasks(visit: &Visit, assignment: Assignment) -> Answer<(Vec<TaskAnswer>, u64)> {
     let assignee = match assignment {
         Assignment::Mine => TaskAssigneeType::User,
         Assignment::Team => TaskAssigneeType::Team,
-        Assignment::Everyone => return Ok(Vec::new()),
+        Assignment::Everyone => return Ok((Vec::new(), 0)),
     };
     let Some(me) = people::me(visit).await? else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), 0));
     };
     let asked = TaskQuery {
         kind: Some(TaskType::Result),
@@ -157,7 +166,7 @@ pub(crate) async fn tasks(visit: &Visit, assignment: Assignment) -> Answer<Vec<T
         ..TaskQuery::default()
     };
     // All of them. The API does not know which of these reports is critical, so a page of tasks could end before it.
-    visit.all(TASKS, &asked).await
+    visit.all_open(TASKS, &asked).await
 }
 
 /// Asks the API for the queue.
@@ -165,26 +174,30 @@ pub(crate) async fn read(visit: &Visit, assignment: Assignment) -> Answer<Queue>
     if assignment == Assignment::Everyone {
         return of_everyone(visit).await;
     }
-    let tasks = tasks(visit, assignment).await?;
+    let (tasks, closed) = tasks(visit, assignment).await?;
     let asked: BTreeSet<Uuid> = tasks.iter().filter_map(report_of).collect();
-    let ids: Vec<Uuid> = asked.iter().copied().collect();
+    let ids: Vec<Uuid> = asked.into_iter().collect();
     let reports = reports(visit, &ids).await?;
     let came: BTreeSet<Uuid> = reports.iter().map(|report| report.id).collect();
     let is_missing =
         |task: &&TaskAnswer| report_of(task).is_none_or(|report| !came.contains(&report));
     Ok(Queue {
         missing: tasks.iter().filter(is_missing).count() as u64,
-        asked,
+        closed,
+        tasks,
         ..Queue::of(reports)
     })
 }
 
 /// The newest reports of the practice, and whatever waits, however old it is.
+///
+/// Nobody looks after everybody, so one closed chart would keep the critical results of all the others back.
 async fn of_everyone(visit: &Visit) -> Answer<Queue> {
     let newest = ReportQuery {
         paging: Paging {
-            page: 1,
             page_size: 100,
+            leave_out_closed: Some(Flag::True),
+            ..Paging::default()
         },
         order: Direction::Desc,
         ..ReportQuery::default()
@@ -195,13 +208,19 @@ async fn of_everyone(visit: &Visit) -> Answer<Queue> {
         reviewed: Some(Flag::False),
         ..ReportQuery::default()
     };
-    let mut reports: Vec<ReportAnswer> = visit.all(path::RESULTS, &waiting).await?;
+    let (mut reports, closed_unsigned): (Vec<ReportAnswer>, _) =
+        visit.all_open(path::RESULTS, &waiting).await?;
     let known: BTreeSet<Uuid> = reports.iter().map(|report| report.id).collect();
     let others = newest.data.into_iter();
     reports.extend(others.filter(|report| !known.contains(&report.id)));
+    let queue = Queue::of(reports);
     Ok(Queue {
+        // What is in a closed chart waits as well. "0 waiting" would say that somebody has looked at everything.
+        waiting: queue.waiting + closed_unsigned,
         total: newest.page.total,
-        ..Queue::of(reports)
+        closed: newest.left_out.unwrap_or_default(),
+        closed_unsigned: Some(closed_unsigned),
+        ..queue
     })
 }
 
@@ -256,6 +275,19 @@ pub(crate) fn flag_badge(t: Language, flag: AbnormalFlag) -> Html {
     html! { (Badge { label, tone, icon: Some(icon), ..Badge::default() }) }
 }
 
+/// The badge of what is marked and not out of its limits. It can be within them, because the laboratory knows more than
+/// these, such as what the value was yesterday. Or there are none, as for a word such as "Positive".
+pub(crate) fn marked_badge(t: Language) -> Html {
+    html! {
+        (Badge {
+            label: say!(t, "results.reading.flagged"),
+            tone: BadgeTone::Danger,
+            icon: Some(Icon::TriangleAlert),
+            ..Badge::default()
+        })
+    }
+}
+
 /// The badge of a report, or of a value in one, that is not simply final. It has the words of the chart, because a result
 /// that is described in two ways is misread.
 pub(crate) fn status_badge(t: Language, status: Status) -> Html {
@@ -279,12 +311,23 @@ pub(crate) fn status_badge(t: Language, status: Status) -> Html {
 }
 
 /// How far from normal a report is, and what has to be known about it when it is not simply final. One that was taken
-/// back is not far from anything, and one without a flag and without values is not known to be near.
+/// back is not far from anything, and one without a flag is not known to be near when it has no values, or has one that
+/// nobody has judged.
 pub(crate) fn badges(t: Language, report: &ReportAnswer) -> Html {
     let flag = flag(report);
     let is_known = flag != AbnormalFlag::Normal || is_in_range(report);
+    let worst = report.most_abnormal.as_ref();
+    let worst = worst.map(|worst| measured(worst, "").range());
+    let is_out = matches!(worst, Some(Range::Above | Range::Below));
     html! {
-        @if is_known && !was_taken_back(report.status) { (flag_badge(t, flag)) " " }
+        @if is_known && !was_taken_back(report.status) {
+            @if flag == AbnormalFlag::Abnormal && !is_out {
+                (marked_badge(t))
+            } @else {
+                (flag_badge(t, flag))
+            }
+            " "
+        }
         (status_badge(t, report.status)) " "
     }
 }
@@ -305,8 +348,7 @@ pub(crate) fn draw(
     open: Option<Uuid>,
 ) -> Html {
     let t = visit.t;
-    let is_all_there_is = queue.missing == 0;
-    if queue.rows.is_empty() && is_all_there_is {
+    if queue.rows.is_empty() && queue.missing == 0 && queue.closed == 0 {
         return nothing(t, shown);
     }
     let count = queue.rows.len() as u64;
@@ -338,7 +380,7 @@ pub(crate) fn draw(
                         (counted!(t, "results.list.countOne", "results.list.countOther", count))
                     }
                 }
-                @if !is_all_there_is {
+                @if queue.missing > 0 {
                     p class="or-caption or-results__count" {
                         strong {
                             (counted!(
@@ -348,6 +390,31 @@ pub(crate) fn draw(
                                 queue.missing,
                             ))
                         }
+                    }
+                }
+                @if queue.closed > 0 {
+                    p class="or-caption or-results__count" {
+                        strong {
+                            @if let Some(unsigned) = queue.closed_unsigned {
+                                (counted!(
+                                    t,
+                                    "results.list.closedOne",
+                                    "results.list.closedOther",
+                                    queue.closed,
+                                ))
+                                " "
+                                (say!(t, "results.list.closedUnsigned", count = t.number(unsigned)))
+                            } @else {
+                                (counted!(
+                                    t,
+                                    "results.list.closedTaskOne",
+                                    "results.list.closedTaskOther",
+                                    queue.closed,
+                                ))
+                            }
+                        }
+                        " "
+                        (say!(t, "common.closed.charts.who"))
                     }
                 }
             },
@@ -460,19 +527,23 @@ fn row(
     }
 }
 
+fn measured<'a>(finding: &'a Finding, unit: &'a str) -> Reading<'a> {
+    let text = finding.value_text.as_deref();
+    Reading {
+        label: &finding.display,
+        value: finding.value_number,
+        text: text.or(finding.value_code.as_deref()),
+        unit,
+        low: finding.reference_low,
+        high: finding.reference_high,
+    }
+}
+
 /// The one line that says why a report is where it is in the queue.
 fn headline(t: Language, report: &ReportAnswer) -> String {
     if let Some(worst) = &report.most_abnormal {
         let unit = written(worst.unit.as_deref());
-        let text = worst.value_text.as_deref();
-        let reading = Reading {
-            label: &worst.display,
-            value: worst.value_number,
-            text: text.or(worst.value_code.as_deref()),
-            unit: &unit,
-            low: worst.reference_low,
-            high: worst.reference_high,
-        };
+        let reading = measured(worst, &unit);
         // Words are not above or below anything.
         let reading = if reading.value.is_none() && reading.text.is_some() {
             format!("{} {unit}", reading.value(t)).trim().to_owned()
@@ -496,6 +567,14 @@ fn headline(t: Language, report: &ReportAnswer) -> String {
     }
     // A report can be out of range as a whole although each of its values is within its limits.
     let is_normal = report.abnormal_flag == AbnormalFlag::Normal && !was_taken_back(report.status);
+    if is_normal && report.unjudged_count > 0 {
+        return counted!(
+            t,
+            "results.row.unjudgedOne",
+            "results.row.unjudgedOther",
+            report.unjudged_count as u64
+        );
+    }
     if report.analyte_count > 0 && is_normal {
         return counted!(
             t,

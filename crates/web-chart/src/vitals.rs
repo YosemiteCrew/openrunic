@@ -27,7 +27,7 @@ use crate::entry::{Changing, Entry, SavedAtOnce};
 use crate::growth;
 use crate::reading::Measured;
 use crate::record::{Record, or_missing, time, today};
-use crate::sheet::{self, Reader, buttons};
+use crate::sheet::{self, Reader, Seen, buttons};
 use crate::words;
 
 /// The code list that the names of the signs come from.
@@ -53,18 +53,20 @@ fn holds(reading: &ObservationAnswer) -> bool {
     )
 }
 
-pub(crate) async fn panel(visit: &Visit, record: &Record) -> Answer<Html> {
-    let t = visit.t;
-    let patient = record.patient.id;
+/// Everything that was measured on somebody, whether it holds or not.
+pub(crate) async fn measured(visit: &Visit, patient: Uuid) -> Answer<Vec<ObservationAnswer>> {
     let of_patient = ObservationQuery {
         patient_id: Some(patient),
         category: Some(ObservationCategory::VitalSigns),
         ..ObservationQuery::default()
     };
-    let (readings, growth) = tokio::join!(
-        visit.all::<ObservationAnswer>(path::OBSERVATIONS, &of_patient),
-        growth::panel(visit, record),
-    );
+    visit.all(path::OBSERVATIONS, &of_patient).await
+}
+
+pub(crate) async fn panel(visit: &Visit, record: &Record) -> Answer<Html> {
+    let t = visit.t;
+    let patient = record.patient.id;
+    let (readings, growth) = tokio::join!(measured(visit, patient), growth::panel(visit, record));
     let readings = visit.part(say!(t, "chart.subject.vitals"), readings, |mut readings| {
         readings.sort_by_key(|reading| Reverse(reading.effective_at));
         match readings.is_empty() {
@@ -520,8 +522,8 @@ pub(crate) struct Correction {
     value_number: String,
     /// Whether it was written down by mistake: for another patient, or something that nobody has measured.
     is_wrong: bool,
-    /// When the row that is on the page was changed last.
-    seen: Option<Instant>,
+    /// The row that is on the page.
+    seen: Seen,
 }
 
 impl Correction {
@@ -532,7 +534,7 @@ impl Correction {
                 .map(|value| value.to_string())
                 .unwrap_or_default(),
             is_wrong: known.status == ObservationStatus::EnteredInError,
-            seen: None,
+            seen: Seen::default(),
         }
     }
 
@@ -543,7 +545,7 @@ impl Correction {
         known: &ObservationAnswer,
     ) -> Result<ObservationChange, Mistakes> {
         let mut read = Reader::new(visit, record);
-        read.seen(self.seen, known.updated_at);
+        read.seen(&self.seen, known.updated_at);
         if self.is_wrong {
             let is_new = known.status != ObservationStatus::EnteredInError;
             let status = is_new.then_some(ObservationStatus::EnteredInError);
@@ -602,7 +604,7 @@ impl Entry for ObservationAnswer {
             form,
             action: one(record.patient.id, self.id),
             name: &self.display,
-            updated_at: self.updated_at,
+            seen: sheet::seen(self.updated_at, &self.draft()),
             now: table(t, "now", say!(t, "chart.form.now"), &[self], false),
             fields: html! {
                 @if self.value_number.is_some() {

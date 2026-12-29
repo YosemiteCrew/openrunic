@@ -4,16 +4,21 @@ use axum::http::Request;
 use jiff::SignedDuration;
 use jiff::civil::Date;
 use jiff::tz::Offset;
-use openrunic_api_core::Route;
 use openrunic_api_core::testing::Demo;
+use openrunic_api_core::{Principal, Route};
 use openrunic_api_payments::path::{PAYMENTS, WORKLIST};
 use openrunic_app_core::testing::{self, Server, StandIn, Visitor};
 use openrunic_database::Filter;
 use openrunic_database::tables::financial::{Payment, Statement};
+use openrunic_database::tables::practice::Facility;
 use openrunic_database::tables::registration::Patient;
 use openrunic_schema::Instant;
 use serde_json::{Value, json};
 use uuid::Uuid;
+
+/// What a page says when it could not find out what to send or to record.
+pub const NOT_DONE: &str = "Nothing was sent or recorded, because openrunic could not read what is owed. \
+     Everything you chose and typed is still here. Check it, then try again.";
 
 /// An identifier like all the others, which nothing has.
 pub const NOBODY: &str = "019f7285-0000-7000-8000-000000000000";
@@ -65,6 +70,21 @@ impl Office {
         visitor
     }
 
+    /// Somebody in the billing office of these facilities and of no other, who has opened this page.
+    pub async fn only_at(&self, codes: &[&str], address: &str) -> Visitor {
+        let mut facilities = Vec::new();
+        for code in codes {
+            facilities.push(self.demo.id_of::<Facility>("code", code).await.unwrap());
+        }
+        let who = Principal {
+            facilities,
+            ..self.demo.principal("biller")
+        };
+        let mut visitor = self.server.signed_in_with(&self.demo, who);
+        visitor.open(address).await;
+        visitor
+    }
+
     /// The day so many days after today, or before it.
     pub fn day(&self, days: i64) -> Date {
         let there = self.server.now() + SignedDuration::from_hours(24 * days);
@@ -77,6 +97,17 @@ impl Office {
         let this = Filter::default().is("id", patient);
         let change = json!({ "portalEnabled": false });
         practice.update::<Patient>(&this, &change).await.unwrap();
+        practice.commit().await.unwrap();
+    }
+
+    /// Has everybody pay what they owe. The statements keep their state.
+    pub async fn pays_everything(&self) {
+        let practice = self.demo.open().await.unwrap();
+        let paid = json!({ "balanceCents": 0 });
+        practice
+            .update::<Statement>(&Filter::default(), &paid)
+            .await
+            .unwrap();
         practice.commit().await.unwrap();
     }
 

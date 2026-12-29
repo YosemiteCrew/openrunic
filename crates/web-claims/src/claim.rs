@@ -17,7 +17,7 @@ use openrunic_app_core::format::{self, Money};
 use openrunic_app_core::{
     Answer, Change, Failure, FailureKind, Form, Message, Mistakes, PostForm, Reply, Visit, field,
 };
-use openrunic_database::tables::financial::{ClaimFrequency, ClaimStatus};
+use openrunic_database::tables::financial::ClaimStatus;
 use openrunic_i18n::{Language, say};
 use openrunic_ui::{
     Badge, BadgeTone, Button, ButtonVariant, Card, CardTone, Column, Control, Drawer, DrawerWidth,
@@ -29,7 +29,7 @@ use crate::charges::correction;
 use crate::names::Names;
 use crate::queue::{self, CLAIMS, Queue, Step, step};
 use crate::shared::{dollars, totals, units};
-use crate::stage::{Finding, findings, scrub_errors, stage, way};
+use crate::stage::{Finding, findings, frequency_after, scrub_errors, stage, way};
 
 /// The id of the form around the drawer.
 const CLAIM: &str = "claim";
@@ -493,7 +493,7 @@ fn footer(t: Language, queue: &Queue, record: &Record) -> Option<Html> {
     }
     let there = correction(claim.encounter_id);
     match claim.status {
-        ClaimStatus::Denied if queue.step == Step::Ask => {
+        ClaimStatus::Denied | ClaimStatus::Rejected if queue.step == Step::Ask => {
             let sentence = say!(
                 t,
                 "billing.claimDrawer.rebillConfirm",
@@ -511,7 +511,7 @@ fn footer(t: Language, queue: &Queue, record: &Record) -> Option<Html> {
                 (replace)
             })
         }
-        ClaimStatus::Denied => Some(html! {
+        ClaimStatus::Denied | ClaimStatus::Rejected => Some(html! {
             (Button {
                 label: say!(t, "billing.claimDrawer.rebill"),
                 icon: Some(Icon::RefreshCw),
@@ -528,8 +528,57 @@ fn footer(t: Language, queue: &Queue, record: &Record) -> Option<Html> {
                 ..Button::default()
             })
         }),
+        // It has not gone out yet, so what somebody finds now can still be put right: the fee sheet opens for a draft.
+        ClaimStatus::Scrubbed => Some(html! {
+            (Button {
+                label: say!(t, "billing.claimDrawer.takeBack"),
+                variant: ButtonVariant::Secondary,
+                press: step("reopen"),
+                ..Button::default()
+            })
+        }),
         _ => None,
     }
+}
+
+/// Makes a draft again of the claim that is open, and leads to the fee sheet that it was made from. The API refuses that for
+/// one that has gone out in the meantime.
+pub(crate) async fn reopen(change: &Change<Queue>) -> Answer<Reply> {
+    let (t, queue) = (change.t, &change.values);
+    let subject = say!(t, "billing.claim.subject");
+    let unknown = || Failure::new(FailureKind::NotFound).about(subject);
+    let id = queue.claim.ok_or_else(unknown)?;
+    let back = ClaimOutcome {
+        status: ClaimStatus::Draft,
+        occurred_at: None,
+        source: ClaimSource::User,
+        detail: None,
+        status_reason: None,
+    };
+    let claim: ClaimAnswer = match change.post(&path::claim_status(id), &back).await {
+        Ok(claim) => claim,
+        Err(mistakes) => {
+            let mistakes = moved(t, mistakes);
+            return change.again(&mistakes, queue::page(change, queue, &mistakes).await?);
+        }
+    };
+    let title = number(&claim).map_or_else(
+        || say!(t, "billing.claims.toast.takenBackUnnumbered").to_owned(),
+        |number| say!(t, "billing.claims.toast.takenBack", number = number),
+    );
+    let text = say!(t, "billing.claims.toast.takenBackMessage");
+    change.done(correction(claim.encounter_id), Message::done(title, text))
+}
+
+/// Says that somebody else was quicker with the claim. The API answers such a step with the names of the states that the
+/// claim could go to instead, and nobody at the desk knows those.
+fn moved(t: Language, mistakes: Mistakes) -> Mistakes {
+    if mistakes.of("status").is_none() {
+        return mistakes;
+    }
+    let mut moved = Mistakes::default();
+    moved.at("step", say!(t, "billing.claims.mistake.moved"));
+    moved
 }
 
 /// Replaces the claim that is open.
@@ -541,6 +590,7 @@ pub(crate) async fn rebill(change: &Change<Queue>) -> Answer<Reply> {
     let claim: Answer<ClaimAnswer> = change.get(&path::claim(id)).await;
     let claim = claim.map_err(|failure| failure.about(subject))?;
     if let Err(mistakes) = replace(change, &claim).await {
+        let mistakes = moved(t, mistakes);
         return change.again(&mistakes, queue::page(change, queue, &mistakes).await?);
     }
     let names = Names::of(change, [], [claim.payer_id]).await;
@@ -586,7 +636,7 @@ pub(crate) async fn replace(change: &Change<Queue>, claim: &ClaimAnswer) -> Resu
             coverage_id: claim.coverage_id,
             payer_id: claim.payer_id,
             status: None,
-            frequency: Some(ClaimFrequency::Replacement),
+            frequency: Some(frequency_after(claim)),
             diagnosis_codes: claim.diagnosis_codes.clone(),
             total_charged_cents: None,
             secondary_of_id: claim.secondary_of_id,

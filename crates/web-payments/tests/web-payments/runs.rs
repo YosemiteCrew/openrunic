@@ -5,7 +5,7 @@ use openrunic_app_core::testing::{Role, Visitor};
 use openrunic_database::tables::financial::{StatementDelivery, StatementStatus};
 use serde_json::{Value, json};
 
-use crate::support::{Office, office, office_today};
+use crate::support::{NOT_DONE, Office, office, office_today};
 
 const STATEMENTS: &str = "/billing/statements";
 const PREVIEW: &str = "Preview statement run";
@@ -103,6 +103,21 @@ async fn whoever_goes_back_finds_everything_still_ticked() {
     assert!(visitor.find("Select Fakeley, Syntheta").is_on());
     let statement = office.statement(1_400).await;
     assert_eq!(statement.status, StatementStatus::Generated);
+}
+
+/// The page looks at the balances once more before it is drawn, and by then they may be there again.
+#[tokio::test]
+async fn whoever_sends_a_run_is_told_when_nothing_became_of_it() {
+    let office = office_today().await;
+    let statement = office.statement(1_400).await;
+    let mut visitor = previewing(&office, &[NEW, NOT_DUE]).await;
+    office.api.says_once("GET", path::WORKLIST, 503, &json!({}));
+    visitor.press(SEND).await;
+    assert_eq!(visitor.status(), 422);
+    visitor.sees(NOT_DONE);
+    visitor.sees("2 selected.");
+    let now = office.now(statement.id).await;
+    assert_eq!(now.updated_at, statement.updated_at);
 }
 
 #[tokio::test]

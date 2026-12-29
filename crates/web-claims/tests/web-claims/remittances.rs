@@ -1,9 +1,12 @@
 //! What payers say they paid, and the payment that is made of it.
 
 use openrunic_api_claims::path;
+use openrunic_api_claims::remittances::RemittanceLineAnswer;
+use openrunic_api_core::Page;
 use openrunic_app_core::testing::{Role, Visitor};
+use openrunic_database::Filter;
 use openrunic_database::tables::financial::{
-    Payment, PaymentAllocation, PaymentMethod, Remittance, RemittanceLine, RemittanceStatus,
+    Claim, Payment, PaymentAllocation, PaymentMethod, Remittance, RemittanceLine, RemittanceStatus,
 };
 use openrunic_i18n::Language;
 use serde_json::{Value, json};
@@ -99,13 +102,142 @@ async fn a_difference_is_a_word_and_an_amount() {
     let (words, cents) = verdict("CLM-24046");
     assert!(words.contains("Underpaid"), "{words}");
     assert_eq!(cents, [11_300]);
-    // The payer refused it. There is nothing to compare with, so it is neither matched nor underpaid.
+    // The payer refused it, and the claim says so as well. There is no difference, and nobody would call it matched.
     let (words, cents) = verdict("CLM-24061");
+    assert!(words.contains("Refused"), "{words}");
     assert!(
         !words.contains("Matched") && !words.contains("Underpaid"),
         "{words}"
     );
     assert!(cents.is_empty(), "{words}");
+    // What is wrong with the payment is one thing, and that nobody has found the claim is another.
+    for (claim, is_matched) in [
+        ("CLM-24044", true),
+        ("CLM-24045", false),
+        ("CLM-24061", false),
+    ] {
+        let (words, _) = verdict(claim);
+        assert_eq!(words.contains("Not matched"), !is_matched, "{words}");
+    }
+}
+
+/// Posting gives nothing to such a line, so nobody may read that everything is settled.
+#[tokio::test]
+async fn a_line_that_is_matched_to_no_claim_is_an_exception() {
+    let office = office().await;
+    let payer = office.claim("CLM-24045").await.payer_id;
+    let new = json!({
+        "payerId": payer, "checkOrEftNumber": "EFT-90214", "totalPaidCents": 5_000,
+        "lines": [{
+            "sequence": 1, "matched": true, "code": "DEMO-VISIT-20", "chargedCents": 5_000, "allowedCents": 5_000,
+            "paidCents": 5_000,
+        }],
+    });
+    let mut visitor = office.biller(&received(&office, &new).await).await;
+    visitor.press("Read the lines").await;
+    visitor.sees("0 of 1 lines matched a claim.");
+    let exceptions = rows(&visitor, "Exception queue");
+    assert!(exceptions[0][8].contains("Not matched"), "{exceptions:?}");
+    visitor.press(POST).await;
+    visitor.sees("1 line is not matched to a claim and is left out.");
+    visitor.press(Role::Button.named(POST)).await;
+    visitor.sees("1 line was left out.");
+    let summary = visitor.find(Role::Region.named("Posting summary"));
+    assert!(
+        !summary.text().contains("Posted in full"),
+        "{}",
+        summary.text()
+    );
+}
+
+/// Both lines have their claim, so the money is handed out. What is wrong with them is still for somebody to settle with
+/// the payer, and stays so after the money is posted.
+#[tokio::test]
+async fn what_was_refused_or_paid_too_little_is_an_exception_before_and_after_posting() {
+    let office = office().await;
+    let (refused, short) = (
+        office.claim("CLM-24061").await,
+        office.claim("CLM-24045").await,
+    );
+    let line = |claim: &Claim,
+                sequence: i32,
+                code: &str,
+                [charged, allowed, paid, left]: [i32; 4]| {
+        json!({
+            "claimId": claim.id, "matched": true, "sequence": sequence, "code": code, "chargedCents": charged,
+            "allowedCents": allowed, "paidCents": paid, "patientResponsibilityCents": left,
+            "adjustmentGroupCode": "CO", "adjustmentReasonCode": if paid == 0 { "16" } else { "45" },
+        })
+    };
+    let new = json!({
+        "payerId": refused.payer_id,
+        "checkOrEftNumber": "EFT-90213",
+        "totalPaidCents": 7_800,
+        "lines": [
+            line(&refused, 1, "DEMO-WOUND-1", [21_400, 0, 0, 0]),
+            // The claim expects 96.00.
+            line(&short, 2, "DEMO-VISIT-20", [12_800, 11_600, 7_800, 3_800]),
+        ],
+    });
+    let mut visitor = office.biller(&received(&office, &new).await).await;
+    visitor.press("Read the lines").await;
+    visitor.sees("2 of 2 lines matched a claim.");
+    let are_exceptions = |visitor: &Visitor| {
+        let exceptions = rows(visitor, "Exception queue");
+        let shown: Vec<_> = exceptions
+            .iter()
+            .map(|row| (&*row[0], amounts(&row[8])))
+            .collect();
+        assert_eq!(shown, [("CLM-24061", vec![]), ("CLM-24045", vec![1_800])]);
+        for (row, word) in exceptions.iter().zip(["Refused", "Underpaid"]) {
+            assert!(row[8].contains(word), "{row:?}");
+            assert!(!row[8].contains("Not matched"), "{row:?}");
+        }
+        let summary = visitor.find(Role::Region.named("Posting summary"));
+        summary.says("Needs a decision");
+        visitor.does_not_see("matched its claim");
+        visitor.does_not_see("left out");
+        let list = visitor.all(Role::Link);
+        let mut list = list.iter();
+        let entry = list.find(|link| link.text().contains("EFT-90213"));
+        entry.unwrap().says("2 exceptions");
+    };
+    are_exceptions(&visitor);
+    visitor.press(POST).await;
+    visitor.press(Role::Button.named(POST)).await;
+    visitor.sees("Remittance posted");
+    are_exceptions(&visitor);
+    visitor.tick(ONLY);
+    visitor.press("Filter the list").await;
+    visitor.sees("EFT-90213");
+    let one = remittance(&office, "EFT-90213").await;
+    assert_eq!(one.exception_count, 2);
+    let payment: Payment = office.rows("remittanceId", one.id).await.remove(0);
+    let parts: Vec<PaymentAllocation> = office.rows("paymentId", payment.id).await;
+    let parts: Vec<_> = parts.iter().map(|part| part.amount_cents).collect();
+    assert_eq!(parts, [7_800]);
+}
+
+/// The copay and the deductible are what the patient owes. The payer has done what it had to.
+#[tokio::test]
+async fn what_is_left_to_the_patient_is_no_exception() {
+    let office = office().await;
+    let claim = office.claim("CLM-24098").await;
+    let new = json!({
+        "payerId": claim.payer_id,
+        "checkOrEftNumber": "EFT-90214",
+        "totalPaidCents": 0,
+        "lines": [{
+            "claimId": claim.id, "matched": true, "sequence": 1, "code": "DEMO-VISIT-30", "chargedCents": 18_600,
+            "allowedCents": 18_000, "paidCents": 0, "patientResponsibilityCents": 18_000,
+            "adjustmentGroupCode": "PR", "adjustmentReasonCode": "1",
+        }],
+    });
+    let mut visitor = office.biller(&received(&office, &new).await).await;
+    visitor.press("Read the lines").await;
+    visitor.find(Role::Heading.named("Nothing to work"));
+    visitor.sees("Every line on EFT-90214 matched its claim.");
+    assert_eq!(remittance(&office, "EFT-90214").await.exception_count, 0);
 }
 
 #[tokio::test]
@@ -127,14 +259,75 @@ async fn the_amounts_of_a_line_are_what_the_payer_wrote() {
 #[tokio::test]
 async fn one_without_exceptions_has_nothing_to_work() {
     let office = office().await;
-    let visitor = office.biller(&there(&office, "CHK-550194").await).await;
+    let visitor = office.biller(&there(&office, "EFT-8839002").await).await;
     visitor.find(Role::Heading.named("Nothing to work"));
-    visitor.sees("Every line on CHK-550194 matched its claim.");
+    visitor.sees("Every line on EFT-8839002 matched its claim.");
     visitor.sees("3 of 3 lines");
     assert_eq!(
         names(&visitor, Role::Table),
-        ["Service lines on CHK-550194"]
+        ["Service lines on EFT-8839002"]
     );
+}
+
+/// The payer denied the claim, and has paid it after all. Every line has its claim, and somebody has to look at this one.
+#[tokio::test]
+async fn more_than_the_claim_expects_is_an_exception_as_well() {
+    let office = office().await;
+    let mut visitor = office.biller(&there(&office, "CHK-550194").await).await;
+    let exceptions = rows(&visitor, "Exception queue");
+    let [exception] = exceptions.as_slice() else {
+        panic!("{exceptions:?}");
+    };
+    assert_eq!(exception[0], "CLM-24062");
+    assert!(exception[8].contains("Overpaid"), "{exception:?}");
+    assert_eq!(amounts(&exception[8]), [2_000]);
+    visitor.sees("2 of 3 lines");
+    // The list says the same as the page beside it.
+    visitor.tick(ONLY);
+    visitor.press("Filter the list").await;
+    visitor.find(Role::Heading.named("Remittance CHK-550194"));
+}
+
+/// The number in the list was counted when the lines were read, and nobody has read those of the demo practice.
+#[tokio::test]
+async fn the_demo_practice_counts_what_the_lines_of_its_remittances_say() {
+    let office = office().await;
+    let biller = office.demo.signed_in_as("biller");
+    let mut counted = Vec::new();
+    for one in office.every::<Remittance>().await {
+        let lines = biller.get(&path::remittance_lines(one.id)).await;
+        let lines: Page<RemittanceLineAnswer> = lines.json().unwrap();
+        let exceptions = lines.iter().filter(|line| line.is_exception()).count();
+        let exceptions = i32::try_from(exceptions).unwrap();
+        assert_eq!(one.exception_count, exceptions, "{one:?}");
+        counted.push(exceptions);
+    }
+    counted.sort_unstable();
+    assert!(counted.ends_with(&[0, 1, 3]), "{counted:?}");
+}
+
+/// What a claim expects is told to those who may read claims. For everybody else the page does not say that all is well,
+/// only because it cannot say what is wrong.
+#[tokio::test]
+async fn whoever_may_not_read_claims_learns_that_there_is_an_exception() {
+    let office = office().await;
+    let there = there(&office, "CHK-550194").await;
+    let visitor = office.at("front-desk", &there).await;
+    let summary = visitor.find(Role::Region.named("Posting summary"));
+    summary.says("2 of 3 lines");
+    summary.says("Needs a decision");
+    visitor.sees("What the claims expect is not yours to see");
+    visitor.does_not_see("Nothing to work");
+    visitor.does_not_see("matched its claim");
+
+    // That a line belongs to a claim is no secret, so the question names the same amount for everybody.
+    for role in ["front-desk", "biller"] {
+        let mut visitor = office.at(role, &there).await;
+        visitor.press("Post the payment").await;
+        let question = visitor.find(Role::AlertDialog);
+        question.says("and $174.00 of it goes to the claims.");
+        visitor.does_not_see("left out");
+    }
 }
 
 #[tokio::test]
@@ -164,7 +357,7 @@ async fn the_list_leads_to_every_remittance_and_marks_the_open_one() {
 #[tokio::test]
 async fn the_list_can_have_only_those_that_need_a_person() {
     let office = office().await;
-    let mut visitor = office.biller(&there(&office, "CHK-550194").await).await;
+    let mut visitor = office.biller(&there(&office, "EFT-8839002").await).await;
     visitor.tick(ONLY);
     visitor.press("Filter the list").await;
     assert!(visitor.address().ends_with("only=exceptions"));
@@ -181,9 +374,21 @@ async fn the_list_can_have_only_those_that_need_a_person() {
 async fn the_next_one_with_exceptions_is_a_command_as_long_as_there_is_another() {
     let office = office().await;
     let next = "Open the next remittance with exceptions";
-    let mut visitor = office.biller(&there(&office, "CHK-550194").await).await;
+    let mut visitor = office.biller(&there(&office, "EFT-8841207").await).await;
+    visitor.press(next).await;
+    visitor.find(Role::Heading.named("Remittance CHK-550194"));
     visitor.press(next).await;
     visitor.find(Role::Heading.named("Remittance EFT-8841207"));
+
+    let other = Filter::default().is("id", remittance(&office, "CHK-550194").await.id);
+    let practice = office.demo.open().await.unwrap();
+    let settled = json!({ "exceptionCount": 0 });
+    practice
+        .update::<Remittance>(&other, &settled)
+        .await
+        .unwrap();
+    practice.commit().await.unwrap();
+    visitor.reload().await;
     visitor.finds_no(next);
 }
 
@@ -192,7 +397,7 @@ async fn posting_asks_once_and_makes_one_payment() {
     let office = office().await;
     let here = there(&office, "EFT-8841207").await;
     let (mut visitor, mut other) = (office.biller(&here).await, office.biller(&here).await);
-    visitor.sees("3 lines have exceptions and are left out.");
+    visitor.sees("3 lines are not matched to a claim and are left out.");
     visitor.press(POST).await;
     let question = visitor.find(Role::AlertDialog.named("Post this remittance"));
     question.says("396.00");
@@ -274,7 +479,7 @@ async fn whoever_reads_the_lines_after_somebody_else_is_told() {
 }
 
 #[tokio::test]
-async fn only_what_belongs_to_no_claim_is_left_out() {
+async fn only_what_is_not_matched_to_a_claim_is_left_out() {
     let office = office().await;
     let paid = office.claim("CLM-24044").await;
     let new = json!({
@@ -285,6 +490,8 @@ async fn only_what_belongs_to_no_claim_is_left_out() {
             { "sequence": 1, "paidCents": 4_000 },
             // The payer decided about it, and there is nothing to pay.
             { "sequence": 2, "paidCents": 0, "claimId": paid.id, "matched": true },
+            // It refused this one. Somebody has to work on that, and it belongs to a claim all the same.
+            { "sequence": 3, "chargedCents": 12_800, "allowedCents": 0, "paidCents": 0, "claimId": paid.id, "matched": true },
         ],
     });
     let mut visitor = office.biller(&received(&office, &new).await).await;
@@ -292,8 +499,9 @@ async fn only_what_belongs_to_no_claim_is_left_out() {
     let ledger = rows(&visitor, "Service lines on EFT-90211");
     assert_eq!(ledger[0][1], "Not recorded");
     assert!(ledger[1][1].contains("Patientsson"), "{:?}", ledger[1]);
+    assert_eq!(rows(&visitor, "Exception queue").len(), 2);
 
-    visitor.sees("1 line has an exception and is left out.");
+    visitor.sees("1 line is not matched to a claim and is left out.");
     visitor.press(POST).await;
     visitor.press(Role::Button.named(POST)).await;
     visitor.sees("Remittance posted");

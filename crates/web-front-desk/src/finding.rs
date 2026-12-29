@@ -1,8 +1,9 @@
 //! Finding a free time: a sentence, the fields that it fills in, and the first times that fit.
 //!
-//! The panel stands above the day. It is one form, and everything that can be pressed on the page sends it, so that the
-//! sentence and what somebody has put right in the fields are still there on the next day. What is typed is sent like a
-//! form and never stands in an address, because it can have the name of a patient in it.
+//! The panel stands above the day. It is one form, and the buttons of the page send it, so that the sentence and what
+//! somebody has put right in the fields are still there on the next day. What is typed is sent like a form and never
+//! stands in an address, because it can have the name of a patient in it. The fields can stand in one. Whoever hides the
+//! panel has them in the address of the day, and finds them as they were when they open it again.
 
 use jiff::civil::Time;
 use jiff::{SignedDuration, Timestamp};
@@ -43,14 +44,32 @@ const EVERY: i64 = 10;
 /// How many free times are shown.
 const SHOWN: usize = 5;
 
-/// What the address of the panel says about the time that somebody looks for.
-#[derive(Debug, Default, Deserialize, Serialize)]
+/// What an address says about the time that somebody looks for: that of the panel, and that of the day while the panel is
+/// hidden.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct Limits {
     pub with: Option<Uuid>,
     pub length: Option<u32>,
     pub not_before: Option<String>,
     pub not_after: Option<String>,
+    /// The day of [`Wanted::asked`]. The sentence stands in no address, and without this the times of the wrong day would
+    /// be offered once it is gone.
+    pub asked: Option<Day>,
+}
+
+impl Limits {
+    /// The same in a form that leads to an address, as with [`Shown::hidden`].
+    pub fn hidden(&self) -> Html {
+        let form = Form::new(self);
+        html! {
+            @if self.with.is_some() { (field!(form.with).hidden()) }
+            @if self.length.is_some() { (field!(form.length).hidden()) }
+            @if self.not_before.is_some() { (field!(form.not_before).hidden()) }
+            @if self.not_after.is_some() { (field!(form.not_after).hidden()) }
+            @if self.asked.is_some() { (field!(form.asked).hidden()) }
+        }
+    }
 }
 
 /// What stands in the form.
@@ -58,12 +77,12 @@ pub(crate) struct Limits {
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct Wanted {
     pub text: String,
-    /// The sentence that was read last. What it leaves open is found in it again on every page.
+    /// The sentence that was read last. A name or an hour that it leaves open is found in it again on every page.
     pub heard: String,
     /// The clinician that was chosen when it was read. Whoever has chosen another one since has answered the question.
     pub heard_with: Option<Uuid>,
-    /// Whether the day that is shown is the right one, although the sentence names another.
-    pub keep: bool,
+    /// The day that it named while another one was shown, until somebody has said which of them is meant.
+    pub asked: Option<Day>,
     pub with: Option<Uuid>,
     pub length: u32,
     pub not_before: String,
@@ -98,7 +117,7 @@ impl Default for Wanted {
             text: String::new(),
             heard: String::new(),
             heard_with: None,
-            keep: false,
+            asked: None,
             with: None,
             length: LENGTH,
             not_before: String::new(),
@@ -124,20 +143,21 @@ impl From<Limits> for Wanted {
                 .unwrap_or(LENGTH),
             not_before: limits.not_before.unwrap_or_default(),
             not_after: limits.not_after.unwrap_or_default(),
+            asked: limits.asked,
             ..Self::default()
         }
     }
 }
 
 impl Wanted {
-    /// What of it can stand in an address.
+    /// What of it can stand in an address. What was typed in place of a time cannot, because it can be anything.
     pub fn limits(&self) -> Limits {
-        let given = |text: &String| (!text.is_empty()).then(|| text.clone());
         Limits {
             with: self.with,
             length: (self.length != LENGTH).then_some(self.length),
-            not_before: given(&self.not_before),
-            not_after: given(&self.not_after),
+            not_before: time(&self.not_before).map(written),
+            not_after: time(&self.not_after).map(written),
+            asked: self.asked,
         }
     }
 
@@ -151,7 +171,8 @@ impl Wanted {
         }
     }
 
-    /// Reads the sentence and fills in the fields. What it does not mention stays as it is there.
+    /// Reads the sentence and fills in the fields. What it does not mention stays as it is there, unless that would leave
+    /// no time at all.
     fn read(&mut self, t: Language, day: &ClinicDay) {
         self.heard.clone_from(&self.text);
         let reading = self.reading(t, day);
@@ -162,10 +183,22 @@ impl Wanted {
         };
         edge(reading.not_before, &mut self.not_before);
         edge(reading.not_after, &mut self.not_after);
+        // "After 2 pm" is no correction of "in the morning". It asks for another time, and the noon that was read before
+        // would leave none.
+        if time(&self.not_after).is_some_and(|end| time(&self.not_before) >= Some(end)) {
+            match (reading.not_before, reading.not_after) {
+                (Edge::At(_), Edge::Unsaid) => self.not_after.clear(),
+                (Edge::Unsaid, Edge::At(_)) => self.not_before.clear(),
+                _ => {}
+            }
+        }
         self.with = reading.with.or(self.with);
         self.length = reading.minutes.unwrap_or(self.length);
         self.heard_with = self.with;
-        self.keep = false;
+        // Which day is meant stays open until somebody says it, whatever else is corrected meanwhile.
+        if let Some(asked) = reading.day {
+            self.asked = (asked != day.day).then_some(asked);
+        }
     }
 
     /// What the sentence said that was read last.
@@ -206,7 +239,7 @@ pub(crate) fn free(day: &ClinicDay, wanted: &Wanted) -> Vec<Slot> {
     }
     let open = day.open();
     let at = |text: &str| time(text).map(|time| clock::moment(day.day, time));
-    let now = (day.day == day.today).then_some(day.now);
+    let now = day.is_today().then_some(day.now);
     let earliest = at(&wanted.not_before).max(now).unwrap_or(open.start);
     let latest = at(&wanted.not_after).unwrap_or(open.end).min(open.end);
     let minutes = SignedDuration::from_mins(i64::from(wanted.length));
@@ -238,7 +271,7 @@ pub(crate) async fn open(
     Asked(shown): Asked<Shown>,
     Asked(limits): Asked<Limits>,
 ) -> Answer {
-    let day = ClinicDay::read(&visit, &shown).await;
+    let day = ClinicDay::read_to_book(&visit, &shown).await;
     still_open(&visit, &shown, day, &Wanted::from(limits), None)
 }
 
@@ -248,15 +281,15 @@ pub(crate) async fn search(
 ) -> Answer<Reply> {
     let t = change.t;
     let shown = change.values.shown(&before);
-    let day = ClinicDay::read(&change, &shown).await;
+    let day = ClinicDay::read_to_book(&change, &shown).await;
     let wanted = &mut change.values;
     let is_new = wanted.text != wanted.heard;
     match (wanted.step, &day) {
         (Step::Read, Ok(day)) => wanted.read(t, day),
         (Step::Enter, Ok(day)) if is_new => wanted.read(t, day),
-        (Step::Keep, _) => wanted.keep = true,
+        (Step::Keep, _) => wanted.asked = None,
         // Whoever turns to another day has seen which one is shown.
-        _ if wanted.day.is_some() => wanted.keep = true,
+        _ if wanted.day.is_some() => wanted.asked = None,
         _ => {}
     }
     let wanted = &change.values;
@@ -319,6 +352,7 @@ pub(crate) fn page(
     let beside = Beside {
         search: Some(panel(visit.t, shown, day.as_ref().ok(), form)),
         question,
+        ..Beside::default()
     };
     schedule::page(visit, shown, day, beside)
 }
@@ -346,7 +380,7 @@ fn panel(t: Language, shown: &Shown, day: Option<&ClinicDay>, form: &Form<'_, Wa
         @for (name, value) in [
             ("heard", wanted.heard.clone()),
             ("heardWith", wanted.heard_with.map(|id| id.to_string()).unwrap_or_default()),
-            ("keep", wanted.keep.to_string()),
+            ("asked", wanted.asked.map(|day| day.to_string()).unwrap_or_default()),
         ] {
             input name=(name) value=(value) hidden;
         }
@@ -384,7 +418,7 @@ fn panel(t: Language, shown: &Shown, day: Option<&ClinicDay>, form: &Form<'_, Wa
                     label: say!(t, "schedule.findAvailable.hide"),
                     icon: Some(Icon::X),
                     variant: ButtonVariant::Ghost,
-                    press: Press::Open(&address(SCHEDULE, shown)),
+                    press: Press::Open(&address(&address(SCHEDULE, shown), &wanted.limits())),
                     ..Button::default()
                 })
             }),
@@ -399,7 +433,7 @@ pub(crate) fn kept<'a, V>(form: &Form<'a, V>, wanted: &'a Wanted) -> Html {
         (form.field("wanted.text", &wanted.text).hidden())
         (form.field("wanted.heard", &wanted.heard).hidden())
         (form.field("wanted.heardWith", &wanted.heard_with).hidden())
-        (form.field("wanted.keep", &wanted.keep).hidden())
+        (form.field("wanted.asked", &wanted.asked).hidden())
         (form.field("wanted.with", &wanted.with).hidden())
         (form.field("wanted.length", &wanted.length).hidden())
         (form.field("wanted.notBefore", &wanted.not_before).hidden())
@@ -489,9 +523,7 @@ fn questions(t: Language, day: &ClinicDay, wanted: &Wanted) -> Html {
             Question::NotBefore(said) => hour(*said, reading.not_before, &wanted.not_before),
             Question::NotAfter(said) => hour(*said, reading.not_after, &wanted.not_after),
         });
-    let other = reading
-        .day
-        .filter(|asked| *asked != day.day && !wanted.keep);
+    let other = wanted.asked.filter(|asked| *asked != day.day);
     html! {
         @for question in open {
             (Alert {

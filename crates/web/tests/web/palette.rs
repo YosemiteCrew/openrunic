@@ -56,6 +56,8 @@ async fn it_opens_from_every_screen_with_the_field_ready() {
         palette.says("Arrow keys move, Enter opens, Escape closes.");
         let field = visitor.find(Role::Combobox.named(SEARCH));
         assert_eq!(field.attribute("aria-controls"), Some("palette-options"));
+        assert_eq!(field.attribute("data-filter"), Some("apart"));
+        assert_eq!(field.attribute("type"), Some("text"));
         assert!(field.attribute("autofocus").is_some());
         assert_eq!(
             visitor.find(Role::Listbox.named("Results")).attribute("id"),
@@ -192,6 +194,9 @@ async fn a_screen_is_found_by_its_name_and_by_what_others_call_it() {
     }
     visitor.press("Audit trail").await;
     assert_eq!(visitor.address(), "/admin/audit");
+    // The letters may stand apart here, because all that comes of it is another page.
+    search(&mut visitor, "fesh").await;
+    assert!(options(&visitor).contains(&"Fee sheet".to_owned()));
 }
 
 #[tokio::test]

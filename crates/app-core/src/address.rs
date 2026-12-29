@@ -38,14 +38,18 @@ pub fn address(path: &str, query: &impl Serialize) -> String {
 /// The most rows the API gives at once.
 pub(crate) const ROWS: usize = 100;
 
-/// Everything that fits `filter`, as many rows of it as there can be on one page, and this page of them.
-pub(crate) fn nth_page(path: &str, filter: &impl Serialize, page: u64) -> String {
+/// Everything that fits `filter`, as many rows of it as there can be on one page, and this page of them. It can be without
+/// what is in charts that are closed to whoever asks.
+pub(crate) fn nth_page(path: &str, filter: &impl Serialize, page: u64, open_only: bool) -> String {
     let mut query = match serde_json::to_value(filter) {
         Ok(Value::Object(fields)) => fields,
         _ => Map::new(),
     };
     query.insert("page".to_owned(), page.into());
     query.insert("pageSize".to_owned(), ROWS.into());
+    if open_only {
+        query.insert("leaveOutClosed".to_owned(), true.into());
+    }
     address(path, &query)
 }
 

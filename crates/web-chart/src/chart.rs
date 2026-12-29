@@ -7,6 +7,7 @@ use openrunic_api_inbox::documents::DocumentAnswer;
 use openrunic_api_inbox::path as inbox;
 use openrunic_api_orders::path as orders;
 use openrunic_api_orders::results::ReportAnswer;
+use openrunic_api_patients::appointments::AppointmentAnswer;
 use openrunic_app_core::{Answer, Asked, Command, Id, Page, Visit, address};
 use openrunic_i18n::{Language, Message, message, say};
 use openrunic_ui::{Button, ButtonVariant, Card, Column, EmptyState, Icon, Press, Size};
@@ -201,7 +202,8 @@ fn count(chart: &Chart, tab: Tab) -> Option<usize> {
             .as_ref()
             .ok()
             .map(|reports| results::count(reports)),
-        Tab::Medications => rows(&record.medicines),
+        // The section has a table for what they take and one for what was prescribed here.
+        Tab::Medications => Some(rows(&record.medicines)? + rows(&record.prescriptions)?),
         Tab::Documents => rows(&chart.documents),
         Tab::Problems => rows(&record.problems),
         Tab::Allergies => rows(&record.allergies),
@@ -209,9 +211,35 @@ fn count(chart: &Chart, tab: Tab) -> Option<usize> {
     }
 }
 
+/// Whether nothing at all is known, and nobody expects them today. It takes every list of the chart to say so: one that
+/// did not come may have something in it.
+async fn is_blank(visit: &Visit, chart: &Chart) -> Answer<bool> {
+    fn is_empty<T>(rows: &Answer<Vec<T>>) -> bool {
+        rows.as_ref().is_ok_and(Vec::is_empty)
+    }
+    let (record, today) = (&chart.record, today(visit));
+    let is_nobody_expected = |booked: &Vec<AppointmentAnswer>| {
+        let mut days = booked.iter().map(|one| one.start.day());
+        days.all(|day| day != today)
+    };
+    // These three have no number, and every other section is a list.
+    let mut lists = TABS
+        .iter()
+        .filter(|one| !matches!(one.tab, Tab::Summary | Tab::CareTeam | Tab::Vitals));
+    let has_nothing = lists.all(|one| count(chart, one.tab) == Some(0))
+        && record.statements.as_ref().is_none_or(is_empty)
+        && record.appointments.as_ref().is_ok_and(is_nobody_expected);
+    // The vital signs are only read here when they alone could say otherwise.
+    Ok(has_nothing
+        && is_empty(&or_missing(
+            vitals::measured(visit, record.patient.id).await,
+        )?))
+}
+
 async fn panel(visit: &Visit, chart: &Chart, tab: Tab) -> Answer<Html> {
     let (t, record) = (visit.t, &chart.record);
     match tab {
+        Tab::Summary if is_blank(visit, chart).await? => Ok(nothing(t, &NO_HISTORY)),
         Tab::Summary => {
             // Three values are shown there, and every report has one at least.
             let newest = chart.reports.as_ref().map_err(Clone::clone).map(|reports| {
@@ -247,13 +275,13 @@ async fn panel(visit: &Visit, chart: &Chart, tab: Tab) -> Answer<Html> {
                 },
             )
         }
-        Tab::Medications => medicines::panel(visit, record, &chart.staff).await,
+        Tab::Medications => medicines::panel(visit, record, &chart.staff),
         Tab::Documents => list(
             visit,
             say!(t, "chart.subject.documents"),
             &chart.documents,
             |filed| match filed.is_empty() {
-                true => nothing(t, &NO_DOCUMENTS),
+                true => no_documents(t),
                 false => documents::panel(visit, filed),
             },
         ),
@@ -302,7 +330,7 @@ pub(crate) struct Nothing {
     pub variant: ButtonVariant,
 }
 
-pub(crate) const NO_HISTORY: Nothing = Nothing {
+const NO_HISTORY: Nothing = Nothing {
     icon: Icon::NotebookPen,
     title: message!("chart.empty.summary.title"),
     message: message!("chart.empty.summary.message"),
@@ -329,15 +357,6 @@ const NO_RESULTS: Nothing = Nothing {
     variant: ButtonVariant::Secondary,
 };
 
-const NO_DOCUMENTS: Nothing = Nothing {
-    icon: Icon::FileText,
-    title: message!("chart.empty.documents.title"),
-    message: message!("chart.empty.documents.message"),
-    action: message!("chart.empty.documents.action"),
-    address: "/inbox",
-    variant: ButtonVariant::Secondary,
-};
-
 pub(crate) fn nothing(t: Language, nothing: &Nothing) -> Html {
     html! {
         (EmptyState {
@@ -352,6 +371,18 @@ pub(crate) fn nothing(t: Language, nothing: &Nothing) -> Html {
                     ..Button::default()
                 })
             }),
+        })
+    }
+}
+
+/// No page adds a document yet, so there is none to go on to.
+fn no_documents(t: Language) -> Html {
+    html! {
+        (EmptyState {
+            icon: Some(Icon::FileText),
+            title: say!(t, "chart.empty.documents.title"),
+            message: say!(t, "chart.empty.documents.message"),
+            ..EmptyState::default()
         })
     }
 }

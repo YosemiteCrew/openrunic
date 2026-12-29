@@ -184,10 +184,10 @@ fn drawer(t: Language, shown: &Shown, user: &UserAnswer, directory: &Directory) 
             names.join(", ")
         }
     };
-    let last = user.last_login_at.map_or_else(
-        || say!(t, "admin.users.neverActive").to_owned(),
-        |at| format::moment(t, *at),
-    );
+    // Nothing notes it down yet, so it says nothing about the person when there is none.
+    let last = user
+        .last_login_at
+        .map_or_else(|| unknown().to_owned(), |at| format::moment(t, *at));
     let facts = [
         Line::new(say!(t, "admin.users.detail.roles"), html! { (roles) }),
         Line::new(

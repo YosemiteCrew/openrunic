@@ -9,6 +9,7 @@ mod queue;
 mod reading;
 mod results;
 mod stream;
+mod written;
 
 use axum::Router;
 use axum::routing::get;

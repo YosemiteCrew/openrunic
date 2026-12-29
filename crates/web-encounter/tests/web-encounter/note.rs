@@ -108,7 +108,7 @@ async fn every_block_is_a_field_with_its_text_and_says_what_belongs_there() {
         ),
         (
             "Objective",
-            "Measurements and examination. Vitals flow in from rooming.",
+            "Measurements and examination. Vital signs are recorded in the chart.",
         ),
         (
             "Assessment",

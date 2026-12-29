@@ -1,5 +1,7 @@
 //! Taking a payment.
 
+use std::collections::BTreeSet;
+
 use openrunic_api_payments::path;
 use openrunic_app_core::testing::{Role, Visitor};
 use openrunic_database::Filter;
@@ -220,6 +222,8 @@ async fn whoever_has_paid_everything_stays_on_the_page_and_has_no_open_visits() 
 async fn two_statements_of_one_patient_are_paid_together() {
     let office = office().await;
     let (older, newer) = (office.statement(8_450).await, office.statement(3_800).await);
+    // Another program may write the three letters of a currency small. It is the same money.
+    office.writes_in("usd", newer.id).await;
     let mut visitor = office.at(PAYMENTS).await;
     choose(&mut visitor, "Patientsson, Tess $122.50").await;
     assert_eq!(
@@ -287,6 +291,102 @@ async fn another_patient_clears_the_amounts_and_keeps_the_method() {
     );
     assert_eq!(visitor.find("Check number").value(), "");
     assert!(visitor.find(Role::Radio.named("Check")).is_on());
+}
+
+/// Somebody who counts the cash of a morning types one payment after the other, and says only once that it is cash.
+#[tokio::test]
+async fn the_method_stays_for_the_next_payment_and_no_name_is_in_the_address() {
+    let office = office().await;
+    let mut visitor = office.at(PAYMENTS).await;
+    visitor.choose("Payment method", "Cash");
+    visitor.fill("Amount", "50");
+    visitor.press(OLDEST).await;
+    visitor.press(TAKE).await;
+    visitor.find(Role::Dialog).says("Cash");
+    visitor.press("Close").await;
+    assert!(visitor.find("Cash").is_on());
+    let address = visitor.address();
+    assert!(address.contains("method=CASH"), "{address}");
+    assert!(!address.contains("Stubbins"), "{address}");
+
+    choose(&mut visitor, FAKELEY).await;
+    assert!(visitor.find("Cash").is_on());
+    visitor.fill("Amount", "33");
+    visitor.press(OLDEST).await;
+    visitor.press(TAKE).await;
+    let payment = office.payments().await.pop().unwrap();
+    assert_eq!(
+        (payment.amount_cents, payment.method),
+        (3_300, PaymentMethod::Cash)
+    );
+}
+
+/// The number belongs to one check, and the next one has another.
+#[tokio::test]
+async fn after_a_check_the_next_payment_is_one_as_well_and_asks_for_its_number() {
+    let mut visitor = office().await.at(PAYMENTS).await;
+    visitor.choose("Payment method", "Check");
+    visitor.leave("Check").await;
+    visitor.fill("Check number", "10442");
+    visitor.fill("Amount", "50");
+    visitor.press(OLDEST).await;
+    visitor.press(TAKE).await;
+    visitor.press("Close").await;
+    assert!(visitor.find(Role::Radio.named("Check")).is_on());
+    assert_eq!(visitor.find("Check number").value(), "");
+    assert_eq!(visitor.find("Amount").value(), "");
+}
+
+/// Anybody can write an address. A way to pay that the desk does not take is none, and then it is a card as always.
+#[tokio::test]
+async fn an_address_chooses_only_a_method_that_the_desk_takes() {
+    let office = office().await;
+    let card = "Card keyed at the desk";
+    for (address, method) in [
+        ("", card),
+        ("?method=CARD", card),
+        ("?method=CASH", "Cash"),
+        ("?method=CHECK", "Check"),
+        ("?method=ACH", card),
+        ("?method=made-up", card),
+    ] {
+        let visitor = office.at(&format!("{PAYMENTS}{address}")).await;
+        let radios = visitor.all(Role::Radio);
+        let on: Vec<_> = radios.iter().filter(|radio| radio.is_on()).collect();
+        assert_eq!(on.len(), 1, "{address}");
+        assert_eq!(on[0].name(), method, "{address}");
+    }
+}
+
+/// Whatever somebody types while an answer is on its way belongs to the visit, and not to the place where its row stood.
+#[tokio::test]
+async fn every_row_and_its_amount_say_which_visit_they_are_about() {
+    let office = office().await;
+    let biller = office.demo.signed_in_as("biller");
+    let mut visitor = office.at(PAYMENTS).await;
+    for (payer, balance) in [("Stubbins, Dummonde $310.00", 31_000), (FAKELEY, 3_300)] {
+        choose(&mut visitor, payer).await;
+        let lines = path::statement_lines(office.statement(balance).await.id);
+        let lines: Value = biller.get(&lines).await.json().unwrap();
+        let visits = lines["data"].as_array().unwrap().iter();
+        let visits = visits.map(|line| {
+            let visit = line["encounterId"].as_str().unwrap();
+            [format!("visit-{visit}"), format!("tender-{visit}-amount")]
+        });
+        let rows = visitor
+            .find(Role::Table.named("Open visits"))
+            .all(Role::Row);
+        // The first one has the names of the columns.
+        let rows = rows[1..].iter().map(|row| {
+            let amount = row.all(Role::SpinButton).remove(0);
+            [row, &amount].map(|one| one.attribute("id").unwrap_or_default().to_owned())
+        });
+        assert_eq!(
+            rows.collect::<BTreeSet<_>>(),
+            visits.collect::<BTreeSet<_>>(),
+            "{payer}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -682,17 +782,20 @@ async fn an_older_receipt_opens_over_what_is_typed_and_closes_without_losing_it(
     assert_eq!(visitor.find("Amount").value(), "50");
 }
 
-/// To choose how somebody pays is something to lose as well.
+/// To choose how somebody pays is something to lose as well. An address can say it, so the way to a receipt is one.
 #[tokio::test]
 async fn an_older_receipt_opens_over_the_method_that_was_chosen() {
     let mut visitor = office().await.at(PAYMENTS).await;
     visitor.choose("Payment method", "Cash");
     visitor.leave("Cash").await;
-    let buttons = visitor.all(Role::Button).into_iter();
-    let mut names = buttons.map(|button| button.name());
+    let links = visitor.all(Role::Link).into_iter();
+    let mut names = links.map(|link| link.name());
     let receipt = names.find(|name| name.contains("RCP-70412")).unwrap();
     visitor.press(receipt.as_str()).await;
-    visitor.press("Close").await;
+    visitor.press(Role::Link.named("Close")).await;
+    assert!(visitor.find("Cash").is_on());
+    visitor.press("Open the last receipt").await;
+    visitor.press(Role::Link.named("Close")).await;
     assert!(visitor.find("Cash").is_on());
 }
 

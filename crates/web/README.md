@@ -58,13 +58,13 @@ letter. There is no pattern on purpose: what only looks like a public page is no
 ## What a page can put into the frame
 
 The fields of `openrunic_app_core::Page` are the places. `controls` is left of the palette in the top
-bar, `actions` beside the heading, `rail` in the column at the right, and `commands` first in the
-palette. A place that is empty is not there.
+bar, `actions` beside the heading, `rail` in the column at the right, and `commands` last in the
+palette, below the screens. A place that is empty is not there.
 
 Something that belongs to every page, such as the assistant, is not a field of a page. It is in
 `frame::around`: what opens it stands in the top bar before the button of the palette, and what is opened
 beside `main` in `.or-app__body`. The frame asks the API whether there is an assistant, and an API that
-does not answer must not take the page with it.
+does not answer must not take the page with it, nor a conversation that is open there.
 
 `navigation::screen` gives a name to what somebody has open: the place in the navigation, and the record
 that the address is about. The assistant stays open for as long as that name is the same.
@@ -75,6 +75,10 @@ It opens with a button, or with Cmd or Ctrl and K. The areas and the commands of
 the start, and the program in the browser finds them without asking. Patients come from the server,
 which gets what was typed in the body of a request and never in an address. Without the program the same
 field leads to a page with the same results.
+
+The letters of what somebody types may stand apart in the name of a screen, so "fesh" finds "Fee sheet": all that comes
+of a wrong one is another page. A command that does something or saves a file is only found when what is typed stands in
+its name or its other words as it is.
 
 ## Sign in
 

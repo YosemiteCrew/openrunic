@@ -86,9 +86,12 @@ says that it is there already.
 **Nobody signs what they have not seen.** When a colleague has changed an order since it was opened, the page shows
 what it says now and waits for another press. One that a colleague has signed or cancelled leaves the list, and the
 page says so, because what stood there is not what was recorded. When it was signed just as it stood there, only the
-answer to the first press got lost, and it goes on.
+answer to the first press got lost, and it goes on. What a colleague changes in the moment between that look and the
+signature is not noticed.
 
 **What is noted about an order stays in it.** The page shows it, and the reason why it is needed again goes below.
+Nobody is asked why an order is cancelled, so the list of orders shows the diagnoses of a cancelled one like those of
+any other, and its note under its own name.
 
 **Nothing is signed on half of the facts.** When the ledger does not answer nobody can say whether it was ordered
 before, and when the record of the patient does not come nobody can see for whom it is. The page says which of the two
@@ -98,8 +101,14 @@ is missing, and the list stays.
 after the second. The list has a button for that, and says after a day that nobody has confirmed an order that went
 out.
 
+**One closed chart does not hide the orders of the others.** The list is about the whole practice, and nobody looks
+after everybody. It has the orders in the charts that whoever is signed in may open, and below them how many are in
+closed ones and who can open those. When all of them are, it does not say that there are none.
+
 **The catalogue is a list in the code,** with the specimen and the laboratory of each order. A practice that wants
-its own needs a table for it.
+its own needs a table for it. What somebody types has to stand in the name, the code, the kind or the other words of an
+order as it is, because Enter puts the first one on the list. The program in the browser and this server compare it
+with the same function, `openrunic_client::options::closeness`.
 
 ## Tests
 

@@ -5,15 +5,25 @@
 
 use crate::text::{is_space, trimmed};
 
+/// How what somebody types has to stand in an entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Letters {
+    /// As it was typed. This is the ordinary case, because Enter chooses the closest entry, and that
+    /// one has to say what somebody typed.
+    Together,
+    /// In the same order, also with others between them, so that "fesh" finds "Fee sheet". Only for
+    /// an entry that opens a page: the wrong page is soon left again.
+    Apart,
+}
+
 /// How closely an entry answers what was typed: the lower, the closer. `None` means that it does
 /// not, and that it is left out.
 ///
-/// `label` is what the entry says and `words` are more words it can be found by. The letters only
-/// have to appear in the right order, so "fesh" finds "Fee sheet", but such an entry never comes
-/// before one that starts with what was typed. A list that jumps about is worse than one that
-/// never moves.
+/// `label` is what the entry says and `words` are more words it can be found by. One in which the
+/// letters stand apart never comes before one that says what was typed. A list that jumps about is
+/// worse than one that never moves.
 #[must_use]
-pub fn closeness(label: &str, words: &str, typed: &str) -> Option<u8> {
+pub fn closeness(label: &str, words: &str, letters: Letters, typed: &str) -> Option<u8> {
     let typed = trimmed(typed).to_lowercase();
     let label = label.to_lowercase();
     let everything = format!("{label} {}", words.to_lowercase());
@@ -25,7 +35,7 @@ pub fn closeness(label: &str, words: &str, typed: &str) -> Option<u8> {
         Some(1)
     } else if everything.contains(&typed) {
         Some(2)
-    } else if appear_in_order(&typed, &everything) {
+    } else if letters == Letters::Apart && appear_in_order(&typed, &everything) {
         Some(3)
     } else {
         None
@@ -39,17 +49,20 @@ fn appear_in_order(letters: &str, text: &str) -> bool {
         .all(|letter| text.any(|character| character == letter))
 }
 
-/// The entries that answer what was typed, closest first, as places in the given order. Entries
-/// that answer equally well keep that order, so the second one is always the same one.
+/// The entries that answer what was typed, closest first, as places in the given order. Each says
+/// what [`closeness`] asks of it. Entries that answer equally well keep that order, so the second
+/// one is always the same one.
 #[must_use]
 pub fn answering<'a>(
-    entries: impl IntoIterator<Item = (&'a str, &'a str)>,
+    entries: impl IntoIterator<Item = (&'a str, &'a str, Letters)>,
     typed: &str,
 ) -> Vec<usize> {
     let mut found: Vec<(u8, usize)> = entries
         .into_iter()
         .enumerate()
-        .filter_map(|(place, (label, words))| Some((closeness(label, words, typed)?, place)))
+        .filter_map(|(place, (label, words, letters))| {
+            Some((closeness(label, words, letters, typed)?, place))
+        })
         .collect();
     found.sort_unstable();
     found.into_iter().map(|(_, place)| place).collect()

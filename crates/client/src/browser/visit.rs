@@ -12,7 +12,7 @@ use web_sys::{
 use super::asking::{UNASKED, ask, entries, files, read_page, written};
 use super::change::change;
 use super::dialogs::{self, Place};
-use super::fields::{Change, Fields, Sent, empty, sent};
+use super::fields::{Change, Fields, Sent, empty, is_written, sent};
 use super::live::{self, saving};
 use super::marks::{Busy, Slow, is_busy};
 use super::page::{
@@ -91,16 +91,17 @@ pub struct Arrived {
     page: Document,
 }
 
-impl Answer {
+impl Arrived {
     /// Whether what was sent is done. The server leads to another page then. A page in answer to the form itself is
     /// about what was sent: a mistake, or a question that comes before anything is done. Only a form that saves
     /// itself is answered with its own page when all of it is saved.
     fn is_done(&self, visit: &Visit) -> bool {
-        let Self::Page(page) = self else { return false };
         let saves = || visit.form.as_ref().is_some_and(saving::saves);
-        page.status < 400 && (page.is_redirected || saves())
+        self.status < 400 && (self.is_redirected || saves())
     }
+}
 
+impl Answer {
     /// The status, if this is a page of ours.
     pub fn status(&self) -> Option<u16> {
         match self {
@@ -180,6 +181,9 @@ struct State {
     /// The server has other files than this page was made with, so the browser has to load the
     /// next one.
     is_outdated: Cell<bool>,
+    /// This page came in answer to a form that is not done, and asking for its address brings another one. What somebody
+    /// has put together on it is nowhere else.
+    is_only_here: Cell<bool>,
 }
 
 thread_local! {
@@ -510,7 +514,7 @@ pub fn was_left(visit: &Visit) -> bool {
 
 /// Does what the answer to a change asks for after somebody has gone on to something else.
 async fn look_back(visit: &Visit, answer: Answer) {
-    let is_done = answer.is_done(visit);
+    let is_done = matches!(&answer, Answer::Page(page) if page.is_done(visit));
     let is_there = visit.form.as_ref().is_some_and(|form| form.is_connected());
     if is_there && !(is_done && is_awaited()) {
         // Whoever still has the form in front of them waits for this after all, and the next page
@@ -627,6 +631,28 @@ pub async fn take_in(visit: &Visit, answer: Answer) {
     }
 }
 
+/// Takes in what came for a form that stands beside what somebody is doing, such as a question. A page is only shown
+/// when nothing gets lost with the one that is there. What is no page is never left to the browser: it would show it
+/// when somebody asks the next time, and they may have typed something by then.
+pub async fn take_in_beside(visit: &Visit, answer: Answer) {
+    let Answer::Page(arrived) = answer else {
+        connection::lost(false).await;
+        connection::come_into_view();
+        return;
+    };
+    let written = Fields::note(&document(), &Change::default()).without(&visit.sent);
+    let is_only_here = STATE.with(|state| state.is_only_here.get());
+    if saving::is_in_the_way_of(visit) {
+        // The form that is in the way has words of its own, and they are in the window.
+        connection::held_back().await;
+    } else if is_only_here || written.are_lost_in(&arrived.page) {
+        connection::held_back().await;
+        connection::come_into_view();
+    } else {
+        show(visit, &arrived);
+    }
+}
+
 /// The page stays. Whoever went back or forward is at the other entry already, so the browser is led to the one of this
 /// page again. Going back once more then leads where it should have led before.
 pub fn stay() {
@@ -667,7 +693,23 @@ pub fn show(visit: &Visit, arrived: &Arrived) {
     if is_awaited {
         connection::answered(visit.number);
     }
-    if !visit.into.is_empty() && has_part(&visit.into, page) {
+    let is_part = !visit.into.is_empty() && has_part(&visit.into, page);
+    let is_checked = visit.reason == Reason::Checking;
+    let is_open = if is_checked {
+        // A form that is looked over at its own address gets a page that has what was typed as if the server had it, and
+        // no address brings that page again.
+        is_kept && !is_part && is_written(&visit.sent)
+    } else {
+        // What a form that saves itself has open is known without this, and it is over as soon as that is saved.
+        let saves = visit.form.as_ref().is_some_and(saving::saves);
+        visit.is_change() && !saves && !arrived.is_done(visit)
+    };
+    let is_the_same = is_part || is_checked;
+    STATE.with(|state| {
+        let is_only_here = is_open || is_the_same && state.is_only_here.get();
+        state.is_only_here.set(is_only_here);
+    });
+    if is_part {
         super::prepare(page);
         show_part(&visit.into, page, &change, visit.pressed.as_ref());
         return;

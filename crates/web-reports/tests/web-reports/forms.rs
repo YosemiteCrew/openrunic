@@ -1,6 +1,6 @@
 //! The forms of the practice and the builder.
 
-use openrunic_api_forms::path::{DEFINITIONS, definition};
+use openrunic_api_forms::path::{DEFINITIONS, SUBMISSIONS, definition};
 use openrunic_api_platform::path::ME;
 use openrunic_app_core::testing::{Element, Role, Visitor};
 use openrunic_database::tables::forms::{FormStatus, FormSubmission};
@@ -202,6 +202,11 @@ async fn an_answer_is_graphed_only_when_somebody_wants_it() {
     let mut visitor = practice.at("clinician", DRAFT).await;
     press(&mut visitor, "Add Scale").await;
     assert_eq!(whole(&visitor, "Scale"), "Scale scale Graphable");
+    let mark = visitor.find(Role::Checkbox.named("Graphable"));
+    assert_eq!(
+        mark.description(),
+        "No graph shows these answers yet. The mark is kept with the form."
+    );
     visitor.untick(Role::Checkbox.named("Graphable"));
     visitor.press("Save field").await;
     assert_eq!(whole(&visitor, "Scale"), "Scale scale");
@@ -640,10 +645,9 @@ async fn what_the_builder_cannot_add_is_shown_and_stays_as_it_is() {
     assert_eq!(kept(&practice, "sports-physical", "seasons").await, seasons);
 }
 
-#[tokio::test]
-async fn a_form_without_a_field_says_what_to_do() {
-    let (api, _, mut visitor) = nothing_yet("admin").await;
-    let blank = json!({
+/// A form that nobody has put anything into.
+fn blank() -> Value {
+    json!({
         "id": "00000000-0000-4000-8000-000000000001",
         "key": "blank",
         "version": 1,
@@ -658,8 +662,13 @@ async fn a_form_without_a_field_says_what_to_do() {
         "retiredAt": null,
         "createdAt": "2026-08-11T08:00:00.000Z",
         "updatedAt": "2026-08-11T08:00:00.000Z",
-    });
-    api.answers("GET", DEFINITIONS, &rows_of(&[blank]));
+    })
+}
+
+#[tokio::test]
+async fn a_form_without_a_field_says_what_to_do() {
+    let (api, _, mut visitor) = nothing_yet("admin").await;
+    api.answers("GET", DEFINITIONS, &rows_of(&[blank()]));
     visitor.open("/admin/forms").await;
     visitor.sees("There are no fields yet. Add the first one from the field types.");
     let form = visitor.find(Role::Combobox.named("Form"));
@@ -668,6 +677,21 @@ async fn a_form_without_a_field_says_what_to_do() {
     visitor.open("/admin/forms?preview=portal").await;
     assert_eq!(visitor.status(), 200);
     visitor.sees("Preview: A blank one");
+}
+
+/// None of them is shown here, so whose they are makes no difference.
+#[tokio::test]
+async fn answers_in_closed_charts_count_as_well() {
+    let (api, _, mut visitor) = nothing_yet("admin").await;
+    api.answers("GET", DEFINITIONS, &rows_of(&[blank()]));
+    let mut answers = rows_of(&[]);
+    answers["page"]["total"] = json!(2);
+    answers["leftOut"] = json!(3);
+    api.answers("GET", SUBMISSIONS, &answers);
+    visitor.open("/admin/forms").await;
+    visitor.sees("5 responses");
+    let asked = api.took("GET", SUBMISSIONS).address;
+    assert!(asked.contains("leaveOutClosed=true"), "{asked}");
 }
 
 #[tokio::test]

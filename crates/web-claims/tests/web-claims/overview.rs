@@ -1,8 +1,8 @@
 //! The first page of billing.
 
-use openrunic_api_claims::path::{CLAIMS, REMITTANCES};
-use openrunic_app_core::testing::Role;
-use openrunic_database::tables::financial::{Claim, ClaimStatus};
+use openrunic_api_claims::path::{CLAIMS, REMITTANCES, post_remittance};
+use openrunic_app_core::testing::{Role, Visitor};
+use openrunic_database::tables::financial::{Claim, ClaimStatus, Remittance, RemittanceStatus};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -33,6 +33,46 @@ async fn every_number_says_what_to_make_of_it() {
     let denied: i64 = denied.map(|one| i64::from(one.total_charged_cents)).sum();
     assert_eq!(denied, 23_600);
     assert_eq!(amounts(&strip.text())[0], denied);
+}
+
+/// Posting hands the money out. What the payer refused or paid too little for is still somebody's work afterwards, and the
+/// page behind this number still lists it.
+#[tokio::test]
+async fn an_exception_counts_until_it_is_settled_and_not_until_it_is_posted() {
+    let office = office().await;
+    let mut visitor = office.biller(BILLING).await;
+    let counted = |visitor: &Visitor| {
+        let strip = visitor.find(Role::Region.named("Today's revenue cycle"));
+        strip.says("Remittance exceptions4");
+        strip.says("Needs a decision");
+        visitor.does_not_see("All posted");
+    };
+    counted(&visitor);
+    let biller = office.demo.signed_in_as("biller");
+    let remittances = office.every::<Remittance>().await;
+    let mut open = remittances;
+    open.retain(|one| one.status != RemittanceStatus::Posted);
+    assert_eq!(open.len(), 3);
+    for one in open {
+        let there = post_remittance(one.id);
+        assert_eq!(biller.post(&there, &json!({})).await.status, 200);
+    }
+    visitor.reload().await;
+    counted(&visitor);
+}
+
+#[tokio::test]
+async fn a_rejected_claim_is_money_to_go_after_like_a_denied_one() {
+    let office = office().await;
+    let rejected = office.claim("CLM-24098").await;
+    office
+        .changes(&rejected, json!({ "status": "REJECTED" }))
+        .await;
+    let visitor = office.biller(BILLING).await;
+    let strip = visitor.find(Role::Region.named("Today's revenue cycle"));
+    strip.says("Denied or rejected");
+    strip.says("3 claims");
+    assert_eq!(amounts(&strip.text())[0], 23_600 + 18_600);
 }
 
 #[tokio::test]

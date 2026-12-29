@@ -20,6 +20,7 @@ openrunic-api-orders.workspace = true
 openrunic-api-patients.workspace = true
 openrunic-api-platform.workspace = true
 openrunic-app-core.workspace = true
+openrunic-client.workspace = true
 openrunic-database.workspace = true
 openrunic-i18n.workspace = true
 openrunic-schema.workspace = true

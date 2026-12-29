@@ -130,7 +130,7 @@ async fn policies(visit: &Visit, patient: Uuid) -> Answer<Vec<Policy>> {
     Ok(in_order(coverages, Instant::from(visit.now).day()))
 }
 
-/// A policy that changes places with the one next to it.
+/// A policy that moves to another place in the order.
 struct Move<'a> {
     coverage: &'a CoverageAnswer,
     /// The rank that it gets.
@@ -140,33 +140,45 @@ struct Move<'a> {
 }
 
 impl<'a> Move<'a> {
-    /// One that is over has no place, and the first and the last have a neighbour on one side only.
+    /// It gets the next rank in that direction. There are three, and every policy after the third has the last one. So
+    /// one that moves up goes past all that have the same as it has. Nothing moves past the first or the last rank, and
+    /// one that is over has no place.
     fn of(policies: &'a [Policy], id: Uuid, up: bool) -> Option<Self> {
         let current = policies.iter().filter(|policy| !policy.is_over);
         let mut order: Vec<_> = current.map(|policy| &policy.coverage).collect();
         let from = order.iter().position(|coverage| coverage.id == id)?;
-        let place = if up { from.checked_sub(1)? } else { from + 1 };
-        if place >= order.len() || rank(place) == rank(from) {
-            return None;
-        }
-        order.swap(from, place);
+        let is_other = |place: &usize| rank(*place) != rank(from);
+        let place = if up {
+            (0..from).rev().find(is_other)?
+        } else {
+            Some(from + 1).filter(|place| *place < order.len() && is_other(place))?
+        };
+        let coverage = order.remove(from);
+        order.insert(place, coverage);
         Some(Self {
-            coverage: order.get(place)?,
+            coverage,
             to: rank(place),
             order,
         })
     }
 }
 
+/// Whose policies these are. The list of patients leads here also when the chart is closed to whoever asks.
+async fn insured(visit: &Visit, id: Uuid) -> Answer<PatientAnswer> {
+    let subject = say!(visit.t, "chart.boundary.patient.subject");
+    let found = visit.get(&patient(id)).await;
+    found.map_err(|failure| failure.in_a_chart(subject))
+}
+
 pub(crate) async fn show(visit: Visit, Id(id): Id) -> Answer {
-    let patient: PatientAnswer = visit.get(&patient(id)).await?;
+    let patient = insured(&visit, id).await?;
     let policies = policies(&visit, id).await;
     let (question, none) = (Question::default(), Mistakes::default());
     page(&visit, &patient, policies, &question, &none).await
 }
 
 pub(crate) async fn act(Id(id): Id, change: Change<Question>) -> Answer<Reply> {
-    let patient: PatientAnswer = change.get(&patient(id)).await?;
+    let patient = insured(&change, id).await?;
     let sent = &change.values;
     let none = Mistakes::default();
     let mut found = policies(&change, id).await;
@@ -200,7 +212,7 @@ pub(crate) async fn act(Id(id): Id, change: Change<Question>) -> Answer<Reply> {
     change.ask(page(&change, &patient, found, sent, &none).await?)
 }
 
-/// Lets a policy and the one next to it change places.
+/// Moves a policy up or down in the order.
 ///
 /// Every policy gets the rank of its place, and not the one its neighbour had. Two can have the same: they were entered
 /// like that, or only the first of two changes was saved. Moving one of them puts that right.
@@ -376,7 +388,7 @@ fn about(visit: &Visit, patient: &PatientAnswer, policies: &[Policy], names: &Na
             body: html! {
                 p class="or-small" {
                     span class="or-mono" { (format::mrn(&patient.mrn)) }
-                    " · " (format::age(t, patient.birth_date, today))
+                    " · " (format::age(t, patient.birth_date, patient.deceased_at, today))
                     " · " (say!(t, "insurance.screen.born", date = born))
                 }
                 @if let Some(pronouns) = &patient.pronouns { p class="or-small" { (pronouns) } }
@@ -650,81 +662,4 @@ fn status(visit: &Visit, policy: &Policy) -> Answer<Html> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{Step, in_order, place, verdict};
-    use openrunic_api_claims::coverage::{CoverageAnswer, EligibilityAnswer};
-    use openrunic_database::tables::registration::CoverageRank;
-    use openrunic_i18n::Language;
-    use serde_json::json;
-    use uuid::Uuid;
-
-    #[test]
-    fn an_answer_is_a_word_with_its_colour() {
-        let coverage = json!({
-            "id": Uuid::from_u128(1), "patientId": Uuid::from_u128(2), "payerId": Uuid::from_u128(3),
-            "rank": "PRIMARY", "status": "ACTIVE", "memberId": "M-1", "acceptAssignment": true,
-            "subscriber": { "relationshipCode": "self" },
-            "createdAt": "2026-01-02T03:04:05.000Z", "updatedAt": "2026-01-02T03:04:05.000Z",
-        });
-        let ended = json!({ "effectiveTo": "2026-08-11" });
-        let answer = |eligible: bool| {
-            let answer = json!({
-                "coverageId": Uuid::from_u128(1), "patientId": Uuid::from_u128(2),
-                "payerId": Uuid::from_u128(3), "serviceDate": "2026-08-12", "eligible": eligible,
-                "rank": "PRIMARY", "status": "ACTIVE", "memberId": "M-1", "reasons": [],
-                "determination": "local", "determinedAt": "2026-08-12T10:20:00.000Z",
-            });
-            Some(Ok(
-                serde_json::from_value::<EligibilityAnswer>(answer).unwrap()
-            ))
-        };
-        for (is_over, answer, word, colour) in [
-            (false, None, "Not verified", "neutral"),
-            (false, answer(true), "Coverage active", "success"),
-            (false, answer(false), "Not covered today", "danger"),
-            (true, answer(false), "Coverage terminated", "danger"),
-        ] {
-            let mut coverage = coverage.clone();
-            if is_over {
-                coverage["effectiveTo"] = ended["effectiveTo"].clone();
-            }
-            let coverage: CoverageAnswer = serde_json::from_value(coverage).unwrap();
-            let mut policies = in_order(vec![coverage], "2026-08-12".parse().unwrap());
-            policies[0].asked = answer;
-            let badge = verdict(Language::En, &policies[0]).into_string();
-            assert!(badge.contains(word), "{badge}");
-            assert!(badge.contains(colour), "{badge}");
-        }
-    }
-
-    #[test]
-    fn payers_are_asked_in_the_order_of_their_ranks() {
-        let mut ranks = [
-            CoverageRank::Tertiary,
-            CoverageRank::Primary,
-            CoverageRank::Secondary,
-        ];
-        ranks.sort_by_key(|rank| place(*rank));
-        assert_eq!(
-            ranks,
-            [
-                CoverageRank::Primary,
-                CoverageRank::Secondary,
-                CoverageRank::Tertiary
-            ]
-        );
-    }
-
-    #[test]
-    fn a_step_names_its_policy_and_nothing_else_is_one() {
-        let id = Uuid::from_u128(7);
-        let read = |text: String| Step::try_from(text).ok();
-        assert_eq!(read(format!("verify {id}")), Some(Step::Verify(id)));
-        assert_eq!(read(format!("up {id}")), Some(Step::Up(id)));
-        assert_eq!(read(format!("down {id}")), Some(Step::Down(id)));
-        assert_eq!(read("verify-all".to_owned()), Some(Step::VerifyAll));
-        for wrong in ["verify", "up 7", "delete", ""] {
-            assert_eq!(read(wrong.to_owned()), None, "{wrong}");
-        }
-    }
-}
+mod tests;

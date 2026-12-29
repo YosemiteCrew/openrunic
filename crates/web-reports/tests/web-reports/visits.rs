@@ -22,6 +22,7 @@ async fn visits(practice: &Practice, first: &str, last: &str) -> Vec<Appointment
     let (first, last) = (first.parse().unwrap(), last.parse().unwrap());
     let mut visits = practice.rows::<Appointment>().await;
     let came = [
+        AppointmentStatus::Arrived,
         AppointmentStatus::CheckedIn,
         AppointmentStatus::Roomed,
         AppointmentStatus::InProgress,
@@ -360,6 +361,33 @@ async fn a_long_report_shows_its_beginning_and_sums_up_all_of_it() {
     assert_eq!(file.lines().count(), 102);
 }
 
+/// Whoever has come is a visit, also when they have left again before anybody has checked them in.
+#[tokio::test]
+async fn whoever_has_arrived_is_in_the_report_and_in_the_file() {
+    let (api, _, mut visitor) = nothing_yet("biller").await;
+    let with = |number, status: &str| {
+        let mut visit = visit(number);
+        visit["status"] = json!(status);
+        visit
+    };
+    let visits = [with(0, "ARRIVED"), with(1, "BOOKED"), with(2, "CANCELLED")];
+    api.answers("GET", APPOINTMENTS, &rows_of(&visits));
+    visitor.open("/reports").await;
+    let rows = table(&visitor);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0][4], "Arrived");
+    visitor.sees("Visits 1 Minutes 15");
+    visitor.choose("Status", "Arrived");
+    visitor.press(SHOW).await;
+    let address = visitor.address();
+    assert!(address.contains("status=ARRIVED"), "{address}");
+    assert_eq!(visitor.find("Status").chosen(), "Arrived");
+    visitor.press(Role::Link.named("Export CSV")).await;
+    let file = String::from_utf8(visitor.file().unwrap().to_vec()).unwrap();
+    assert_eq!(file.lines().count(), 2, "{file}");
+    assert!(file.contains("Arrived"), "{file}");
+}
+
 #[tokio::test]
 async fn what_somebody_may_not_see_or_nobody_knows_is_said_in_its_place() {
     let (api, _, mut visitor) = nothing_yet("biller").await;
@@ -392,6 +420,40 @@ async fn what_somebody_may_not_see_or_nobody_knows_is_said_in_its_place() {
         ["Not recorded", &not_shown],
         "the file says the same"
     );
+}
+
+/// The API leaves out what is in closed charts and does not say which visits those are. "Not captured" would send somebody
+/// after a charge that is there.
+#[tokio::test]
+async fn a_visit_that_may_be_in_a_closed_chart_is_not_said_to_have_no_charge() {
+    let (api, _, mut visitor) = nothing_yet("biller").await;
+    let mut nobody_came = visit(1);
+    nobody_came["status"] = json!("NOSHOW");
+    api.answers("GET", APPOINTMENTS, &rows_of(&[visit(0), nobody_came]));
+    let mut encounters = rows_of(&[]);
+    encounters["leftOut"] = json!(1);
+    api.answers("GET", ENCOUNTERS, &encounters);
+    visitor.open("/reports").await;
+    let asked = api.took("GET", ENCOUNTERS).address;
+    assert!(asked.contains("leaveOutClosed=true"), "{asked}");
+    let rows = table(&visitor);
+    assert_eq!(rows[0][6..], ["Not shown", "Not shown"]);
+    assert_eq!(rows[1][7], "Not captured");
+    visitor.sees("What 1 of these visits has brought in is not shown and not in the total");
+    visitor.sees("so can everybody who works at a site where the patient is booked or was within the last year");
+
+    visitor.press(Role::Link.named("Export CSV")).await;
+    let file = String::from_utf8(visitor.file().unwrap().to_vec()).unwrap();
+    let ends: Vec<_> = file.lines().skip(1).map(str::to_owned).collect();
+    assert!(ends[0].ends_with(",15,,Not shown"), "{file}");
+    assert!(ends[1].ends_with(",15,0.00,Not captured"), "{file}");
+
+    // When none is closed, a visit that nobody charged for is one.
+    encounters["leftOut"] = json!(0);
+    api.answers("GET", ENCOUNTERS, &encounters);
+    visitor.open("/reports").await;
+    assert_eq!(table(&visitor)[0][7], "Not captured");
+    visitor.does_not_see("not in the total");
 }
 
 #[tokio::test]
@@ -464,6 +526,40 @@ async fn the_latest_claim_counts_and_a_void_one_does_not() {
     );
     assert!(rows[1][6].starts_with(&spoken(13_055)), "{:?}", rows[1]);
     visitor.sees("2 visits, 30 minutes, $130.55");
+}
+
+/// With every claim since then, a report about a week of last year would take as long as one about the year.
+#[tokio::test]
+async fn the_claims_of_these_visits_are_asked_for_and_no_others() {
+    let (api, _, mut visitor) = nothing_yet("biller").await;
+    let claims = || {
+        let asked = api.asked().into_iter().map(|asked| asked.address);
+        let claims = asked.filter(|address| address.starts_with(CLAIMS));
+        claims.collect::<Vec<_>>()
+    };
+    // The dashboard on the same page asks for claims as well, whatever visits there are.
+    visitor.open("/reports").await;
+    let for_the_dashboard = claims();
+    let practice = practice().await;
+    let person = practice.demo.signed_in_as("admin");
+    let rows: Value = person.get(ENCOUNTERS).await.json().unwrap();
+    let ids: Vec<_> = (0..101)
+        .map(|number| format!("00000000-0000-4000-8000-{number:012}"))
+        .collect();
+    let visits = ids.iter().map(|id| {
+        let mut visit = rows["data"][0].clone();
+        visit["id"] = json!(id);
+        visit
+    });
+    api.answers("GET", ENCOUNTERS, &rows_of(&visits.collect::<Vec<_>>()));
+    visitor.open("/reports").await;
+    let mut asked = claims();
+    asked.retain(|address| !for_the_dashboard.contains(address));
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    for id in ids {
+        let times = asked.iter().filter(|address| address.contains(&id)).count();
+        assert_eq!(times, 1, "{id}");
+    }
 }
 
 #[tokio::test]

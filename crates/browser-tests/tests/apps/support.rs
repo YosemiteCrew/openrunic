@@ -15,14 +15,18 @@ macro_rules! tests {
 }
 pub(crate) use tests;
 
-/// Opens a page of an app and waits until it shows what it is.
+/// Opens a page of an app and waits until it shows what it is, and until the program in the browser has begun.
 pub fn open(page: &mut Page<'_>, path: &str) -> Result<(), Failure> {
     // Neither app has a picture for the tab, and a browser asks for one unprompted.
     page.tolerates("/favicon.ico answered 404")?;
     page.open(path)?;
     // Every screen has a title. A page without one is not finished or not there, and nobody finds
     // fault with a page that is empty.
-    page.sees(&selector("h1"))
+    page.sees(&selector("h1"))?;
+    // Before that a button leads to a page of its own, and a choice that needs no button has to wait.
+    page.wait_until("have the program in the browser", |page| {
+        Ok(page.evaluate("document.querySelector('[data-client]') !== null")? == true)
+    })
 }
 
 /// Waits until a screen has this title, for whoever sees it and for whoever has it read out.
@@ -90,7 +94,7 @@ mod of_a_test {
     fn a_screen_is_checked_once_it_is_there() {
         let late = StandIn::start(|_| {
             Answer::html(
-                "<!doctype html><html lang=en><title>A page</title><main></main><script>
+                "<!doctype html><html lang=en data-client><title>A page</title><main></main><script>
                  setTimeout(()=>document.querySelector('main').innerHTML=
                  '<h1>Late</h1><img src=data:,>',1000)</script>",
             )

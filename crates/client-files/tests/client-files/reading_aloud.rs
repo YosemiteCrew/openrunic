@@ -1,9 +1,9 @@
-use openrunic_browser_tests::{Failure, Page, button, field, heading, link, selector, text};
+use openrunic_browser_tests::{Failure, Page, button, field, link, selector, text};
 
 use crate::support::{Answer, Gate, Request, has_focus, holds, look_away, on_with, wait};
 
 /// The voices of a device, and what they were asked to say.
-const DEVICE: &str = "
+pub const DEVICE: &str = "
     window.voices = [{ lang: 'de-DE', name: 'Anna' }, { lang: 'en-US', name: 'Sam' }];
     window.said = [];
     window.silenced = 0;
@@ -39,8 +39,9 @@ fn conversation(whom: &str, answers: usize, more: &str) -> Answer {
         &format!(
             r##"<h1>{whom}</h1><a href="/half">Half</a> <a href="/two">Two</a>
             <a href="/three">Three</a> <a href="/other">Other</a> <a href="/home">Home</a>
+            <form method="post" action="/close" data-stream><button>Close</button></form>
             <div id="messages">{answers}</div>
-            <div id="read" hidden data-read-aloud="#messages" data-for="{}" {more}
+            <div id="place"><div id="read" hidden data-read-aloud="#messages" data-for="{}" {more}
                 data-reading="Reading aloud."
                 data-interrupted="Stopped before the end."
                 data-failed="It could not be read."
@@ -48,7 +49,7 @@ fn conversation(whom: &str, answers: usize, more: &str) -> Answer {
                 data-no-language="No voice for this language.">
             <label><input type="checkbox" id="switch" data-part="switch"> Read answers aloud</label>
             <p data-part="note" hidden></p><output data-part="status"></output>
-            <button type="button" id="silence" data-part="stop" hidden>Stop reading</button></div>"##,
+            <button type="button" id="silence" data-part="stop" hidden>Stop reading</button></div></div>"##,
             if whom == "/other" { "other" } else { "this" }
         ),
     )
@@ -57,6 +58,10 @@ fn conversation(whom: &str, answers: usize, more: &str) -> Answer {
 fn app(request: &Request) -> Answer {
     match request.path() {
         "/home" => Answer::page("Home", "<h1>Home</h1>"),
+        "/close" => Answer::in_pieces(&[(
+            0,
+            r##"<template data-into="#place" data-how="replace"></template>"##,
+        )]),
         _ => app_with(request, ""),
     }
 }
@@ -168,15 +173,18 @@ fn another_record_is_silence_and_the_wish_to_be_read_to_goes_with_it() {
 
 #[test]
 fn a_page_without_the_control_is_silent() {
-    on_with(DEVICE, app, |page, _| {
-        turn_on(page)?;
-        page.press(&link("Two"))?;
-        page.sees(&text("Reading aloud."))?;
-        page.evaluate("void (window.before = silenced)")?;
-        page.press(&link("Home"))?;
-        page.sees(&heading("Home"))?;
-        holds(page, "silenced > before")
-    });
+    // The same goes for a panel that is closed, which only takes a part of the page away.
+    for way in [link("Home"), button("Close")] {
+        on_with(DEVICE, app, |page, _| {
+            turn_on(page)?;
+            page.press(&link("Two"))?;
+            page.sees(&text("Reading aloud."))?;
+            page.evaluate("void (window.before = silenced)")?;
+            page.press(&way)?;
+            page.does_not_see(&field("Read answers aloud"))?;
+            holds(page, "silenced > before")
+        });
+    }
 }
 
 #[test]
@@ -263,7 +271,9 @@ fn with_a_service(voice: Answer) -> impl Fn(&Request) -> Answer + Send + Sync + 
 
 #[test]
 fn a_service_of_the_practice_gets_the_words_and_their_language_and_nothing_else() {
-    on_with(SOUND, with_a_service(sound(0.3)), |page, server| {
+    // The device has a voice for that language too, and nobody asks it.
+    let script = format!("{DEVICE}{SOUND}");
+    on_with(&script, with_a_service(sound(0.3)), |page, server| {
         turn_on(page)?;
         page.press(&link("Two"))?;
         page.sees(&text("Reading aloud."))?;
@@ -278,7 +288,7 @@ fn a_service_of_the_practice_gets_the_words_and_their_language_and_nothing_else(
         page.does_not_see(&text("Reading aloud."))?;
         page.does_not_see(&text("Stopped before the end."))?;
         page.does_not_see(&text("It could not be read."))?;
-        holds(page, "played === 1 && kept === 0")
+        holds(page, "played === 1 && kept === 0 && said.length === 0")
     });
 }
 

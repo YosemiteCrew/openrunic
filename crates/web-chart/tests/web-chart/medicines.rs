@@ -4,7 +4,9 @@ use openrunic_api_clinical::path as clinical;
 use openrunic_api_medications::path;
 use openrunic_app_core::testing::{Role, Visitor};
 use openrunic_database::Filter;
-use openrunic_database::tables::clinical::{MedicationStatement, MedicationStatementStatus};
+use openrunic_database::tables::clinical::{
+    MedicationRequest, MedicationStatement, MedicationStatementStatus,
+};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -138,6 +140,148 @@ async fn prescriptions_say_who_wrote_them_and_how_many_refills_go_with_them() {
         .find(Role::Table.named("Prescriptions written here, most recent first"))
         .rows();
     assert!(rows.iter().all(|row| row[3] == "Name not known"));
+}
+
+/// Whoever is told that there are no current medications does not ask about any.
+#[tokio::test]
+async fn what_somebody_has_at_the_moment_is_on_their_list_or_was_prescribed_here() {
+    let practice = practice().await;
+    let (warfarin, metformin) = ("Warfarin 5 mg oral tablet", "Metformin 500 mg oral tablet");
+    // It was sent on 3 August, and something about it was changed once more on the 7th.
+    let (before, since) = ("2026-08-01T09:00:00.000Z", "2026-08-05T09:00:00.000Z");
+    let july = Some("2026-07-01");
+    let is = |status, last_day: Option<&str>, changed| {
+        let entry = json!({ "status": status, "effectiveEnd": last_day, "updatedAt": changed });
+        Some((warfarin, entry))
+    };
+    for (number, (listed, state, shown)) in [
+        (None, "SIGNED", &[warfarin][..]),
+        (None, "TRANSMITTED", &[warfarin]),
+        (None, "DRAFT", &[]),
+        (None, "CANCELLED", &[]),
+        (
+            Some((metformin, json!({}))),
+            "TRANSMITTED",
+            &[metformin, warfarin],
+        ),
+        // One medicine is there once.
+        (is("ACTIVE", None, before), "TRANSMITTED", &[warfarin]),
+        (is("ACTIVE", july, before), "TRANSMITTED", &[warfarin]),
+        // What the list has said since it was sent counts more, unless that is about an earlier time.
+        (is("STOPPED", None, before), "TRANSMITTED", &[warfarin]),
+        (is("STOPPED", None, since), "TRANSMITTED", &[]),
+        (is("ON_HOLD", None, since), "TRANSMITTED", &[]),
+        (is("STOPPED", july, since), "TRANSMITTED", &[warfarin]),
+        // One that nobody has sent may have been signed when it was changed last.
+        (is("STOPPED", None, since), "SIGNED", &[warfarin]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let case = format!("{listed:?}, {state}");
+        let mrn = json!({ "mrn": format!("OR-9000{number:02}") });
+        let patient = practice.newcomer(mrn).await;
+        let is_on_the_list = listed.is_some();
+        if let Some((name, entry)) = listed {
+            practice.medicine(patient, name, entry).await;
+        }
+        let mut prescribed = json!({ "status": state, "updatedAt": "2026-08-07T09:00:00.000Z" });
+        if state != "TRANSMITTED" {
+            prescribed["transmittedAt"] = Value::Null;
+        }
+        practice.prescription(patient, warfarin, prescribed).await;
+
+        let mut visitor = practice.clinician(&at(patient, "")).await;
+        let rail = region(&visitor, "Medications");
+        let summary = visitor.find(Role::TabPanel).text();
+        visitor.open(&at(patient, "?tab=medications")).await;
+        let section = visitor.find(Role::TabPanel).text();
+        let count = match shown.len() {
+            0 => "No current medications",
+            1 => "1 active medication ",
+            _ => "2 active medications ",
+        };
+        assert!(rail.contains(count), "{case}: {rail}");
+        for said in [&rail, &summary, &section] {
+            let says_none = said.contains("No current medications");
+            assert_eq!(says_none, shown.is_empty(), "{case}: {said}");
+        }
+        for (name, said) in [warfarin, metformin]
+            .into_iter()
+            .flat_map(|name| [(name, &rail), (name, &summary)])
+        {
+            let times = usize::from(shown.contains(&name));
+            assert_eq!(said.matches(name).count(), times, "{case}: {said}");
+        }
+        // A prescription says how they are to take it, and how far it is.
+        if !is_on_the_list && !shown.is_empty() {
+            assert!(summary.contains("One tablet daily"), "{case}: {summary}");
+            assert!(summary.to_uppercase().contains(state), "{case}: {summary}");
+        }
+    }
+}
+
+/// Whoever goes by the directions of an earlier prescription gives another dose than the one that was meant.
+#[tokio::test]
+async fn a_medicine_that_was_prescribed_again_has_the_directions_of_the_latest() {
+    let practice = practice().await;
+    let patient = practice.newcomer(json!({})).await;
+    for (day, directions) in [
+        ("2026-06-03", "One tablet daily"),
+        ("2026-08-03", "Two tablets daily"),
+        ("2026-04-03", "Half a tablet daily"),
+    ] {
+        let at = format!("{day}T09:00:00.000Z");
+        let given = json!({ "sigText": directions, "writtenAt": at, "transmittedAt": at });
+        let warfarin = "Warfarin 5 mg oral tablet";
+        practice.prescription(patient, warfarin, given).await;
+    }
+    let mut visitor = practice.clinician(&at(patient, "")).await;
+    let rail = region(&visitor, "Medications");
+    assert!(rail.contains("1 active medication "), "{rail}");
+    let summary = visitor.find(Role::TabPanel);
+    summary.says("Two tablets daily");
+    for earlier in ["One tablet daily", "Half a tablet daily"] {
+        assert!(!summary.text().contains(earlier), "{}", summary.text());
+    }
+    // The section has all three, and does not say that there is nothing.
+    visitor.open(&at(patient, "?tab=medications")).await;
+    visitor.find(Role::Tab.named("Medications3"));
+    visitor.sees("Nothing apart from the prescriptions below.");
+    let rows = visitor.find(Role::Table).rows();
+    let directions: Vec<_> = rows.iter().map(|row| row[1].as_str()).collect();
+    assert_eq!(
+        directions,
+        [
+            "Two tablets daily",
+            "One tablet daily",
+            "Half a tablet daily"
+        ]
+    );
+}
+
+/// What the list says is known all the same.
+#[tokio::test]
+async fn the_medicines_of_the_list_are_there_when_the_prescriptions_did_not_come() {
+    let practice = practice().await;
+    let patient = practice.newcomer(json!({})).await;
+    practice.api.is_silent("GET", path::PRESCRIPTIONS);
+    let metformin = "Metformin 500 mg oral tablet";
+    for medicines in [0, 1] {
+        let mut visitor = practice.clinician(&at(patient, "")).await;
+        let rail = region(&visitor, "Medications");
+        let summary = visitor.find(Role::TabPanel).text();
+        visitor.open(&at(patient, "?tab=medications")).await;
+        // With a number on the tab, the list would look like all there is.
+        visitor.find(Role::Tab.named("Medications"));
+        let section = visitor.find(Role::TabPanel).text();
+        for said in [rail, summary, section] {
+            assert!(said.contains("Not loaded"), "{said}");
+            assert!(!said.contains("No current medications"), "{said}");
+            assert_eq!(said.matches(metformin).count(), medicines, "{said}");
+        }
+        practice.medicine(patient, metformin, json!({})).await;
+    }
 }
 
 #[tokio::test]
@@ -352,6 +496,42 @@ async fn a_planned_medicine_is_checked_once_more_when_they_begin_to_take_it() {
     }
 }
 
+/// Whoever writes down what was prescribed here does what they should. One answer is enough for it.
+#[tokio::test]
+async fn what_was_prescribed_here_is_recorded_after_one_question() {
+    let practice = practice().await;
+    let patient = practice.newcomer(json!({})).await;
+    let name = "Sertraline 50 mg oral tablet";
+    let prescription = json!({
+        "patientId": patient, "prescriberId": practice.provider, "display": name, "sig": {},
+        "sigText": "One tablet daily", "quantity": 30, "quantityUnit": "tablet", "refills": 0,
+        "status": "TRANSMITTED",
+    });
+    let prescription = practice.demo.insert::<MedicationRequest>(&prescription);
+    prescription.await.unwrap();
+    let mut visitor = practice.clinician(&at(patient, "/medications/new")).await;
+    records(&mut visitor, name).await;
+    visitor
+        .find(Role::AlertDialog.named("Record it all the same?"))
+        .says("has been prescribed");
+    assert_eq!(kept(&practice, patient).await.len(), 0);
+    visitor
+        .press(Role::Button.named("Record it all the same"))
+        .await;
+    let recorded = kept(&practice, patient).await;
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(recorded[0].status, MedicationStatementStatus::Active);
+
+    // The prescription is of the medicine that this entry is about, so changing the entry is no question at all.
+    let entry = at(patient, &format!("/medications/{}", recorded[0].id));
+    for (status, words) in [("On hold", "On hold"), ("Active", "Active")] {
+        visitor.open(&entry).await;
+        visitor.choose(Role::Combobox.named("Status"), status);
+        visitor.press(Role::Button.named("Save")).await;
+        visitor.sees(&format!("{name}: {words}."));
+    }
+}
+
 /// Whoever puts a name right is not to learn that the warning can be pressed away unread.
 #[tokio::test]
 async fn an_active_medicine_is_not_held_against_itself() {
@@ -421,6 +601,48 @@ async fn a_medicine_can_be_ended_with_its_last_day() {
         .find(|one| one.display.starts_with("Albuterol"))
         .unwrap();
     assert_eq!(inhaler.effective_end.unwrap().to_string(), "2026-08-10");
+}
+
+/// Whoever reads the chart elsewhere takes a medicine with a last day that is over for one that nobody takes.
+#[tokio::test]
+async fn a_medicine_that_they_take_again_has_no_last_day_that_is_over() {
+    let practice = practice().await;
+    let patient = practice.newcomer(json!({})).await;
+    let (over, to_come) = ("2026-03-01", "2027-03-01");
+    let (active, stopped) = ("Active", "Stopped");
+    for (name, status, last_day, chosen, typed, left) in [
+        // Whoever leaves the day in its field, and whoever takes it out.
+        ("Warfarin 5 mg", "STOPPED", over, active, over, None),
+        ("Metformin 500 mg", "ON_HOLD", over, active, "", None),
+        // It went on after its last day.
+        ("Lisinopril 10 mg", "ACTIVE", over, active, "", None),
+        (
+            "Amoxicillin 500 mg",
+            "ACTIVE",
+            to_come,
+            active,
+            "",
+            Some(to_come),
+        ),
+        ("Ibuprofen 400 mg", "STOPPED", over, stopped, "", Some(over)),
+    ] {
+        let known = json!({ "status": status, "effectiveEnd": last_day });
+        let known = practice.medicine(patient, name, known).await;
+        let address = at(patient, &format!("/medications/{known}"));
+        let mut visitor = practice.clinician(&address).await;
+        visitor.choose(Role::Combobox.named("Status"), chosen);
+        visitor.fill("Until", typed);
+        visitor.press(Role::Button.named("Save")).await;
+        let mistake = left.map(|_| "What is recorded here can be replaced, and not left empty.");
+        match mistake {
+            None => visitor.sees(&format!("{name}: Active.")),
+            Some(_) => assert_eq!(visitor.find("Until").mistake().as_deref(), mistake),
+        }
+        let kept = kept(&practice, patient).await;
+        let kept = kept.iter().find(|one| one.id == known).unwrap();
+        let last_day = kept.effective_end.map(|day| day.to_string());
+        assert_eq!(last_day.as_deref(), left, "{name}");
+    }
 }
 
 #[tokio::test]

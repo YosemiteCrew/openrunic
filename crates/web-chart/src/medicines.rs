@@ -1,13 +1,12 @@
 //! What a patient takes, what they took, and what was prescribed.
 
-use std::cmp::Reverse;
-
 use maud::{Html, html};
+use openrunic_api_core::screening::{beside_the_list, is_about};
 use openrunic_api_medications::path;
 use openrunic_api_medications::prescriptions::PrescriptionAnswer;
 use openrunic_api_medications::screening::MedicationToScreen;
 use openrunic_api_medications::statements::{
-    MedicationStatementAnswer, MedicationStatementChange, NewMedicationStatement,
+    MedicationStatementAnswer, MedicationStatementChange, NewMedicationStatement, is_over, is_taken,
 };
 use openrunic_app_core::{
     Answer, Change, Form, Id, Message, Mistakes, Page, Reply, Visit, field, format, name,
@@ -16,17 +15,16 @@ use openrunic_database::tables::clinical::{
     MedicationRequestStatus, MedicationSource, MedicationStatementStatus,
 };
 use openrunic_i18n::{Language, message, say};
-use openrunic_schema::Instant;
 use openrunic_ui::{Badge, BadgeTone, ButtonVariant, Card, Column, Icon, Input, InputKind, Table};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::chart::{Lists, Nothing, Tab, add, at, change as link_to, changeable, nothing, of};
 use crate::codes::{self, Lookup, Step};
-use crate::entry::{Changing, Entry, known};
-use crate::record::{Record, Staff, missing, or_missing, rows};
-use crate::screening::{Check, is_taken};
-use crate::sheet::{self, Reader, buttons, choices, ended, typed};
+use crate::entry::{Changing, Entry, up_to_date};
+use crate::record::{Record, Staff, missing, today};
+use crate::screening::Check;
+use crate::sheet::{self, Reader, Seen, buttons, choices, ended, typed};
 use crate::words;
 
 /// The code list that a medicine is chosen from.
@@ -44,17 +42,71 @@ fn one(patient: Uuid, medicine: Uuid) -> String {
 }
 
 /// Whether they take it now.
-pub(crate) fn is_active(medicine: &MedicationStatementAnswer) -> bool {
+fn is_active(medicine: &MedicationStatementAnswer) -> bool {
     medicine.status == MedicationStatementStatus::Active
 }
 
 /// How they are to take it.
-pub(crate) fn directions(t: Language, medicine: &MedicationStatementAnswer) -> String {
+fn directions(t: Language, medicine: &MedicationStatementAnswer) -> String {
     let directions = medicine
         .sig_text
         .clone()
         .filter(|text| !text.trim().is_empty());
     directions.unwrap_or_else(|| say!(t, "common.notRecorded").to_owned())
+}
+
+/// A medicine that somebody has at the moment.
+pub(crate) struct Current<'a> {
+    pub name: &'a str,
+    /// How they are to take it.
+    pub directions: String,
+    /// How far the prescription is, for one that is not on the list of what they take.
+    pub prescription: Option<&'static str>,
+}
+
+impl<'a> Current<'a> {
+    /// What the list says that they take, and after it what this practice has prescribed beside it, each medicine once.
+    fn all(
+        t: Language,
+        listed: &'a [MedicationStatementAnswer],
+        written: &'a [PrescriptionAnswer],
+    ) -> Vec<Self> {
+        let taken = listed.iter().filter(|medicine| is_active(medicine));
+        let mut prescribed = beside_the_list(listed, written);
+        // Once is enough to say that they take it.
+        prescribed.retain(|one| !taken.clone().any(|entry| is_about(entry, *one)));
+        let taken = taken.map(|medicine| Self {
+            name: &medicine.display,
+            directions: directions(t, medicine),
+            prescription: None,
+        });
+        let prescribed = prescribed.into_iter().map(|one| Self {
+            name: &one.display,
+            directions: one.sig_text.clone(),
+            prescription: Some(t.text(words::prescription_status(one.status))),
+        });
+        taken.chain(prescribed).collect()
+    }
+}
+
+/// What somebody has at the moment, as `draw` shows it. It is only asked to show that there is nothing when both lists
+/// came, because the one that did not may have something in it.
+pub(crate) fn current(
+    t: Language,
+    record: &Record,
+    draw: impl FnOnce(&[Current<'_>]) -> Html,
+) -> Html {
+    let listed = match &record.medicines {
+        Ok(listed) => listed,
+        // Only the list says what they have stopped since it was prescribed.
+        Err(failure) => return missing(t, failure, say!(t, "chart.subject.medications")),
+    };
+    let written = record.prescriptions.as_deref();
+    let current = Current::all(t, listed, written.unwrap_or_default());
+    html! {
+        @if written.is_ok() || !current.is_empty() { (draw(&current)) }
+        @if let Err(failure) = written { (missing(t, failure, say!(t, "chart.subject.prescriptions"))) }
+    }
 }
 
 const NO_MEDICINES: Nothing = Nothing {
@@ -77,11 +129,10 @@ const LISTS: Lists = Lists {
     ),
 };
 
-pub(crate) async fn panel(visit: &Visit, record: &Record, staff: &Staff) -> Answer<Html> {
+pub(crate) fn panel(visit: &Visit, record: &Record, staff: &Staff) -> Answer<Html> {
     let t = visit.t;
     let patient = record.patient.id;
-    let prescribed = rows::<PrescriptionAnswer>(visit, path::PRESCRIPTIONS, patient).await;
-    let prescribed = or_missing(prescribed)?;
+    let prescribed = &record.prescriptions;
     let add = add(record, say!(t, "chart.medications.add"), &new(patient));
     let taken = record.medicines.as_ref().map_err(Clone::clone);
     let nothing_is_known = taken.as_ref().is_ok_and(|taken| taken.is_empty())
@@ -94,7 +145,16 @@ pub(crate) async fn panel(visit: &Visit, record: &Record, staff: &Staff) -> Answ
         // the chart, and one that is on neither list would look as if nobody had ever given it.
         let (active, others): (Vec<_>, Vec<_>) =
             taken.iter().partition(|medicine| is_active(medicine));
-        LISTS.draw(t, &active, &others, |id, caption, rows| {
+        // What was prescribed is current as well and stands in the table below. So a list without anything only says that
+        // they have nothing when the prescriptions came and none of them counts.
+        let written = prescribed.as_deref();
+        let has_none = written.is_ok_and(|written| Current::all(t, taken, written).is_empty());
+        let nothing = match has_none {
+            true => LISTS.nothing,
+            false => message!("chart.medications.onlyPrescribed"),
+        };
+        let lists = Lists { nothing, ..LISTS };
+        lists.draw(t, &active, &others, |id, caption, rows| {
             table(t, id, caption, rows, record.is_open())
         })
     })?;
@@ -103,7 +163,7 @@ pub(crate) async fn panel(visit: &Visit, record: &Record, staff: &Staff) -> Answ
         (taken)
         (Card {
             title: say!(t, "chart.prescriptions.title"),
-            body: match &prescribed {
+            body: match prescribed {
                 Ok(prescribed) => prescriptions(t, staff, prescribed),
                 Err(failure) => missing(t, failure, say!(t, "chart.subject.prescriptions")),
             },
@@ -119,7 +179,7 @@ fn table(
     rows: &[&MedicationStatementAnswer],
     can_change: bool,
 ) -> Html {
-    // Of one that they still take the last day is still to come.
+    // Of one that they still take, it is the day until which they are to take it.
     let last_day = match rows.iter().all(|medicine| is_active(medicine)) {
         true => say!(t, "chart.medications.column.until"),
         false => say!(t, "chart.medications.column.stopped"),
@@ -187,16 +247,14 @@ fn table(
 /// What was prescribed here, with the number of refills that went with it. How many are left is known to whoever gives
 /// them out, so the heading says that these are the ones that were allowed.
 fn prescriptions(t: Language, staff: &Staff, prescribed: &[PrescriptionAnswer]) -> Html {
-    let mut newest_first: Vec<&PrescriptionAnswer> = prescribed.iter().collect();
-    newest_first.sort_by_key(|one| Reverse(one.written_at));
     html! {
-        @if newest_first.is_empty() {
+        @if prescribed.is_empty() {
             p class="or-body" { (say!(t, "chart.prescriptions.none")) }
         } @else {
             (Table {
                 caption: say!(t, "chart.prescriptions.caption"),
                 id: "prescriptions",
-                rows: &newest_first,
+                rows: prescribed,
                 row_id: &|one| format!("prescription-{}", one.id),
                 columns: &[
                     Column {
@@ -259,8 +317,8 @@ pub(crate) struct Draft {
     step: Step,
     /// What the check had against it, as far as somebody has read it.
     read: Vec<String>,
-    /// When the row that is on the page was changed last.
-    seen: Option<Instant>,
+    /// The row that is on the page.
+    seen: Seen,
 }
 
 impl Draft {
@@ -359,7 +417,7 @@ impl Draft {
         known: &MedicationStatementAnswer,
     ) -> Result<MedicationStatementChange, Mistakes> {
         let mut read = Reader::new(visit, record);
-        read.seen(self.seen, known.updated_at);
+        read.seen(&self.seen, known.updated_at);
         let end = read.any_day(name!(self.effective_end), &self.effective_end);
         read.in_order(name!(self.effective_end), known.effective_start, end);
         let sig_text = known.sig_text.as_deref();
@@ -368,12 +426,21 @@ impl Draft {
             None => read.new_text(name!(self.display), &self.display, Some(&known.display)),
             Some(_) => None,
         };
+        // Whoever takes a medicine again has no last day until somebody writes one down, so that field may be empty. The API
+        // takes a day that is over away when it is told that they take it.
+        let goes_on = end.is_none()
+            && self.status.is_some_and(is_taken)
+            && is_over(known.status, known.effective_end, today(visit));
+        let effective_end = match goes_on {
+            true => None,
+            false => read.new_value(name!(self.effective_end), end, known.effective_end),
+        };
         let change = MedicationStatementChange {
-            status: self.status.filter(|new| *new != known.status),
+            status: self.status.filter(|new| goes_on || *new != known.status),
             source: self.source.filter(|new| *new != known.source),
             display,
             sig_text: read.new_text(name!(self.sig_text), &self.sig_text, sig_text),
-            effective_end: read.new_value(name!(self.effective_end), end, known.effective_end),
+            effective_end,
             note: read.new_text(name!(self.note), &self.note, known.note.as_deref()),
         };
         read.change(change)
@@ -434,6 +501,7 @@ pub(crate) async fn record(Id(patient): Id, change: Change<Draft>) -> Answer<Rep
                     rxnorm_code: new.rxnorm_code.clone(),
                     display: new.display.clone(),
                     statement_id: None,
+                    prescription_id: None,
                 };
                 check = Check::of(&change, &medicine).await?;
             }
@@ -460,14 +528,15 @@ pub(crate) async fn record(Id(patient): Id, change: Change<Draft>) -> Answer<Rep
 
 pub(crate) async fn save(
     Id((patient, id)): Id<(Uuid, Uuid)>,
-    change: Change<Draft>,
+    mut change: Change<Draft>,
 ) -> Answer<Reply> {
     let t = change.t;
     let record = Record::read(&change, patient).await?.writable(t)?;
-    let known: MedicationStatementAnswer = known(&change, &record, id).await?;
+    let known: MedicationStatementAnswer = up_to_date(&mut change, &record, id).await?;
     let draft = &change.values;
     let none = Mistakes::default();
-    if draft.step == Step::Change {
+    // Whoever goes back to an entry that somebody else has changed in the meantime is told so, like everybody who saves one.
+    if draft.step == Step::Change && draft.seen.is_of(known.updated_at) {
         let form = change.form(&none).named(FORM);
         return change.ask(page(&change, &record, &form, &known, &Check::None));
     }
@@ -485,6 +554,7 @@ pub(crate) async fn save(
                     rxnorm_code: known.rxnorm_code.clone(),
                     display: new.display.clone().unwrap_or_else(|| known.display.clone()),
                     statement_id: Some(id),
+                    prescription_id: None,
                 };
                 check = Check::of(&change, &medicine).await?;
             }
@@ -600,7 +670,7 @@ fn page(
         form,
         action: one(record.patient.id, known.id),
         name: &known.display,
-        updated_at: known.updated_at,
+        seen: sheet::seen(known.updated_at, &known.draft()),
         now: table(t, "now", say!(t, "chart.form.now"), &[known], false),
         fields: html! {
             @if known.rxnorm_code.is_none() {

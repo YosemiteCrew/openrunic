@@ -32,12 +32,14 @@ pub(crate) async fn file(visit: Visit, Asked(shown): Asked<Shown>) -> Answer<Rep
         visit.find::<Rows<AuditEventAnswer>>(path::AUDIT, &query),
         visit.get(path::ME),
     );
-    let (total, me) = (some?.page.total, me?);
+    let (some, me) = (some?, me?);
+    let total = some.page.total;
     if total > MOST {
         let mut failure = Failure::new(FailureKind::Refused);
         failure.detail = too_many(t, total);
         return Err(failure);
     }
+    let query = shown.as_of(&some).query(&visit, Paging::default());
     let events: Vec<AuditEventAnswer> = visit.all(path::AUDIT, &query).await?;
     let people = People::of(&visit, &me, &events, None).await?;
     let (from, to) = shown.period(&visit);
@@ -62,7 +64,7 @@ fn head(t: Language) -> Vec<String> {
         say!(t, "admin.audit.csv.patientMrn"),
         say!(t, "admin.audit.csv.purpose"),
         say!(t, "admin.audit.csv.breakglass"),
-        say!(t, "admin.audit.csv.breakglassReason"),
+        say!(t, "admin.audit.csv.reason"),
         say!(t, "admin.audit.csv.sourceAddress"),
         say!(t, "admin.audit.csv.hash"),
     ];
@@ -87,7 +89,6 @@ fn row(t: Language, people: &People, event: &AuditEventAnswer) -> Vec<String> {
     } else {
         say!(t, "admin.audit.csv.no")
     };
-    let reason = trail::said(event, "reason").filter(|_| event.breakglass);
     vec![
         event.seq.clone(),
         event.occurred_at.to_string(),
@@ -101,7 +102,7 @@ fn row(t: Language, people: &People, event: &AuditEventAnswer) -> Vec<String> {
             .map_or("", |code| trail::word(t, &PURPOSES, code))
             .to_owned(),
         breakglass.to_owned(),
-        reason.unwrap_or_default().to_owned(),
+        trail::said(event, "reason").unwrap_or_default().to_owned(),
         event.source_ip.clone().unwrap_or_default(),
         event.hash.clone(),
     ]

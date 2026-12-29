@@ -80,7 +80,7 @@ async fn an_order_that_is_still_open_holds_the_signature_until_somebody_says_why
     warning.says("Overridden");
     warning.says("Clinical change since the first order");
     visitor.press(SIGN).await;
-    visitor.press(button("Sign and transmit")).await;
+    visitor.press(button("Sign and mark as sent")).await;
     visitor.sees("1 order signed");
     let orders = practice.ordered(practice.tess, "LAB-CREAT").await;
     assert_eq!((orders.len(), orders[0].status), (2, Status::Transmitted));
@@ -118,7 +118,7 @@ async fn why_something_is_ordered_again_goes_below_what_is_noted_already() {
     practice.api.answers_once("POST", &signature, &nothing);
     for status in [422, 200] {
         visitor.press(SIGN).await;
-        visitor.press(button("Sign and transmit")).await;
+        visitor.press(button("Sign and mark as sent")).await;
         assert_eq!(visitor.status(), status);
         let orders = practice.ordered(practice.tess, "LAB-CREAT").await;
         let order = orders.iter().find(|order| order.id == pended).unwrap();
@@ -152,12 +152,12 @@ async fn the_reason_stays_when_the_order_has_to_be_looked_at_again() {
     let sooner = json!({ "priority": "STAT" });
     let changed = colleague.patch(&path::order(pended), &sooner).await;
     assert_eq!(changed.status, 200);
-    visitor.press(button("Sign and transmit")).await;
+    visitor.press(button("Sign and mark as sent")).await;
     assert_eq!(visitor.status(), 422);
     visitor.sees("Somebody has changed Creatinine since you opened it.");
     // The warning is about the other order, and what was answered to it is still so.
     visitor.press(SIGN).await;
-    visitor.press(button("Sign and transmit")).await;
+    visitor.press(button("Sign and mark as sent")).await;
     visitor.sees("1 order signed");
     let orders = practice.ordered(practice.tess, "LAB-CREAT").await;
     let order = orders.iter().find(|order| order.id == pended).unwrap();
@@ -306,6 +306,30 @@ async fn what_holds_the_signature_comes_first() {
         .unwrap();
     let before = page.find("Ferritin was last ordered 1 Jul 2026").unwrap();
     assert!(open < before, "{page}");
+}
+
+/// Why something is ordered again belongs to one order, also when it is chosen while an answer is on its way.
+#[tokio::test]
+async fn a_warning_is_still_the_same_one_when_an_order_above_it_is_taken_off_the_list() {
+    let practice = practice().await;
+    let open = json!({ "status": "SIGNED" });
+    practice.order(open.clone()).await;
+    let mut visitor = practice.after(Some(open)).await;
+    add(&mut visitor, "Ferritin").await;
+    // The warning, and the reason that can be chosen in it.
+    let warnings = |visitor: &Visitor| -> Vec<[String; 2]> {
+        let warnings = visitor.all(Role::Alert).into_iter();
+        warnings
+            .map(|warning| {
+                let reason = warning.all(Role::Combobox).remove(0);
+                [warning, reason].map(|one| one.attribute("id").unwrap().to_owned())
+            })
+            .collect()
+    };
+    let before = warnings(&visitor);
+    assert_eq!(before.len(), 2);
+    visitor.press(button("Remove Creatinine")).await;
+    assert_eq!(warnings(&visitor), before[1..]);
 }
 
 #[tokio::test]

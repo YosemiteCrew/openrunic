@@ -8,6 +8,7 @@ use openrunic_api_clinical::path as clinical;
 use openrunic_api_clinical::problems::ProblemAnswer;
 use openrunic_api_core::Permission;
 use openrunic_api_medications::path as medications;
+use openrunic_api_medications::prescriptions::PrescriptionAnswer;
 use openrunic_api_medications::statements::MedicationStatementAnswer;
 use openrunic_api_patients::appointments::AppointmentAnswer;
 use openrunic_api_patients::path as patients;
@@ -36,6 +37,8 @@ pub(crate) struct Record {
     pub allergies: Answer<Vec<AllergyAnswer>>,
     pub problems: Answer<Vec<ProblemAnswer>>,
     pub medicines: Answer<Vec<MedicationStatementAnswer>>,
+    /// What this practice has prescribed, the latest first.
+    pub prescriptions: Answer<Vec<PrescriptionAnswer>>,
     /// The earliest first.
     pub appointments: Answer<Vec<AppointmentAnswer>>,
     /// The newest first.
@@ -56,7 +59,7 @@ impl Record {
         // Whether there is such a patient comes first. A chart full of empty sections for somebody who does not exist
         // would look like that of somebody who has never been ill.
         let subject = say!(visit.t, "chart.boundary.patient.subject");
-        let patient = patient.map_err(|failure| failure.about(subject))?;
+        let patient = patient.map_err(|failure| failure.in_a_chart(subject))?;
         let may = or_missing(me)?.map(|me| me.permissions);
         // Somebody who may not see money is not asked about it. The API writes down every refusal, and one with each
         // chart that is opened would hide the few that matter.
@@ -67,10 +70,20 @@ impl Record {
                 Err(failure) => Some(Err(failure.clone())),
             }
         };
-        let (allergies, problems, medicines, appointments, encounters, notes, statements) = tokio::join!(
+        let (
+            allergies,
+            problems,
+            medicines,
+            prescriptions,
+            appointments,
+            encounters,
+            notes,
+            statements,
+        ) = tokio::join!(
             rows(visit, clinical::ALLERGIES, id),
             rows(visit, clinical::PROBLEMS, id),
             rows(visit, medications::STATEMENTS, id),
+            rows(visit, medications::PRESCRIPTIONS, id),
             rows::<AppointmentAnswer>(visit, patients::APPOINTMENTS, id),
             rows::<EncounterAnswer>(visit, clinical::ENCOUNTERS, id),
             rows::<NoteAnswer>(visit, clinical::NOTES, id),
@@ -86,6 +99,11 @@ impl Record {
                     std::cmp::Reverse(medicine.reported_at)
                 });
                 medicines
+            }),
+            prescriptions: or_missing(prescriptions)?.map(|mut prescriptions| {
+                prescriptions
+                    .sort_by_key(|one: &PrescriptionAnswer| std::cmp::Reverse(one.written_at));
+                prescriptions
             }),
             appointments: or_missing(appointments)?.map(|mut appointments| {
                 appointments.sort_by_key(|appointment| appointment.start);
@@ -207,20 +225,4 @@ pub(crate) fn inline(text: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::inline;
-
-    #[test]
-    fn only_an_ordinary_word_gets_a_small_letter() {
-        assert_eq!(inline("Blood pressure review"), "blood pressure review");
-        assert_eq!(inline("Migraine, three days"), "migraine, three days");
-        assert_eq!(inline("ECG and Holter"), "ECG and Holter");
-        assert_eq!(inline("HbA1c check"), "HbA1c check");
-        assert_eq!(inline("B12 injection"), "B12 injection");
-        assert_eq!(inline("X-ray"), "x-ray");
-        assert_eq!(inline("INR"), "INR");
-        assert_eq!(inline("already small"), "already small");
-        assert_eq!(inline("Überweisung"), "überweisung");
-        assert_eq!(inline(""), "");
-    }
-}
+mod tests;

@@ -1,11 +1,12 @@
 //! Adding somebody who begins to work here.
 
+use openrunic_api_core::Principal;
 use openrunic_api_platform::path;
 use openrunic_app_core::testing::{Role, Visitor};
-use openrunic_database::Filter;
 use openrunic_database::tables::practice::{
     Facility, Role as Bundle, RoleAssignment, User, UserStatus,
 };
+use openrunic_database::{Filter, testing};
 use uuid::Uuid;
 
 use crate::support::{Practice, practice, row, sends};
@@ -55,7 +56,8 @@ async fn a_colleague_gets_an_account_and_a_role_and_the_page_says_that_nobody_wr
     visitor.sees("Testa Newcomer was added");
     visitor.sees("Nobody has written to them.");
     assert_eq!(testa.email, "testa.newcomer@example.org");
-    assert_eq!(testa.status, UserStatus::Invited);
+    // "Patients can be booked with them then" is true only of an account that is active.
+    assert_eq!(testa.status, UserStatus::Active);
     assert!(testa.is_provider);
     // Where whoever adds them works is ticked already.
     let there = Some("Cedar Clinic".to_owned());
@@ -63,6 +65,45 @@ async fn a_colleague_gets_an_account_and_a_role_and_the_page_says_that_nobody_wr
     let listed = row(&visitor, "Testa Newcomer");
     listed.says("Biller");
     listed.says("Cedar Clinic");
+}
+
+/// No page makes the first practice. Whoever begins with one of their own writes it into the database, as the guide says,
+/// and does everything else here.
+#[tokio::test]
+async fn the_first_administrator_of_a_new_practice_adds_their_colleagues() {
+    let guide = include_str!("../../../../docs/self-hosting.md");
+    let (_, script) = guide.split_once("```sql\n").unwrap();
+    let (script, _) = script.split_once("```").unwrap();
+    // All tests share a database, and no two practices in it have the same name in their address.
+    let script = script.replace("'riverside'", &format!("'{}'", Uuid::new_v4()));
+    let address = testing::address(testing::OWNER).await.unwrap();
+    let made = testing::administer(&address, &script).await.unwrap();
+    let ids: Vec<Uuid> = made.concat().iter().map(|id| id.parse().unwrap()).collect();
+    let [tenant, sub, site] = ids[..] else {
+        panic!("{made:?}")
+    };
+
+    let practice = practice().await;
+    let first = Principal {
+        subject: sub.to_string(),
+        practice: tenant,
+        facilities: vec![site],
+        ..practice.demo.principal("admin")
+    };
+    let mut visitor = practice.server.signed_in_with(&practice.demo, first);
+    visitor.open(NEW).await;
+    fill(&mut visitor);
+    visitor.press("Add account").await;
+    visitor.sees("Testa Newcomer was added");
+    let added = row(&visitor, "Testa Newcomer");
+    added.says("Biller");
+    added.says("Riverside Clinic");
+    row(&visitor, "Exampla Newcomer").says("Administrator");
+    // What each role allows is not written down in it, and nothing on the page waits for that.
+    visitor.open("/admin/users/roles").await;
+    visitor.sees(
+        "What somebody can open is decided when they sign in, by the roles that their sign-in has.",
+    );
 }
 
 /// A role that holds everywhere is given by hand, and never because nobody has looked at the boxes.

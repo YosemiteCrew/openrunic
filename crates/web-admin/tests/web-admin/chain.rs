@@ -64,16 +64,40 @@ async fn a_check_that_did_not_reach_the_end_says_how_far_it_went() {
         "complete": false,
         "checked": 1_000_000,
         "tailSeq": "1000000",
+        "tailHash": "0123456789abcdef".repeat(4),
         "brokenAtSeq": null,
         "reason": null,
         "recorded": false,
     });
     practice.api.answers("GET", path::VERIFICATION, &partly);
-    let mut visitor = practice.admin("/admin/audit").await;
+    let mut visitor = practice.admin("/admin/audit?breakglass=true").await;
     visitor.press(CHECK).await;
     visitor.sees("1,000,000 events were checked, up to number 1000000.");
-    visitor.sees("There may be more after it. One check reads 1,000,000 events");
+    visitor.sees("There may be more after it. One check reads 1,000,000 events.");
     visitor.sees("The check itself could not be written down in the trail.");
+    visitor.does_not_see("Hash chain verified");
+
+    let rest = json!({
+        "valid": true,
+        "complete": true,
+        "checked": 12,
+        "tailSeq": "1000012",
+        "tailHash": "fedcba9876543210".repeat(4),
+        "brokenAtSeq": null,
+        "reason": null,
+        "recorded": true,
+    });
+    practice.api.answers("GET", path::VERIFICATION, &rest);
+    visitor.press("Check the next events").await;
+    let address = practice.api.took("GET", path::VERIFICATION).address;
+    let hash = "0123456789abcdef".repeat(4);
+    let expected = format!("{}?afterSeq=1000000&afterHash={hash}", path::VERIFICATION);
+    assert_eq!(address, expected);
+    visitor.sees("12 events were checked, up to number 1000012.");
+    visitor.sees("Hash chain verified");
+    visitor.finds_no("Check the next events");
+    // What was looked for is still looked for.
+    assert!(visitor.find("Breakglass only").is_on());
 }
 
 #[tokio::test]

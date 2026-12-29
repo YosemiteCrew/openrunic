@@ -40,6 +40,16 @@ pub fn sources(folder: &Path) -> Vec<(PathBuf, String)> {
     found
 }
 
+/// Whether a file has nothing but the tests of the one above it: `form/tests.rs` those of `form.rs`. Nobody sees what they
+/// make up. A page about tests, which has the same name, is read like every other.
+fn is_tests(path: &Path, sources: &[(PathBuf, String)]) -> bool {
+    let above = path.parent().map(|folder| folder.with_extension("rs"));
+    path.ends_with("tests.rs")
+        && sources.iter().any(|(path, source)| {
+            Some(path) == above.as_ref() && source.contains("#[cfg(test)]\nmod tests;")
+        })
+}
+
 /// Fields of a component that somebody reads.
 const TEXTS: [&str; 19] = [
     "caption",
@@ -428,13 +438,13 @@ fn no_page_has_a_text_that_is_not_in_the_catalogue_or_a_form_that_is_not_checked
     for folder in &crates {
         let sources = sources(&folder.join("src"));
         assert!(!sources.is_empty(), "{folder:?}");
-        for (path, source) in sources {
+        for (path, source) in &sources {
             // The visitor speaks to whoever writes a test.
-            if path.starts_with(folder.join("src/testing")) {
+            if path.starts_with(folder.join("src/testing")) || is_tests(path, &sources) {
                 continue;
             }
             let is_record = RECORDS.iter().any(|file| path.ends_with(file));
-            for found in found(&source) {
+            for found in found(source) {
                 if is_record && found.contains("a text that is not in the catalogue") {
                     continue;
                 }
@@ -449,6 +459,22 @@ fn no_page_has_a_text_that_is_not_in_the_catalogue_or_a_form_that_is_not_checked
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     assert!(allowed.is_empty(), "nobody needs {allowed:?} any more");
+}
+
+#[test]
+fn only_a_file_with_the_tests_of_another_is_left_out() {
+    let file = |path: &str, source: &str| (PathBuf::from(path), source.to_owned());
+    let sources = [
+        file("src/form.rs", "fn page() {}\n\n#[cfg(test)]\nmod tests;\n"),
+        file("src/orders.rs", "mod tests;\n"),
+        file("src/lib.rs", "mod form;\nmod orders;\nmod tests;\n"),
+    ];
+    let is_left_out = |path: &str| is_tests(Path::new(path), &sources);
+    assert!(is_left_out("src/form/tests.rs"));
+    // These are pages about the tests of a patient.
+    assert!(!is_left_out("src/orders/tests.rs"));
+    assert!(!is_left_out("src/tests.rs"));
+    assert!(!is_left_out("src/form/list.rs"));
 }
 
 #[test]

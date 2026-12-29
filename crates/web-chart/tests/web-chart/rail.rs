@@ -15,7 +15,7 @@ fn rail(visitor: &Visitor, name: &str) -> String {
     region(visitor, &format!("Patient context for {name}"))
 }
 
-async fn owes(practice: &Practice, patient: Uuid, status: &str, cents: i32) {
+pub async fn owes(practice: &Practice, patient: Uuid, status: &str, cents: i32) {
     let row = json!({
         "patientId": patient,
         "status": status,
@@ -242,6 +242,29 @@ async fn it_counts_the_notes_that_wait_for_a_signature_and_leads_to_the_newest()
     );
 }
 
+/// The day is all that says which visit still waits for a signature.
+#[tokio::test]
+async fn an_unsigned_note_goes_by_the_day_of_its_visit() {
+    let practice = practice().await;
+    let patient = practice.newcomer(json!({})).await;
+    let (visit, _) = practice
+        .visit(patient, "2026-08-04T09:00:00.000Z", None)
+        .await;
+    let begun = "2026-08-06T09:00:00.000Z";
+    let note = practice.note(patient, visit, "UNSIGNED", begun).await;
+    // They came on the day on which it was begun as well, and the note about that visit is signed.
+    practice.visit(patient, begun, Some("SIGNED")).await;
+    let mut visitor = practice.clinician(&at(patient, "")).await;
+    let link = Role::Link.named("Open the 4 Aug note");
+    let link = visitor.find(link.within(Role::Region, "Documentation"));
+    let address = format!("/encounters/{note}");
+    assert_eq!(link.attribute("href"), Some(address.as_str()));
+    // The list of the visits calls it the same.
+    visitor.open(&at(patient, "?tab=visits")).await;
+    let link = visitor.find(Role::Link.named("Open note from 4 Aug 2026"));
+    assert_eq!(link.attribute("href"), Some(address.as_str()));
+}
+
 #[tokio::test]
 async fn it_names_the_next_appointment_and_the_last_visit() {
     let practice = practice().await;
@@ -322,6 +345,30 @@ async fn the_balance_is_what_was_sent_to_them_and_nobody_has_paid() {
     }
 }
 
+/// Another program may write the three letters small. It is the same money.
+#[tokio::test]
+async fn a_currency_in_small_letters_is_the_same_money() {
+    let practice = practice().await;
+    let patient = practice.newcomer(json!({ "mrn": "OR-900001" })).await;
+    for (currency, cents) in [("USD", 8450), ("usd", -1250), ("EUR", 500)] {
+        let row = json!({
+            "patientId": patient,
+            "status": "SENT",
+            "balanceCents": cents,
+            "currency": currency,
+            "periodStart": "2026-06-01",
+            "periodEnd": "2026-06-30",
+            "generatedAt": "2026-07-01T05:00:00.000Z",
+        });
+        practice.demo.insert::<Statement>(&row).await.unwrap();
+    }
+    let visitor = practice.signed_in("biller", &at(patient, "")).await;
+    let balance = region(&visitor, "Balance");
+    assert!(balance.contains("72.00 US dollars"), "{balance}");
+    assert!(balance.contains("5.00 euros"), "{balance}");
+    assert!(!balance.contains("credit"), "{balance}");
+}
+
 #[tokio::test]
 async fn nobody_is_asked_about_money_for_somebody_who_may_not_see_it() {
     let practice = practice().await;
@@ -388,13 +435,16 @@ async fn it_stands_beside_the_pages_of_other_areas_as_well() {
 #[tokio::test]
 async fn a_fact_that_did_not_come_is_never_told_as_if_there_were_none() {
     use openrunic_api_clinical::path as clinical;
-    let practice = practice().await;
-    let patient = practice.newcomer(json!({})).await;
     for (path, region_name, never) in [
         (clinical::ALLERGIES, "Allergies", "Allergies not recorded"),
         (clinical::PROBLEMS, "Problems", "No problems recorded"),
         (
             openrunic_api_medications::path::STATEMENTS,
+            "Medications",
+            "No current medications",
+        ),
+        (
+            openrunic_api_medications::path::PRESCRIPTIONS,
             "Medications",
             "No current medications",
         ),
@@ -406,13 +456,13 @@ async fn a_fact_that_did_not_come_is_never_told_as_if_there_were_none() {
         (clinical::NOTES, "Appointments", "Last visit"),
         (clinical::ENCOUNTERS, "Appointments", "Last visit"),
     ] {
+        let practice = practice().await;
+        let patient = practice.newcomer(json!({})).await;
         practice.api.is_silent("GET", path);
         let visitor = practice.clinician(&at(patient, "")).await;
-        assert_eq!(visitor.status(), 200, "{region_name}");
+        assert_eq!(visitor.status(), 200, "{path}");
         let section = region(&visitor, region_name);
-        assert!(section.contains("Not loaded"), "{region_name}: {section}");
-        assert!(!section.contains(never), "{region_name}: {section}");
-        // Without every list nobody can say that the chart is empty.
-        visitor.does_not_see("No history yet");
+        assert!(section.contains("Not loaded"), "{path}: {section}");
+        assert!(!section.contains(never), "{path}: {section}");
     }
 }

@@ -3,6 +3,8 @@
 
 use openrunic_api_orders::path;
 use openrunic_app_core::testing::{self, Element, Named, Role, Server, StandIn, Visitor};
+use openrunic_client::options::{Letters, answering};
+use openrunic_database::Filter;
 use openrunic_database::tables::clinical::Condition;
 use openrunic_database::tables::orders::{
     OrderPriority, ServiceRequest, ServiceRequestStatus as Status,
@@ -95,8 +97,22 @@ async fn nobody_is_chosen_before_somebody_does_it() {
     // It is her age on the day of the practice.
     rail.says("39 y, born 14 Mar 1987");
     rail.says("Iron deficiency anaemia D50.9");
-    rail.says("Signing transmits immediately.");
+    rail.says("Signing marks the orders as sent, and openrunic does not send them itself.");
     visitor.sees("Nothing drafted yet");
+}
+
+/// The chart beside a note says the same.
+#[tokio::test]
+async fn somebody_who_has_died_has_the_age_that_they_reached() {
+    let practice = practice().await;
+    let died = json!({ "birthDate": "1940-03-01", "deceasedAt": "2023-05-10T00:00:00.000Z" });
+    let database = practice.demo.open().await.unwrap();
+    let tess = Filter::default().is("id", practice.tess);
+    database.update::<Patient>(&tess, &died).await.unwrap();
+    database.commit().await.unwrap();
+    let visitor = practice.composer(&[]).await;
+    let rail = visitor.find(Role::Complementary);
+    rail.says("83 y, born 1 Mar 1940");
 }
 
 #[tokio::test]
@@ -216,6 +232,45 @@ async fn what_fits_best_stands_at_the_top_of_the_catalogue() {
     assert_eq!(found(&visitor), ["IMG-CXR", "LAB-LIPID"]);
 }
 
+/// The program in the browser looks through the page that was there before anybody typed, and this server answers
+/// whoever has no such program.
+#[tokio::test]
+async fn the_catalogue_answers_the_same_with_the_program_in_the_browser_and_without_it() {
+    let practice = practice().await;
+    let mut visitor = practice.composer(&[]).await;
+    let options = |visitor: &Visitor| -> Vec<(String, String)> {
+        let list = visitor.find(Role::Listbox.named("Matching orders"));
+        let options = list.all(Role::Option).into_iter();
+        let says = |option: &Element, name| option.attribute(name).unwrap().to_owned();
+        options
+            .map(|option| (says(&option, "data-label"), says(&option, "data-words")))
+            .collect()
+    };
+    let whole = options(&visitor);
+    let field = visitor.find(Role::Combobox.named("Search the order catalogue"));
+    assert_eq!(field.attribute("data-filter"), Some(""));
+    for (typed, count) in [
+        ("bmp", 1),
+        ("Lipid ", 1),
+        ("panel", 4),
+        ("radiograph", 2),
+        ("th", 7),
+        ("PSA", 0),
+        ("CRP", 0),
+        ("MRI", 0),
+    ] {
+        let entries = whole
+            .iter()
+            .map(|(label, words)| (&**label, &**words, Letters::Together));
+        let places = answering(entries, typed).into_iter();
+        let by_the_program: Vec<_> = places.map(|place| whole[place].clone()).collect();
+        visitor.fill("Search the order catalogue", typed);
+        visitor.press(button("Search")).await;
+        assert_eq!(options(&visitor), by_the_program, "{typed}");
+        assert_eq!(by_the_program.len(), count, "{typed}");
+    }
+}
+
 #[tokio::test]
 async fn a_kind_of_order_finds_all_orders_of_that_kind() {
     let practice = practice().await;
@@ -273,8 +328,10 @@ async fn an_order_without_a_specimen_and_a_destination_says_so() {
     visitor
         .find(Role::Dialog.named("Sign these orders"))
         .says("Ferritin, routine, no destination recorded");
-    visitor.press(button("Sign and transmit")).await;
-    visitor.sees("Transmitted. No destination is recorded.");
+    visitor.press(button("Sign and mark as sent")).await;
+    visitor.sees(
+        "Marked as sent, with no destination recorded. openrunic does not send orders itself",
+    );
     let orders = practice.ordered(practice.tess, "LAB-FERRITIN").await;
     assert_eq!(orders[0].status, Status::Transmitted);
 }
@@ -367,7 +424,7 @@ async fn a_reason_that_is_no_problem_of_the_patient_stays_with_its_order() {
     assert_eq!(list.chosen(), "Z01.818");
     assert!(reasons(&visitor).iter().all(|reason| !reason.is_empty()));
     visitor.press(SIGN).await;
-    visitor.press(button("Sign and transmit")).await;
+    visitor.press(button("Sign and mark as sent")).await;
     visitor.sees("1 order signed");
     assert_eq!(practice.ferritin().await.reason_codes, ["Z01.818", "D50.9"]);
 }
@@ -402,6 +459,32 @@ async fn an_order_can_be_taken_off_the_list() {
     visitor.sees("Nothing drafted yet");
 }
 
+/// Whatever somebody chooses for an order while an answer is on its way belongs to the order, and not to the place where
+/// its row stood.
+#[tokio::test]
+async fn an_order_keeps_its_row_when_one_above_it_is_taken_off_the_list() {
+    let practice = practice().await;
+    let mut visitor = practice.composer(&[ECG, "Lipid panel"]).await;
+    add(&mut visitor, "Ferritin").await;
+    // The row, and everything that can be chosen in it.
+    let rows = |visitor: &Visitor| -> Vec<Vec<String>> {
+        let list = visitor.find(Role::List.named("Drafted orders"));
+        let rows = list.all(Role::ListItem).into_iter();
+        rows.map(|row| {
+            let fields = row.all(Role::Combobox);
+            assert!(!fields.is_empty());
+            let all = [row].into_iter().chain(fields);
+            all.map(|one| one.attribute("id").unwrap().to_owned())
+                .collect()
+        })
+        .collect()
+    };
+    let before = rows(&visitor);
+    assert_eq!(before.len(), 3);
+    visitor.press(button("Remove ECG, 12-lead")).await;
+    assert_eq!(rows(&visitor), before[1..]);
+}
+
 #[tokio::test]
 async fn signing_is_asked_about_and_sends_the_orders() {
     let practice = practice().await;
@@ -409,18 +492,18 @@ async fn signing_is_asked_about_and_sends_the_orders() {
     add(&mut visitor, "Ferritin").await;
     visitor.press(button("Sign 2 orders")).await;
     let question = visitor.find(Role::Dialog.named("Sign these orders"));
-    question.says("Signing transmits 2 orders for Tess Patientsson immediately.");
+    question.says("Signing marks 2 orders for Tess Patientsson as sent.");
     // "2 orders" is nothing that somebody could check.
     question.says("ECG, 12-lead, routine, to Cedar Clinic, in-house");
     question.says("Ferritin, routine, to Cedar Reference Lab");
     assert!(practice.ordered(practice.tess, "PRC-ECG").await.is_empty());
-    visitor.press(button("Sign and transmit")).await;
+    visitor.press(button("Sign and mark as sent")).await;
     assert_eq!(
         visitor.address(),
         format!("/orders/new?patient={}", practice.tess)
     );
     visitor.sees("2 orders signed");
-    visitor.sees("Transmitted to Cedar Clinic, in-house and Cedar Reference Lab.");
+    visitor.sees("Marked as sent to Cedar Clinic, in-house and Cedar Reference Lab. openrunic does not send orders itself");
     visitor.sees("Nothing drafted yet");
     let mut numbers = Vec::new();
     for code in ["PRC-ECG", "LAB-FERRITIN"] {
@@ -478,7 +561,8 @@ async fn pending_asks_nothing_because_it_can_be_taken_back() {
         }
         visitor.press(PEND).await;
         visitor.sees("1 order pended");
-        visitor.sees("They stay unsigned in the visit tray until someone signs them.");
+        visitor
+            .sees("They stay unsigned on the orders page, under Pended, until someone signs them.");
         let code = format!("LAB-{}", name.to_uppercase());
         let orders = practice.ordered(practice.tess, &code).await;
         assert_eq!((orders.len(), orders[0].status), (1, Status::Pended));
@@ -536,7 +620,7 @@ async fn the_same_order_twice_on_a_list_is_there_twice_however_often_the_list_is
     let practice = practice().await;
     let mut visitor = practice.composer(&[ECG, ECG]).await;
     visitor.press(SIGN).await;
-    visitor.press_twice(button("Sign and transmit")).await;
+    visitor.press_twice(button("Sign and mark as sent")).await;
     // Neither of the two is a reason to warn about the other.
     visitor.sees("2 orders signed");
     let orders = practice.ordered(practice.tess, "PRC-ECG").await;
@@ -602,7 +686,7 @@ async fn what_went_through_leaves_the_list_and_the_rest_stays() {
     visitor.press(button("Sign 2 orders")).await;
     let refusal = json!({ "type": "about:blank", "title": "Unavailable", "status": 503 });
     practice.api.says("POST", "/bff/v0/orders", 503, &refusal);
-    visitor.press(button("Sign and transmit")).await;
+    visitor.press(button("Sign and mark as sent")).await;
     assert_eq!(visitor.status(), 422);
     visitor.sees("Not every order went through");
     visitor.sees("Done: Creatinine. The rest is still in the draft.");
@@ -630,7 +714,7 @@ async fn a_pended_order_is_signed_and_not_ordered_again() {
     visitor.press(button("Back to building")).await;
     visitor.choose("Priority", "Urgent");
     visitor.press(button("Sign 1 order")).await;
-    visitor.press(button("Sign and transmit")).await;
+    visitor.press(button("Sign and mark as sent")).await;
     assert_eq!(visitor.address(), "/orders");
     visitor.sees("1 order signed");
     let orders = practice.ordered(practice.tess, "LAB-FERRITIN").await;
@@ -682,7 +766,7 @@ async fn an_order_that_somebody_else_has_decided_about_is_not_said_to_be_as_it_i
         (
             path::sign_order as Step,
             true,
-            "Sign and transmit",
+            "Sign and mark as sent",
             "signed",
             Status::Signed,
         ),
@@ -690,7 +774,7 @@ async fn an_order_that_somebody_else_has_decided_about_is_not_said_to_be_as_it_i
         (
             path::cancel_order,
             false,
-            "Sign and transmit",
+            "Sign and mark as sent",
             "cancelled",
             Status::Cancelled,
         ),
@@ -708,7 +792,7 @@ async fn an_order_that_somebody_else_has_decided_about_is_not_said_to_be_as_it_i
             visitor.press(button("Back to building")).await;
             visitor.choose("Priority", "Urgent");
         }
-        if press == "Sign and transmit" {
+        if press == "Sign and mark as sent" {
             visitor.press(SIGN).await;
         }
         practice.colleague(&step(pended)).await;
@@ -740,7 +824,7 @@ async fn an_order_that_got_signed_but_not_sent_is_sent_the_second_time() {
     let (pended, mut visitor) = practice.opened(json!({})).await;
     visitor.press(SIGN).await;
     practice.colleague(&path::sign_order(pended)).await;
-    visitor.press(button("Sign and transmit")).await;
+    visitor.press(button("Sign and mark as sent")).await;
     visitor.sees("1 order signed");
     assert_eq!(practice.ferritin().await.status, Status::Transmitted);
 }
@@ -764,7 +848,7 @@ async fn an_order_that_somebody_has_changed_is_looked_at_again_before_it_is_sign
         let colleague = practice.demo.signed_in_as("clinician");
         let address = path::order(pended);
         assert_eq!(colleague.patch(&address, &change).await.status, 200);
-        visitor.press(button("Sign and transmit")).await;
+        visitor.press(button("Sign and mark as sent")).await;
         assert_eq!(visitor.status(), 422, "{change}");
         visitor.find(Role::Alert).says(changed);
         assert_eq!(practice.ferritin().await.status, Status::Pended);
@@ -776,7 +860,7 @@ async fn an_order_that_somebody_has_changed_is_looked_at_again_before_it_is_sign
         let value = value.get(0).unwrap_or(value).as_str().unwrap();
         assert!(value == "STAT" || row.concat().contains(value), "{row:?}");
         visitor.press(SIGN).await;
-        visitor.press(button("Sign and transmit")).await;
+        visitor.press(button("Sign and mark as sent")).await;
         visitor.sees("1 order signed");
         assert_eq!(practice.ferritin().await.status, Status::Transmitted);
     }
@@ -788,7 +872,7 @@ async fn an_order_that_somebody_has_changed_is_looked_at_again_before_it_is_sign
     let elsewhere = json!({ "scheduledFor": "2026-08-14T08:00:00.000Z" });
     let answer = colleague.patch(&path::order(pended), &elsewhere).await;
     assert_eq!(answer.status, 200);
-    visitor.press(button("Sign and transmit")).await;
+    visitor.press(button("Sign and mark as sent")).await;
     visitor.sees("1 order signed");
 }
 
@@ -804,7 +888,7 @@ async fn whoever_changed_an_order_here_is_not_told_that_somebody_else_did() {
     practice
         .api
         .answers_once("POST", &path::sign_order(pended), &nothing);
-    visitor.press(button("Sign and transmit")).await;
+    visitor.press(button("Sign and mark as sent")).await;
     assert_eq!(visitor.status(), 422);
     let there = practice.ferritin().await;
     assert_eq!(
@@ -814,7 +898,7 @@ async fn whoever_changed_an_order_here_is_not_told_that_somebody_else_did() {
     visitor.press(button("Back to building")).await;
     visitor.choose("Priority", "Routine");
     visitor.press(SIGN).await;
-    visitor.press(button("Sign and transmit")).await;
+    visitor.press(button("Sign and mark as sent")).await;
     visitor.does_not_see("Somebody has changed");
     visitor.sees("1 order signed");
     let there = practice.ferritin().await;
@@ -894,7 +978,7 @@ async fn nobody_is_told_that_they_may_not_when_nobody_could_be_asked() {
     let mut visitor = practice.composer(&[ECG]).await;
     assert_eq!(drafted(&visitor).len(), 1);
     visitor.press(button("Sign 1 order")).await;
-    visitor.press(button("Sign and transmit")).await;
+    visitor.press(button("Sign and mark as sent")).await;
     // It cannot be recorded without a name, so it stays on the page.
     assert_eq!(visitor.status(), 422);
     visitor.find(Role::Heading.named("Review 1 order"));

@@ -1,5 +1,6 @@
 //! A practice to test with: the pages, and an API behind them.
 
+use openrunic_api_core::DEMO_FACILITY;
 use openrunic_api_core::axum::http::Request;
 use openrunic_api_core::testing::Demo;
 use openrunic_api_inbox::path::TASKS;
@@ -9,8 +10,11 @@ use openrunic_api_platform::path::{ME, user};
 use openrunic_app_core::testing::{self, Role, Server, StandIn, Visitor};
 use openrunic_database::Filter;
 use openrunic_database::tables::Table;
+use openrunic_database::tables::clinical::Encounter;
 use openrunic_database::tables::inbox::Task;
 use openrunic_database::tables::orders::{DiagnosticReport, ResultObservation};
+use openrunic_database::tables::practice::{Facility, User};
+use openrunic_database::tables::registration::Patient;
 use serde::Serialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -26,6 +30,7 @@ pub struct Clinic {
 pub async fn clinic() -> Clinic {
     let routes = [
         openrunic_api_clinical::routes(),
+        openrunic_api_forms::routes(),
         openrunic_api_inbox::routes(),
         openrunic_api_orders::routes(),
         openrunic_api_patients::routes(),
@@ -76,6 +81,22 @@ impl Clinic {
         fresh
     }
 
+    /// Somebody whom a colleague saw over a year ago and nobody since, so that their chart is closed to everybody else.
+    pub async fn long_gone(&self) -> Uuid {
+        let row = json!({
+            "mrn": "OR-100999", "givenName": "Exampla", "familyName": "Newcomer", "birthDate": "1990-02-03",
+        });
+        let patient: Patient = self.demo.insert(&row).await.unwrap();
+        let visit = json!({
+            "patientId": patient.id,
+            "facilityId": self.demo.id_of::<Facility>("name", DEMO_FACILITY).await.unwrap(),
+            "providerId": self.demo.id_of::<User>("familyName", "Testberg").await.unwrap(),
+            "startedAt": "2025-11-20T09:00:00.000Z",
+        });
+        let _: Encounter = self.demo.insert(&visit).await.unwrap();
+        patient.id
+    }
+
     /// The report with this identifier, as it stands now.
     pub async fn report_now(&self, id: Uuid) -> DiagnosticReport {
         self.now(id).await
@@ -112,7 +133,17 @@ pub const fn id(number: u128) -> Uuid {
 /// they are, and one patient.
 pub async fn stand_in() -> (StandIn, Visitor) {
     let api = StandIn::start().await;
-    let me = json!({ "roles": ["clinician"], "permissions": [], "userId": MYSELF });
+    let may = [
+        "encounter.read",
+        "encounter.write",
+        "form.read",
+        "message.read",
+        "message.write",
+        "result.read",
+        "result.write",
+        "task.write",
+    ];
+    let me = json!({ "roles": ["clinician"], "permissions": may, "userId": MYSELF });
     api.answers("GET", ME, &me);
     api.answers("GET", &user(MYSELF), &colleague(MYSELF, "Ada", "Ownself"));
     lists(

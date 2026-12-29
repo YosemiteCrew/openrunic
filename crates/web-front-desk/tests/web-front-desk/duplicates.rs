@@ -61,7 +61,7 @@ struct Shown {
     matches: Vec<(String, Vec<String>)>,
 }
 
-/// Fills in the form and presses the button, while these people are in the practice.
+/// Fills in the form while these people are in the practice.
 async fn registers(
     known: &[Value],
     given: &str,
@@ -71,6 +71,18 @@ async fn registers(
 ) -> (Shown, Visitor) {
     let (api, _, mut visitor) = stand_in().await;
     practice_has(&api, known, known.len());
+    let shown = fills_in(&mut visitor, given, family, born, phone).await;
+    (shown, visitor)
+}
+
+/// Fills in the form, and gives what the page says about it.
+async fn fills_in(
+    visitor: &mut Visitor,
+    given: &str,
+    family: &str,
+    born: &str,
+    phone: &str,
+) -> Shown {
     visitor.open("/patients/new").await;
     visitor.fill("Given name", given);
     visitor.fill("Family name", family);
@@ -100,7 +112,7 @@ async fn registers(
     });
     let matches = matches.collect();
     let is_held = visitor.text().contains(HELD);
-    (Shown { is_held, matches }, visitor)
+    Shown { is_held, matches }
 }
 
 const REASONS: [&str; 6] = [
@@ -423,6 +435,104 @@ async fn a_certain_duplicate_holds_the_registration_until_somebody_has_looked() 
 }
 
 #[tokio::test]
+async fn whoever_was_born_on_the_same_day_is_compared_whatever_their_name_is() {
+    let desk = desk().await;
+    let testina = json!({ "mrn": "OR-100001", "givenName": "Testina", "familyName": "Patientsson",
+        "birthDate": "1991-06-30", "phoneMobile": HOUSEHOLD });
+    desk.has(testina).await;
+    // Sixty people with "li" in their name stand before the one who is called that, and before her among those who were
+    // born on her day.
+    for number in 0..60 {
+        let mrn = format!("OR-{}", 200_000 + number);
+        let one = json!({ "mrn": mrn, "familyName": "Aliasson", "birthDate": "1991-06-30" });
+        desk.has(one).await;
+    }
+    let li = json!({ "mrn": "OR-100002", "givenName": "Exampla", "familyName": "Li",
+        "birthDate": "1980-05-02" });
+    desk.has(li).await;
+    let born = "Same date of birth";
+    let mut visitor = desk.at("/patients/new").await;
+    type Row<'a> = (&'a str, [&'a str; 4], bool, &'a [(&'a str, &'a [&'a str])]);
+    let rows: [Row; 4] = [
+        (
+            "a family name with a letter wrong",
+            ["Testina", "Patientson", "1991-06-30", HOUSEHOLD],
+            true,
+            &[(
+                "OR-100001",
+                &[
+                    "Family name one letter apart",
+                    "Same mobile number",
+                    "Same given name",
+                    born,
+                ],
+            )],
+        ),
+        (
+            "a family name that is in many others",
+            ["Exampla", "Li", "1980-05-02", ""],
+            true,
+            &[("OR-100002", &["Same family name", "Same given name", born])],
+        ),
+        (
+            "another family name since the wedding",
+            ["Exampla", "Testersen", "1980-05-02", ""],
+            false,
+            &[("OR-100002", &["Same given name", born])],
+        ),
+        (
+            "somebody else who was born on that day",
+            ["Verifia", "Testersen", "1980-05-02", ""],
+            false,
+            &[],
+        ),
+    ];
+    for (what, [given, family, born, phone], is_held, expected) in rows {
+        let shown = fills_in(&mut visitor, given, family, born, phone).await;
+        let matches: Vec<(&str, Vec<&str>)> = shown
+            .matches
+            .iter()
+            .map(|(mrn, why)| (mrn.as_str(), why.iter().map(String::as_str).collect()))
+            .collect();
+        let expected: Vec<_> = expected
+            .iter()
+            .map(|(mrn, why)| (*mrn, why.to_vec()))
+            .collect();
+        assert_eq!((shown.is_held, matches), (is_held, expected), "{what}");
+    }
+}
+
+#[tokio::test]
+async fn a_name_that_more_people_have_than_are_compared_is_said_to_be_one() {
+    let (api, _, mut visitor) = stand_in().await;
+    let title = "Not everybody was compared";
+    let says = "There may be more people with a name like this or with this date of birth. Look for the full name in the patient list before registering.";
+    let known = known();
+    for (total, is_said) in [(known.len(), false), (known.len() + 1, true)] {
+        practice_has(&api, &known, total);
+        // None of them is like the first one, and somebody is like the second.
+        for (given, family, similar) in [("Verifia", "Assertson", 0), ("Exampli", "Nullsson", 1)] {
+            let shown = fills_in(&mut visitor, given, family, "1955-01-01", "").await;
+            assert_eq!(shown.matches.len(), similar, "{family}");
+            // An empty list is read out as a list, too.
+            assert_eq!(visitor.all(Role::List).len(), similar, "{family}");
+            assert!(!shown.is_held);
+            let text = visitor.text();
+            assert_eq!(text.contains(says), is_said, "{family} of {total}: {text}");
+            let is_alone = is_said && similar == 0;
+            assert_eq!(
+                text.contains(title),
+                is_alone,
+                "{family} of {total}: {text}"
+            );
+        }
+    }
+    // It stops nobody.
+    visitor.press(REGISTER).await;
+    visitor.find(Role::AlertDialog);
+}
+
+#[tokio::test]
 async fn somebody_who_is_only_similar_is_shown_without_interrupting() {
     let known = [patient(
         "OR-1",
@@ -466,13 +576,43 @@ async fn somebody_can_be_registered_when_nobody_could_be_compared() {
 }
 
 #[tokio::test]
+async fn who_is_certainly_there_holds_it_also_when_the_others_did_not_come() {
+    let (api, _, mut visitor) = stand_in().await;
+    let known = known();
+    practice_has(&api, &known, known.len());
+    let (family, born) = ("Nullsson", "1974-02-11");
+    fills_in(&mut visitor, "Exampla", family, born, "").await;
+    let last = api.took("GET", PATIENTS).address;
+    assert!(last.contains("birthDate=1974-02-11"), "{last}");
+    api.is_silent("GET", &last);
+    let shown = fills_in(&mut visitor, "Exampla", family, born, "").await;
+    assert!(shown.is_held, "{}", visitor.text());
+    assert_eq!(shown.matches[0].0, "OR-100004");
+    visitor.press(REGISTER).await;
+    assert_eq!(visitor.status(), 422);
+    visitor.finds_no(Role::AlertDialog);
+
+    // Somebody who is only similar is shown and holds nothing, and the page says that there may be others.
+    let shown = fills_in(&mut visitor, "Verifia", family, born, "").await;
+    assert_eq!((shown.is_held, shown.matches.len()), (false, 1));
+    visitor.sees("There may be more people with a name like this or with this date of birth.");
+    // When the name finds nobody, nobody could be compared.
+    practice_has(&api, &[], 0);
+    api.is_silent("GET", &last);
+    let shown = fills_in(&mut visitor, "Verifia", "Assertson", born, "").await;
+    assert!(shown.matches.is_empty());
+    visitor.find(Role::Alert).says("the patient list");
+}
+
+#[tokio::test]
 async fn nobody_is_asked_for_by_a_single_letter() {
     let (api, _, mut visitor) = stand_in().await;
     practice_has(&api, &[], 0);
     visitor.open("/patients/new").await;
     visitor.fill("Family name", " N ");
     visitor.leave("Family name").await;
-    assert!(api.asked().is_empty());
+    let asked = api.asked();
+    assert!(asked.iter().all(|asked| !asked.address.contains(PATIENTS)));
     visitor.fill("Family name", " No ");
     visitor.leave("Family name").await;
     let asked = api.took("GET", PATIENTS).address;
@@ -480,4 +620,14 @@ async fn nobody_is_asked_for_by_a_single_letter() {
         asked.contains("q=No") && asked.contains("pageSize=50"),
         "{asked}"
     );
+}
+
+#[tokio::test]
+async fn somebody_who_has_died_is_shown_with_the_age_that_they_reached() {
+    let died = json!({ "birthDate": "1940-03-01", "deceasedAt": "2023-05-10T00:00:00.000Z" });
+    let known = [patient("OR-100008", "Dea", "Testersen", died)];
+    let (shown, visitor) = registers(&known, "Dea", "Testersen", "1940-03-01", "").await;
+    assert!(shown.is_held, "{}", visitor.text());
+    let item = visitor.find(Role::ListItem).text();
+    assert!(item.contains("1 Mar 1940 · 83 y"), "{item}");
 }

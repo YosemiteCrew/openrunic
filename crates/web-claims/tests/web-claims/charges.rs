@@ -2,13 +2,14 @@
 
 use openrunic_api_claims::path;
 use openrunic_api_clinical::path::{PROBLEMS, problem};
-use openrunic_app_core::testing::{Role, Visitor};
+use openrunic_app_core::testing::{Element, Role, Visitor};
+use openrunic_database::Filter;
 use openrunic_database::tables::clinical::{Condition, Encounter};
 use openrunic_database::tables::financial::{
     ChargeItem, ChargeItemStatus, Claim, ClaimFrequency, ClaimLine, ClaimStatus, Payment,
     PaymentAllocation,
 };
-use openrunic_database::tables::registration::Coverage;
+use openrunic_database::tables::registration::{Coverage, Patient};
 use serde_json::json;
 
 use crate::support::{Office, amounts, names, nothing, office, row, stand_in};
@@ -19,6 +20,14 @@ const DRAW: &str = "DEMO-DRAW-1";
 const TRACING: &str = "DEMO-ECG-1";
 const LINK: &str = "Link Z00.00 General adult medical examination to DEMO-ECG-1";
 const READY: &str = "Mark ready for billing";
+const SHOW: &str = "Show visit";
+const NEXT: &str = "Open the next visit's fee sheet";
+
+/// The two visits of the demo practice that are over and that nobody has billed.
+const WAITING: [&str; 2] = [
+    "8 Aug 2026 Sandboxer, Prototypo",
+    "8 Aug 2026 Redactor, Anonyma",
+];
 
 /// The visit of the day that somebody with this family name has.
 async fn visit_of(office: &Office, family: &str) -> Encounter {
@@ -26,6 +35,12 @@ async fn visit_of(office: &Office, family: &str) -> Encounter {
     let visits: Vec<Encounter> = office.rows("patientId", patient).await;
     let today = |visit: &&Encounter| visit.started_at.to_string().starts_with("2026-08-12T08");
     visits.iter().find(today).unwrap().clone()
+}
+
+/// The visits on the list, as it names them.
+fn offered(visitor: &Visitor) -> Vec<String> {
+    let visits = visitor.find("Visit").all(Role::Option);
+    visits.iter().map(Element::name).collect()
 }
 
 /// What is on the sheet of a visit now, without what was removed.
@@ -136,7 +151,8 @@ async fn the_copay_is_taken_short_or_not_owed() {
     }
 }
 
-/// What they pay online comes through a partner. Nobody at the desk is to ask for it a second time.
+/// What they pay online comes through a partner. Nobody at the desk is to ask for it a second time. The copay is in
+/// dollars, so an amount in another currency is no part of it.
 #[tokio::test]
 async fn a_copay_that_was_paid_online_is_collected() {
     let office = office().await;
@@ -151,13 +167,15 @@ async fn a_copay_that_was_paid_online_is_collected() {
     let charge = charge(&office, &visit, "DEMO-ECG-1").await;
     let mut visitor = office.biller(CHARGES).await;
     visitor.sees("Copay outstanding $20.50");
-    for (source, badge) in [
-        ("PAYER_ERA", "Copay outstanding $20.50"),
-        ("ADAPTER", "Copay collected $50.50"),
+    for (source, currency, badge) in [
+        ("PAYER_ERA", "USD", "Copay outstanding $20.50"),
+        ("ADAPTER", "EUR", "Copay outstanding $20.50"),
+        ("ADAPTER", "usd", "Copay collected $50.50"),
     ] {
         let payment = json!({
             "patientId": patient, "source": source, "method": "CARD", "status": "POSTED",
-            "amountCents": 2_050, "receivedAt": visit.started_at, "postedAt": visit.started_at,
+            "amountCents": 2_050, "currency": currency,
+            "receivedAt": visit.started_at, "postedAt": visit.started_at,
         });
         let payment: Payment = office.demo.insert(&payment).await.unwrap();
         let part = json!({
@@ -453,6 +471,21 @@ async fn a_removed_charge_stays_on_the_sheet_without_its_money_and_can_come_back
     );
 }
 
+/// Whatever somebody types while an answer is on its way belongs to the charge, and not to the place where its line stood.
+#[tokio::test]
+async fn a_charge_keeps_its_fields_when_one_above_it_is_removed() {
+    let office = office().await;
+    let mut visitor = office.biller(CHARGES).await;
+    let fields = |visitor: &Visitor| {
+        let fields = ["Modifier for DEMO-ECG-1", "Units for DEMO-ECG-1"];
+        fields.map(|field| visitor.find(field).attribute("id").unwrap().to_owned())
+    };
+    let before = fields(&visitor);
+    visitor.press("Remove DEMO-DRAW-1").await;
+    visitor.sees("Charge removed");
+    assert_eq!(fields(&visitor), before);
+}
+
 #[tokio::test]
 async fn a_charge_has_room_for_four_diagnoses_and_not_for_five() {
     let office = office().await;
@@ -672,6 +705,48 @@ async fn a_draft_is_corrected_on_the_fee_sheet_and_replaced() {
     assert!(visitor.find(READY).is_disabled());
 }
 
+/// A clearinghouse that cannot read a claim turns it back, and no payer has ever seen it. So there is nothing that the
+/// corrected one could replace, however often it is corrected.
+#[tokio::test]
+async fn what_was_rejected_is_corrected_on_the_fee_sheet_and_goes_out_as_an_original() {
+    let office = office().await;
+    let mut visitor = office.biller(CHARGES).await;
+    visitor.press(LINK).await;
+    visitor.press(READY).await;
+    visitor.press("Mark ready").await;
+    let visit = visit_of(&office, "Patientsson").await;
+    let rejected: Claim = office.rows("encounterId", visit.id).await.remove(0);
+    let why = json!({ "status": "REJECTED", "statusReason": "A7: The subscriber was not found." });
+    office.changes(&rejected, why).await;
+    let there = format!("{CHARGES}?visit={}&correct=true", visit.id);
+    visitor.open(&there).await;
+    visitor.sees("This visit is in the claim pipeline.");
+
+    let drawer = format!("/billing/claims?claim={}", rejected.id);
+    visitor.open(&drawer).await;
+    visitor.press("Correct and rebill").await;
+    visitor.press("Rebill claim").await;
+    visitor.sees("Claim rebilled");
+    visitor.open(&there).await;
+    visitor.press("Remove DEMO-DRAW-1").await;
+    visitor.press(READY).await;
+    visitor.press("Mark ready").await;
+    visitor.sees("Visit marked ready");
+    let claims: Vec<Claim> = office.rows("priorClaimId", rejected.id).await;
+    let mut claims: Vec<_> = claims
+        .iter()
+        .map(|claim| (claim.total_charged_cents, claim.status, claim.frequency))
+        .collect();
+    claims.sort_by_key(|(cents, ..)| *cents);
+    assert_eq!(
+        claims,
+        [
+            (28_200, ClaimStatus::Draft, ClaimFrequency::Original),
+            (30_000, ClaimStatus::Void, ClaimFrequency::Original),
+        ]
+    );
+}
+
 #[tokio::test]
 async fn without_an_insurance_there_is_nobody_to_send_a_claim_to() {
     let office = office().await;
@@ -696,7 +771,7 @@ async fn the_next_visit_is_a_command_and_the_last_one_leads_to_the_first() {
     let first = visitor.find("Visit").chosen();
     let mut seen = vec![first.clone()];
     loop {
-        visitor.press("Open the next visit's fee sheet").await;
+        visitor.press(NEXT).await;
         let chosen = visitor.find("Visit").chosen();
         if chosen == first {
             break;
@@ -704,10 +779,330 @@ async fn the_next_visit_is_a_command_and_the_last_one_leads_to_the_first() {
         assert!(!seen.contains(&chosen), "{chosen} came twice");
         seen.push(chosen);
     }
-    assert!(seen.len() > 2, "{seen:?}");
+    assert!(seen.ends_with(&WAITING.map(str::to_owned)), "{seen:?}");
+    assert_eq!(seen, offered(&visitor));
     visitor.choose("Visit", &seen[1]);
-    visitor.press("Show visit").await;
+    visitor.press(SHOW).await;
     assert_eq!(visitor.find("Visit").chosen(), seen[1]);
+}
+
+/// Somebody adds a charge days later, or nobody has billed for a week. The page leads to such a visit by itself, because
+/// nobody knows which one it is.
+#[tokio::test]
+async fn an_earlier_visit_is_on_the_list_until_there_is_a_claim_for_it() {
+    let office = office().await;
+    let patient = office.patient("Sandboxer").await.id;
+    let visits: Vec<Encounter> = office.rows("patientId", patient).await;
+    let is_it = |visit: &&Encounter| visit.started_at.to_string().starts_with("2026-08-08T10");
+    let visit = visits.iter().find(is_it).unwrap();
+    let mut visitor = office.biller(CHARGES).await;
+    let offers = offered(&visitor);
+    assert!(offers.ends_with(&WAITING.map(str::to_owned)), "{offers:?}");
+    visitor.choose("Visit", WAITING[0]);
+    visitor.press(SHOW).await;
+    visitor.find(Role::Heading.named("Prototypo Sandboxer"));
+    row(&visitor, "DEMO-VISIT-3").says("145.00");
+
+    let found = json!({
+        "patientId": patient, "encounterId": visit.id, "category": "ENCOUNTER_DIAGNOSIS",
+        "code": "J45.909", "display": "Asthma",
+    });
+    let clinician = office.demo.signed_in_as("clinician");
+    assert_eq!(clinician.post(PROBLEMS, &found).await.status, 201);
+    visitor.reload().await;
+    visitor.press(READY).await;
+    visitor.press("Mark ready").await;
+    visitor.sees("Visit marked ready");
+    let claims: Vec<Claim> = office.rows("encounterId", visit.id).await;
+    let claims: Vec<_> = claims
+        .iter()
+        .map(|claim| (claim.status, claim.total_charged_cents))
+        .collect();
+    assert_eq!(claims, [(ClaimStatus::Draft, 14_500)]);
+    // Whoever works off what waits goes on to the next of it.
+    visitor.press(NEXT).await;
+    assert_eq!(visitor.find("Visit").chosen(), WAITING[1]);
+    visitor.open(CHARGES).await;
+    let offers = offered(&visitor);
+    assert!(!offers.contains(&WAITING[0].to_owned()), "{offers:?}");
+    assert!(offers.contains(&WAITING[1].to_owned()), "{offers:?}");
+}
+
+#[tokio::test]
+async fn the_list_has_the_visits_of_the_day_that_somebody_asks_for() {
+    let office = office().await;
+    let mut visitor = office.biller(CHARGES).await;
+    assert_eq!(visitor.find("Day").value(), "2026-08-12");
+    visitor.fill("Day", "2026-08-08");
+    visitor.press(SHOW).await;
+    assert_eq!(visitor.address(), "/billing/charges?day=2026-08-08");
+    assert_eq!(visitor.find("Day").value(), "2026-08-08");
+    let offers = offered(&visitor);
+    assert_eq!(offers.len(), 4, "{offers:?}");
+    // They wait to be billed as well, and are on the list once.
+    assert_eq!(
+        offers[2..],
+        [
+            "8 Aug 2026 10:00 Sandboxer, Prototypo",
+            "8 Aug 2026 13:00 Redactor, Anonyma"
+        ]
+    );
+    assert_eq!(visitor.find("Visit").chosen(), offers[0]);
+
+    // The day stays for as long as somebody goes from visit to visit and works on them.
+    for next in &offers[1..3] {
+        visitor.press(NEXT).await;
+        assert_eq!(visitor.find("Visit").chosen(), *next);
+        assert_eq!(offered(&visitor), offers);
+    }
+    visitor.press("Remove DEMO-VISIT-3").await;
+    visitor.sees("Charge removed");
+    assert_eq!(visitor.find("Visit").chosen(), offers[2]);
+    assert_eq!(offered(&visitor), offers);
+}
+
+/// The list has the visits of a day as soon as it is typed. Until somebody goes to one of them, nothing is saved and nothing
+/// is lost.
+#[tokio::test]
+async fn a_day_that_is_typed_brings_its_visits_and_leaves_the_sheet_as_it_is() {
+    let office = office().await;
+    let visit = visit_of(&office, "Patientsson").await;
+    let mut visitor = office.biller(CHARGES).await;
+    visitor.fill("Units for DEMO-DRAW-1", "3");
+    visitor.fill("Day", "2026-08-08");
+    visitor.leave("Day").await;
+    visitor.find(Role::Heading.named("Tess Patientsson"));
+    assert_eq!(visitor.find("Units for DEMO-DRAW-1").value(), "3");
+    assert_eq!(charge(&office, &visit, DRAW).await.units, 1.0);
+    let first = visitor.find("Visit").chosen();
+    assert!(first.starts_with("8 Aug 2026 09:00 "), "{first}");
+    visitor.press(SHOW).await;
+    assert_eq!(visitor.find("Day").value(), "2026-08-08");
+    assert_eq!(visitor.find("Visit").chosen(), first);
+    visitor.finds_no(Role::Heading.named("Tess Patientsson"));
+    assert_eq!(charge(&office, &visit, DRAW).await.units, 3.0);
+}
+
+/// A year after a visit the chart is closed to whoever bills, unless there was another one, and without the chart there is
+/// no fee sheet. The oldest comes first, so such a visit would be the one that opens on a day without any.
+#[tokio::test]
+async fn a_visit_from_more_than_a_year_ago_does_not_stand_in_the_way() {
+    let office = office().await;
+    let visit = visit_of(&office, "Patientsson").await;
+    let patient = json!({
+        "mrn": "OR-900002", "givenName": "Exampla", "familyName": "Newcomer", "birthDate": "1990-03-01",
+    });
+    let patient = office.demo.insert::<Patient>(&patient).await.unwrap().id;
+    let seen = json!({
+        "facilityId": visit.facility_id, "patientId": patient, "providerId": visit.provider_id,
+        "class": "AMBULATORY", "status": "COMPLETED", "startedAt": "2025-08-01T09:00:00.000Z",
+    });
+    let seen = office.demo.insert::<Encounter>(&seen).await.unwrap().id;
+    let old = json!({
+        "facilityId": visit.facility_id, "encounterId": seen, "patientId": patient,
+        "code": "DEMO-VISIT-3", "display": "Demo office visit", "unitPriceCents": 14_500, "totalPriceCents": 14_500,
+        "renderingProviderId": visit.provider_id, "serviceDate": "2025-08-01",
+    });
+    office.demo.insert::<ChargeItem>(&old).await.unwrap();
+    let there = format!("{CHARGES}?day=2026-08-13");
+    let visitor = office.biller(&there).await;
+    assert_eq!(visitor.status(), 200);
+    visitor.find(Role::Heading.named("Prototypo Sandboxer"));
+    assert_eq!(offered(&visitor)[..2], WAITING);
+}
+
+/// After a year nearly every visit is in a closed chart. The page of such a day still leads to the other days.
+#[tokio::test]
+async fn a_day_with_a_closed_chart_says_so_and_leads_to_the_others() {
+    let closed = "1 more entry is in a chart that is closed to you, so it is not shown here.";
+    let office = office().await;
+    let visit = visit_of(&office, "Patientsson").await;
+    let patient = json!({
+        "mrn": "OR-900003", "givenName": "Exampla", "familyName": "Newcomer", "birthDate": "1990-03-01",
+    });
+    let patient = office.demo.insert::<Patient>(&patient).await.unwrap().id;
+    // A visit that was recorded by mistake opens the chart to nobody.
+    for (status, at) in [
+        ("COMPLETED", "2025-08-01T09:00:00.000Z"),
+        ("ENTERED_IN_ERROR", "2026-08-12T09:00:00.000Z"),
+    ] {
+        let seen = json!({
+            "facilityId": visit.facility_id, "patientId": patient, "providerId": visit.provider_id,
+            "class": "AMBULATORY", "status": status, "startedAt": at,
+        });
+        office.demo.insert::<Encounter>(&seen).await.unwrap();
+    }
+    let mut visitor = office.biller(&format!("{CHARGES}?day=2025-08-01")).await;
+    assert_eq!(visitor.status(), 200);
+    visitor.sees(closed);
+    visitor.sees(
+        "everybody who works at a site where the patient is booked or was within the last year",
+    );
+    visitor.does_not_see("No visits to charge");
+    visitor.fill("Day", "2026-08-08");
+    visitor.press("Show this day").await;
+    assert_eq!(visitor.address(), format!("{CHARGES}?day=2026-08-08"));
+    visitor.does_not_see(closed);
+    // The other visits of such a day are there, and so is what waits. A visit that nobody knows still has no page.
+    visitor.open(CHARGES).await;
+    let visits = offered(&visitor);
+    assert_eq!(visits[0], "08:00 Patientsson, Tess");
+    assert_eq!(visits[4..], WAITING);
+    visitor.sees(closed);
+    let unknown = "00000000-0000-4000-8000-000000000001";
+    visitor.open(&format!("{CHARGES}?visit={unknown}")).await;
+    assert_eq!(visitor.status(), 404);
+}
+
+/// Its charges stay open, and an insurance is asked for nothing that never was.
+#[tokio::test]
+async fn a_visit_that_did_not_take_place_is_not_offered_for_billing() {
+    let office = office().await;
+    let patient = office.patient("Sandboxer").await.id;
+    let visits: Vec<Encounter> = office.rows("patientId", patient).await;
+    let is_it = |visit: &&Encounter| visit.started_at.to_string().starts_with("2026-08-08T10");
+    let visit = visits.iter().find(is_it).unwrap();
+    for status in ["CANCELLED", "ENTERED_IN_ERROR"] {
+        let practice = office.demo.open().await.unwrap();
+        let this = Filter::default().is("id", visit.id);
+        let change = json!({ "status": status });
+        practice.update::<Encounter>(&this, &change).await.unwrap();
+        practice.commit().await.unwrap();
+        for address in [CHARGES.to_owned(), format!("{CHARGES}?day=2026-08-13")] {
+            let offers = offered(&office.biller(&address).await);
+            assert!(!offers.contains(&WAITING[0].to_owned()), "{offers:?}");
+            assert!(offers.contains(&WAITING[1].to_owned()), "{offers:?}");
+        }
+    }
+}
+
+/// Nobody comes on a holiday, and that is when somebody catches up with the bills.
+#[tokio::test]
+async fn a_day_without_visits_still_has_those_that_wait_and_the_oldest_comes_first() {
+    let office = office().await;
+    let visitor = office.biller(&format!("{CHARGES}?day=2026-08-13")).await;
+    visitor.find(Role::Heading.named("Prototypo Sandboxer"));
+    let offers = offered(&visitor);
+    assert_eq!(offers[..2], WAITING);
+    let of_today: Vec<_> = offers[2..].iter().map(|name| name.split_at(11)).collect();
+    assert_eq!(
+        of_today,
+        [
+            "Patientsson, Tess",
+            "Testperson, Exampla",
+            "Fixtureby, Demonstra"
+        ]
+        .map(|name| ("12 Aug 2026", format!(" {name}")))
+        .iter()
+        .map(|(day, name)| (*day, name.as_str()))
+        .collect::<Vec<_>>()
+    );
+}
+
+#[tokio::test]
+async fn a_day_that_no_calendar_here_has_is_today() {
+    let office = office().await;
+    let today = offered(&office.biller(CHARGES).await);
+    for day in ["9999-12-31", "0001-01-01", ""] {
+        let visitor = office.biller(&format!("{CHARGES}?day={day}")).await;
+        assert_eq!(visitor.status(), 200, "{day}");
+        assert_eq!(offered(&visitor), today, "{day}");
+    }
+}
+
+#[tokio::test]
+async fn the_list_says_when_it_has_no_room_for_everything_that_waits() {
+    let more = "More charges wait to be billed than this list shows: it has the oldest of those that you can open.";
+    let office = office().await;
+    let mut visitor = office.biller(CHARGES).await;
+    visitor.does_not_see(more);
+    let patient = office.patient("Sandboxer").await.id;
+    let charges: Vec<ChargeItem> = office.rows("patientId", patient).await;
+    let open = |charge: &&ChargeItem| charge.status == ChargeItemStatus::Open;
+    let waits = charges.iter().find(open).unwrap();
+    let practice = office.demo.open().await.unwrap();
+    for _ in 0..100 {
+        let another = json!({
+            "facilityId": waits.facility_id, "encounterId": waits.encounter_id, "patientId": patient,
+            "code": "DEMO-VISIT-3", "display": "Demo office visit", "unitPriceCents": 100, "totalPriceCents": 100,
+            "renderingProviderId": waits.rendering_provider_id, "serviceDate": "2026-08-07",
+        });
+        practice.insert::<ChargeItem>(&another).await.unwrap();
+    }
+    practice.commit().await.unwrap();
+    visitor.reload().await;
+    visitor.sees(more);
+    let offers = offered(&visitor);
+    assert_eq!(offers.last().unwrap(), "7 Aug 2026 Sandboxer, Prototypo");
+}
+
+/// Every button of the sheet saves what was typed, and the two that lead to another visit are no exception.
+#[tokio::test]
+async fn whoever_goes_to_another_visit_keeps_what_they_typed() {
+    for way in [SHOW, NEXT] {
+        let office = office().await;
+        let visit = visit_of(&office, "Patientsson").await;
+        let mut visitor = office.biller(CHARGES).await;
+        let offers = offered(&visitor);
+        visitor.fill("Units for DEMO-DRAW-1", "3");
+        visitor.choose("Visit", &offers[1]);
+        visitor.press(way).await;
+        assert_eq!(visitor.find("Visit").chosen(), offers[1], "{way}");
+        assert_eq!(charge(&office, &visit, DRAW).await.units, 3.0, "{way}");
+        visitor.sees("Fee sheet saved");
+        visitor.choose("Visit", &offers[0]);
+        visitor.press(SHOW).await;
+        assert_eq!(visitor.find("Units for DEMO-DRAW-1").value(), "3");
+        visitor.does_not_see("Fee sheet saved");
+    }
+}
+
+#[tokio::test]
+async fn a_mistake_is_put_right_before_somebody_goes_to_another_visit() {
+    let office = office().await;
+    for way in [SHOW, NEXT] {
+        let mut visitor = office.biller(CHARGES).await;
+        let next = offered(&visitor).swap_remove(1);
+        visitor.choose("Visit", &next);
+        visitor.fill("Units for DEMO-DRAW-1", "0");
+        visitor.fill("Code", "DEMO-CAST-1");
+        visitor.press(way).await;
+        assert_eq!(visitor.status(), 422, "{way}");
+        visitor.find(Role::Heading.named("Tess Patientsson"));
+        let units = visitor.find("Units for DEMO-DRAW-1");
+        assert_eq!(units.value(), "0");
+        let mistake = units.mistake();
+        assert_eq!(mistake.as_deref(), Some("Enter a whole number, 1 or more."));
+        let code = visitor.find("Code");
+        assert_eq!(code.value(), "DEMO-CAST-1");
+        assert!(code.mistake().is_some());
+    }
+}
+
+/// Nothing can be typed on a sheet that is billed, so there is nothing to say when somebody goes on from it. Whoever has
+/// typed something before it was billed is told that it is not kept.
+#[tokio::test]
+async fn a_billed_sheet_is_left_without_a_word_unless_something_is_lost() {
+    let office = office().await;
+    let mut visitor = office.biller(CHARGES).await;
+    let mut other = office.biller(CHARGES).await;
+    other.fill("Units for DEMO-DRAW-1", "3");
+    visitor.press(LINK).await;
+    visitor.press(READY).await;
+    visitor.press("Mark ready").await;
+    let next = offered(&visitor).swap_remove(1);
+    visitor.press(NEXT).await;
+    assert_eq!(visitor.status(), 200);
+    assert_eq!(visitor.find("Visit").chosen(), next);
+    visitor.does_not_see("Fee sheet saved");
+
+    other.press(NEXT).await;
+    assert_eq!(other.status(), 422);
+    other.sees("Somebody has marked this visit ready in the meantime. Its charges are locked now.");
+    // The page has what was billed by now, so the second time nothing is lost any more.
+    other.press(NEXT).await;
+    assert_eq!(other.status(), 200);
+    assert_eq!(other.find("Visit").chosen(), next);
 }
 
 #[tokio::test]
@@ -718,6 +1113,13 @@ async fn a_clinician_captures_charges_and_leaves_billing_to_others() {
     assert!(visitor.find(READY).is_disabled());
     // Whether the copay was taken is not theirs to see, and nobody says that it was not.
     visitor.does_not_see("Copay");
+    // Neither is what was billed, so they have the visits of the day and no others.
+    assert!(visitor.all(Role::Alert).is_empty());
+    let offers = offered(&visitor);
+    assert!(
+        !offers.is_empty() && !offers.contains(&WAITING[0].to_owned()),
+        "{offers:?}"
+    );
     visitor
         .press("Add DEMO-FLU-1, Influenza vaccine, one dose")
         .await;
@@ -736,6 +1138,7 @@ async fn a_visit_that_nobody_knows_has_no_fee_sheet() {
 async fn a_day_without_visits_leads_to_the_schedule() {
     let (api, mut visitor) = stand_in().await;
     api.answers("GET", openrunic_api_clinical::path::ENCOUNTERS, &nothing());
+    api.answers("GET", path::CHARGES, &nothing());
     visitor.open(CHARGES).await;
     visitor.find(Role::Heading.named("No visits to charge"));
     let link = visitor.find(Role::Link.named("Go to the schedule"));
@@ -743,6 +1146,9 @@ async fn a_day_without_visits_leads_to_the_schedule() {
     for name in ["Add charge", "Mark visit ready for billing", READY] {
         visitor.finds_no(name);
     }
+    visitor.fill("Day", "2026-08-08");
+    visitor.press("Show this day").await;
+    assert_eq!(visitor.address(), "/billing/charges?day=2026-08-08");
 }
 
 #[tokio::test]
@@ -758,7 +1164,7 @@ async fn a_fee_sheet_that_did_not_come_says_so() {
     visitor
         .find(Role::Alert)
         .says("The server could not answer");
-    visitor.find(Role::Alert).says("today's fee sheets");
+    visitor.find(Role::Alert).says("the fee sheets of this day");
     visitor.finds_no(READY);
     assert!(names(&visitor, Role::Table).is_empty());
 }

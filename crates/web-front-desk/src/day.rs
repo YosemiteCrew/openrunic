@@ -27,15 +27,16 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::clock::{self, later};
+use crate::states;
+
+/// How far away from a visit somebody can be checked in for it.
+const HALF_A_DAY: SignedDuration = SignedDuration::from_hours(12);
 
 /// A clinic opens at eight and closes at five. The day begins earlier and ends later when somebody comes then.
 const OPENS: Time = Time::constant(8, 0, 0, 0);
 const CLOSES: Time = Time::constant(17, 0, 0, 0);
 
 const HOUR: SignedDuration = SignedDuration::from_hours(1);
-
-/// The most patients that the API is asked for by their identifiers in one question.
-const AT_ONCE: usize = 100;
 
 /// What the address says about the day that is shown.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
@@ -74,7 +75,7 @@ pub(crate) struct ClinicDay {
     pub now: Timestamp,
     pub today: Day,
     pub day: Day,
-    /// Every site that is open, by name.
+    /// Every site that is open and that whoever looks may see, by name.
     pub sites: Vec<FacilityAnswer>,
     /// The one that is shown. A practice that has just begun may have none.
     pub site: Option<FacilityAnswer>,
@@ -83,6 +84,8 @@ pub(crate) struct ClinicDay {
     pub provider: Option<Uuid>,
     /// Every visit that begins on this day, the first one first.
     pub visits: Vec<AppointmentAnswer>,
+    /// Those at the other sites, when somebody looks for a time. No page shows them.
+    elsewhere: Option<Vec<AppointmentAnswer>>,
     patients: HashMap<Uuid, PatientAnswer>,
 }
 
@@ -94,13 +97,24 @@ pub(crate) struct Column<'a> {
 }
 
 impl ClinicDay {
+    /// The day for whoever looks at it. No time is free on it, because it says nothing about the other sites.
     pub async fn read(visit: &Visit, shown: &Shown) -> Answer<Self> {
+        Self::of(visit, shown, false).await
+    }
+
+    /// The day for whoever looks for a time. A clinician can only be at one site at a time, so it has the visits at the
+    /// other sites, too.
+    pub async fn read_to_book(visit: &Visit, shown: &Shown) -> Answer<Self> {
+        Self::of(visit, shown, true).await
+    }
+
+    async fn of(visit: &Visit, shown: &Shown, everywhere: bool) -> Answer<Self> {
         let open = FacilityQuery {
             active: Some(Flag::True),
             ..FacilityQuery::default()
         };
-        let sites = visit.all::<FacilityAnswer>(FACILITIES, &open).await?;
-        let site = site(visit, shown, &sites).await?;
+        let mut sites = visit.all::<FacilityAnswer>(FACILITIES, &open).await?;
+        let site = site(visit, shown, &mut sites).await?;
         let today = clock::day(visit.now);
         let day = shown.day.filter(is_in_reach).unwrap_or(today);
         let sees_patients = UserQuery {
@@ -111,8 +125,9 @@ impl ClinicDay {
         let is_known = |id: &Uuid| clinicians.iter().any(|clinician| clinician.id == *id);
         let provider = shown.provider.filter(is_known);
         let hours = clock::hours_of(day);
+        let here = site.as_ref().map(|site| site.id);
         let on_the_day = AppointmentQuery {
-            facility_id: site.as_ref().map(|site| site.id),
+            facility_id: here.filter(|_| !everywhere),
             provider_id: provider,
             from: Some(hours.start.into()),
             to: Some(hours.end.into()),
@@ -121,6 +136,17 @@ impl ClinicDay {
         let visits = visit
             .all::<AppointmentAnswer>(APPOINTMENTS, &on_the_day)
             .await?;
+        let is_here = |visit: &AppointmentAnswer| here.is_none_or(|here| visit.facility_id == here);
+        let (visits, elsewhere): (Vec<_>, Vec<_>) = visits.into_iter().partition(is_here);
+        if everywhere && visits.is_empty() {
+            // The API leaves out the visits at a site that somebody may not see, and refuses only a question that names
+            // the site. So this one does: either nobody comes there on this day, or the day does not come.
+            let here = AppointmentQuery {
+                facility_id: here,
+                ..on_the_day
+            };
+            visit.all::<AppointmentAnswer>(APPOINTMENTS, &here).await?;
+        }
         let patients = patients(visit, &visits).await;
         Ok(Self {
             now: visit.now,
@@ -131,14 +157,39 @@ impl ClinicDay {
             clinicians,
             provider,
             visits,
+            elsewhere: everywhere.then_some(elsewhere),
             patients,
         })
     }
 
+    /// Whether it is this day now.
+    pub fn is_today(&self) -> bool {
+        self.day == self.today
+    }
+
     /// The visits that take place, or took place. One that was cancelled takes no time from anybody.
     pub fn live(&self) -> impl Iterator<Item = &AppointmentAnswer> {
-        let is_live = |visit: &&AppointmentAnswer| visit.status != AppointmentStatus::Cancelled;
         self.visits.iter().filter(is_live)
+    }
+
+    /// The same with the visits at the other sites, or nothing when nobody has asked for those.
+    pub fn live_everywhere(&self) -> Option<impl Iterator<Item = &AppointmentAnswer>> {
+        let elsewhere = self.elsewhere.as_ref()?;
+        Some(self.visits.iter().chain(elsewhere).filter(is_live))
+    }
+
+    /// Whether somebody can be checked in for this visit: as long as they are still expected, and less than half a day
+    /// before or after it begins.
+    ///
+    /// The date does not decide it. All times here are universal, so in the west of America the next day begins in the
+    /// afternoon, and whoever came a little late would find nobody who could check them in.
+    pub fn awaits_check_in(&self, visit: &AppointmentAnswer) -> bool {
+        self.is_near(visit) && states::awaits_check_in(visit.status)
+    }
+
+    /// Whether the visit begins less than half a day from now, or has begun less than half a day ago.
+    pub fn is_near(&self, visit: &AppointmentAnswer) -> bool {
+        visit.start.duration_since(self.now).abs() < HALF_A_DAY
     }
 
     /// The visit that somebody looks at.
@@ -262,37 +313,44 @@ pub(crate) fn name(t: Language, clinician: Option<&UserAnswer>) -> String {
     )
 }
 
+fn is_live(visit: &&AppointmentAnswer) -> bool {
+    visit.status != AppointmentStatus::Cancelled
+}
+
 /// Days further away are a slip of the hand.
 fn is_in_reach(day: &Day) -> bool {
     (1900..=2200).contains(&day.year())
 }
 
-/// The site that the address names, or else the one where this person works most, or else the first one.
+/// The site that the address names, or else the one where this person works most, or else the first one. The sites that
+/// they may not see are taken out, because the API says nothing about the visits there.
 async fn site(
     visit: &Visit,
     shown: &Shown,
-    sites: &[FacilityAnswer],
+    sites: &mut Vec<FacilityAnswer>,
 ) -> Answer<Option<FacilityAnswer>> {
-    let find = |id: Option<Uuid>| sites.iter().find(|site| Some(site.id) == id);
-    let main = match find(shown.facility) {
-        Some(site) => Some(site),
-        None if sites.len() > 1 => find(visit.get::<MeAnswer>(ME).await?.primary_facility_id),
-        None => None,
+    // With one site there is nothing to choose.
+    let me = if sites.len() > 1 {
+        Some(visit.get::<MeAnswer>(ME).await?)
+    } else {
+        None
     };
+    if let Some(theirs) = me.as_ref().and_then(|me| me.facility_ids.as_ref()) {
+        let is_theirs = |site: &FacilityAnswer| theirs.contains(&site.id);
+        // Whoever has been given none of them is told so when the page asks about the visits.
+        if sites.iter().any(is_theirs) {
+            sites.retain(is_theirs);
+        }
+    }
+    let find = |id: Option<Uuid>| sites.iter().find(|site| Some(site.id) == id);
+    let main = find(shown.facility).or_else(|| find(me?.primary_facility_id));
     Ok(main.or(sites.first()).cloned())
 }
 
 /// Who comes on this day, by their identifiers.
 async fn patients(visit: &Visit, visits: &[AppointmentAnswer]) -> HashMap<Uuid, PatientAnswer> {
-    let mut ids: Vec<Uuid> = visits.iter().filter_map(|visit| visit.patient_id).collect();
-    ids.sort_unstable();
-    ids.dedup();
-    let mut patients = HashMap::new();
-    for some in ids.chunks(AT_ONCE) {
-        let found = visit
-            .named::<PatientAnswer>(PATIENTS, some.iter().copied())
-            .await;
-        patients.extend(found.into_iter().map(|patient| (patient.id, patient)));
-    }
-    patients
+    let ids = visits.iter().filter_map(|visit| visit.patient_id);
+    let found: Vec<PatientAnswer> = visit.named(PATIENTS, ids).await;
+    let found = found.into_iter();
+    found.map(|patient| (patient.id, patient)).collect()
 }

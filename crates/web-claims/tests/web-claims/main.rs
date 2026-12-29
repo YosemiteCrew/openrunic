@@ -6,6 +6,8 @@ mod charges;
 #[cfg(test)]
 mod claims;
 #[cfg(test)]
+mod closed;
+#[cfg(test)]
 mod insurance;
 #[cfg(test)]
 mod overview;

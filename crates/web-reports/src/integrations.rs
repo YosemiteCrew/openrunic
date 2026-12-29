@@ -1,7 +1,7 @@
 //! The connections to partners: prescribing, claims, laboratories, payments.
 //!
-//! They are set up where the installation is configured, and no route of the API says what is there. So the page says that,
-//! and shows no connection that it only believes in.
+//! None can be set up yet, and no route of the API says what is there. So the page says that, and shows no connection
+//! that it only believes in.
 
 use maud::html;
 use openrunic_app_core::{Answer, Page, Visit};

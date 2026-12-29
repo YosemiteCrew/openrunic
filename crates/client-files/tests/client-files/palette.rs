@@ -23,12 +23,13 @@ fn app_with(request: &Request, closing: &str) -> Answer {
             <dialog id="palette" data-modal {closing} aria-label="Commands">
             <form action="/find" data-live data-into="#patients"><input id="find" name="q" role="combobox"
                 aria-label="Find" aria-controls="options" aria-expanded="true" aria-autocomplete="list"
-                autocomplete="off" data-filter autofocus></form>
+                autocomplete="off" data-filter="apart" autofocus></form>
             <div id="options" role="listbox" aria-label="Commands">
             <div role="group" aria-label="Go to" id="go">
                 <a id="reports" role="option" href="/reports" tabindex="-1">Reports</a>
                 <a id="to-reason" role="option" href="#reason" tabindex="-1">Reason for the visit</a>
-                <button id="print" type="button" role="option" tabindex="-1" data-print hidden>Print</button></div>
+                <button id="print" type="button" role="option" tabindex="-1" data-print hidden>Print</button>
+                <a id="export" role="option" href="/visits.csv" download tabindex="-1">Export the visits</a></div>
             <div role="group" aria-label="Patients" id="patients" data-found data-for="{}">{found}</div>
             <p id="none" data-none hidden>Nothing for <b data-typed></b></p></div></dialog>"##,
             request.path(),
@@ -149,6 +150,31 @@ fn a_command_can_print_the_page() {
         page.type_text("print")?;
         page.press_key("Enter")?;
         holds(page, "window.printed === true")
+    });
+}
+
+#[test]
+fn letters_that_stand_apart_find_a_page_and_neither_a_button_nor_a_file() {
+    on(app, |page, server| {
+        page.evaluate("window.print = () => window.printed = true")?;
+        page.press_key("Control+k")?;
+        has_focus(page, "find")?;
+        // All three have these letters in this order, and only one of them is a page.
+        page.type_text("prt")?;
+        page.sees(&option("Reports"))?;
+        page.does_not_see(&option("Print"))?;
+        page.does_not_see(&option("Export the visits"))?;
+        // Only the button and the file have these.
+        page.fill(&selector("#find"), "pit")?;
+        page.sees(&text("Nothing for pit"))?;
+        page.press_key("Enter")?;
+        page.fill(&selector("#find"), "visits")?;
+        page.sees(&option("Export the visits"))?;
+        page.fill(&selector("#find"), "rprt")?;
+        page.press_key("Enter")?;
+        page.sees(&heading("/reports"))?;
+        assert!(server.asked("/visits.csv").is_empty());
+        holds(page, "window.printed === undefined")
     });
 }
 

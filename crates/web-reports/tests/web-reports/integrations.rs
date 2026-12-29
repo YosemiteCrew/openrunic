@@ -10,7 +10,7 @@ async fn the_page_says_that_it_knows_of_no_connection_and_shows_none() {
     let visitor = practice.at("admin", "/admin/integrations").await;
     assert_eq!(visitor.status(), 200);
     visitor.sees("This control is a demonstration");
-    visitor.sees("this page cannot read them yet. So it can neither show nor test nor save one.");
+    visitor.sees("No connection can be set up yet, neither on this page nor in the configuration.");
     visitor.sees("No connections to show");
     // Nothing is said to work, to fail or to have been sent.
     assert!(visitor.all(Role::Table).is_empty());

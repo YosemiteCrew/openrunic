@@ -1,14 +1,15 @@
 //! One payment: its receipt, and taking it back.
 
 use maud::{Html, html};
-use openrunic_api_core::{Page as Rows, PaymentAnswer};
+use openrunic_api_core::{Flag, Page as Rows, PaymentAnswer};
 use openrunic_api_payments::path;
-use openrunic_api_payments::payments::{AllocationAnswer, PaymentMove};
+use openrunic_api_payments::payments::{AllocationAnswer, AllocationQuery, PaymentMove};
 use openrunic_api_platform::path::user;
 use openrunic_api_platform::users::UserAnswer;
 use openrunic_app_core::format::{self, BelowZero, Money};
 use openrunic_app_core::{
-    Answer, Change, Form, Id, Message, Mistakes, PostForm, Reply, Visit, address, field, name,
+    Answer, Change, Closed, Form, Id, Message, Mistakes, PostForm, Reply, Visit, address, closed,
+    field, name,
 };
 use openrunic_database::tables::financial::{PaymentMethod, PaymentStatus};
 use openrunic_i18n::{Language, say};
@@ -64,7 +65,20 @@ impl Undo {
 pub(crate) struct Why {
     /// Who is at the desk meanwhile. It need not be whose payment it is.
     account: Option<Uuid>,
+    /// How the next payment is paid.
+    method: Option<PaymentMethod>,
     note: String,
+}
+
+impl Why {
+    /// What stands behind the question.
+    fn behind(&self) -> Shown {
+        Shown {
+            account: self.account,
+            method: self.method,
+            ..Shown::default()
+        }
+    }
 }
 
 /// The number that a receipt has on it.
@@ -119,6 +133,18 @@ pub(crate) const fn is_undone(payment: &PaymentAnswer) -> bool {
     )
 }
 
+/// What became of a payment. A payment service also records what has not come yet and what never did.
+pub(crate) fn state(t: Language, payment: &PaymentAnswer) -> (BadgeTone, &'static str) {
+    match payment.status {
+        PaymentStatus::Posted => (BadgeTone::Success, say!(t, "billing.receipt.captured")),
+        PaymentStatus::Pending => (BadgeTone::Neutral, say!(t, "billing.receipt.pending")),
+        PaymentStatus::Failed => (BadgeTone::Danger, say!(t, "billing.receipt.failed")),
+        PaymentStatus::Refunded | PaymentStatus::Voided => {
+            (BadgeTone::Danger, say!(t, "billing.receipt.reversed"))
+        }
+    }
+}
+
 pub(crate) fn amount<'a>(t: Language, payment: &'a PaymentAnswer) -> Money<'a> {
     Money {
         below_zero: BelowZero::Refund,
@@ -150,7 +176,7 @@ pub(crate) fn wrong_with(t: Language, reason: &str, room: usize, missing: &str) 
 }
 
 async fn undo(change: Change<Why>, id: Uuid, undo: Undo) -> Answer<Reply> {
-    let (t, account) = (change.t, change.values.account);
+    let (t, behind) = (change.t, change.values.behind());
     let receipt = match Receipt::read(&change, id).await {
         Err(failure) if !failure.kind.is_a_no() => {
             // The reason is nowhere else. It stands around the button, so that trying again sends it once more.
@@ -158,10 +184,14 @@ async fn undo(change: Change<Why>, id: Uuid, undo: Undo) -> Answer<Reply> {
             let form = change.form(&none).named(FORM);
             let subject = say!(t, "billing.receipt.subject");
             let again = form.part(&change, subject, Err(failure), |()| Html::default())?;
-            let kept =
-                html! { (field!(form.account).hidden()) (field!(form.note).hidden()) (again) };
+            let kept = html! {
+                (field!(form.account).hidden())
+                (field!(form.method).hidden())
+                (field!(form.note).hidden())
+                (again)
+            };
             let kept = html! { (PostForm::new(t, &form, &undo.action(id), kept)) };
-            return change.ask(desk::around(&change, account, kept).await?);
+            return change.ask(desk::around(&change, behind, kept).await?);
         }
         receipt => receipt?,
     };
@@ -200,7 +230,7 @@ async fn undo(change: Change<Why>, id: Uuid, undo: Undo) -> Answer<Reply> {
                 // The receipt closes, because it would cover what the page has to say. Behind it is who owes it again.
                 let shown = Shown {
                     account: payment.patient_id,
-                    ..Shown::default()
+                    ..behind
                 };
                 return change.done(address(PAYMENTS, &shown), Message::done(title, says));
             }
@@ -209,7 +239,7 @@ async fn undo(change: Change<Why>, id: Uuid, undo: Undo) -> Answer<Reply> {
     }
     let form = change.form(&mistakes).named(FORM);
     let question = question(t, &receipt, undo, &form);
-    let page = desk::around(&change, account, question).await?;
+    let page = desk::around(&change, behind, question).await?;
     change.again(&mistakes, page)
 }
 
@@ -219,6 +249,8 @@ const FORM: &str = "undo";
 struct Receipt {
     payment: PaymentAnswer,
     parts: Vec<AllocationAnswer>,
+    /// How many more parts it has, in accounts that are closed to whoever is looking.
+    closed: u64,
     people: People,
     /// Who took it. There is no name when somebody else than a person did, or when the person is out of reach.
     by: Option<String>,
@@ -237,8 +269,12 @@ impl Receipt {
         let subject = say!(visit.t, "billing.receipt.subject");
         let payment: Answer<PaymentAnswer> = visit.get(&path::payment(id)).await;
         let payment = payment.map_err(|failure| failure.about(subject))?;
-        let parts: Answer<Rows<AllocationAnswer>> = visit.get(&path::allocations(id)).await;
-        let parts = parts.map_err(|failure| failure.about(subject))?.data;
+        let open = AllocationQuery {
+            leave_out_closed: Some(Flag::True),
+        };
+        let parts: Answer<Rows<AllocationAnswer>> = visit.find(&path::allocations(id), &open).await;
+        let parts = parts.map_err(|failure| failure.about(subject))?;
+        let (parts, closed) = (parts.data, parts.left_out.unwrap_or_default());
         let people = People::of(visit, payment.patient_id).await;
         let by = match payment.posted_by_id {
             Some(id) => visit.get::<UserAnswer>(&user(id)).await.ok(),
@@ -248,6 +284,7 @@ impl Receipt {
         Ok(Self {
             payment,
             parts,
+            closed,
             people,
             by,
         })
@@ -315,10 +352,11 @@ pub(crate) async fn dialog(
         .ask
         .filter(|_| receipt.payment.status == PaymentStatus::Posted);
     Ok(can.map_or_else(
-        || drawer(visit.t, &receipt, shown.account, close),
+        || drawer(visit.t, &receipt, shown, close),
         |undo| {
             let why = Why {
                 account: shown.account,
+                method: shown.method,
                 note: String::new(),
             };
             question(visit.t, &receipt, undo, &Form::new(&why).named(FORM))
@@ -326,16 +364,9 @@ pub(crate) async fn dialog(
     ))
 }
 
-fn drawer(t: Language, receipt: &Receipt, account: Option<Uuid>, close: Option<Press<'_>>) -> Html {
+fn drawer(t: Language, receipt: &Receipt, shown: Shown, close: Option<Press<'_>>) -> Html {
     let payment = &receipt.payment;
-    let (tone, status) = match payment.status {
-        PaymentStatus::Posted => (BadgeTone::Success, say!(t, "billing.receipt.captured")),
-        PaymentStatus::Pending => (BadgeTone::Neutral, say!(t, "billing.receipt.pending")),
-        PaymentStatus::Failed => (BadgeTone::Danger, say!(t, "billing.receipt.failed")),
-        PaymentStatus::Refunded | PaymentStatus::Voided => {
-            (BadgeTone::Danger, say!(t, "billing.receipt.reversed"))
-        }
-    };
+    let (tone, status) = state(t, payment);
     let taken = format::moment(t, *payment.received_at);
     let taken = receipt.by.as_ref().map_or_else(
         || taken.clone(),
@@ -365,9 +396,9 @@ fn drawer(t: Language, receipt: &Receipt, account: Option<Uuid>, close: Option<P
     };
     let undo = |undo, label, icon| {
         let there = Shown {
-            account,
             receipt: Some(payment.id),
             ask: Some(undo),
+            ..shown
         };
         html! {
             (Button {
@@ -380,8 +411,9 @@ fn drawer(t: Language, receipt: &Receipt, account: Option<Uuid>, close: Option<P
         }
     };
     let closed = Shown {
-        account,
-        ..Shown::default()
+        receipt: None,
+        ask: None,
+        ..shown
     };
     html! {
         (Drawer {
@@ -413,8 +445,13 @@ fn drawer(t: Language, receipt: &Receipt, account: Option<Uuid>, close: Option<P
 
 fn what_it_paid(t: Language, receipt: &Receipt) -> Html {
     let paid = receipt.paid();
+    let not_shown = closed(t, Closed::Accounts, receipt.closed);
     if paid.is_empty() {
-        return html! { p class="or-body" { (say!(t, "billing.receipt.nothingPaid")) } };
+        let is_nothing = receipt.closed == 0;
+        return html! {
+            @if is_nothing { p class="or-body" { (say!(t, "billing.receipt.nothingPaid")) } }
+            (not_shown)
+        };
     }
     let currency = &receipt.payment.currency;
     html! {
@@ -441,6 +478,7 @@ fn what_it_paid(t: Language, receipt: &Receipt) -> Html {
             ],
             ..Table::default()
         })
+        (not_shown)
     }
 }
 
@@ -461,13 +499,13 @@ fn question(t: Language, receipt: &Receipt, undo: Undo, form: &Form<'_, Why>) ->
         ),
     };
     let back = Shown {
-        account: form.values.account,
         receipt: Some(receipt.payment.id),
-        ask: None,
+        ..form.values.behind()
     };
     let back = address(PAYMENTS, &back);
     let modal = html! {
         (field!(form.account).hidden())
+        (field!(form.method).hidden())
         (Modal {
             alert: true,
             width: ModalWidth::Decision,

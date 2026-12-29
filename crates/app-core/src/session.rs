@@ -48,10 +48,10 @@ impl Session {
 
 /// The sessions somebody has signed out of.
 ///
-/// Taking the cookie away is not enough. An answer that was on its way while somebody signed out
-/// brings a cookie with it and would sign them in again, and a copy of the cookie would go on
-/// working. A number stays here until its session would have been over anyway. It is this server's
-/// memory only: when it starts again, or when there are two of them, the fifteen minutes decide.
+/// Taking the cookie away is not enough: an answer that is still on its way would bring it back, and a copy of it would
+/// go on working. A number stays here until its session would have been over anyway. It is this server's memory only.
+/// When it starts again, or when there are two of them, the two limits of a session decide: a quarter of an hour
+/// without anybody, and one shift.
 #[derive(Default)]
 pub(crate) struct Ended(Mutex<HashMap<String, Timestamp>>);
 

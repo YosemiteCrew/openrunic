@@ -23,7 +23,7 @@ use openrunic_app_core::format::{self, Money};
 use openrunic_app_core::{Answer, Asked, Failure, FailureKind, Form, Reply, Visit, address, field};
 use openrunic_database::tables::financial::{ChargeItemStatus, ClaimStatus};
 use openrunic_database::tables::scheduling::AppointmentStatus;
-use openrunic_i18n::{Language, Message, message, say};
+use openrunic_i18n::{Language, Message, counted, message, say};
 use openrunic_schema::{Day, Instant};
 use openrunic_ui::{
     Button, ButtonVariant, Column, EmptyState, Icon, Input, InputKind, Press, Size, Table,
@@ -44,12 +44,12 @@ const LONGEST: i32 = 92;
 /// The most visits on the page. The sums and the file have all of them.
 const SHOWN: usize = 100;
 
-/// The most names the API gives at once.
+/// For how many identifiers the API can be asked at once.
 const AT_ONCE: usize = 100;
 
 /// The states of an appointment that is a visit: somebody has come, or should have. Whoever is only expected is not in
 /// the report yet, and whoever has called it off never will be.
-const STATES: [(AppointmentStatus, Message); 6] = [
+const STATES: [(AppointmentStatus, Message); 7] = [
     (
         AppointmentStatus::Fulfilled,
         message!("reports.status.fulfilled"),
@@ -66,6 +66,10 @@ const STATES: [(AppointmentStatus, Message); 6] = [
     (
         AppointmentStatus::CheckedIn,
         message!("reports.status.checkedIn"),
+    ),
+    (
+        AppointmentStatus::Arrived,
+        message!("reports.status.arrived"),
     ),
     (AppointmentStatus::Noshow, message!("reports.status.noShow")),
 ];
@@ -186,6 +190,8 @@ pub(crate) struct Report {
     visits: Vec<AppointmentAnswer>,
     /// What each of them has brought in, by its appointment. `None` when whoever asks may not see that.
     billed: Option<HashMap<Uuid, Billed>>,
+    /// Whether some visits of these days are in charts that are closed to whoever asks. The API does not say which.
+    are_closed: bool,
     patients: HashMap<Uuid, PatientAnswer>,
     staff: Vec<UserAnswer>,
     facilities: Vec<FacilityAnswer>,
@@ -204,6 +210,7 @@ impl Report {
             days,
             visits: Vec::new(),
             billed: None,
+            are_closed: false,
             patients: HashMap::new(),
             staff,
             facilities: Vec::new(),
@@ -227,7 +234,9 @@ impl Report {
             billed(visit, days),
             patients(visit, report.visits.iter().take(named)),
         );
-        report.billed = billed?;
+        let (billed, closed) = billed?.unzip();
+        report.billed = billed;
+        report.are_closed = closed.is_some_and(|closed| closed > 0);
         report.patients = patients?;
         Ok(report)
     }
@@ -248,10 +257,25 @@ impl Report {
         patient.ok_or(say!(t, "billing.patient.notShown"))
     }
 
-    fn billed(&self, visit: &AppointmentAnswer) -> Billed {
+    /// What a visit has brought in, or `None` when it can be one of those in closed charts. Nobody has begun a visit with
+    /// somebody who has not come.
+    fn billed(&self, visit: &AppointmentAnswer) -> Option<Billed> {
         let billed = self.billed.as_ref();
         let billed = billed.and_then(|billed| billed.get(&visit.id));
-        billed.copied().unwrap_or_default()
+        let has_come = !matches!(
+            visit.status,
+            AppointmentStatus::Booked | AppointmentStatus::Noshow | AppointmentStatus::Cancelled
+        );
+        match billed {
+            None if self.are_closed && has_come => None,
+            billed => Some(billed.copied().unwrap_or_default()),
+        }
+    }
+
+    /// Of how many visits it is not known what they have brought in.
+    fn unknown(&self) -> usize {
+        let visits = self.visits.iter();
+        visits.filter(|visit| self.billed(visit).is_none()).count()
     }
 
     fn minutes(&self) -> i64 {
@@ -265,7 +289,7 @@ impl Report {
         let cents = self
             .visits
             .iter()
-            .filter_map(|visit| self.billed(visit).cents);
+            .filter_map(|visit| self.billed(visit)?.cents);
         Some(dollars(t, cents.sum()))
     }
 
@@ -309,9 +333,11 @@ pub(crate) fn name(t: Language, staff: &[UserAnswer], id: Uuid) -> String {
 /// What the visits of these days have brought in, by their appointments.
 ///
 /// A charge and a claim belong to a visit, and the visit to an appointment. A visit can begin on the day after its
-/// appointment, so one day more is looked at on either side. A claim is never older than its visit, and it can be made
-/// much later, so all of them since the first day are read.
-async fn billed(visit: &Visit, days: Days) -> Answer<Option<HashMap<Uuid, Billed>>> {
+/// appointment, so one day more is looked at on either side. A claim can be made long after its visit, so the visits are
+/// what it is asked for by, and not a day.
+///
+/// The number is that of the visits in charts that are closed to whoever asks. They are missing in what it gives.
+async fn billed(visit: &Visit, days: Days) -> Answer<Option<(HashMap<Uuid, Billed>, u64)>> {
     let first = days.first.yesterday().map_or(days.first, Day::from);
     let end = days.end().tomorrow().map_or(days.end(), Day::from);
     let encounters = EncounterQuery {
@@ -324,19 +350,25 @@ async fn billed(visit: &Visit, days: Days) -> Answer<Option<HashMap<Uuid, Billed
         to: Some(end),
         ..ChargeQuery::default()
     };
-    let claims = ClaimQuery {
-        from: Some(first.begins()),
-        ..ClaimQuery::default()
-    };
-    let (encounters, charges, claims) = tokio::join!(
-        visit.all::<EncounterAnswer>(ENCOUNTERS, &encounters),
-        visit.all::<ChargeAnswer>(CHARGES, &charges),
-        visit.all::<ClaimAnswer>(CLAIMS, &claims),
+    let (encounters, charges) = tokio::join!(
+        visit.all_open::<EncounterAnswer>(ENCOUNTERS, &encounters),
+        visit.all_open::<ChargeAnswer>(CHARGES, &charges),
     );
-    let all = known(encounters)?.zip(known(charges)?).zip(known(claims)?);
-    let Some(((encounters, charges), claims)) = all else {
+    let Some(((encounters, closed), (charges, _))) = known(encounters)?.zip(known(charges)?) else {
         return Ok(None);
     };
+    let visits: Vec<Uuid> = encounters.iter().map(|encounter| encounter.id).collect();
+    let mut claims: Vec<ClaimAnswer> = Vec::new();
+    for some in visits.chunks(AT_ONCE) {
+        let query = ClaimQuery {
+            encounter_ids: Some(Ids(some.to_vec())),
+            ..ClaimQuery::default()
+        };
+        let Some(found) = known(visit.all(CLAIMS, &query).await)? else {
+            return Ok(None);
+        };
+        claims.extend(found);
+    }
     let mut billed: HashMap<Uuid, Billed> = HashMap::new();
     for charge in charges {
         if charge.status != ChargeItemStatus::Voided {
@@ -355,7 +387,8 @@ async fn billed(visit: &Visit, days: Days) -> Answer<Option<HashMap<Uuid, Billed
         let billed = billed.get(&encounter.id).copied().unwrap_or_default();
         Some((encounter.appointment_id?, billed))
     };
-    Ok(Some(encounters.into_iter().filter_map(of_visit).collect()))
+    let billed = encounters.into_iter().filter_map(of_visit).collect();
+    Ok(Some((billed, closed)))
 }
 
 /// The patients of these visits. Whoever may not see one of them does not get the name, and one that does not come for
@@ -484,6 +517,16 @@ fn draw(visit: &Visit, report: &Report) -> Html {
                 (say!(t, "reports.visits.window", shown = t.number(SHOWN), total = t.number(total)))
             }
         }
+        @let unknown = report.unknown();
+        @if unknown > 0 {
+            p class="or-caption" {
+                strong {
+                    (counted!(t, "reports.visits.closed.one", "reports.visits.closed.other", unknown))
+                }
+                " "
+                (say!(t, "common.closed.charts.who"))
+            }
+        }
         // It stands below the table and not in it, so it can be read however far the table is moved to the side.
         dl class="or-report__totals" {
             div {
@@ -585,12 +628,15 @@ fn table(visit: &Visit, report: &Report) -> Html {
         Column {
             header: say!(t, "reports.visits.column.charge"),
             numeric: true,
-            cell: &|visit| html! { (dollars(t, report.billed(visit).cents.unwrap_or_default())) },
+            cell: &|visit| match report.billed(visit) {
+                Some(billed) => html! { (dollars(t, billed.cents.unwrap_or_default())) },
+                None => small(say!(t, "reports.visits.notShown")),
+            },
             ..Column::default()
         },
         Column {
             header: say!(t, "reports.visits.column.claim"),
-            cell: &|visit| small(t.text(report.billed(visit).words())),
+            cell: &|visit| small(words(t, report.billed(visit))),
             ..Column::default()
         },
     ];
@@ -611,6 +657,14 @@ fn table(visit: &Visit, report: &Report) -> Html {
             row_id: &|visit| format!("visit-{}", visit.id),
             columns: if report.billed.is_some() { &columns } else { always },
         })
+    }
+}
+
+/// Where the claim is, or that this is not shown.
+fn words(t: Language, billed: Option<Billed>) -> &'static str {
+    match billed {
+        Some(billed) => t.text(billed.words()),
+        None => say!(t, "reports.visits.notShown"),
     }
 }
 
@@ -661,7 +715,7 @@ fn rows(t: Language, report: &Report) -> Vec<Vec<String>> {
         let mut sites = report.facilities.iter();
         let site = sites.find(|site| site.id == visit.facility_id);
         let billed = report.billed(visit);
-        let cents = billed.cents.unwrap_or_default();
+        let cents = billed.map(|billed| billed.cents.unwrap_or_default());
         let time = time(visit.start);
         vec![
             visit.start.day().to_string(),
@@ -675,8 +729,10 @@ fn rows(t: Language, report: &Report) -> Vec<Vec<String>> {
                 .map_or("", |words| t.text(words))
                 .to_owned(),
             visit.duration_minutes.to_string(),
-            format!("{}.{:02}", cents / 100, cents % 100),
-            t.text(billed.words()).to_owned(),
+            cents.map_or_else(String::new, |cents| {
+                format!("{}.{:02}", cents / 100, cents % 100)
+            }),
+            words(t, billed).to_owned(),
         ]
     };
     let mut rows = vec![names.map(str::to_owned).to_vec()];
@@ -691,82 +747,4 @@ fn rows(t: Language, report: &Report) -> Vec<Vec<String>> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn days(from: &str, to: &str, today: &str) -> (String, String) {
-        let filters = Filters {
-            from: from.to_owned(),
-            to: to.to_owned(),
-            ..Filters::default()
-        };
-        let Days { first, last } = Days::of(&filters, today.parse().unwrap());
-        (first.to_string(), last.to_string())
-    }
-
-    #[test]
-    fn this_week_begins_on_monday_whatever_day_it_is() {
-        for today in [
-            "2026-08-10",
-            "2026-08-11",
-            "2026-08-12",
-            "2026-08-15",
-            "2026-08-16",
-        ] {
-            let expected = ("2026-08-10".to_owned(), today.to_owned());
-            assert_eq!(days("", "", today), expected);
-        }
-        let expected = ("2026-08-17".to_owned(), "2026-08-17".to_owned());
-        assert_eq!(days("", "", "2026-08-17"), expected);
-    }
-
-    #[test]
-    fn whatever_is_no_day_or_far_away_counts_as_not_said() {
-        let expected = ("2026-08-10".to_owned(), "2026-08-12".to_owned());
-        for odd in [
-            "yesterday",
-            "2026-02-30",
-            "1899-12-31",
-            "2201-01-01",
-            "-009999-01-01",
-        ] {
-            assert_eq!(days(odd, odd, "2026-08-12"), expected, "{odd}");
-        }
-        let expected = ("1900-01-01".to_owned(), "2200-12-31".to_owned());
-        assert_eq!(days("1900-01-01", "2200-12-31", "2026-08-12"), expected);
-    }
-
-    #[test]
-    fn a_report_is_at_most_a_quarter_of_a_year_long() {
-        let are_too_many = |first: &str, last: &str| {
-            let days = Days {
-                first: first.parse().unwrap(),
-                last: last.parse().unwrap(),
-            };
-            days.are_too_many()
-        };
-        // 92 days, with the first and the last.
-        assert!(!are_too_many("2026-07-01", "2026-09-30"));
-        assert!(are_too_many("2026-07-01", "2026-10-01"));
-        assert!(!are_too_many("2026-07-01", "2026-06-01"));
-    }
-
-    #[test]
-    fn every_state_of_a_claim_has_a_name_of_its_own() {
-        let states = [
-            ClaimStatus::Draft,
-            ClaimStatus::Scrubbed,
-            ClaimStatus::Submitted,
-            ClaimStatus::Acknowledged,
-            ClaimStatus::Rejected,
-            ClaimStatus::Denied,
-            ClaimStatus::Paid,
-            ClaimStatus::Partial,
-            ClaimStatus::Rebilled,
-            ClaimStatus::Void,
-        ];
-        let names = states.map(|status| Language::En.text(claim(status)));
-        let different: std::collections::HashSet<_> = names.iter().collect();
-        assert_eq!(different.len(), states.len(), "{names:?}");
-    }
-}
+mod tests;

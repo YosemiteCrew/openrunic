@@ -418,6 +418,9 @@ async fn why_a_step_was_refused_is_said_and_nothing_moves() {
     let room = clinic.visitor.find(field);
     assert_eq!(room.value(), "The cellar");
     assert_eq!(room.mistake().as_deref(), Some("There is no such room."));
+    // It is about this one room, so it does not stand above the whole board as well.
+    let page = clinic.visitor.text();
+    assert_eq!(page.matches("There is no such room.").count(), 1, "{page}");
     clinic.visitor.does_not_see("Room assigned");
 
     clinic.open(BOARD).await;
@@ -605,6 +608,7 @@ async fn the_board_is_about_the_site_where_somebody_works() {
     clinic.visitor.choose("Facility", "Birch Test Annex");
     clinic.visitor.press("Show").await;
     assert!(clinic.asked().contains(&format!("facilityId={birch}")));
+    assert!(clinic.asks_for_one_site());
     let asked = clinic.api.asked();
     assert!(asked.iter().any(|asked| asked.address == ME));
 }

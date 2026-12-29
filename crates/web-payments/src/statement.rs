@@ -26,10 +26,10 @@ use crate::receipt;
 use crate::run::{delivery, is_due, send_next};
 use crate::statements::{self, Balances, List, STATEMENTS, Step, stage, step, times_sent};
 
-/// The id of the form around the drawer and the two questions.
 /// How long the API lets a reason be.
 const REASON: usize = 500;
 
+/// The id of the form around the drawer and the two questions.
 const FORM: &str = "statement";
 
 /// The sentence that says why something cannot be pressed.
@@ -113,10 +113,10 @@ impl Sheet {
 pub(crate) async fn send(change: &Change<Balances>) -> Answer<Reply> {
     let (t, balances) = (change.t, &change.values);
     let Some(sheet) = about(change).await else {
-        return change.ask(as_it_was(change).await?);
+        return statements::not_done(change, balances).await;
     };
     let Ok(list) = List::of(change, balances).await else {
-        return change.ask(as_it_was(change).await?);
+        return statements::not_done(change, balances).await;
     };
     let mut mistakes = Mistakes::default();
     let entry = entry(&list, sheet.statement.id);
@@ -166,7 +166,7 @@ fn wrong_with(t: Language, reason: &str) -> Option<String> {
 pub(crate) async fn hold(change: &Change<Balances>) -> Answer<Reply> {
     let (t, balances) = (change.t, &change.values);
     let Some(sheet) = about(change).await else {
-        return change.ask(as_it_was(change).await?);
+        return statements::not_done(change, balances).await;
     };
     let mut mistakes = Mistakes::default();
     let today = Instant::from(change.now).day();
@@ -215,7 +215,7 @@ pub(crate) async fn hold(change: &Change<Balances>) -> Answer<Reply> {
 pub(crate) async fn write_off(change: &Change<Balances>) -> Answer<Reply> {
     let (t, balances) = (change.t, &change.values);
     let Some(sheet) = about(change).await else {
-        return change.ask(as_it_was(change).await?);
+        return statements::not_done(change, balances).await;
     };
     let mut mistakes = Mistakes::default();
     let reason = balances.reason.trim();
@@ -272,11 +272,6 @@ async fn decide<T: Serialize + Sync>(
 async fn about(change: &Change<Balances>) -> Option<Sheet> {
     let id = change.values.statement.unwrap_or_default();
     Sheet::read(change, id).await.ok()
-}
-
-/// The page with everything that was typed, when something it needs did not come. Nothing was recorded.
-async fn as_it_was(change: &Change<Balances>) -> Answer {
-    statements::page(change, &change.values, &Mistakes::default()).await
 }
 
 async fn again(change: &Change<Balances>, mistakes: &Mistakes) -> Answer<Reply> {

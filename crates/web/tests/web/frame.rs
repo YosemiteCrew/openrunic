@@ -177,6 +177,11 @@ async fn the_top_bar_says_who_is_signed_in_and_lets_them_go() {
     let mut visitor = server.signed_in("clinician");
     visitor.open("/patients").await;
     visitor.find(Role::Banner).says("Signed in as Alex Example");
+    // The program in the browser knows this form by its address, which is also that of the form for an empty room, and
+    // empties the page before the browser itself sends it.
+    let page = html(&mut visitor, "/patients").await;
+    assert_eq!(page.matches(r#" action="/sign-out""#).count(), 2, "{page}");
+    assert!(page.contains(r#" action="/sign-out" data-plain"#), "{page}");
     visitor.press("Sign out").await;
     assert_eq!(visitor.address(), "/sign-in");
     visitor.open("/patients").await;
@@ -261,7 +266,13 @@ fn assistant() -> Value {
             "remote": false,
             "dataLeavesDeployment": false,
         },
-        "tools": [],
+        "tools": [{
+            "id": "chart.search",
+            "summary": "Looks up patients.",
+            "tier": "READ",
+            "requiredScopes": ["patient.read"],
+            "approval": "never",
+        }],
         "dictation": {
             "endpoint": "https://listen.example.org/v1",
             "agreement": "agreement-2",

@@ -2,7 +2,7 @@
 
 use crate::icon::Icon;
 use crate::markup::{given, words};
-use maud::{Output, ToHtml, html_lazy};
+use maud::{Output, ToHtml, html, html_lazy};
 use std::borrow::Cow;
 
 words! {
@@ -92,12 +92,17 @@ pub struct Input<'a> {
     /// The id of the list of options below it, from which somebody chooses with the arrow keys. The
     /// field is a combobox then, and the browser program moves through the options.
     pub options: &'a str,
-    /// Whether the browser program shows only the options that match what is typed. Leave it out where
+    /// Whether the browser program shows only the options that say what is typed. Leave it out where
     /// the server does that.
     pub filters: bool,
+    /// Whether the letters may also stand apart in an option that leads to a page, so that `fesh` finds
+    /// `Fee sheet`. Leave it out where Enter chooses something and does not only open a page.
+    pub letters_apart: bool,
     /// The id of a `<datalist>` with what is often typed here. The browser offers it by itself, and anything else can
     /// be typed as well.
     pub list: &'a str,
+    /// The id of the form it belongs to, when it does not stand inside that form, such as a day in the top bar.
+    pub form: &'a str,
     /// Whether the form cannot be sent without it.
     pub required: bool,
     /// Whether it can only be read.
@@ -128,13 +133,15 @@ impl ToHtml for Input<'_> {
                 span class="or-input__shell" {
                     @if let Some(icon) = self.icon { (icon.drawn(17, "or-input__icon")) }
                     input class={ "or-input__control" @if self.mono { " or-input__control--mono" } }
-                        id=(id) name=[given(self.name)] type=(self.kind.word()) step=[step]
+                        id=(id) name=[given(self.name)] form=[given(self.form)]
+                        type=(self.kind.word()) step=[step]
                         value=[given(self.value).filter(|_| self.kind != InputKind::Password)]
                         placeholder=[given(self.placeholder)]
                         autocomplete=[given(self.autocomplete).or(combobox.map(|_| "off"))]
                         role=[combobox.map(|_| "combobox")] aria-controls=[combobox]
                         aria-expanded=[combobox.map(|_| "true")]
-                        aria-autocomplete=[combobox.map(|_| "list")] data-filter[self.filters]
+                        aria-autocomplete=[combobox.map(|_| "list")]
+                        data-filter=[self.filters.then_some(if self.letters_apart { "apart" } else { "" })]
                         list=[given(self.list)]
                         aria-label=[given(self.label).filter(|_| self.label_hidden)]
                         aria-invalid=[given(self.error).map(|_| "true")]
@@ -341,6 +348,8 @@ pub struct Select<'a> {
     pub id: &'a str,
     /// What there is to choose from.
     pub options: Vec<Choice<'a>>,
+    /// More to choose from, below `options`: each part of it with its heading. A part with nothing in it is left out.
+    pub groups: Vec<(&'a str, Vec<Choice<'a>>)>,
     /// The value of what is chosen.
     pub value: &'a str,
     /// A quiet sentence below it.
@@ -363,6 +372,13 @@ impl ToHtml for Select<'_> {
     fn append_html_to(&self, output: &mut Output) {
         let id = &*id_of(self.id, self.name, "", self.label);
         let message = Message::new("or-select__hint", id, self.hint, self.error);
+        let offered = |options: &[Choice<'_>]| {
+            html! {
+                @for option in options {
+                    option value=(option.value) selected[option.value == self.value] { (option.label) }
+                }
+            }
+        };
         output.push(html_lazy! {
             div class={
                 "or-select"
@@ -378,9 +394,10 @@ impl ToHtml for Select<'_> {
                         aria-describedby=[message.id()]
                         required[self.required] disabled[self.disabled]
                         autofocus[self.autofocus] {
-                        @for option in &self.options {
-                            option value=(option.value) selected[option.value == self.value] {
-                                (option.label)
+                        (offered(&self.options))
+                        @for (heading, options) in &self.groups {
+                            @if !options.is_empty() {
+                                optgroup label=(heading) { (offered(options)) }
                             }
                         }
                     }

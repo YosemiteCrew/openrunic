@@ -67,6 +67,64 @@ async fn a_value_never_stands_without_its_unit_or_without_its_day() {
     assert!(!before_the_table.contains("625"), "{panel}");
 }
 
+/// A device that sends its values says of some of them that they cannot wait. The portal of the patient says it too.
+#[tokio::test]
+async fn what_a_program_has_marked_is_said() {
+    let practice = practice().await;
+    for (number, (value, different, said)) in [
+        (
+            84.0,
+            json!({ "interpretationCode": "LL" }),
+            "Critical value",
+        ),
+        (
+            84.0,
+            json!({ "interpretationCode": "L" }),
+            "Flagged as abnormal",
+        ),
+        (84.0, json!({}), "No range recorded"),
+        (
+            96.0,
+            json!({ "referenceLow": 92, "interpretationCode": "L" }),
+            "In range, Flagged as abnormal",
+        ),
+        (
+            96.0,
+            json!({ "referenceLow": 92, "interpretationCode": "N" }),
+            "In range",
+        ),
+        (
+            84.0,
+            json!({ "referenceLow": 92, "interpretationCode": "L" }),
+            "Below range",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let patient = practice
+            .newcomer(json!({ "mrn": format!("OR-90001{number}") }))
+            .await;
+        let saturation = with(
+            json!({ "display": "Oxygen saturation", "unit": "%" }),
+            different,
+        );
+        practice
+            .reading(patient, "59408-5", value, saturation)
+            .await;
+        let visitor = practice.clinician(&at(patient, "?tab=vitals")).await;
+        let panel = visitor.find(Role::TabPanel).text();
+        let latest = panel
+            .split("Vital signs, most recent first")
+            .next()
+            .unwrap();
+        assert!(
+            latest.contains(&format!("%{said}1 Aug 2026")),
+            "{said}: {latest}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn an_answer_is_a_word_unless_something_was_measured() {
     let practice = practice().await;

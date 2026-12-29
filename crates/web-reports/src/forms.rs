@@ -7,7 +7,7 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 use maud::{Html, html};
-use openrunic_api_core::{Page as Rows, Paging, Permission};
+use openrunic_api_core::{Flag, Page as Rows, Paging, Permission};
 use openrunic_api_forms::definitions::{
     DefinitionAnswer, DefinitionChange, DefinitionQuery, NewDefinition, Seen,
 };
@@ -121,8 +121,9 @@ impl Library {
         };
         let query = SubmissionQuery {
             paging: Paging {
-                page: 1,
                 page_size: 1,
+                leave_out_closed: Some(Flag::True),
+                ..Paging::default()
             },
             form_definition_id: Some(version.id),
             ..SubmissionQuery::default()
@@ -134,7 +135,9 @@ impl Library {
             open: Some(Open {
                 version,
                 versions,
-                responses: responses.map(|rows| rows.page.total),
+                // None of the answers is shown here, so those in charts that are closed to whoever looks count as well.
+                responses: responses
+                    .map(|rows| rows.page.total + rows.left_out.unwrap_or_default()),
             }),
             may_write,
         })

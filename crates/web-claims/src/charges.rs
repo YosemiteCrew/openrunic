@@ -1,13 +1,15 @@
 //! The fee sheet of a visit: what was done, which diagnosis pays for it, and handing it over as a claim.
 //!
 //! Everything on it is stored as soon as a button is pressed. What is typed is in the form until then, and every button
-//! saves it first.
+//! saves it first, also the one that leads to another visit.
+
+use std::collections::HashSet;
 
 use jiff::SignedDuration;
 use jiff::tz::Offset;
 use maud::{Html, html};
 use openrunic_api_claims::charges::{
-    ChargeAnswer, ChargeChange, ChargeDetails, ChargeVoid, NewCharge,
+    ChargeAnswer, ChargeChange, ChargeDetails, ChargeQuery, ChargeVoid, NewCharge,
 };
 use openrunic_api_claims::claims::{
     ClaimAnswer, ClaimFields, ClaimOutcome, ClaimSource, NewClaim, NewClaimLine,
@@ -15,15 +17,16 @@ use openrunic_api_claims::claims::{
 use openrunic_api_claims::path;
 use openrunic_api_clinical::encounters::{EncounterAnswer, EncounterQuery};
 use openrunic_api_clinical::path::{ENCOUNTERS, encounter};
+use openrunic_api_core::{Flag, Page as Rows, Paging};
 use openrunic_app_core::format::{self, Money};
 use openrunic_app_core::{
-    Answer, Asked, Change, Command, FailureKind, Form, Message as Told, Mistakes, Page, PostForm,
-    Reply, Tone, Visit, address, field, rows,
+    Answer, Asked, Change, Closed, Command, FailureKind, Form, Message as Told, Mistakes, Page,
+    PostForm, Reply, Tone, Visit, address, closed, field, rows,
 };
 use openrunic_database::tables::clinical::EncounterStatus;
-use openrunic_database::tables::financial::{ClaimFrequency, ClaimStatus};
+use openrunic_database::tables::financial::ClaimStatus;
 use openrunic_i18n::{Language, counted, say};
-use openrunic_schema::Instant;
+use openrunic_schema::{Day, Instant};
 use openrunic_ui::{
     Badge, BadgeTone, Button, ButtonVariant, Card, Choice, Column, Control, EmptyState, Icon,
     IconButton, Input, InputKind, Modal, ModalWidth, Press, Select, Size, Table, Tag,
@@ -34,7 +37,8 @@ use uuid::Uuid;
 use crate::fee_sheet::{FeeSheet, Finding, Line, POINTERS, is_removed, pointer};
 use crate::names::Names;
 use crate::picker::{self, Code};
-use crate::shared::{action, cents, dollars, enter, totals};
+use crate::shared::{action, cents, dollars, enter, known, totals};
+use crate::stage::frequency_after;
 
 /// The address of the fee sheets.
 pub(crate) const CHARGES: &str = "/billing/charges";
@@ -57,7 +61,9 @@ const MODIFIERS: [(&str, &str); 4] = [
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default)]
 pub(crate) struct Shown {
-    /// The visit whose charges it has. Without one it is the first visit of today.
+    /// The day whose visits can be chosen from. Without one it is today, whichever day that is.
+    day: Option<Day>,
+    /// The visit whose charges it has. Without one it is the first of that day.
     visit: Option<Uuid>,
     /// Whether the claim that was made from it is being corrected.
     correct: Option<bool>,
@@ -70,7 +76,7 @@ pub(crate) fn correction(visit: Uuid) -> String {
     let shown = Shown {
         visit: Some(visit),
         correct: Some(true),
-        confirm: None,
+        ..Shown::default()
     };
     address(CHARGES, &shown)
 }
@@ -80,6 +86,12 @@ pub(crate) fn correction(visit: Uuid) -> String {
 #[serde(default)]
 pub(crate) struct Sheet {
     visit: Option<Uuid>,
+    /// The day whose visits can be chosen from, as it was typed.
+    day: String,
+    /// The day of the list that the page was drawn with.
+    listed: String,
+    /// What was chosen from that list.
+    chosen: Option<Uuid>,
     correct: Option<bool>,
     lines: Vec<Line>,
     /// What a code is looked for with.
@@ -94,6 +106,42 @@ impl Sheet {
     fn is_correction(&self) -> bool {
         self.correct == Some(true)
     }
+
+    /// Whether there is a code that nobody has added yet.
+    fn has_code(&self) -> bool {
+        let typed = [&self.code, &self.display, &self.price];
+        typed.iter().any(|text| !text.trim().is_empty())
+    }
+
+    /// Whether there is anything on it to save. A sheet that is locked sends no units, because nobody can type any.
+    fn is_typed(&self) -> bool {
+        let is_typed = |line: &Line| line.is_typed() && !line.units.is_empty();
+        self.has_code() || self.lines.iter().any(is_typed)
+    }
+
+    /// Where the page goes when the button has done what it says.
+    fn leads_to(&self, today: Day) -> String {
+        let (typed, visit) = match &self.step {
+            // Whoever has typed another day has not seen its visits yet, so the first of them opens.
+            Step::Go(None) => (&self.day, self.chosen.filter(|_| self.day == self.listed)),
+            Step::Go(next) => (&self.listed, *next),
+            _ => (&self.day, self.visit),
+        };
+        let is_same = visit == self.visit && self.step != Step::Ready;
+        let shown = Shown {
+            day: day(typed).filter(|day| *day != today),
+            visit,
+            correct: self.correct.filter(|_| is_same),
+            confirm: None,
+        };
+        address(CHARGES, &shown)
+    }
+}
+
+/// The day that somebody typed. One that is further away is a slip of the hand.
+fn day(typed: &str) -> Option<Day> {
+    let day: Option<Day> = typed.trim().parse().ok();
+    day.filter(|day| (1900..=2200).contains(&day.year()))
 }
 
 /// Which button it was, and which charge or diagnosis it stands for.
@@ -104,6 +152,8 @@ enum Step {
     #[default]
     Look,
     Save,
+    /// Go on to this visit, or to the one that was chosen.
+    Go(Option<Uuid>),
     /// Ask whether to mark the visit ready.
     Ask,
     /// Mark it ready.
@@ -132,6 +182,8 @@ impl TryFrom<String> for Step {
         let read = match step {
             "look" => Some(Self::Look),
             "save" => Some(Self::Save),
+            "go" if what.is_empty() => Some(Self::Go(None)),
+            "go" => charge().map(|next| Self::Go(Some(next))),
             "ask" => Some(Self::Ask),
             "ready" => Some(Self::Ready),
             "add" => Some(Self::Add(what.to_owned())),
@@ -154,6 +206,7 @@ const fn step(value: &str) -> Press<'_> {
 pub(crate) async fn show(visit: Visit, Asked(shown): Asked<Shown>) -> Answer {
     let asks = shown.confirm == Some(true);
     let sheet = Sheet {
+        day: shown.day.map(|day| day.to_string()).unwrap_or_default(),
         visit: shown.visit,
         correct: shown.correct,
         step: if asks { Step::Ask } else { Step::Look },
@@ -169,15 +222,11 @@ pub(crate) async fn act(change: Change<Sheet>) -> Answer<Reply> {
         return change.ask(page(&change, sent, &none).await?);
     };
     let sheet = FeeSheet::of(&change, visited(&change, id).await?).await?;
+    let there = sent.leads_to(Instant::from(change.now).day());
     match carry_out(&change, &sheet).await {
-        Ok(Some(told)) => {
-            let shown = Shown {
-                visit: Some(id),
-                correct: sent.correct.filter(|_| sent.step != Step::Ready),
-                confirm: None,
-            };
-            change.done(address(CHARGES, &shown), told)
-        }
+        Ok(Some(told)) => change.done(there, told),
+        // There was nothing to save, so there is nothing to say on the way.
+        Ok(None) if matches!(sent.step, Step::Go(_)) => change.go(there),
         // Linking a diagnosis is seen where it was done, so nothing else says it. It can be sent twice without harm.
         Ok(None) => change.ask(page(&change, sent, &none).await?),
         Err(mistakes) => change.again(&mistakes, page(&change, sent, &mistakes).await?),
@@ -187,10 +236,17 @@ pub(crate) async fn act(change: Change<Sheet>) -> Answer<Reply> {
 /// Does what the button says, after everything that was typed is saved.
 async fn carry_out(change: &Change<Sheet>, sheet: &FeeSheet) -> Result<Option<Told>, Mistakes> {
     let (t, sent) = (change.t, &change.values);
+    let goes_on = matches!(sent.step, Step::Go(_));
     if sheet.is_locked(sent.is_correction()) {
+        // Whoever only goes on from it loses nothing.
+        if goes_on && !sent.is_typed() {
+            return Ok(None);
+        }
         return Err(whole(say!(t, "billing.charges.mistake.locked")));
     }
-    keep(change, sheet).await?;
+    if !keep(change, sheet).await? && goes_on {
+        return Ok(None);
+    }
     let find = |id: Uuid, removed: bool| {
         let mut charges = sheet.charges.iter();
         let found = charges.find(|charge| charge.id == id && is_removed(charge) == removed);
@@ -202,7 +258,7 @@ async fn carry_out(change: &Change<Sheet>, sheet: &FeeSheet) -> Result<Option<To
     };
     let told = match &sent.step {
         Step::Look => return Ok(None),
-        Step::Save => Told::done(say!(t, "billing.charges.toast.saved"), ""),
+        Step::Save | Step::Go(_) => Told::done(say!(t, "billing.charges.toast.saved"), ""),
         Step::Ask => {
             let sheet = FeeSheet::of(change, sheet.encounter.clone()).await?;
             blocked(t, &sheet)?;
@@ -276,8 +332,8 @@ fn whole(what: &str) -> Mistakes {
     mistakes
 }
 
-/// Saves the units and the modifiers that were typed, so that no button loses them.
-async fn keep(change: &Change<Sheet>, sheet: &FeeSheet) -> Result<(), Mistakes> {
+/// Saves the units and the modifiers that were typed, so that no button loses them. Says whether there were any.
+async fn keep(change: &Change<Sheet>, sheet: &FeeSheet) -> Result<bool, Mistakes> {
     let t = change.t;
     let mut mistakes = Mistakes::default();
     let mut changes = Vec::new();
@@ -307,18 +363,17 @@ async fn keep(change: &Change<Sheet>, sheet: &FeeSheet) -> Result<(), Mistakes> 
     // A code that nobody has added yet is not saved by any other button. It would be gone from the page that follows, and
     // a claim would go out without it.
     let sent = &change.values;
-    let typed = [&sent.code, &sent.display, &sent.price];
-    let is_typed = typed.iter().any(|text| !text.trim().is_empty());
-    if is_typed && sent.step != Step::Write {
+    if sent.has_code() && sent.step != Step::Write {
         mistakes.at("code", say!(t, "billing.charges.mistake.notAdded"));
     }
     if !mistakes.is_empty() {
         return Err(mistakes);
     }
+    let is_typed = !changes.is_empty();
     for (id, what) in changes {
         let _: ChargeAnswer = change.patch(&path::charge(id), &what).await?;
     }
-    Ok(())
+    Ok(is_typed)
 }
 
 /// The lines as they stand in the form. One that nobody has typed into is as the API has it by now, and so is one that the
@@ -446,9 +501,12 @@ async fn bill(change: &Change<Sheet>, sheet: &FeeSheet) -> Result<Told, Mistakes
     if let Some(draft) = draft {
         void(change, draft.id).await?;
     }
-    // The payer has to be told which claim this one takes the place of.
-    let replaced = draft.and_then(|draft| draft.prior_claim_id);
-    let replaced = replaced.or_else(|| sheet.unreplaced().map(|claim| claim.id));
+    // The payer has to be told which claim this one takes the place of. A draft that is corrected says that already.
+    let corrected = draft.and_then(|draft| Some((draft.prior_claim_id?, draft.frequency)));
+    let replaced = corrected.or_else(|| {
+        let claim = sheet.unreplaced()?;
+        Some((claim.id, frequency_after(claim)))
+    });
     // The claim has no gaps where a diagnosis turned out to be wrong, so a place on it can be another than on the sheet.
     let diagnoses: Vec<_> = sheet.diagnoses().collect();
     let on_claim = |place: i32| {
@@ -463,11 +521,11 @@ async fn bill(change: &Change<Sheet>, sheet: &FeeSheet) -> Result<Told, Mistakes
             coverage_id: coverage.id,
             payer_id: coverage.payer_id,
             status: None,
-            frequency: replaced.map(|_| ClaimFrequency::Replacement),
+            frequency: replaced.map(|(_, frequency)| frequency),
             diagnosis_codes: diagnoses.iter().map(|(_, one)| one.code.clone()).collect(),
             total_charged_cents: None,
             secondary_of_id: None,
-            prior_claim_id: replaced,
+            prior_claim_id: replaced.map(|(claim, _)| claim),
             control_numbers: None,
             snapshot: None,
         },
@@ -533,43 +591,91 @@ fn billed(sequence: i32, charge: &ChargeAnswer) -> NewClaimLine {
     }
 }
 
-/// The visits that can be chosen from: those of today, and the one that was asked for.
-struct Day {
-    visits: Vec<EncounterAnswer>,
+/// How many charges the page asks for that nobody has billed. That is as many as the API gives at once.
+const WAITING: u32 = 100;
+
+/// How old they can be. For a year after a visit the chart is open to whoever works at the site, and there is no fee sheet
+/// without the chart. A visit in the first hours of the day that is a year ago would be too old already.
+const NOT_OLDER: SignedDuration = SignedDuration::from_hours(24 * 364);
+
+/// The visits that can be chosen from.
+struct Visits {
+    /// The day that was asked for.
+    day: Day,
+    /// Those of that day, the first one first.
+    of_day: Vec<EncounterAnswer>,
+    /// How many more there were on that day, in charts that are closed to whoever is looking.
+    closed: u64,
+    /// The one that is open, when it is in neither of the lists.
+    other: Option<EncounterAnswer>,
+    /// A charge from each of the visits before that day, within a year, that nobody has billed. The oldest is the first.
+    waiting: Vec<ChargeAnswer>,
+    /// Whether there is more of that than the list has.
+    is_short: bool,
     names: Names,
 }
 
-impl Day {
-    async fn of(visit: &Visit, asked: Option<Uuid>) -> Answer<Self> {
-        let today = Instant::from(visit.now).day().begins();
-        let of_today = EncounterQuery {
-            from: Some(today),
-            to: Some(Instant::from(*today + SignedDuration::from_hours(24))),
+impl Visits {
+    async fn of(visit: &Visit, sent: &Sheet) -> Answer<Self> {
+        let day = day(&sent.day).unwrap_or_else(|| Instant::from(visit.now).day());
+        let begins = day.begins();
+        let on_the_day = EncounterQuery {
+            from: Some(begins),
+            to: Some(Instant::from(*begins + SignedDuration::from_hours(24))),
             ..EncounterQuery::default()
         };
-        let mut visits: Vec<EncounterAnswer> = visit.all(ENCOUNTERS, &of_today).await?;
+        let (mut of_day, closed): (Vec<EncounterAnswer>, _) =
+            visit.all_open(ENCOUNTERS, &on_the_day).await?;
         let did_not_happen = |status| {
             matches!(
                 status,
                 EncounterStatus::Cancelled | EncounterStatus::EnteredInError
             )
         };
-        visits.retain(|visit| !did_not_happen(visit.status));
-        visits.sort_by_key(|visit| visit.started_at);
-        if let Some(id) = asked.filter(|id| visits.iter().all(|visit| visit.id != *id)) {
-            visits.insert(0, visited(visit, id).await?);
-        }
-        let names = Names::of(visit, visits.iter().map(|visit| visit.patient_id), []).await;
-        Ok(Self { visits, names })
+        of_day.retain(|visit| !did_not_happen(visit.status));
+        of_day.sort_by_key(|visit| visit.started_at);
+        let unbilled = ChargeQuery {
+            paging: Paging {
+                page_size: WAITING,
+                ..Paging::default()
+            },
+            from: Some(Instant::from(visit.now - NOT_OLDER).day()),
+            to: Some(day),
+            unbilled_only: Some(Flag::True),
+            ..ChargeQuery::default()
+        };
+        // Whoever may not read claims is not told what is in none.
+        let found: Option<Rows<ChargeAnswer>> = known(visit.find(path::CHARGES, &unbilled).await)?;
+        let is_short = |found: &Rows<_>| {
+            found.page.total_pages > 1 || found.left_out.is_some_and(|more| more > 0)
+        };
+        let is_short = found.as_ref().is_some_and(is_short);
+        let mut waiting = found.map_or_else(Vec::new, |found| found.data);
+        let mut listed: HashSet<Uuid> = of_day.iter().map(|visit| visit.id).collect();
+        waiting.retain(|charge| listed.insert(charge.encounter_id));
+        let other = match sent.visit {
+            Some(id) if !listed.contains(&id) => Some(visited(visit, id).await?),
+            _ => None,
+        };
+        let patients = of_day.iter().chain(&other).map(|visit| visit.patient_id);
+        let patients = patients.chain(waiting.iter().map(|charge| charge.patient_id));
+        let names = Names::of(visit, patients, []).await;
+        Ok(Self {
+            day,
+            of_day,
+            closed,
+            other,
+            waiting,
+            is_short,
+            names,
+        })
     }
 
-    /// "08:00 Patientsson, Testina", with the day as well when it is another one.
+    /// "08:00 Patientsson, Testina", with the day as well when it is not today.
     fn name(&self, t: Language, visit: &EncounterAnswer, now: Instant) -> String {
         let at = Offset::UTC.to_datetime(*visit.started_at);
         let time = t.time(at.time());
-        let patient = self.names.patient(visit.patient_id);
-        let name = patient.map(|patient| patient.name.listing());
-        let name = name.unwrap_or_else(|| say!(t, "billing.patient.notShown").to_owned());
+        let name = self.patient(t, visit.patient_id);
         if visit.started_at.day() == now.day() {
             format!("{time} {name}")
         } else {
@@ -577,11 +683,31 @@ impl Day {
         }
     }
 
+    fn patient(&self, t: Language, id: Uuid) -> String {
+        let name = self.names.patient(id).map(|one| one.name.listing());
+        name.unwrap_or_else(|| say!(t, "billing.patient.notShown").to_owned())
+    }
+
+    /// All of them in the order of the list. The one that is open comes before those that wait, so whoever has billed
+    /// one of these goes on to the next that waits.
+    fn all(&self) -> Vec<Uuid> {
+        let known = self.of_day.iter().chain(&self.other);
+        let waiting = self.waiting.iter().map(|charge| charge.encounter_id);
+        known.map(|visit| visit.id).chain(waiting).collect()
+    }
+
+    /// The one that opens for whoever has chosen none.
+    fn first(&self) -> Option<Uuid> {
+        let waiting = self.waiting.first().map(|charge| charge.encounter_id);
+        self.of_day.first().map(|visit| visit.id).or(waiting)
+    }
+
     /// The visit after this one, or the first when it is the last.
-    fn next(&self, id: Uuid) -> Option<&EncounterAnswer> {
-        let place = self.visits.iter().position(|visit| visit.id == id)?;
-        let next = self.visits.get(place + 1).or_else(|| self.visits.first());
-        next.filter(|next| next.id != id)
+    fn next(&self, id: Uuid) -> Option<Uuid> {
+        let all = self.all();
+        let mut after = all.iter().copied().skip_while(|one| *one != id).skip(1);
+        let next = after.next().or_else(|| all.first().copied());
+        next.filter(|next| *next != id)
     }
 }
 
@@ -592,33 +718,39 @@ async fn visited(visit: &Visit, id: Uuid) -> Answer<EncounterAnswer> {
 
 /// Everything that the page is about.
 struct Desk {
-    day: Day,
+    visits: Visits,
     sheet: Option<FeeSheet>,
     codes: Vec<Code>,
 }
 
 impl Desk {
-    async fn of(visit: &Visit, asked: Option<Uuid>) -> Answer<Self> {
-        let day = Day::of(visit, asked).await?;
-        let mut visits = day.visits.iter();
-        let chosen = match asked {
-            Some(id) => visits.find(|visit| visit.id == id),
-            None => visits.next(),
-        };
-        let (sheet, codes) = match chosen {
-            Some(encounter) => (
-                Some(FeeSheet::of(visit, encounter.clone()).await?),
-                picker::codes(visit).await?,
-            ),
+    async fn of(visit: &Visit, sent: &Sheet) -> Answer<Self> {
+        let visits = Visits::of(visit, sent).await?;
+        let (sheet, codes) = match sent.visit.or_else(|| visits.first()) {
+            Some(id) => {
+                let mut listed = visits.of_day.iter().chain(&visits.other);
+                let encounter = match listed.find(|visit| visit.id == id) {
+                    Some(encounter) => encounter.clone(),
+                    None => visited(visit, id).await?,
+                };
+                (
+                    Some(FeeSheet::of(visit, encounter).await?),
+                    picker::codes(visit).await?,
+                )
+            }
             None => (None, Vec::new()),
         };
-        Ok(Self { day, sheet, codes })
+        Ok(Self {
+            visits,
+            sheet,
+            codes,
+        })
     }
 }
 
 async fn page(visit: &Visit, sent: &Sheet, mistakes: &Mistakes) -> Answer {
     let t = visit.t;
-    let desk = match Desk::of(visit, sent.visit).await {
+    let desk = match Desk::of(visit, sent).await {
         // There is no page for a visit that nobody knows. Everything else has one that says what is missing.
         Err(failure) if failure.kind == FailureKind::NotFound => return Err(failure),
         desk => desk,
@@ -635,8 +767,15 @@ async fn page(visit: &Visit, sent: &Sheet, mistakes: &Mistakes) -> Answer {
             return Ok(frame);
         }
     };
+    let shown = desk.visits.day.to_string();
+    let not_shown = closed(t, Closed::Charts, desk.visits.closed);
     let Some(sheet) = &desk.sheet else {
-        frame.body = no_visits(t);
+        frame.body = html! {
+            (choose_day(t, &shown))
+            (not_shown)
+            // With all of them in closed charts nobody can say that there were no visits.
+            @if desk.visits.closed == 0 { (no_visits(t)) }
+        };
         return Ok(frame);
     };
     let is_locked = sheet.is_locked(sent.is_correction());
@@ -647,8 +786,17 @@ async fn page(visit: &Visit, sent: &Sheet, mistakes: &Mistakes) -> Answer {
             line.was = Line::of(charge).was;
         }
     }
+    // What was chosen from the list of another day is not on this one.
+    let chosen = if sent.listed.is_empty() || sent.listed == shown {
+        sent.chosen.filter(|id| desk.visits.all().contains(id))
+    } else {
+        desk.visits.first()
+    };
     let values = Sheet {
         visit: Some(sheet.encounter.id),
+        day: shown.clone(),
+        listed: shown,
+        chosen: chosen.or(Some(sheet.encounter.id)),
         lines,
         ..sent.clone()
     };
@@ -658,7 +806,6 @@ async fn page(visit: &Visit, sent: &Sheet, mistakes: &Mistakes) -> Answer {
     let asks = sent.step == Step::Ask && can_bill && mistakes.is_empty();
     let form = Form::sent(&values, mistakes).named(SHEET);
     let ready = html! {
-        (enter(SHEET))
         (Button {
             label: say!(t, "billing.charges.markReady"),
             icon: Some(Icon::Check),
@@ -669,20 +816,24 @@ async fn page(visit: &Visit, sent: &Sheet, mistakes: &Mistakes) -> Answer {
             ..Button::default()
         })
     };
-    frame.controls = Some(choose(visit, &desk.day, sheet.encounter.id));
+    // Enter presses the first button of the form, wherever it stands. It must not be the one that bills.
+    frame.controls = Some(enter(SHEET));
     frame.actions = Some(action(
         &ready,
         &hint(t, sheet, sent.is_correction(), blocking),
     ));
     frame.rail = Some(html! { (diagnoses(t, sheet)) (scrub(t, &findings)) });
-    frame.commands = Some(commands(t, is_locked, desk.day.next(sheet.encounter.id)));
+    frame.commands = Some(commands(t, is_locked, desk.visits.next(sheet.encounter.id)));
     frame.body = html! {
+        (choose(visit, &form, &desk.visits))
+        (not_shown)
         (PostForm {
             // Looking it over would take the question away.
             live: if asks { "" } else { CHARGES },
             class: "or-fee-sheet",
             ..PostForm::new(t, &form, CHARGES, html! {
                 (field!(form.visit).hidden())
+                (field!(form.listed).version())
                 (field!(form.correct).hidden())
                 (charged(t, &form, sheet, is_locked))
                 @if !is_locked { (picker::card(t, &form, &desk.codes)) }
@@ -710,24 +861,65 @@ fn no_visits(t: Language) -> Html {
     }
 }
 
-fn choose(visit: &Visit, day: &Day, chosen: Uuid) -> Html {
+/// The day, its visits, and those before it that nobody has billed. All of it belongs to the form of the sheet, so that
+/// whoever goes on to another visit keeps what they have typed.
+fn choose(visit: &Visit, form: &Form<'_, Sheet>, visits: &Visits) -> Html {
     let (t, now) = (visit.t, Instant::from(visit.now));
-    let choice =
-        |visit: &EncounterAnswer| Choice::new(visit.id.to_string(), day.name(t, visit, now));
+    let known = visits.of_day.iter().chain(&visits.other);
+    let known = known.map(|visit| (Some(visit.id), visits.name(t, visit, now)));
+    let waiting = visits.waiting.iter().map(|charge| {
+        // A charge says of its visit only on which day it was.
+        let (day, patient) = (charge.service_date, visits.patient(t, charge.patient_id));
+        let name = format!("{} {patient}", format::date(t, day));
+        Choice::new(charge.encounter_id.to_string(), name)
+    });
     html! {
-        form id="visit" method="get" action=(CHARGES) data-live {
+        div class="or-billing__action" {
+            (Input {
+                kind: InputKind::Date,
+                label_hidden: true,
+                form: SHEET,
+                ..field!(form.day).input(say!(t, "billing.charges.day"))
+            })
             (Select {
                 class: "or-billing__visit-select",
-                label: say!(t, "billing.charges.visitSelect"),
                 label_hidden: true,
-                name: "visit",
-                id: "visit-chosen",
-                options: day.visits.iter().map(choice).collect(),
-                value: &chosen.to_string(),
-                ..Select::default()
+                form: SHEET,
+                groups: vec![(say!(t, "billing.charges.unbilled"), waiting.collect())],
+                ..field!(form.chosen).select(say!(t, "billing.charges.visitSelect"), known)
             })
             (Button {
                 label: say!(t, "billing.charges.showVisit"),
+                variant: ButtonVariant::Secondary,
+                size: Size::Small,
+                press: step("go"),
+                form: SHEET,
+                ..Button::default()
+            })
+            @if visits.is_short {
+                p class="or-caption or-billing__action-hint" {
+                    (say!(t, "billing.charges.unbilledShort"))
+                }
+            }
+        }
+    }
+}
+
+/// The day alone, for one on which there is nothing to choose.
+fn choose_day(t: Language, day: &str) -> Html {
+    html! {
+        form id="day" class="or-billing__action" method="get" action=(CHARGES) data-live {
+            (Input {
+                kind: InputKind::Date,
+                label: say!(t, "billing.charges.day"),
+                label_hidden: true,
+                name: "day",
+                id: "day-shown",
+                value: day,
+                ..Input::default()
+            })
+            (Button {
+                label: say!(t, "billing.charges.showDay"),
                 variant: ButtonVariant::Secondary,
                 size: Size::Small,
                 alone: true,
@@ -757,14 +949,8 @@ fn hint(t: Language, sheet: &FeeSheet, is_correction: bool, blocking: usize) -> 
     }
 }
 
-fn commands(t: Language, is_locked: bool, next: Option<&EncounterAnswer>) -> Html {
-    let there = next.map(|next| {
-        let shown = Shown {
-            visit: Some(next.id),
-            ..Shown::default()
-        };
-        address(CHARGES, &shown)
-    });
+fn commands(t: Language, is_locked: bool, next: Option<Uuid>) -> Html {
+    let there = next.map(|next| format!("go {next}"));
     html! {
         @if !is_locked {
             (Command {
@@ -790,11 +976,12 @@ fn commands(t: Language, is_locked: bool, next: Option<&EncounterAnswer>) -> Htm
         @if let Some(there) = &there {
             (Command {
                 words: say!(t, "billing.charges.command.nextVisit.keywords"),
+                form: SHEET,
                 ..Command::new(
                     "next-visit",
                     Icon::ArrowRight,
                     say!(t, "billing.charges.command.nextVisit"),
-                    Press::Open(there),
+                    step(there),
                 )
             })
         }
@@ -907,7 +1094,12 @@ fn sums(t: Language, form: &Form<'_, Sheet>, sheet: &FeeSheet) -> Html {
 }
 
 fn charge_lines(t: Language, form: &Form<'_, Sheet>, sheet: &FeeSheet, is_locked: bool) -> Html {
-    let lines: Vec<Form<'_, Line>> = rows!(form.lines).collect();
+    let lines: Vec<Form<'_, Line>> = rows!(form.lines)
+        .map(|line| match line.values.charge {
+            Some(charge) => line.known_as(charge),
+            None => line,
+        })
+        .collect();
     let of = |charge: &ChargeAnswer| {
         let mut lines = lines.iter();
         lines.find(|line| line.values.charge == Some(charge.id))

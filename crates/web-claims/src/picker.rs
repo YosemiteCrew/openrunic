@@ -3,7 +3,7 @@
 use maud::{Html, html};
 use openrunic_api_claims::charges::{ChargeAnswer, ChargeQuery, ChargeSort};
 use openrunic_api_claims::path::CHARGES;
-use openrunic_api_core::{Direction, Page as Rows, Paging};
+use openrunic_api_core::{Direction, Flag, Page as Rows, Paging};
 use openrunic_app_core::{Answer, Form, Visit, field};
 use openrunic_i18n::{Language, say};
 use openrunic_ui::{Button, ButtonVariant, Card, Icon, Input, Press, Size};
@@ -31,8 +31,10 @@ pub(crate) struct Code {
 pub(crate) async fn codes(visit: &Visit) -> Answer<Vec<Code>> {
     let query = ChargeQuery {
         paging: Paging {
-            page: 1,
             page_size: LATELY,
+            // The codes of the others are enough to choose from.
+            leave_out_closed: Some(Flag::True),
+            ..Paging::default()
         },
         sort: ChargeSort::CreatedAt,
         order: Direction::Desc,

@@ -28,6 +28,7 @@ mod origin;
 mod page;
 mod run;
 mod seal;
+pub mod seen;
 mod sent;
 mod serve;
 mod session;
@@ -40,6 +41,7 @@ mod visit;
 
 pub use address::{Reason, SIGN_IN, address};
 pub use command::{Command, option};
+pub use draw::{Closed, closed};
 pub use failure::{Failure, FailureKind};
 #[doc(hidden)]
 pub use form::camel_case;

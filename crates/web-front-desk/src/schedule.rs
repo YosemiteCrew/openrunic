@@ -12,6 +12,7 @@ use openrunic_ui::{
 };
 
 use crate::day::{ClinicDay, Shown, name};
+use crate::finding::Limits;
 use crate::grid::grid;
 use crate::{booking, chart, check_in, clock, finding, states, step};
 
@@ -21,9 +22,12 @@ pub(crate) const SCHEDULE: &str = "/schedule";
 /// What else is on the page.
 #[derive(Default)]
 pub(crate) struct Beside {
-    /// The search for a free time. While it is open, every button of the page sends its form, and nothing that somebody
-    /// has written there is lost.
+    /// The search for a free time. While it is open, every button of the page sends its form, so that what somebody has
+    /// written there is still there afterwards. The link that hides it leaves the sentence behind.
     pub search: Option<Html>,
+    /// What is kept of a search that is hidden. The address of the page has it, and so does every address to which its
+    /// forms lead, for the moment when somebody opens the search again.
+    pub limits: Limits,
     /// A question that covers all of it.
     pub question: Option<Html>,
 }
@@ -31,6 +35,8 @@ pub(crate) struct Beside {
 /// The forms that the buttons of the page send. Each of them leads to an address, and holds what stays as it is.
 struct Forms {
     is_searching: bool,
+    /// Whether today is shown. Whoever stands at the desk without an appointment comes today.
+    is_today: bool,
 }
 
 const PAGER: &str = "pager";
@@ -78,10 +84,13 @@ impl Forms {
     }
 
     /// Nobody sees them. Their buttons stand all over the page.
-    fn draw(&self, shown: &Shown) -> Html {
+    fn draw(&self, shown: &Shown, limits: &Limits) -> Html {
         let leads = |id, to, shown: Shown| {
             html! {
-                form id=(id) method="get" action=(to) data-live[id == FILTERS] { (shown.hidden()) }
+                form id=(id) method="get" action=(to) data-live[id == FILTERS] {
+                    (shown.hidden())
+                    (limits.hidden())
+                }
             }
         };
         let (day, visit) = (None, None);
@@ -120,21 +129,30 @@ struct Days {
     after: String,
 }
 
-pub(crate) async fn show(visit: Visit, Asked(shown): Asked<Shown>) -> Answer {
+pub(crate) async fn show(
+    visit: Visit,
+    Asked(shown): Asked<Shown>,
+    Asked(limits): Asked<Limits>,
+) -> Answer {
     let day = ClinicDay::read(&visit, &shown).await;
-    page(&visit, &shown, day, Beside::default())
+    let beside = Beside {
+        limits,
+        ..Beside::default()
+    };
+    page(&visit, &shown, day, beside)
 }
 
 /// The page of a day, whether the day came or not.
 pub(crate) fn page(visit: &Visit, shown: &Shown, day: Answer<ClinicDay>, beside: Beside) -> Answer {
     let t = visit.t;
-    let forms = Forms {
-        is_searching: beside.search.is_some(),
-    };
     let read = day.as_ref().ok();
     // When the day did not come, the pages before and after it can still be opened.
     let today = clock::day(visit.now);
     let on = read.map_or_else(|| shown.day.unwrap_or(today), |day| day.day);
+    let forms = Forms {
+        is_searching: beside.search.is_some(),
+        is_today: on == today,
+    };
     let days = Days {
         before: on.yesterday().map_or(on, Day::from).to_string(),
         today: today.to_string(),
@@ -176,7 +194,7 @@ pub(crate) fn page(visit: &Visit, shown: &Shown, day: Answer<ClinicDay>, beside:
         visit.part(subject, day, draw)?
     };
     let body = html! {
-        (forms.draw(shown))
+        (forms.draw(shown, &beside.limits))
         @if let Some(why) = &blocked {
             (Alert {
                 title: say!(t, "schedule.day.blocked.title"),
@@ -206,16 +224,18 @@ fn description(t: Language, on: Day, read: Option<&ClinicDay>) -> String {
 
 fn walk_in(t: Language, forms: &Forms, can_book: bool, full_width: bool) -> Html {
     html! {
-        (Button {
-            label: say!(t, "schedule.action.addWalkIn"),
-            icon: Some(Icon::UserPlus),
-            variant: ButtonVariant::Secondary,
-            press: forms.walk_in(),
-            form: forms.id(WALK_IN),
-            disabled: !can_book,
-            full_width,
-            ..Button::default()
-        })
+        @if forms.is_today {
+            (Button {
+                label: say!(t, "schedule.action.addWalkIn"),
+                icon: Some(Icon::UserPlus),
+                variant: ButtonVariant::Secondary,
+                press: forms.walk_in(),
+                form: forms.id(WALK_IN),
+                disabled: !can_book,
+                full_width,
+                ..Button::default()
+            })
+        }
     }
 }
 
@@ -332,7 +352,7 @@ fn commands(
     selected: Option<(&ClinicDay, &AppointmentAnswer)>,
 ) -> Html {
     let pager = forms.id(PAGER);
-    let selected = selected.filter(|(_, visit)| states::awaits_check_in(visit.status));
+    let selected = selected.filter(|(day, visit)| day.awaits_check_in(visit));
     html! {
         // A palette that lists what can only be refused would send somebody the wrong way.
         @if can_book {
@@ -346,16 +366,18 @@ fn commands(
                     Press::Submit,
                 )
             })
-            (Command {
-                words: say!(t, "schedule.day.command.walkIn.keywords"),
-                form: forms.id(WALK_IN),
-                ..Command::new(
-                    "walk-in",
-                    Icon::UserPlus,
-                    say!(t, "schedule.action.addWalkIn"),
-                    forms.walk_in(),
-                )
-            })
+            @if forms.is_today {
+                (Command {
+                    words: say!(t, "schedule.day.command.walkIn.keywords"),
+                    form: forms.id(WALK_IN),
+                    ..Command::new(
+                        "walk-in",
+                        Icon::UserPlus,
+                        say!(t, "schedule.action.addWalkIn"),
+                        forms.walk_in(),
+                    )
+                })
+            }
         }
         (Command {
             words: say!(t, "schedule.day.command.today.keywords"),
@@ -440,9 +462,15 @@ fn at_a_glance(t: Language, day: &ClinicDay, walk_in: &Html) -> Html {
             .filter(|visit| statuses.contains(&visit.status))
             .count() as u64
     };
+    let date = format::date(t, day.day);
+    let overline = if day.is_today() {
+        say!(t, "schedule.dayRail.overline")
+    } else {
+        &date
+    };
     html! {
         (Card {
-            overline: say!(t, "schedule.dayRail.overline"),
+            overline,
             title: say!(t, "schedule.dayRail.title"),
             body: html! {
                 dl class="or-day-rail__counts" {
@@ -503,7 +531,7 @@ fn details(t: Language, forms: &Forms, day: &ClinicDay, visit: &AppointmentAnswe
                 p class="or-small or-day-rail__meta" {
                     span class="or-mono" { (format::mrn(&patient.mrn)) }
                     " · "
-                    (format::age(t, patient.birth_date, day.day))
+                    (format::age(t, patient.birth_date, patient.deceased_at, day.day))
                 }
             }
             p class="or-body" { (visit.kind.display) }
@@ -525,7 +553,7 @@ fn details(t: Language, forms: &Forms, day: &ClinicDay, visit: &AppointmentAnswe
                         disabled: true,
                         ..Button::default()
                     })
-                } @else if states::awaits_check_in(visit.status) {
+                } @else if day.awaits_check_in(visit) {
                     (Button {
                         label: &check_in::named(t, day, visit, say!(t, "schedule.checkIn.generic")),
                         icon: Some(Icon::LogIn),

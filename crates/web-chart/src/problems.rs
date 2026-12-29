@@ -2,7 +2,9 @@
 
 use maud::{Html, html};
 use openrunic_api_clinical::path;
-use openrunic_api_clinical::problems::{NewProblem, ProblemAnswer, ProblemChange, ProblemDetails};
+use openrunic_api_clinical::problems::{
+    NewProblem, ProblemAnswer, ProblemChange, ProblemDetails, goes_on,
+};
 use openrunic_app_core::{
     Answer, Change, Form, Id, Message, Mistakes, Reply, Visit, field, format, name,
 };
@@ -10,7 +12,6 @@ use openrunic_database::tables::clinical::{
     ConditionCategory, ConditionClinicalStatus, ConditionVerificationStatus,
 };
 use openrunic_i18n::{Language, message, say};
-use openrunic_schema::Instant;
 use openrunic_ui::{Badge, BadgeTone, Card, Column, Icon, Input, InputKind, Press, Table};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -19,7 +20,7 @@ use crate::chart::{Lists, Tab, add, at, change as link_to, changeable, nothing_y
 use crate::codes::{self, Lookup, Step};
 use crate::entry::{Changing, Entry, SavedAtOnce};
 use crate::record::Record;
-use crate::sheet::{self, Reader, buttons, choices, ended, typed};
+use crate::sheet::{self, Reader, Seen, buttons, choices, ended, typed};
 use crate::words;
 
 /// The id of the form, and the beginning of the ids in it.
@@ -39,17 +40,12 @@ fn one(patient: Uuid, problem: Uuid) -> String {
 /// Whether it stands on the list of what they have now. What was only written down for the bill of a visit does not, nor
 /// does what turned out to be something else.
 pub(crate) fn is_active(problem: &ProblemAnswer) -> bool {
-    let goes_on = matches!(
-        problem.clinical_status,
-        ConditionClinicalStatus::Active
-            | ConditionClinicalStatus::Recurrence
-            | ConditionClinicalStatus::Relapse
-    );
     let holds = !matches!(
         problem.verification_status,
         ConditionVerificationStatus::Refuted | ConditionVerificationStatus::EnteredInError
     );
-    problem.category == ConditionCategory::ProblemListItem && goes_on && holds
+    let is_on_the_list = problem.category == ConditionCategory::ProblemListItem;
+    is_on_the_list && goes_on(problem.clinical_status) && holds
 }
 
 /// What it is called. A suspicion says that it is one, wherever the name stands.
@@ -204,8 +200,8 @@ pub(crate) struct Draft {
     pick: String,
     taken: String,
     step: Step,
-    /// When the row that is on the page was changed last.
-    seen: Option<Instant>,
+    /// The row that is on the page.
+    seen: Seen,
 }
 
 impl Draft {
@@ -298,23 +294,28 @@ impl Draft {
         known: &ProblemAnswer,
     ) -> Result<ProblemChange, Mistakes> {
         let mut read = Reader::new(visit, record);
-        read.seen(self.seen, known.updated_at);
+        read.seen(&self.seen, known.updated_at);
         let abatement = read.day(name!(self.abatement_date), &self.abatement_date);
         read.in_order(name!(self.abatement_date), known.onset_date, abatement);
         let certainty = self.verification_status;
+        // What has come back is not over, so its last day may be empty. The API takes the one that is there away when it is
+        // told that somebody has the problem now.
+        let is_back = abatement.is_none()
+            && known.abatement_date.is_some()
+            && self.clinical_status.is_some_and(goes_on);
+        let abatement_date = match is_back {
+            true => None,
+            false => read.new_value(name!(self.abatement_date), abatement, known.abatement_date),
+        };
         let change = ProblemChange {
             category: self.category.filter(|new| *new != known.category),
             display: read.new_text(name!(self.display), &self.display, Some(&known.display)),
             clinical_status: self
                 .clinical_status
-                .filter(|new| *new != known.clinical_status),
+                .filter(|new| is_back || *new != known.clinical_status),
             verification_status: certainty.filter(|new| *new != known.verification_status),
             details: ProblemDetails {
-                abatement_date: read.new_value(
-                    name!(self.abatement_date),
-                    abatement,
-                    known.abatement_date,
-                ),
+                abatement_date,
                 note: read.new_text(name!(self.note), &self.note, known.note.as_deref()),
                 ..ProblemDetails::default()
             },
@@ -441,7 +442,7 @@ impl Entry for ProblemAnswer {
             form,
             action: one(record.patient.id, self.id),
             name: &self.display,
-            updated_at: self.updated_at,
+            seen: sheet::seen(self.updated_at, &self.draft()),
             now: table(t, "now", say!(t, "chart.form.now"), &[self], false),
             fields: html! {
                 (Input {

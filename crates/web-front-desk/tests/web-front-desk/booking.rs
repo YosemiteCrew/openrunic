@@ -1,12 +1,14 @@
 //! Booking somebody into a free time.
 
+use jiff::{SignedDuration, Timestamp};
 use openrunic_api_patients::path::{APPOINTMENTS, PATIENTS};
 use openrunic_app_core::testing::{Role, Visitor};
 use openrunic_database::Filter;
+use openrunic_database::tables::practice::Facility;
 use openrunic_database::tables::scheduling::{Appointment, AppointmentStatus};
 use serde_json::{Value, json};
 
-use crate::clinic::{Clinic, EXAMPLA, LINDQVIST, OKAFOR, SITE, clinic, problem, rows_of};
+use crate::clinic::{Clinic, EXAMPLA, LINDQVIST, OKAFOR, SITE, TESTINA, clinic, problem, rows_of};
 use crate::support::{desk, patient};
 
 const QUESTION: &str = "Book appointment";
@@ -111,7 +113,9 @@ async fn what_is_sent_is_what_was_chosen() {
     let visitor = &mut clinic.visitor;
     visitor
         .find(Role::Dialog.named(QUESTION))
-        .says("11:00 to 11:45 with Ada Okafor. Booking holds the slot immediately.");
+        .says("12 Aug 2026, 11:00 to 11:45 with Ada Okafor. Booking holds the slot immediately.");
+    // How long it is stands above, and no kind of visit changes that.
+    assert_eq!(visitor.find("Visit type").description(), "");
     let busy = visitor
         .find("Book Testina")
         .attribute("data-busy")
@@ -123,7 +127,7 @@ async fn what_is_sent_is_what_was_chosen() {
     clinic.visitor.press("Book Testina").await;
     clinic
         .visitor
-        .sees("Testina Patientsson is booked at 11:00 for a follow-up.");
+        .sees("Testina Patientsson is booked on 12 Aug 2026 at 11:00 for a follow-up.");
     let expected = json!({
         "facilityId": SITE,
         "patientId": crate::clinic::TESTINA,
@@ -155,9 +159,9 @@ async fn what_is_sent_is_what_was_chosen() {
 async fn the_page_says_what_the_api_has_booked() {
     let mut clinic = clinic().await;
     clinic.open(ELEVEN).await;
-    // It has another time and a kind of its own, and that is what somebody has to tell the patient.
+    // It has another day and time and a kind of its own, and that is what somebody has to tell the patient.
     let kind = json!({ "code": "ACUTE", "display": "Acute visit" });
-    let start = "2026-08-12T11:10:00.000Z";
+    let start = "2026-08-13T11:10:00.000Z";
     let new = answer(
         &mut clinic,
         json!({ "patientId": EXAMPLA, "type": kind, "start": start }),
@@ -166,7 +170,7 @@ async fn the_page_says_what_the_api_has_booked() {
     clinic.visitor.press("Book Testina").await;
     clinic
         .visitor
-        .sees("Exampla Samplewell is booked at 11:10 for a acute visit.");
+        .sees("Exampla Samplewell is booked on 13 Aug 2026 at 11:10 for a acute visit.");
 
     clinic.open(ELEVEN).await;
     let new = answer(&mut clinic, json!({ "patientId": null }));
@@ -174,7 +178,31 @@ async fn the_page_says_what_the_api_has_booked() {
     clinic.visitor.press("Book Testina").await;
     clinic
         .visitor
-        .sees("The patient is booked at 11:00 for a follow-up.");
+        .sees("The patient is booked on 12 Aug 2026 at 11:00 for a follow-up.");
+}
+
+#[tokio::test]
+async fn the_question_says_for_which_day_it_is() {
+    let mut clinic = clinic().await;
+    let tomorrow = ELEVEN.replace("2026-08-12", "2026-08-13");
+    let tomorrow = format!("{tomorrow}&day=2026-08-13");
+    for (language, question, expected) in [
+        (
+            "en",
+            QUESTION,
+            "13 Aug 2026, 11:00 to 11:20 with Ada Okafor.",
+        ),
+        (
+            "es",
+            "Reservar cita",
+            "13 ago 2026, de 11:00 a 11:20 con Ada Okafor.",
+        ),
+    ] {
+        clinic.visitor.reads(language);
+        clinic.open(&tomorrow).await;
+        let question = clinic.visitor.find(Role::Dialog.named(question));
+        question.says(expected);
+    }
 }
 
 #[tokio::test]
@@ -201,6 +229,73 @@ async fn a_time_that_was_taken_in_between_is_not_booked_twice() {
     clinic.visitor.sees("Next open 20-minute slots");
     let taken = "This time is not free any more. Choose another one.";
     clinic.visitor.sees(taken);
+}
+
+#[tokio::test]
+async fn a_clinician_who_is_at_another_site_then_is_not_booked() {
+    let desk = desk().await;
+    let mut visitor = desk.at("/schedule/find").await;
+    let site = visitor.find(Role::Combobox.named("Facility")).chosen();
+    let mut others = desk
+        .demo
+        .rows::<Facility>(&Filter::default())
+        .await
+        .unwrap();
+    others.retain(|other| other.name != site);
+    let time = offered(&visitor);
+    let id = visitor.find(&*time).attribute("id").unwrap().to_owned();
+    let mut slot = id.strip_prefix("slot-").unwrap().split('@');
+    let (with, start) = (slot.next().unwrap(), slot.next().unwrap());
+    visitor.press(&time).await;
+    let question = visitor.find(Role::Dialog.named(QUESTION));
+    let buttons = question.all(Role::Button);
+    let mut buttons = buttons.iter().map(|button| button.name());
+    let book = buttons.find(|name| name.starts_with("Book ")).unwrap();
+
+    let start: Timestamp = start.parse().unwrap();
+    let visit = json!({
+        "facilityId": others[0].id,
+        "providerId": with,
+        "typeCode": "FOLLOWUP",
+        "typeDisplay": "Follow-up",
+        "start": start,
+        "end": start + SignedDuration::from_mins(20),
+        "durationMinutes": 20,
+    });
+    desk.demo.insert::<Appointment>(&visit).await.unwrap();
+    visitor.press(&book).await;
+    assert_eq!(visitor.status(), 422);
+    let question = visitor.find(Role::Dialog.named(QUESTION));
+    question.says("This time is not free any more.");
+    let asked = desk.api.asked();
+    assert!(asked.iter().all(|asked| asked.method == "GET"));
+    visitor.open("/schedule/find").await;
+    visitor.finds_no(Role::Button.named(&time));
+}
+
+#[tokio::test]
+async fn a_time_that_is_over_is_not_booked_and_one_that_has_begun_is() {
+    let mut clinic = clinic().await;
+    let sends = format!("patientId={TESTINA}&named={TESTINA}");
+    let new = answer(&mut clinic, json!({}));
+    clinic.api.says("POST", APPOINTMENTS, 201, &new);
+    for (start, can_be) in [
+        ("2026-08-11T11:00", false),
+        ("2026-08-12T10:00", false),
+        // Somebody needs a moment for the question.
+        ("2026-08-12T10:10", true),
+    ] {
+        let day = &start[..10];
+        let address = format!("/schedule/book?day={day}&slot={OKAFOR}@{start}:00.000Z@20");
+        clinic.open(&address).await;
+        let is_asked = clinic.visitor.all(Role::Dialog).len() == 1;
+        assert_eq!(is_asked, can_be, "{start}");
+        let before = booked(&clinic).len();
+        let (status, _) = clinic.sends(&address, &sends).await;
+        assert_eq!(status, if can_be { 303 } else { 422 }, "{start}");
+        let sent = booked(&clinic).len() - before;
+        assert_eq!(sent, usize::from(can_be), "{start}");
+    }
 }
 
 #[tokio::test]
@@ -326,7 +421,8 @@ async fn a_walk_in_gets_the_first_time_that_is_free() {
     let mut clinic = clinic().await;
     clinic.comes("10:20", 20, json!({ "providerId": LINDQVIST }));
     let walk_in = Role::Option.named("Add walk-in");
-    let expected = "10:20 to 10:40 with Ada Okafor. Booking holds the slot immediately.";
+    let expected =
+        "12 Aug 2026, 10:20 to 10:40 with Ada Okafor. Booking holds the slot immediately.";
     clinic.open("/schedule").await;
     let buttons = clinic.visitor.all(Role::Button);
     let buttons = buttons
@@ -369,6 +465,38 @@ async fn a_walk_in_gets_the_first_time_that_is_free() {
 }
 
 #[tokio::test]
+async fn whoever_stands_at_the_desk_is_there_today() {
+    let mut clinic = clinic().await;
+    for page in ["/schedule", "/schedule/find"] {
+        for (day, is_today) in [
+            ("2026-08-11", false),
+            ("2026-08-12", true),
+            ("2026-08-13", false),
+        ] {
+            clinic.open(&format!("{page}?day={day}")).await;
+            let offers = |role| {
+                let names = clinic.visitor.all(role);
+                names
+                    .iter()
+                    .filter(|one| one.name() == "Add walk-in")
+                    .count()
+            };
+            let offers = (offers(Role::Button), offers(Role::Option));
+            let expected = if is_today { (2, 1) } else { (0, 0) };
+            assert_eq!(offers, expected, "{page} {day}");
+        }
+    }
+    // An address that was kept, or a page that was drawn the day before, leads to the free times of its day.
+    clinic.open("/schedule/book?day=2026-08-13").await;
+    clinic.visitor.finds_no(Role::Dialog.named(QUESTION));
+    clinic.visitor.sees("Next open 20-minute slots");
+    let search = "/schedule/find?day=2026-08-13";
+    let (status, page) = clinic.sends(search, "length=20&step=walkIn").await;
+    assert_eq!(status, 200);
+    assert!(!page.contains("<dialog"), "{page}");
+}
+
+#[tokio::test]
 async fn without_a_patient_nobody_can_be_booked() {
     let mut clinic = clinic().await;
     clinic.patients.clear();
@@ -390,12 +518,13 @@ async fn without_a_patient_nobody_can_be_booked() {
     );
 }
 
+/// The list holds a hundred, and a practice has more patients than that.
 #[tokio::test]
-async fn whoever_is_not_in_the_list_is_said_to_be_missing() {
+async fn anybody_can_be_found_and_booked() {
     let mut clinic = clinic().await;
     clinic.open(ELEVEN).await;
-    let hint = clinic.visitor.find("Patient").description();
-    assert_eq!(hint, "");
+    // They all fit into the list, so nobody has to look for one.
+    clinic.visitor.finds_no("Find a patient");
     let tess = patient("OR-000003", "Testina", "Exampleson", json!({}));
     let tess_name = json!({ "name": { "preferred": "Tess" } });
     let tess = {
@@ -405,12 +534,78 @@ async fn whoever_is_not_in_the_list_is_said_to_be_missing() {
     };
     clinic.api.answers("GET", PATIENTS, &rows_of(&[tess], 340));
     clinic.visitor.open(ELEVEN).await;
-    let hint = clinic.visitor.find("Patient").description();
-    assert!(hint.contains("340"), "{hint}");
+    clinic
+        .visitor
+        .sees("1 of 340 patients are in the list. A name or a record number finds the others.");
     let asked = clinic.api.took("GET", PATIENTS).address;
-    assert!(asked.contains("pageSize=100"), "{asked}");
+    for part in ["pageSize=100", "active=true"] {
+        assert!(asked.contains(part), "{asked}");
+    }
+    assert!(!asked.contains("q="), "{asked}");
     // The name that somebody is called by stands on the button.
     clinic.visitor.find("Book Tess");
+
+    let zoe = patient("OR-000340", "Zoe", "Placeholder", json!({}));
+    clinic
+        .api
+        .answers("GET", PATIENTS, &rows_of(std::slice::from_ref(&zoe), 1));
+    clinic.visitor.fill("Find a patient", " place zo ");
+    clinic.visitor.fill("Reason for visit", "Synthetic cough");
+    clinic.visitor.leave("Find a patient").await;
+    let asked = clinic.api.took("GET", PATIENTS).address;
+    assert!(asked.contains("q=place+zo&"), "{asked}");
+    clinic.visitor.sees("1 patient was found.");
+    let chosen = clinic.visitor.find("Patient").chosen();
+    assert_eq!(chosen, "Placeholder, Zoe (OR-000340)");
+    let visit = answer(&mut clinic, json!({ "patientId": zoe["id"] }));
+    clinic.api.answers("POST", APPOINTMENTS, &visit);
+    clinic.visitor.press("Book Zoe").await;
+    clinic
+        .visitor
+        .sees("Zoe Placeholder is booked on 12 Aug 2026 at 11:00");
+    let [sent] = &booked(&clinic)[..] else {
+        panic!("one visit is booked");
+    };
+    assert_eq!(sent["patientId"], zoe["id"]);
+    assert_eq!(sent["reasonText"], "Synthetic cough");
+}
+
+#[tokio::test]
+async fn a_search_that_finds_nobody_books_nobody() {
+    let mut clinic = clinic().await;
+    let everybody = clinic.patients.clone();
+    clinic.tells();
+    clinic
+        .api
+        .answers("GET", PATIENTS, &rows_of(&everybody, 340));
+    clinic.visitor.open(ELEVEN).await;
+    clinic.api.answers("GET", PATIENTS, &rows_of(&[], 0));
+    clinic.visitor.fill("Find a patient", "Nobodyson");
+    clinic.visitor.leave("Find a patient").await;
+    clinic.visitor.sees("Nobody was found.");
+    assert!(clinic.visitor.find("Patient").all(Role::Option).is_empty());
+    assert!(
+        clinic
+            .visitor
+            .find(Role::Button.named(QUESTION))
+            .is_disabled()
+    );
+    // Without the words everybody is there again.
+    clinic
+        .api
+        .answers("GET", PATIENTS, &rows_of(&everybody, 340));
+    clinic.visitor.fill("Find a patient", "");
+    clinic.visitor.leave("Find a patient").await;
+    // The list has not changed yet, and the button names somebody. Whoever presses it has read that name.
+    clinic.api.answers("GET", PATIENTS, &rows_of(&[], 0));
+    let visit = answer(&mut clinic, json!({ "patientId": TESTINA }));
+    clinic.api.answers("POST", APPOINTMENTS, &visit);
+    clinic.visitor.fill("Find a patient", "Nobodyson");
+    clinic.visitor.press("Book Testina").await;
+    let [sent] = &booked(&clinic)[..] else {
+        panic!("one visit is booked");
+    };
+    assert_eq!(sent["patientId"], TESTINA);
 }
 
 #[tokio::test]
@@ -438,7 +633,7 @@ async fn whoever_presses_twice_has_booked_once() {
         clinic.visitor.press("Book Testina").await;
         let visitor = &clinic.visitor;
         if is_theirs {
-            visitor.sees("Testina Patientsson is booked at 11:00 for a follow-up.");
+            visitor.sees("Testina Patientsson is booked on 12 Aug 2026 at 11:00 for a follow-up.");
         } else {
             assert_eq!(visitor.status(), 422, "{different}");
             visitor.sees("This time is not free any more.");

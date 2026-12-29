@@ -133,13 +133,17 @@ pub(crate) fn note(id: Uuid) -> String {
 pub(crate) fn to_open(visits: &[Visited], today: Day) -> Option<&NoteAnswer> {
     let of_today = visits.iter().filter(|visited| visited.day() == today);
     let mut of_today = of_today.flat_map(|visited| &visited.notes);
-    of_today.next().or_else(|| unsigned(visits).next())
+    of_today
+        .next()
+        .or_else(|| unsigned(visits).next().map(|(_, note)| note))
 }
 
-/// The notes that nobody has signed, the newest visit first.
-pub(crate) fn unsigned(visits: &[Visited]) -> impl Iterator<Item = &NoteAnswer> {
-    let notes = visits.iter().flat_map(|visited| &visited.notes);
-    notes.filter(|note| Progress::of(note) == Progress::Unsigned)
+/// The notes that nobody has signed, each with its visit, the newest visit first.
+pub(crate) fn unsigned(visits: &[Visited]) -> impl Iterator<Item = (&Visited, &NoteAnswer)> {
+    let notes = visits
+        .iter()
+        .flat_map(|visited| visited.notes.iter().map(move |note| (visited, note)));
+    notes.filter(|(_, note)| Progress::of(note) == Progress::Unsigned)
 }
 
 /// The day of the last visit before today.

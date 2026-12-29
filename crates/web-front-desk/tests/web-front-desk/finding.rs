@@ -2,9 +2,12 @@
 
 use openrunic_api_patients::path::APPOINTMENTS;
 use openrunic_app_core::testing::{Role, Visitor};
+use openrunic_database::Filter;
+use openrunic_database::tables::practice::Facility;
 use serde_json::json;
 
-use crate::clinic::{Clinic, LINDQVIST, OKAFOR, clinic, clinician};
+use crate::clinic::{Clinic, LINDQVIST, OKAFOR, SITE, clinic, clinician, site};
+use crate::support::desk;
 
 const ASK: &str = "Ask for a slot";
 
@@ -92,6 +95,64 @@ async fn no_time_is_offered_at_which_somebody_else_comes() {
     clinic.open(&format!("{with}&length=60")).await;
     let expected = at(&["12:00", "12:10", "12:20", "12:30", "12:40"]);
     assert_eq!(free(&clinic.visitor), expected);
+}
+
+#[tokio::test]
+async fn no_time_is_offered_at_which_the_clinician_is_at_another_site() {
+    let mut clinic = clinic().await;
+    let birch = "00000000-0000-4000-8000-00000000a002";
+    let annex = json!({ "id": birch, "name": "Birch Test Annex" });
+    clinic.sites.push(site(annex));
+    clinic.works_at(Some(SITE));
+    let there = |status| json!({ "facilityId": birch, "status": status });
+    clinic.comes("10:30", 20, there("BOOKED"));
+    clinic.comes("11:10", 20, there("CANCELLED"));
+    clinic.open(&format!("/schedule/find?with={OKAFOR}")).await;
+    let expected = ["10:50", "11:00", "11:10", "11:20", "11:30"];
+    let expected = expected.map(|time| format!("{time} with Ada Okafor"));
+    assert_eq!(free(&clinic.visitor), expected);
+    // They are not of this site, so its day does not show them.
+    clinic.visitor.sees("No appointments on this day");
+}
+
+#[tokio::test]
+async fn a_site_that_somebody_may_not_see_is_not_searched() {
+    let desk = desk().await;
+    // It has opened since they signed in, so nobody has said yet that they may see it. The API says nothing about the
+    // visits there, and a day without any would look free.
+    let annex = json!({ "name": "Cedar Test Annex", "code": "CEDAR-ANNEX" });
+    let annex = desk.demo.insert::<Facility>(&annex).await.unwrap().id;
+    let theirs = free(&desk.at("/schedule/find").await);
+    assert_eq!(theirs.len(), 5);
+    let visitor = desk.at(&format!("/schedule/find?facility={annex}")).await;
+    assert_eq!(free(&visitor), theirs);
+    visitor.does_not_see("Cedar Test Annex");
+    let visitor = desk.at(&format!("/schedule/book?facility={annex}")).await;
+    visitor.find(Role::Dialog);
+    visitor.does_not_see("Cedar Test Annex");
+}
+
+#[tokio::test]
+async fn whoever_may_see_none_of_the_sites_is_offered_no_time() {
+    let desk = desk().await;
+    // The practice has moved since they signed in, and nobody has said yet that they may see the new site.
+    let theirs = desk.demo.rows::<Facility>(&Filter::default()).await;
+    let practice = desk.demo.open().await.unwrap();
+    for site in theirs.unwrap() {
+        let this = Filter::default().is("id", site.id);
+        let closed = json!({ "active": false });
+        practice.update::<Facility>(&this, &closed).await.unwrap();
+    }
+    practice.commit().await.unwrap();
+    let annex = json!({ "name": "Cedar Test Annex", "code": "CEDAR-ANNEX" });
+    desk.demo.insert::<Facility>(&annex).await.unwrap();
+    for page in ["/schedule/find", "/schedule/book"] {
+        let visitor = desk.at(page).await;
+        assert_eq!(free(&visitor), Vec::<String>::new(), "{page}");
+        visitor.finds_no(Role::Dialog);
+        visitor.does_not_see("No appointments on this day");
+        visitor.find(Role::Alert).says("the schedule of this day");
+    }
 }
 
 #[tokio::test]
@@ -185,23 +246,78 @@ async fn a_sentence_fills_in_the_fields_below_it() {
         ("2 hours", any, 120, "", ""),
         ("half an hour", any, 30, "", ""),
         ("an hour", any, 60, "", ""),
+        ("1 hour 30 minutes", any, 90, "", ""),
+        ("1hr and 30min with Okafor", okafor, 90, "", ""),
+        ("an hour, 15 minutes", any, 75, "", ""),
+        ("an hour and a half", any, 90, "", ""),
+        ("with Okafor, 2 hours and a half", okafor, 150, "", ""),
+        // Whoever says it in a hurry leaves the last word out.
+        ("1 hour 30", any, 90, "", ""),
+        ("an hour 05 with Okafor", okafor, 65, "", ""),
+        ("2 hrs and 15", any, 135, "", ""),
+        // These are times and a day, and no minutes of an hour.
+        ("1 hour, 10 a.m.", any, 60, "", ""),
+        ("1 hour 11pm", any, 60, "", ""),
+        ("an hour 15:30", any, 60, "", ""),
+        ("an hour 60", any, 60, "", ""),
+        ("1 hour 5", any, 60, "", ""),
+        ("1 hour, 13 August", any, 60, "", ""),
+        ("1 hour, 15 August", any, 60, "", ""),
+        ("1 hour 15 Sept", any, 60, "", ""),
+        ("1 hour, 15th August", any, 60, "", ""),
+        ("an hour, 10 o'clock", any, 60, "", ""),
+        ("1 hour, 15/8", any, 60, "", ""),
+        ("1 hour, 15.8.2026", any, 60, "", ""),
+        ("1 hour, 10.30 am", any, 60, "", ""),
+        ("1 hour, 15 of August", any, 60, "", ""),
+        ("1 hour, 10 in the morning", any, 60, "", "12:00"),
+        ("1 hour 30, 2 pm", any, 90, "", ""),
+        ("1 hour 30 in the morning", any, 90, "", "12:00"),
+        ("1 hour 15 in the afternoon", any, 75, "12:00", ""),
+        ("1 hour 10 in the afternoon", any, 70, "12:00", ""),
+        ("1 hour, 10 pm", any, 60, "", ""),
+        ("1 hour, 10h with Okafor", okafor, 60, "", ""),
+        ("1 hour 30 now", any, 90, "", ""),
+        // The "a" is no August.
+        ("1 hour 30 a visit", any, 90, "", ""),
         // Nobody comes for that long, or for so short.
         ("3 minutes", any, 20, "", ""),
         ("5 minutes", any, 5, "", ""),
         ("240 minutes", any, 240, "", ""),
         ("241 minutes", any, 20, "", ""),
-        // What is said in minutes is meant, whatever else is said.
+        ("4 hours 5 minutes", any, 20, "", ""),
+        // What is said with a number is meant, whatever else is said.
         ("90 minutes, not half an hour", any, 90, "", ""),
         ("1 hour, not half an hour", any, 60, "", ""),
+        // Hours and minutes that do not stand together are two lengths. Which one is meant is open.
+        ("1 hour, not 30 minutes", any, 20, "", ""),
+        ("30min or an hour", any, 20, "", ""),
+        ("1 hour 30 or 45 minutes", any, 20, "", ""),
+        ("an hour and fifteen minutes", any, 20, "", ""),
         ("after 2 p.m. and before 16:30", any, 20, "14:00", "16:30"),
         ("after 2pm until 4 PM", any, 20, "14:00", "16:00"),
         ("after 12 am", any, 20, "00:00", ""),
         ("from 12 pm", any, 20, "12:00", ""),
         ("after 13:05", any, 20, "13:05", ""),
+        ("after 10.30 am", any, 20, "10:30", ""),
+        ("Free after 13.30.", any, 20, "13:30", ""),
+        ("after 9.30a.m. before 1.15p.m.", any, 20, "09:30", "13:15"),
+        ("after 14h", any, 20, "14:00", ""),
+        ("after half past 9 in the morning", any, 20, "09:30", ""),
+        ("after half past 12, 30 minutes", any, 30, "12:30", ""),
+        ("before a quarter to 1 pm", any, 20, "", "12:45"),
+        (
+            "from a quarter past 9am until quarter to 11 a.m.",
+            any,
+            20,
+            "09:15",
+            "10:45",
+        ),
         ("after about 14:15", any, 20, "14:15", ""),
         // "Not before" has "before" in it, and says the contrary.
         ("not before 14:00", any, 20, "14:00", ""),
         ("not after 15:00", any, 20, "", "15:00"),
+        ("not until 14:00", any, 20, "14:00", ""),
         (
             "not before 13:00 and not after 15:00",
             any,
@@ -210,8 +326,47 @@ async fn a_sentence_fills_in_the_fields_below_it() {
             "15:00",
         ),
         ("morning, but not before 9:30 am", any, 20, "09:30", "12:00"),
+        // Nobody has to say what they have just said.
+        ("morning, after 9", any, 20, "09:00", "12:00"),
+        ("afternoon, before 4", any, 20, "12:00", "16:00"),
+        ("from 2 until 5 in the afternoon", any, 20, "14:00", "17:00"),
+        ("from 9 until 11 in the morning", any, 20, "09:00", "11:00"),
+        // That is one hour, and the other end stays open.
+        ("after 9 in the morning", any, 20, "09:00", ""),
+        ("after 6 o'clock in the morning", any, 20, "06:00", ""),
+        ("before 4 in the afternoon", any, 20, "", "16:00"),
+        ("until 12 in the afternoon", any, 20, "", "12:00"),
+        (
+            "from 9 in the morning until 5 in the afternoon",
+            any,
+            20,
+            "09:00",
+            "17:00",
+        ),
+        (
+            "morning, but not before 9 in the morning",
+            any,
+            20,
+            "09:00",
+            "12:00",
+        ),
+        // A day is no hour, and a number of minutes is none either.
+        ("from 15 August with Okafor", okafor, 20, "", ""),
+        ("after August 15, 30 minutes", any, 30, "", ""),
+        ("after 15 of Aug, 30 minutes", any, 30, "", ""),
+        ("after 15/8, 45 minutes", any, 45, "", ""),
+        ("after 15.08.2027.", any, 20, "", ""),
+        ("from 2026-08-15, 30 minutes", any, 30, "", ""),
+        ("after 15 August 2 pm", any, 20, "14:00", ""),
+        ("after 15 August 14:30", any, 20, "14:30", ""),
+        ("after lunch, 10 minutes", any, 10, "", ""),
+        ("from 14-16 with Okafor", okafor, 20, "14:00", ""),
+        // Nobody knows what the half of an hour in figures would be.
+        ("1/2 hour", any, 20, "", ""),
         // None of these is a time.
         ("after 25", any, 20, "", ""),
+        ("after the 2nd", any, 20, "", ""),
+        ("after the 15th", any, 20, "", ""),
         ("after 10:75", any, 20, "", ""),
         ("after 13 pm", any, 20, "", ""),
         ("after 0 am", any, 20, "", ""),
@@ -265,6 +420,130 @@ async fn a_sentence_is_read_in_the_language_of_the_page() {
         (
             "después de las 13:30",
             ["", "20 minutos", "13:30", ""],
+            None,
+        ),
+        // This is how an hour is said, and no word about tomorrow. Nor does it say when the day ends.
+        (
+            "a partir de las 9 de la mañana",
+            ["", "20 minutos", "09:00", ""],
+            None,
+        ),
+        (
+            "a partir de las 10.30 h de la mañana",
+            ["", "20 minutos", "10:30", ""],
+            None,
+        ),
+        ("antes de las 16.30h", ["", "20 minutos", "", "16:30"], None),
+        (
+            "desde las 2 hasta las 5 de la tarde",
+            ["", "20 minutos", "14:00", "17:00"],
+            None,
+        ),
+        (
+            "desde las 9 hasta las 11 de la mañana",
+            ["", "20 minutos", "09:00", "11:00"],
+            None,
+        ),
+        (
+            "hasta las 12 de la mañana",
+            ["", "20 minutos", "", "12:00"],
+            None,
+        ),
+        (
+            "desde las 16 de la tarde",
+            ["", "20 minutos", "16:00", ""],
+            None,
+        ),
+        (
+            "mañana antes de las 11 de la mañana",
+            ["", "20 minutos", "", "11:00"],
+            Some("13"),
+        ),
+        (
+            "hasta las 5 de la tarde",
+            ["", "20 minutos", "", "17:00"],
+            None,
+        ),
+        // "No antes de" has "antes de" in it, and says the contrary.
+        (
+            "no antes de las 14:00",
+            ["", "20 minutos", "14:00", ""],
+            None,
+        ),
+        (
+            "no después de las 15:00",
+            ["", "20 minutos", "", "15:00"],
+            None,
+        ),
+        (
+            "no antes de las 13:00 y no después de las 15:00",
+            ["", "20 minutos", "13:00", "15:00"],
+            None,
+        ),
+        ("no hasta las 14:00", ["", "20 minutos", "14:00", ""], None),
+        // "Tarde" is the afternoon, and here it is only late.
+        (
+            "no más tarde de las 15:00",
+            ["", "20 minutos", "", "15:00"],
+            None,
+        ),
+        (
+            "como muy tarde a las 15:00",
+            ["", "20 minutos", "", "15:00"],
+            None,
+        ),
+        (
+            "más tarde de las 15:00",
+            ["", "20 minutos", "15:00", ""],
+            None,
+        ),
+        (
+            "1 hora 30 minutos con Okafor",
+            ["Ada Okafor", "90 minutos", "", ""],
+            None,
+        ),
+        ("2 horas y 15 min", ["", "135 minutos", "", ""], None),
+        ("una hora y media", ["", "90 minutos", "", ""], None),
+        ("1 hora 30", ["", "90 minutos", "", ""], None),
+        ("1 hora, 15 de agosto", ["", "60 minutos", "", ""], None),
+        ("1 hora, 15 ago", ["", "60 minutos", "", ""], None),
+        ("1 hora, 10 en punto", ["", "60 minutos", "", ""], None),
+        ("1 hora, 15 h", ["", "60 minutos", "", ""], None),
+        (
+            "desde el 15 de agosto, 30 minutos",
+            ["", "30 minutos", "", ""],
+            None,
+        ),
+        (
+            "1 hora 30 en la tarde",
+            ["", "90 minutos", "12:00", ""],
+            None,
+        ),
+        (
+            "después de las 9 y media de la mañana",
+            ["", "20 minutos", "09:30", ""],
+            None,
+        ),
+        // There is no such hour, and the 4 at its end is another one.
+        ("desde las 24 y media", ["", "20 minutos", "", ""], None),
+        (
+            "desde las 11 y cuarto hasta la una menos cuarto",
+            ["", "20 minutos", "11:15", ""],
+            None,
+        ),
+        (
+            "antes de las 4 menos cuarto de la tarde, 30 minutos",
+            ["", "30 minutos", "", "15:45"],
+            None,
+        ),
+        (
+            "antes de un cuarto para las 12",
+            ["", "20 minutos", "", "11:45"],
+            None,
+        ),
+        (
+            "1 hora y 15 por la tarde",
+            ["", "75 minutos", "12:00", ""],
             None,
         ),
         // A device that writes what it hears may leave the accents out.
@@ -354,6 +633,16 @@ async fn what_a_sentence_leaves_open_is_asked_until_somebody_answers() {
     visitor.press("Next day").await;
     assert_eq!(questions(visitor), left);
 
+    // In Spanish "no más tarde de" has the word for the afternoon in it, and names no part of the day.
+    clinic.visitor.reads("es");
+    clinic.open("/schedule/find").await;
+    let visitor = &mut clinic.visitor;
+    visitor.fill("Pedir un espacio", "no más tarde de las 3");
+    visitor.press("Leer la solicitud").await;
+    assert_eq!(visitor.find("Terminar antes de").value(), "15:00");
+    visitor.sees("\"3\" puede ser de la mañana o de la tarde. Se leyó como 15:00;");
+    clinic.visitor.reads("en");
+
     // Both names together are one person.
     clinic.open("/schedule/find").await;
     read(&mut clinic, "with Bayo Okafor").await;
@@ -374,10 +663,24 @@ async fn a_correction_leaves_what_it_does_not_mention() {
     read(&mut clinic, "with Okafor in the morning, 45 minutes").await;
     let first = fields(&clinic.visitor);
     assert_eq!(first, ["Ada Okafor", "45 minutes", "", "12:00"]);
-    // The noon of the morning must not end the afternoon.
-    read(&mut clinic, "afternoon").await;
-    let then = fields(&clinic.visitor);
-    assert_eq!(then, ["Ada Okafor", "45 minutes", "12:00", ""]);
+    for (sentence, not_before, not_after) in [
+        // What fits together stays together.
+        ("after 9 am", "09:00", "12:00"),
+        // The noon of the morning must not end the afternoon, however somebody asks for it.
+        ("after 2 in the afternoon", "14:00", ""),
+        ("before 11 in the morning", "", "11:00"),
+        ("afternoon", "12:00", ""),
+        ("in the morning", "", "12:00"),
+        ("after 12 pm", "12:00", ""),
+        // Whoever says both means both.
+        ("after 3 pm and before 1 pm", "15:00", "13:00"),
+        ("45 minutes", "15:00", "13:00"),
+        ("afternoon", "12:00", ""),
+    ] {
+        read(&mut clinic, sentence).await;
+        let expected = ["Ada Okafor", "45 minutes", not_before, not_after];
+        assert_eq!(fields(&clinic.visitor), expected, "{sentence}");
+    }
     read(&mut clinic, "with Lindqvist").await;
     let then = fields(&clinic.visitor);
     assert_eq!(then, ["Pelle Lindqvist", "45 minutes", "12:00", ""]);
@@ -399,8 +702,15 @@ async fn another_day_is_searched_when_somebody_goes_there() {
     assert_eq!(free(visitor)[0], "14:00 with Ada Okafor");
     assert_eq!(visitor.find(ASK).value(), sentence);
 
-    // Or on the day that is shown, when somebody says that it is the right one.
+    // Or on the day that is shown, when somebody says that it is the right one. Whoever only corrects something else has
+    // not said it.
     clinic.open("/schedule/find").await;
+    read(&mut clinic, sentence).await;
+    read(&mut clinic, "with Lindqvist after 1 pm").await;
+    clinic.visitor.sees("The request asks for 13 Aug 2026");
+    assert!(free(&clinic.visitor).is_empty());
+    read(&mut clinic, "today").await;
+    clinic.visitor.does_not_see("The request asks for");
     read(&mut clinic, sentence).await;
     clinic.visitor.press("Search 12 Aug 2026 instead").await;
     clinic.visitor.sees("12 Aug 2026 at Cedar Test Clinic.");
@@ -460,12 +770,114 @@ async fn what_was_asked_for_stays_whatever_else_is_pressed() {
 }
 
 #[tokio::test]
+async fn a_search_that_was_hidden_has_its_fields_when_it_is_opened_again() {
+    let mut clinic = clinic().await;
+    clinic.comes("10:40", 20, json!({}));
+    let expected = ["Ada Okafor", "45 minutes", "14:00", ""];
+    let visit = "10:40 to 11:00, Testina Patientsson, Follow-up, Ada Okafor, Booked";
+    // Whoever is on the telephone looks at the day in between.
+    for between in [
+        &[][..],
+        &["Next day"],
+        &["Next day", "Today"],
+        &[visit],
+        &["Show"],
+    ] {
+        clinic.open("/schedule/find").await;
+        read(&mut clinic, "with Okafor after 14:00, 45 minutes").await;
+        let visitor = &mut clinic.visitor;
+        assert_eq!(fields(visitor), expected);
+        visitor.press("Hide open slots").await;
+        let day = format!("/schedule?facility={SITE}&with={OKAFOR}&length=45&notBefore=14%3A00");
+        assert_eq!(visitor.address(), day);
+        visitor.does_not_see("Next open");
+        for button in between {
+            visitor.press(Role::Button.named(button)).await;
+        }
+        visitor
+            .press(Role::Option.named("Find available slots"))
+            .await;
+        assert_eq!(fields(visitor), expected, "{between:?}");
+        visitor.find(Role::Heading.named("Next open 45-minute slots"));
+        assert_eq!(free(visitor)[0], "14:00 with Ada Okafor", "{between:?}");
+        // The sentence stood in no address, so it is gone.
+        assert_eq!(visitor.find(ASK).value(), "");
+    }
+
+    // Somebody comes to the desk without an appointment, and the caller is still there afterwards.
+    let visitor = &mut clinic.visitor;
+    visitor.press("Hide open slots").await;
+    visitor.press(Role::Option.named("Add walk-in")).await;
+    visitor.press("Cancel").await;
+    assert_eq!(fields(visitor), expected);
+}
+
+#[tokio::test]
+async fn a_day_that_was_asked_for_is_not_forgotten_with_the_sentence() {
+    let mut clinic = clinic().await;
+    let visit = clinic.comes("10:40", 20, json!({}));
+    let mut arrived = clinic.visits[0].clone();
+    arrived["status"] = json!("CHECKED_IN");
+    clinic
+        .api
+        .answers("PATCH", &format!("{APPOINTMENTS}/{visit}"), &arrived);
+    let find = Role::Option.named("Find available slots");
+    let chosen = "10:40 to 11:00, Testina Patientsson, Follow-up, Ada Okafor, Booked";
+    // Nobody has said yet which day is meant, and the page that comes then has an address.
+    for between in [
+        &[Role::Link.named("Hide open slots"), find][..],
+        &[
+            Role::Button.named(chosen),
+            Role::Button.named("Check in Testina"),
+            Role::Button.named("Check in Testina"),
+        ],
+    ] {
+        clinic.open("/schedule/find").await;
+        read(&mut clinic, "tomorrow with Okafor after 14:00").await;
+        let visitor = &mut clinic.visitor;
+        for press in between {
+            visitor.press(*press).await;
+        }
+        let expected = ["Ada Okafor", "20 minutes", "14:00", ""];
+        assert_eq!(fields(visitor), expected, "{between:?}");
+        assert_eq!(free(visitor), Vec::<String>::new(), "{between:?}");
+        visitor.press("Show 13 Aug 2026").await;
+        assert_eq!(free(visitor)[0], "14:00 with Ada Okafor");
+    }
+
+    // Whoever goes to that day by themselves has settled it, and when it was the one that was shown nothing was open.
+    for day in ["tomorrow", "today"] {
+        clinic.open("/schedule/find").await;
+        read(&mut clinic, &format!("{day} with Okafor after 14:00")).await;
+        let visitor = &mut clinic.visitor;
+        for press in [Role::Link.named("Hide open slots"), "Next day".into(), find] {
+            visitor.press(press).await;
+        }
+        visitor.does_not_see("The request asks for");
+        assert_eq!(free(visitor)[0], "14:00 with Ada Okafor", "{day}");
+    }
+
+    // Tomorrow is the day after the one on which it was said, also when that one is over in the meantime.
+    clinic.is_at("2026-08-12T23:59:00Z");
+    clinic.open("/schedule/find").await;
+    read(&mut clinic, "tomorrow with Okafor after 14:00").await;
+    clinic.visitor.sees("The request asks for 13 Aug 2026");
+    clinic.server.is_at("2026-08-13T00:01:00Z".parse().unwrap());
+    clinic.visitor.press_enter("Not before").await;
+    clinic.visitor.sees("13 Aug 2026 at Cedar Test Clinic.");
+    clinic.visitor.does_not_see("The request asks for");
+    assert_eq!(free(&clinic.visitor)[0], "14:00 with Ada Okafor");
+}
+
+#[tokio::test]
 async fn nobody_reads_the_sentence_in_an_address_or_in_the_log() {
     let mut clinic = clinic().await;
     clinic.open("/schedule/find").await;
     read(&mut clinic, "for Testina Patientsson tomorrow").await;
     assert!(!clinic.visitor.address().contains("Testina"));
     clinic.visitor.press("Next day").await;
+    assert!(!clinic.visitor.address().contains("Testina"));
+    clinic.visitor.press("Hide open slots").await;
     assert!(!clinic.visitor.address().contains("Testina"));
     let log = clinic.server.log().join("\n");
     assert!(!log.contains("Testina"), "{log}");
@@ -490,6 +902,8 @@ async fn a_time_that_is_none_is_said_at_its_field() {
         let tag = page.split('<').find(|tag| tag.contains(&name)).unwrap();
         assert!(tag.contains(&format!(r#"value="{typed}""#)), "{tag}");
         assert!(tag.contains(r#"aria-invalid="true""#), "{tag}");
+        // It can be anything, also a name, so no link of the page has it in its address.
+        assert!(!page.contains(&format!("{field}={typed}")), "{page}");
     }
     assert!(page.contains("Write the time like this: 09:30"));
 }

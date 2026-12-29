@@ -2,7 +2,7 @@
 
 use axum::http::Request;
 use openrunic_api_core::{DEMO_PATIENT, DEMO_STAFF};
-use openrunic_app_core::testing::Role;
+use openrunic_app_core::testing::{Element, Role};
 use serde_json::json;
 
 use crate::support::{ME, USER, app};
@@ -239,6 +239,7 @@ async fn a_form_says_why_somebody_is_here_again() {
     let mut visitor = server.visitor();
     visitor.open("/sign-in?reason=idle").await;
     visitor.sees("You were signed out after 15 minutes without activity.");
+    visitor.sees("What was typed there and not saved is gone.");
     visitor
         .open("/sign-in?next=%2Fpatients&reason=expired")
         .await;
@@ -281,6 +282,21 @@ async fn the_sign_in_server_of_the_practice_is_offered_where_there_is_one() {
     visitor.open("/sign-in?next=%2Fpatients").await;
     let link = visitor.find(Role::Link.named("Sign in with your organisation"));
     assert_eq!(link.attribute("href"), Some("/auth/start?next=%2Fpatients"));
+    // A field that takes nobody's token has no place beside it. Only the demo people have one that counts.
+    visitor.finds_no(TOKEN);
+    let is_the_button = |link: &Element| {
+        let class = link.attribute("class").unwrap_or_default();
+        class.contains("or-btn--primary")
+    };
+    assert!(is_the_button(&link));
+    for (setting, value) in [DEVELOPMENT, ("OPENRUNIC_DEMO_MODE", "true")] {
+        let (server, _) = app(&[&WITH_SERVER[..], &[(setting, value)]].concat()).await;
+        let mut visitor = server.visitor();
+        visitor.open("/sign-in").await;
+        let link = visitor.find("Sign in with your organisation");
+        assert!(!is_the_button(&link));
+        visitor.find(TOKEN);
+    }
 
     // One setting that is missing is as good as all of them.
     for missing in 0..WITH_SERVER.len() {
@@ -290,6 +306,7 @@ async fn the_sign_in_server_of_the_practice_is_offered_where_there_is_one() {
         let mut visitor = server.visitor();
         visitor.open("/sign-in").await;
         visitor.finds_no("Sign in with your organisation");
+        visitor.find(TOKEN);
     }
 }
 

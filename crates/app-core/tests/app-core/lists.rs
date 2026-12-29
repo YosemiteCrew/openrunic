@@ -38,6 +38,7 @@ async fn visits(visit: Visit, Asked(shown): Asked<Shown>) -> Answer {
             &Paging {
                 page,
                 page_size: 25,
+                ..Paging::default()
             },
         )
         .await?;

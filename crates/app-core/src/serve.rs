@@ -292,12 +292,25 @@ async fn answer_to(asking: &Asking, request: Request, next: Next) -> Response {
     let drawn = answer.extensions_mut().remove::<Drawn>();
     let drawn = drawn.unwrap_or_else(|| undrawn(answer.status()));
     let mut cookies = HeaderMap::new();
-    let message = asking.remember(&drawn, &mut cookies);
+    let (goes_on, message) = asking.remember(&drawn, &mut cookies);
     // A sign-in that is going on has a cookie of its own, and has written it already.
     let written = answer.headers().get_all(SET_COOKIE);
     cookies.extend(written.iter().map(|cookie| (SET_COOKIE, cookie.clone())));
     let mut answer = asking.draw(drawn, message, answer, &typed).await;
     answer.headers_mut().remove(SET_COOKIE);
+    if let Some(session) = goes_on {
+        // Somebody may have signed out while this was on its way. Then the browser keeps nothing of it, neither their
+        // session nor what was done, because by now it may be somebody else who sits there.
+        if asking.server.ended.has(session) {
+            return answer;
+        }
+        let session = Session {
+            seen: asking.now,
+            ..session.clone()
+        };
+        let kept = &asking.server.cookies.session;
+        kept.write(&mut cookies, asking.way, &session);
+    }
     answer.headers_mut().extend(cookies);
     answer
 }
@@ -419,8 +432,13 @@ impl Asking {
         request
     }
 
-    /// Writes the cookies the browser goes on with, and takes out the message that this page has to say.
-    fn remember(&self, drawn: &Drawn, answer: &mut HeaderMap) -> Option<Message> {
+    /// Writes the cookies the browser goes on with, and takes out the message that this page has to say. A session that
+    /// goes on is not written yet, because it can still end before the whole answer is there.
+    fn remember(
+        &self,
+        drawn: &Drawn,
+        answer: &mut HeaderMap,
+    ) -> (Option<&Session>, Option<Message>) {
         let cookies = &self.server.cookies;
         // What a page elsewhere sends is no sign that anybody is here.
         let by_a_person =
@@ -429,27 +447,29 @@ impl Asking {
             Drawn::Begin(session, _) => Some(session),
             _ => None,
         };
-        let is_over = matches!(drawn, Drawn::End(_))
+        let has_left = begun.is_some() || matches!(drawn, Drawn::End(_));
+        let is_over = has_left
             || matches!(drawn, Drawn::Failure(failure) if failure.kind == FailureKind::SignedOut);
         let live = self.kept.as_ref().filter(|_| self.visit.is_some());
-        if let (Some(live), true) = (live, is_over || begun.is_some()) {
-            self.server.ended.add(live, self.now);
+        // Whoever signs out, or lets somebody else sign in, has left for good, also when their time was over already. A
+        // page that they had opened before that can still be on its way.
+        let ended = if has_left {
+            self.kept.as_ref()
+        } else {
+            live.filter(|_| is_over)
+        };
+        if let Some(ended) = ended {
+            self.server.ended.add(ended, self.now);
         }
-        let session = begun.or(live.filter(|_| !is_over));
-        match session {
-            Some(session) if by_a_person || begun.is_some() => {
-                let session = Session {
-                    seen: self.now,
-                    ..session.clone()
-                };
-                cookies.session.write(answer, self.way, &session);
-            }
-            Some(_) => {}
+        let live = live.filter(|_| !is_over);
+        if let Some(begun) = begun {
+            cookies.session.write(answer, self.way, begun);
+        } else if live.is_none() && self.kept.is_some() {
             // Only one that this server has written. What it cannot read may be the session of another
             // instance, which was given another key.
-            None if self.kept.is_some() => cookies.session.clear(&self.headers, answer, self.way),
-            None => {}
+            cookies.session.clear(&self.headers, answer, self.way);
         }
+        let goes_on = live.filter(|_| by_a_person);
 
         if let Drawn::Done(at, message) = drawn {
             let said = Said {
@@ -461,18 +481,21 @@ impl Asking {
                 let log = &self.server.log;
                 log.write(&format!("the message of {} is too long", self.path));
             }
-            return None;
+            return (goes_on, None);
         }
-        let said: Said = cookies.said.read(&self.headers, self.way)?;
+        let said: Option<Said> = cookies.said.read(&self.headers, self.way);
+        let Some(said) = said else {
+            return (goes_on, None);
+        };
         // Beside something that did not come it counts all the more: whoever does not read that it was done does it again.
         let is_heard = by_a_person
             && self.method == Method::GET
             && said.at == self.address
             && matches!(drawn, Drawn::Page(_) | Drawn::Failure(_));
-        if is_heard || is_over || begun.is_some() {
+        if is_heard || is_over {
             cookies.said.clear(&self.headers, answer, self.way);
         }
-        is_heard.then_some(said.message)
+        (goes_on, is_heard.then_some(said.message))
     }
 
     async fn draw(

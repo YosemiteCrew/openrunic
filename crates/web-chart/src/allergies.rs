@@ -10,7 +10,6 @@ use openrunic_database::tables::clinical::{
     AllergyCategory, AllergyClinicalStatus, AllergyCriticality, AllergyType, ReactionSeverity,
 };
 use openrunic_i18n::{Language, message, say};
-use openrunic_schema::Instant;
 use openrunic_ui::{Badge, BadgeTone, Card, Column, Icon, Input, InputKind, Press, Select, Table};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -18,7 +17,7 @@ use uuid::Uuid;
 use crate::chart::{Lists, Tab, add, at, change as link_to, changeable, nothing_yet, of};
 use crate::entry::{Entry, SavedAtOnce};
 use crate::record::Record;
-use crate::sheet::{self, Reader, buttons, choices, ended, typed};
+use crate::sheet::{self, Reader, Seen, buttons, choices, ended, typed};
 use crate::words;
 
 /// The id of the form, and the beginning of the ids in it.
@@ -231,8 +230,8 @@ pub(crate) struct Draft {
     clinical_status: Option<AllergyClinicalStatus>,
     onset_date: String,
     note: String,
-    /// When the row that is on the page was changed last.
-    seen: Option<Instant>,
+    /// The row that is on the page.
+    seen: Seen,
 }
 
 impl Draft {
@@ -303,7 +302,7 @@ impl Draft {
         known: &AllergyAnswer,
     ) -> Result<AllergyChange, Mistakes> {
         let mut read = Reader::new(visit, record);
-        read.seen(self.seen, known.updated_at);
+        read.seen(&self.seen, known.updated_at);
         let reaction = known.reaction_text.as_deref();
         let change = AllergyChange {
             clinical_status: self
@@ -480,7 +479,7 @@ fn page(
     let body = html! {
         (Card {
             body: html! {
-                @if let Some(known) = known { (sheet::seen(known.updated_at)) }
+                @if let Some(known) = known { (sheet::seen(known.updated_at, &known.draft())) }
                 div class="or-chart-form" { (fields) }
                 (buttons(t, &back, label, Press::Submit))
             },

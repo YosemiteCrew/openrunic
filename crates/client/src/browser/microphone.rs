@@ -377,9 +377,10 @@ impl Live {
     }
 
     /// Somebody pressed stop. The microphone is off at once, and what they said before still
-    /// counts, for as long as it takes the service to write it down.
+    /// counts, for as long as it takes the service to write it down. Whoever presses again does not
+    /// wait any longer for that.
     fn stop(self: &Rc<Self>) {
-        if self.is_over.get() {
+        if self.is_over.get() || self.deadline.borrow().is_some() {
             return;
         }
         self.mute();

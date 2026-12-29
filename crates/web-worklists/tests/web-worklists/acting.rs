@@ -1,8 +1,9 @@
 //! What somebody does with an item of the inbox, and what the page says about it.
 
 use jiff::SignedDuration;
-use openrunic_api_clinical::path::cosign_note;
-use openrunic_api_inbox::path::{TASKS, complete_task, messages, task};
+use openrunic_api_clinical::path::{cosign_note, note};
+use openrunic_api_inbox::path::{TASKS, complete_task, messages, task, thread};
+use openrunic_api_platform::path::ME;
 use openrunic_app_core::testing::{Role, StandIn, Visitor};
 use openrunic_database::Filter;
 use openrunic_database::tables::clinical::ClinicalNote;
@@ -11,20 +12,67 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::support::{
-    Clinic, MYSELF, clinic, id, item, lists, made_up, problem, rows, stand_in, with,
+    Clinic, MYSELF, PATIENT, clinic, id, item, lists, made_up, problem, rows, stand_in, with,
 };
 
-const ITEMS: &str = "Inbox items";
+pub const ITEMS: &str = "Inbox items";
+
+/// What the page says about an item that names the wrong patient.
+const OTHER_PATIENT: &str = "belongs to a different patient from the one named here. Nothing was \
+                             signed or sent.";
 
 /// Tells the API that this item waits, and that it can be asked for by itself.
-fn waits(api: &StandIn, item: &Value) {
+pub fn waits(api: &StandIn, item: &Value) {
     lists(api, TASKS, std::slice::from_ref(item));
     let id: Uuid = item["id"].as_str().unwrap().parse().unwrap();
     api.answers("GET", &task(id), item);
 }
 
+/// Tells the API with whom the conversation 70 is, and that there is a question in it.
+pub fn talks_with(api: &StandIn, patient: Value) {
+    let asks = json!({ "body": "May I stop the antibiotics?" });
+    says_there(api, patient, "2026-08-11T09:00:00.000Z", &[asks]);
+}
+
+/// Tells the API what was said in the conversation 70 with this patient until this moment. Whatever a message does not say
+/// itself is from the patient and of that moment.
+pub fn says_there(api: &StandIn, patient: Value, until: &str, messages_there: &[Value]) {
+    let conversation = json!({
+        "id": id(70), "kind": "PATIENT", "patientId": patient, "subject": "A question",
+        "createdAt": "2026-08-11T09:00:00.000Z", "updatedAt": until,
+    });
+    api.answers("GET", &thread(id(70)), &conversation);
+    let said: Vec<Value> = (700..)
+        .zip(messages_there)
+        .map(|(number, different)| {
+            let message = json!({
+                "id": id(number), "threadId": id(70), "patientId": patient, "senderType": "PATIENT",
+                "senderPatientId": patient, "sentAt": until, "createdAt": until, "updatedAt": until,
+            });
+            with(message, different.clone())
+        })
+        .collect();
+    lists(api, &messages(id(70)), &said);
+}
+
+/// The request with an answer in the conversation 70, by somebody who has read it as [`talks_with`] says it is.
+pub fn answer_to_it() -> String {
+    let there = messages(id(70));
+    format!("POST {there}?unchangedSince=2026-08-11T09%3A00%3A00.000Z")
+}
+
+/// Tells the API in whose chart the note 80 is.
+fn is_about(api: &StandIn, patient: Value) {
+    let text = json!({
+        "id": id(80), "patientId": patient, "encounterId": id(81), "authorId": id(60),
+        "title": "Progress note", "state": "SIGNED", "blocks": [],
+        "createdAt": "2026-08-11T09:00:00.000Z", "updatedAt": "2026-08-11T09:00:00.000Z",
+    });
+    api.answers("GET", &note(id(80)), &text);
+}
+
 /// The row that has this in it.
-fn row(visitor: &Visitor, about: &str) -> Option<String> {
+pub fn row(visitor: &Visitor, about: &str) -> Option<String> {
     let rows = visitor.find(Role::List.named(ITEMS));
     let mut rows = rows.all(Role::ListItem);
     rows.retain(|row| row.text().contains(about));
@@ -32,7 +80,7 @@ fn row(visitor: &Visitor, about: &str) -> Option<String> {
 }
 
 /// Closes the other item of a stream, so that each of its buttons is there once.
-async fn alone(clinic: &Clinic, other: &str) {
+pub async fn alone(clinic: &Clinic, other: &str) {
     let other: Task = clinic.one("title", other).await;
     let somebody = clinic.demo.signed_in_as("clinician");
     let closed = somebody.post(&complete_task(other.id), &json!({})).await;
@@ -40,7 +88,7 @@ async fn alone(clinic: &Clinic, other: &str) {
 }
 
 /// Everything that the API was asked to change.
-fn changes(api: &StandIn) -> Vec<String> {
+pub fn changes(api: &StandIn) -> Vec<String> {
     let mut asked = api.asked();
     asked.retain(|asked| asked.method != "GET");
     asked
@@ -173,6 +221,47 @@ async fn tries_everything(visitor: &mut Visitor) {
         let fields = [(way, id(20).to_string()), ("body", "Thanks.".to_owned())];
         let answer = made_up(visitor, "/inbox?team=nursing", &fields).await;
         assert_eq!(answer, 422, "{way}");
+    }
+}
+
+/// Once they had it, it would be in nobody else's inbox, and they could not finish it. At the front desk somebody may read
+/// what was ordered and written, and may neither prescribe nor sign.
+#[tokio::test]
+async fn nobody_is_offered_an_item_that_they_may_not_finish() {
+    let needs = [
+        ("MESSAGE", "MessageThread", "message.write"),
+        ("GENERAL", "FormSubmission", "form.read"),
+        ("RESULT", "DiagnosticReport", "result.write"),
+        ("COSIGN", "ClinicalNote", "encounter.write"),
+        ("REFILL", "MedicationRequest", "encounter.write"),
+        ("GENERAL", "Patient", "task.write"),
+        ("REFILL", "MedicationRequest", "task.write"),
+    ];
+    for (kind, subject, needed) in needs {
+        for may_finish in [true, false] {
+            let (api, mut visitor) = stand_in().await;
+            let of_the_team = json!({
+                "subjectType": subject,
+                "subjectId": id(70),
+                "assigneeType": "TEAM",
+                "assigneeUserId": null,
+                "assigneeTeamKey": "nursing",
+            });
+            waits(&api, &item(20, kind, of_the_team));
+            let may = needs.map(|(.., permission)| permission).into_iter();
+            let may = may.filter(|one| may_finish || *one != needed);
+            let reads = ["encounter.read", "message.read", "result.read"];
+            let may: Vec<_> = may.chain(reads).collect();
+            let me = json!({ "roles": ["biller"], "permissions": may, "userId": MYSELF });
+            api.answers("GET", ME, &me);
+            visitor.open("/inbox").await;
+            let [row] = &rows(&visitor, ITEMS)[..] else {
+                panic!("one item waits")
+            };
+            assert_eq!(row.contains("Assign to me"), may_finish, "{row}");
+            let says_so = row.ends_with("Team pool Your role cannot finish this");
+            assert_eq!(says_so, !may_finish, "{row}");
+        }
     }
 }
 
@@ -313,6 +402,7 @@ async fn a_message_that_a_colleague_has_answered_is_not_answered_again() {
     let about = json!({ "subjectType": "MessageThread", "subjectId": id(70) });
     let question = item(20, "MESSAGE", about);
     waits(&api, &question);
+    talks_with(&api, json!(PATIENT));
     visitor.open(&format!("/inbox?reply={}", id(20))).await;
     visitor.fill("Message", "Finish the course, please.");
     lists(&api, TASKS, &[]);
@@ -321,9 +411,14 @@ async fn a_message_that_a_colleague_has_answered_is_not_answered_again() {
         &task(id(20)),
         &with(question, json!({ "status": "DONE" })),
     );
+    let colleagues = json!({ "senderType": "USER", "body": "Two more days, please." });
+    let later = "2026-08-11T09:30:00.000Z";
+    says_there(&api, json!(PATIENT), later, &[colleagues]);
     visitor.press("Send reply").await;
 
     assert_eq!(visitor.status(), 422);
+    // Whoever hears that somebody has answered can read what.
+    visitor.find(Role::Dialog).says("Two more days, please.");
     let field = visitor.find("Message");
     assert_eq!(field.value(), "Finish the course, please.");
     assert!(
@@ -335,25 +430,130 @@ async fn a_message_that_a_colleague_has_answered_is_not_answered_again() {
     assert!(changes(&api).is_empty());
 }
 
+/// Between the last look at an item and the answer a colleague can be faster, and a message can arrive although the answer
+/// to it is lost. The page says what has become of the message then, and not which states a task can have.
+#[tokio::test]
+async fn an_answer_that_did_not_go_through_says_whether_it_was_sent() {
+    let (api, mut visitor) = stand_in().await;
+    let about = json!({ "subjectType": "MessageThread", "subjectId": id(70) });
+    let question = item(20, "MESSAGE", about);
+    talks_with(&api, json!(PATIENT));
+    let closed_by = |somebody: Uuid| {
+        let over = json!({ "status": "DONE", "completedById": somebody });
+        with(question.clone(), over)
+    };
+    let refused = |why: &str| Some(problem(409, "Conflict", why));
+    for (refusal, item, said) in [
+        (
+            refused("A task in DONE cannot move to DONE. It can move to: nothing."),
+            closed_by(id(60)),
+            "Somebody has closed this item since you opened it, so your message was not sent.",
+        ),
+        (
+            None,
+            closed_by(MYSELF),
+            "You have answered this already, so nothing was sent a second time.",
+        ),
+        (
+            refused("That thread is closed, so it cannot take another message."),
+            question.clone(),
+            "That thread is closed, so it cannot take another message.",
+        ),
+    ] {
+        match &refusal {
+            Some(refusal) => api.says("POST", &messages(id(70)), 409, refusal),
+            None => api.is_silent("POST", &messages(id(70))),
+        }
+        waits(&api, &question);
+        visitor.open(&format!("/inbox?reply={}", id(20))).await;
+        visitor.fill("Message", "Finish the course, please.");
+        // This is what the page sees before it sends the message, and after that.
+        api.answers("GET", &task(id(20)), &item);
+        api.answers_once("GET", &task(id(20)), &question);
+        visitor.press("Send reply").await;
+
+        assert_eq!(visitor.status(), 422, "{said}");
+        visitor.find(Role::Dialog).says(said);
+        visitor.does_not_see("A task in DONE");
+        visitor.does_not_see("It is not certain");
+        let field = visitor.find("Message");
+        assert_eq!(field.value(), "Finish the course, please.", "{said}");
+    }
+    assert_eq!(changes(&api).len(), 3);
+
+    // Somebody who presses once more does not send it a second time either.
+    api.answers("GET", &task(id(20)), &closed_by(MYSELF));
+    visitor.press("Send reply").await;
+    visitor
+        .find(Role::Dialog)
+        .says("You have answered this already");
+    assert_eq!(changes(&api).len(), 3);
+}
+
+/// The dialog has the name of the patient whom the item is about, and whoever writes goes by that.
+#[tokio::test]
+async fn an_answer_goes_into_no_conversation_with_another_patient() {
+    let (api, mut visitor) = stand_in().await;
+    let about = json!({ "subjectType": "MessageThread", "subjectId": id(70) });
+    waits(&api, &item(20, "MESSAGE", about));
+    talks_with(&api, json!(id(99)));
+    visitor.open(&format!("/inbox?reply={}", id(20))).await;
+    visitor.does_not_see("May I stop the antibiotics?");
+    visitor.fill("Message", "Finish the course, please.");
+    visitor.press("Send reply").await;
+
+    assert_eq!(visitor.status(), 422);
+    visitor.does_not_see("Reply sent");
+    visitor.does_not_see("May I stop the antibiotics?");
+    let field = visitor.find("Message");
+    assert_eq!(field.value(), "Finish the course, please.");
+    let why = field.mistake().unwrap();
+    assert!(why.contains(OTHER_PATIENT), "{why}");
+    assert_eq!(changes(&api), [""; 0]);
+}
+
+#[tokio::test]
+async fn no_note_about_another_patient_is_cosigned() {
+    let (api, mut visitor) = stand_in().await;
+    let about = json!({ "subjectType": "ClinicalNote", "subjectId": id(80) });
+    waits(&api, &item(20, "COSIGN", about));
+    is_about(&api, json!(id(99)));
+    visitor.open("/inbox").await;
+    visitor.press("Cosign note").await;
+
+    assert_eq!(visitor.status(), 422);
+    visitor.find(Role::Alert).says(OTHER_PATIENT);
+    assert_eq!(rows(&visitor, ITEMS).len(), 1);
+    assert_eq!(changes(&api), [""; 0]);
+}
+
 #[tokio::test]
 async fn an_answer_that_does_not_arrive_is_still_there() {
     let (api, mut visitor) = stand_in().await;
     let about = json!({ "subjectType": "MessageThread", "subjectId": id(70) });
-    waits(&api, &item(20, "MESSAGE", about));
+    let question = item(20, "MESSAGE", about);
+    waits(&api, &question);
+    talks_with(&api, json!(PATIENT));
     api.is_silent("POST", &messages(id(70)));
-    visitor.open(&format!("/inbox?reply={}", id(20))).await;
-    visitor.fill("Message", "Finish the course, please.");
-    visitor.press("Send reply").await;
+    let gone = problem(404, "Not Found", "No such task.");
+    // The item is looked at once more after that. When it is open, or does not come, nobody knows more than before.
+    for (status, item) in [(200, &question), (404, &gone)] {
+        visitor.open(&format!("/inbox?reply={}", id(20))).await;
+        visitor.fill("Message", "Finish the course, please.");
+        api.says("GET", &task(id(20)), status, item);
+        api.answers_once("GET", &task(id(20)), &question);
+        visitor.press("Send reply").await;
 
-    let dialog = visitor.find(Role::Dialog);
-    dialog.says("It is not certain whether this was saved.");
-    assert_eq!(
-        visitor.find("Message").value(),
-        "Finish the course, please."
-    );
-    visitor.does_not_see("Reply sent");
+        let dialog = visitor.find(Role::Dialog);
+        dialog.says("It is not certain whether this was saved.");
+        assert_eq!(
+            visitor.find("Message").value(),
+            "Finish the course, please."
+        );
+        visitor.does_not_see("Reply sent");
+    }
     // Nothing is closed for a message that may not be there.
-    assert_eq!(changes(&api), [format!("POST {}", messages(id(70)))]);
+    assert_eq!(changes(&api), [answer_to_it(), answer_to_it()]);
 }
 
 #[tokio::test]
@@ -371,37 +571,33 @@ async fn an_answer_outlives_the_session_of_whoever_wrote_it() {
     assert!(changes(&clinic.api).is_empty());
 }
 
+/// Of two requests the second can fail. The item would stay in the list, and whoever sees it next would answer it once more.
 #[tokio::test]
-async fn an_answer_that_was_sent_is_not_sent_again_when_only_the_item_stays_open() {
+async fn an_answer_and_the_end_of_its_item_are_one_request() {
     let (api, mut visitor) = stand_in().await;
     let about = json!({ "subjectType": "MessageThread", "subjectId": id(70) });
-    let question = item(20, "MESSAGE", about);
-    waits(&api, &question);
+    waits(&api, &item(20, "MESSAGE", about));
+    // Colleagues can talk about a patient as well.
+    talks_with(&api, json!(null));
     let sent = json!({
         "id": id(71), "threadId": id(70), "senderType": "USER", "body": "Finish the course, please.",
         "sentAt": "2026-08-12T10:20:00.000Z", "createdAt": "2026-08-12T10:20:00.000Z",
         "updatedAt": "2026-08-12T10:20:00.000Z",
     });
     api.answers("POST", &messages(id(70)), &sent);
-    api.is_silent("POST", &complete_task(id(20)));
     visitor.open(&format!("/inbox?reply={}", id(20))).await;
     visitor.fill("Message", "Finish the course, please.");
     visitor.press("Send reply").await;
 
-    let said = visitor.find(Role::Alert);
-    said.says("Reply sent, item still open");
-    said.says("do not send it again");
+    visitor.find(Role::Status).says("Reply sent");
     visitor.finds_no(Role::Dialog);
-    visitor.finds_no("Reply");
-    api.answers("POST", &complete_task(id(20)), &question);
-    visitor.press("Mark done").await;
-    visitor.find(Role::Status).says("Task closed");
-    let expected = [
-        messages(id(70)),
-        complete_task(id(20)),
-        complete_task(id(20)),
-    ];
-    assert_eq!(changes(&api), expected.map(|path| format!("POST {path}")));
+    assert_eq!(changes(&api), [answer_to_it()]);
+    let asked = api.asked();
+    let reply = asked.iter().find(|asked| asked.method == "POST").unwrap();
+    assert_eq!(
+        reply.json(),
+        json!({ "body": "Finish the course, please.", "taskId": id(20) })
+    );
 }
 
 #[tokio::test]
@@ -429,20 +625,28 @@ async fn a_note_that_cannot_be_cosigned_leaves_its_item_open() {
     let (api, mut visitor) = stand_in().await;
     let about = json!({ "subjectType": "ClinicalNote", "subjectId": id(80) });
     waits(&api, &item(20, "COSIGN", about));
-    let why = problem(
-        409,
-        "Conflict",
-        "A clinical note must be signed before it can be cosigned.",
+    is_about(&api, json!(PATIENT));
+    let first = "A clinical note must be signed before it can be cosigned.";
+    let mut theirs = problem(
+        403,
+        "Forbidden",
+        "Only the assigned cosigner may cosign this clinical note.",
     );
-    api.says("POST", &cosign_note(id(80)), 409, &why);
-    visitor.open("/inbox").await;
-    visitor.press("Cosign note").await;
+    theirs["reason"] = json!("cosigner");
+    for (status, why) in [(409, problem(409, "Conflict", first)), (403, theirs)] {
+        api.says("POST", &cosign_note(id(80)), status, &why);
+        visitor.open("/inbox").await;
+        visitor.press("Cosign note").await;
 
-    assert_eq!(visitor.status(), 422);
-    visitor.sees("A clinical note must be signed before it can be cosigned.");
-    visitor.does_not_see("Note cosigned");
-    assert_eq!(rows(&visitor, ITEMS).len(), 1);
-    assert_eq!(changes(&api), [format!("POST {}", cosign_note(id(80)))]);
+        assert_eq!(visitor.status(), 422);
+        visitor.sees(why["detail"].as_str().unwrap());
+        // No other role would help, and nobody can give them one.
+        visitor.does_not_see("Your role");
+        visitor.does_not_see("Note cosigned");
+        assert_eq!(rows(&visitor, ITEMS).len(), 1);
+    }
+    let asked = format!("POST {}", cosign_note(id(80)));
+    assert_eq!(changes(&api), [asked.as_str(); 2]);
 }
 
 #[tokio::test]

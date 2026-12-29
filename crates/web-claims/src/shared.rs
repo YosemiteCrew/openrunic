@@ -4,18 +4,55 @@
 //! Statements and payments are screens of another crate, which takes all of this from here. The rules for it are the first
 //! part of [`STYLES`](crate::STYLES).
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 use maud::{Html, html};
-use openrunic_api_patients::patients::PatientAnswer;
-use openrunic_api_payments::worklist::WorklistEntry;
+use openrunic_api_core::{Ids, Page as Rows, Paging};
+use openrunic_api_patients::path::PATIENTS;
+use openrunic_api_patients::patients::{PatientAnswer, PatientQuery};
 use openrunic_app_core::format::{self, Money};
-use openrunic_app_core::{Answer, FailureKind};
+use openrunic_app_core::{Answer, FailureKind, Visit};
 use openrunic_i18n::{Language, Number, say};
 use openrunic_ui::VitalStat;
+use uuid::Uuid;
 
 /// The first page of billing, which leads to the others.
 pub const BILLING: &str = "/billing";
+
+/// How many the API can be asked for at once.
+const AT_ONCE: usize = 100;
+
+/// Those of these patients who are called like this, or whose number has this in it.
+///
+/// A search by name alone stays with the patients of the own sites. A list about money also has people whose record belongs
+/// to another site, with their names, and a search in it has to find them too.
+///
+/// # Errors
+///
+/// When the API did not answer for some of them. "Nothing matches" would be wrong then.
+pub async fn called(
+    visit: &Visit,
+    ids: impl IntoIterator<Item = Uuid>,
+    words: &str,
+) -> Answer<Vec<PatientAnswer>> {
+    let ids: BTreeSet<_> = ids.into_iter().collect();
+    let ids: Vec<_> = ids.into_iter().collect();
+    let mut called = Vec::new();
+    for some in ids.chunks(AT_ONCE) {
+        let query = PatientQuery {
+            paging: Paging {
+                page_size: 100,
+                ..Paging::default()
+            },
+            ids: Some(Ids(some.to_vec())),
+            q: Some(words.to_owned()),
+            ..PatientQuery::default()
+        };
+        let found: Rows<PatientAnswer> = visit.find(PATIENTS, &query).await?;
+        called.extend(found.data);
+    }
+    Ok(called)
+}
 
 /// An amount on a charge, a claim or a remittance.
 ///
@@ -29,32 +66,6 @@ pub fn dollars(t: Language, cents: impl Into<i64>) -> Money<'static> {
 #[must_use]
 pub fn sum(cents: impl IntoIterator<Item = i32>) -> i64 {
     cents.into_iter().map(i64::from).sum()
-}
-
-/// What these balances come to. There is one amount for each currency, because nobody here knows what one of them is
-/// worth in another. Where nobody owes anything that is one amount as well, of nothing.
-#[must_use]
-pub fn owed<'a>(
-    t: Language,
-    balances: impl IntoIterator<Item = &'a WorklistEntry>,
-) -> Vec<Money<'a>> {
-    let mut sums: BTreeMap<&str, i64> = BTreeMap::new();
-    for balance in balances {
-        *sums.entry(&balance.currency).or_default() += i64::from(balance.balance_cents);
-    }
-    if sums.is_empty() {
-        return vec![dollars(t, 0)];
-    }
-    let sums = sums.into_iter();
-    sums.map(|(currency, cents)| Money::new(t, cents, currency))
-        .collect()
-}
-
-/// These amounts beside each other.
-#[must_use]
-pub fn beside(amounts: &[Money<'_>]) -> String {
-    let amounts: Vec<_> = amounts.iter().map(Money::text).collect();
-    amounts.join(" + ")
 }
 
 /// The readouts at the top of a page: how much money is where.
@@ -191,44 +202,4 @@ pub fn cents(typed: &str) -> Option<i64> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::cents;
-
-    #[test]
-    fn an_amount_is_read_to_the_cent() {
-        for (text, amount) in [
-            ("38", 3_800),
-            (" 38.5 ", 3_850),
-            ("38.05", 3_805),
-            ("38.", 3_800),
-            (".5", 50),
-            ("0", 0),
-            ("4.35", 435),
-            ("90071992547409.93", 9_007_199_254_740_993),
-        ] {
-            assert_eq!(cents(text), Some(amount), "{text}");
-        }
-    }
-
-    #[test]
-    fn what_could_mean_something_else_is_no_amount() {
-        for text in [
-            "",
-            " ",
-            ".",
-            "-5",
-            "+5",
-            "1,50",
-            "1,000",
-            "1.005",
-            "1e3",
-            "$5",
-            "5 USD",
-            "1.2.3",
-            "99999999999999999999",
-            "92233720368547758.08",
-        ] {
-            assert_eq!(cents(text), None, "{text}");
-        }
-    }
-}
+mod tests;

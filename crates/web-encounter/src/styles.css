@@ -383,6 +383,11 @@ button.or-slash__option:focus-visible {
   gap: var(--space-2);
 }
 
+/* A long name breaks where the column is narrow, as it is beside the assistant, and stays inside the card. */
+.or-picker__favourites .or-btn {
+  white-space: normal;
+}
+
 /* As high as six orders. Everything is in it, so that something is found while somebody types. */
 .or-picker__list {
   display: flex;

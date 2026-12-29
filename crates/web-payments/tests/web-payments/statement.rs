@@ -5,7 +5,9 @@ use openrunic_app_core::testing::{Role, Visitor};
 use openrunic_database::tables::financial::{Statement, StatementDelivery, StatementStatus};
 use serde_json::{Value, json};
 
-use crate::support::{NOBODY, Office, markup, office, office_today, print_button, written};
+use crate::support::{
+    NOBODY, NOT_DONE, Office, markup, office, office_today, print_button, written,
+};
 
 const STATEMENTS: &str = "/billing/statements";
 const SEND: &str = "Send statement";
@@ -338,6 +340,7 @@ async fn what_was_typed_is_still_there_when_something_did_not_come() {
         }
         visitor.press("Put on hold").await;
         visitor.finds_no("Why it is on hold");
+        visitor.sees(NOT_DONE);
         for address in &away {
             let there: Value = serde_json::from_str(&biller.get(address).await.text()).unwrap();
             office.api.answers("GET", address, &there);
@@ -348,6 +351,51 @@ async fn what_was_typed_is_still_there_when_something_did_not_come() {
         assert_eq!(visitor.find("Why it is on hold").value(), why);
         // It has only asked once more.
         assert_eq!(office.now(statement.id).await.hold_until, None);
+    }
+}
+
+/// The page looks at everything once more before it is drawn, and by then it may all be there again.
+#[tokio::test]
+async fn whoever_decides_is_told_when_nothing_became_of_it() {
+    let office = office_today().await;
+    let statement = office.statement(8_450).await;
+    let (this, list) = (path::statement(statement.id), path::WORKLIST.to_owned());
+    let (until, why) = (office.day(20).to_string(), "Waiting for the second insurer");
+    let hold = [("Until", until.as_str()), ("Why it is on hold", why)];
+    let write_off = [("Why it is written off", why)];
+    let drawer = Role::Dialog.named("Statement for Tess Patientsson");
+    for (press, place, typed, away) in [
+        (
+            "Put on hold",
+            Role::AlertDialog.named("Put this balance on hold?"),
+            &hold[..],
+            &this,
+        ),
+        (
+            "Write off",
+            Role::AlertDialog.named("Write this balance off?"),
+            &write_off[..],
+            &this,
+        ),
+        (SEND, drawer, &[][..], &this),
+        (SEND, drawer, &[][..], &list),
+    ] {
+        let mut visitor = reading(&office, &statement).await;
+        if press != SEND {
+            visitor.press(press).await;
+        }
+        for (field, text) in typed {
+            visitor.fill(*field, text);
+        }
+        office.api.says_once("GET", away, 503, &json!({}));
+        visitor.press(press).await;
+        assert_eq!(visitor.status(), 422, "{press}, without {away}");
+        visitor.find(place).says(NOT_DONE);
+        for (field, text) in typed {
+            assert_eq!(visitor.find(*field).value(), *text);
+        }
+        let now = office.now(statement.id).await;
+        assert_eq!(now.updated_at, statement.updated_at, "{press}");
     }
 }
 

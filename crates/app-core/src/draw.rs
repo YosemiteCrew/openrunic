@@ -3,7 +3,7 @@
 //! signs out an empty room.
 
 use maud::{DOCTYPE, Html, html};
-use openrunic_i18n::{Language, say};
+use openrunic_i18n::{Language, counted, say};
 use openrunic_ui::{Button, ButtonVariant, Card, FOLDER, Icon, Press, Size, Toast, ToastTone};
 
 use crate::address::{Reason, sign_in};
@@ -78,6 +78,7 @@ pub(crate) fn document(
                         data-idle=(IDLE.as_secs()) data-present=(signing::PRESENT) data-who=(visit.person.subject)
                         data-ends=((visit.ends - visit.now).as_secs()) {
                         input type="hidden" name="reason" value="idle";
+                        input type="hidden" name="who" value=(visit.person.subject);
                     }
                 }
             }
@@ -87,9 +88,10 @@ pub(crate) fn document(
 
 /// The banner for when this server or the API is gone. The program in the browser asks every few
 /// seconds and shows one of its texts, which have to be on the page before there is no server to ask
-/// for them. The last two are for a change that was sent and got no answer, and for one that was refused, or led to a
-/// question, after whoever sent it had gone on. They read it on the next page, so neither says that what they typed is
-/// still there.
+/// for them. The third and the fourth are for a change that was sent and got no answer, and for one that was refused, or
+/// led to a question, after whoever sent it had gone on. They read it on the next page, so neither says that what they
+/// typed is still there. The fifth is for a page that stays, with everything that was typed on it, although another one
+/// has come.
 fn connection(t: Language, for_patients: bool) -> Html {
     let (offline, degraded) = if for_patients {
         (
@@ -128,11 +130,17 @@ fn connection(t: Language, for_patients: bool) -> Html {
         say!(t, "downtime.unfinished.detail"),
         "",
     ];
+    let held_back = [
+        say!(t, "downtime.heldBack.title"),
+        say!(t, "downtime.heldBack.detail"),
+        "",
+    ];
     let states = [
         ("offline", offline),
         ("degraded", degraded),
         ("unanswered", unanswered),
         ("unfinished", unfinished),
+        ("held-back", held_back),
     ];
     html! {
         div class="or-connection" id="connection" role="alert" data-connection=(signing::HEALTH) {
@@ -229,6 +237,52 @@ pub(crate) fn failure(t: Language, failure: &Failure, subject: &str, how: Option
             },
             ..Card::default()
         })
+    }
+}
+
+/// What the entries of a list belong to, which decides who can open them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Closed {
+    /// Charts: visits, notes, results, orders, tasks, forms.
+    Charts,
+    /// Accounts: claims, statements, payments, coverage.
+    Accounts,
+}
+
+/// Below a list that was asked for without what is closed to whoever looks at it: how much that is, and who can open it.
+/// There is nothing to say when the list is whole.
+///
+/// ```
+/// # use openrunic_app_core::{Closed, closed};
+/// # use openrunic_i18n::Language;
+/// let line = closed(Language::En, Closed::Charts, 2).into_string();
+/// assert!(line.contains("2 more entries are in charts that are closed to you"));
+/// assert_eq!(closed(Language::En, Closed::Charts, 0).into_string(), "");
+/// ```
+#[must_use]
+pub fn closed(t: Language, what: Closed, count: u64) -> Html {
+    let (many, who) = match what {
+        Closed::Charts => (
+            counted!(
+                t,
+                "common.closed.charts.one",
+                "common.closed.charts.other",
+                count
+            ),
+            say!(t, "common.closed.charts.who"),
+        ),
+        Closed::Accounts => (
+            counted!(
+                t,
+                "common.closed.accounts.one",
+                "common.closed.accounts.other",
+                count
+            ),
+            say!(t, "common.closed.accounts.who"),
+        ),
+    };
+    html! {
+        @if count > 0 { p class="or-caption" { strong { (many) } " " (who) } }
     }
 }
 

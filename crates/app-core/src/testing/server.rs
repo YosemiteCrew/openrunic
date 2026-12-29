@@ -9,7 +9,8 @@ use axum::http::HeaderMap;
 use axum::http::header::SET_COOKIE;
 use jiff::{SignedDuration, Timestamp, civil::date, tz::Offset};
 use maud::html;
-use openrunic_api_core::listen;
+use openrunic_api_core::testing::Demo;
+use openrunic_api_core::{Principal, listen};
 use tokio::net::TcpListener;
 
 use super::stand_in::StandIn;
@@ -105,6 +106,18 @@ impl Server {
             display_name: "Alex Example".to_owned(),
         };
         self.signed_in_as(person, &format!("token-of-{role}"))
+    }
+
+    /// This person of the demo practice, who has just signed in:
+    /// `server.signed_in_with(&demo, Principal { facilities: vec![site], ..demo.principal("biller") })`.
+    #[must_use]
+    #[track_caller]
+    pub fn signed_in_with(&self, demo: &Demo, who: Principal) -> Visitor {
+        let person = Person {
+            subject: who.subject.clone(),
+            display_name: "Alex Example".to_owned(),
+        };
+        self.signed_in_as(person, &demo.token(who))
     }
 
     /// The same with everything chosen.

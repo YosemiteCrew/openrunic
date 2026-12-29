@@ -1,15 +1,15 @@
 //! The queue of claims: how old they are, a chip for each state, a search, and one step for many of them at once.
 
+use std::collections::BTreeSet;
+
 use jiff::Timestamp;
 use maud::{Html, html};
 use openrunic_api_claims::claims::{ClaimAnswer, ClaimQuery};
 use openrunic_api_claims::path;
-use openrunic_api_core::Page as Rows;
-use openrunic_api_patients::path::PATIENTS;
-use openrunic_api_patients::patients::{PatientAnswer, PatientQuery};
+use openrunic_api_core::{Direction, Flag, Page as Rows, Paging};
 use openrunic_app_core::{
-    Answer, Asked, Change, Command, Failure, FailureKind, Form, Message as Told, Mistakes, Page,
-    PostForm, Reply, Tone, Visit, address, field, format,
+    Answer, Asked, Change, Closed, Command, Failure, FailureKind, Form, Message as Told, Mistakes,
+    Page, PostForm, Reply, Tone, Visit, address, closed, field, format,
 };
 use openrunic_database::tables::financial::ClaimStatus;
 use openrunic_i18n::{Language, Message, counted, message, say};
@@ -23,14 +23,15 @@ use uuid::Uuid;
 use crate::charges::CHARGES;
 use crate::claim::{self, Record};
 use crate::names::Names;
-use crate::shared::{Chip, action, chips, dollars, enter, strip, waiting, who};
-use crate::stage::{AGES, STATES, age, days_in_state, is_over, scrub_errors, stage};
+use crate::shared::{Chip, action, called, chips, dollars, enter, strip, waiting, who};
+use crate::stage::{AGES, STATES, TURNED_DOWN, age, days_in_state, is_over, scrub_errors, stage};
 
 /// The address of the queue.
 pub(crate) const CLAIMS: &str = "/billing/claims";
 
-/// As many rows as somebody can work through. Those that have waited longest come first.
-const ROWS: usize = 100;
+/// As many rows as somebody can work through, and as many as the API gives at once. Those that have waited longest come
+/// first.
+const ROWS: u32 = 100;
 
 /// The id of the form with the search, and the beginning of the ids in it.
 const SEARCH: &str = "search";
@@ -114,6 +115,8 @@ pub(crate) enum Step {
     Ask,
     /// Replace the open claim.
     Replace,
+    /// Make a draft again of the open claim, which was checked.
+    Reopen,
 }
 
 /// A step that many claims take at once.
@@ -146,7 +149,7 @@ const REBILL: Bulk = Bulk {
     step: Step::Rebill,
     value: "rebill",
     label: message!("billing.bulkAction.rebill"),
-    from: &[ClaimStatus::Denied],
+    from: &TURNED_DOWN,
     to: ClaimStatus::Rebilled,
 };
 
@@ -175,6 +178,7 @@ pub(crate) async fn act(change: Change<Queue>) -> Answer<Reply> {
     }
     match queue.step {
         Step::Replace => return claim::rebill(&change).await,
+        Step::Reopen => return claim::reopen(&change).await,
         Step::Close => queue.claim = None,
         Step::All => {
             let list = List::of(&change, &queue).await?;
@@ -203,13 +207,15 @@ struct List {
     shown: Vec<ClaimAnswer>,
     /// How many there are of these, listed or not.
     matching: usize,
+    /// How many more claims there are, in accounts that are closed to whoever is looking.
+    closed: u64,
     names: Names,
 }
 
 impl List {
     async fn of(visit: &Visit, queue: &Queue) -> Answer<Self> {
         let words = queue.words();
-        let (mut claims, mut counts) = (Vec::new(), Vec::new());
+        let (mut claims, mut counts, mut closed) = (Vec::new(), Vec::new(), 0);
         for state in STATES {
             let query = ClaimQuery {
                 status: Some(state),
@@ -217,11 +223,23 @@ impl List {
             };
             // After a year or two nearly every claim is over, and only a search has to go through all of them.
             let (some, count) = if is_over(state) && words.is_empty() {
-                let latest: Rows<ClaimAnswer> = visit.find(path::CLAIMS, &query).await?;
+                let latest = ClaimQuery {
+                    paging: Paging {
+                        page_size: ROWS,
+                        leave_out_closed: Some(Flag::True),
+                        ..Paging::default()
+                    },
+                    order: Direction::Desc,
+                    ..query
+                };
+                let latest: Rows<ClaimAnswer> = visit.find(path::CLAIMS, &latest).await?;
                 let count = usize::try_from(latest.page.total);
+                closed += latest.left_out.unwrap_or_default();
                 (latest.data, count.unwrap_or(usize::MAX))
             } else {
-                let all: Vec<ClaimAnswer> = visit.all(path::CLAIMS, &query).await?;
+                let (all, more): (Vec<ClaimAnswer>, _) =
+                    visit.all_open(path::CLAIMS, &query).await?;
+                closed += more;
                 let count = all.len();
                 (all, count)
             };
@@ -233,13 +251,10 @@ impl List {
             (is_over, if is_over { -since } else { since })
         });
 
-        let mut people = Vec::new();
+        let mut people = BTreeSet::new();
         if !words.is_empty() {
-            let query = PatientQuery {
-                q: Some(words.to_owned()),
-                ..PatientQuery::default()
-            };
-            let patients: Vec<PatientAnswer> = visit.all(PATIENTS, &query).await?;
+            let patients = claims.iter().map(|claim| claim.patient_id);
+            let patients = called(visit, patients, words).await?;
             people.extend(patients.into_iter().map(|patient| patient.id));
         }
         let number = words.to_uppercase();
@@ -257,7 +272,12 @@ impl List {
         } else {
             meant.iter().filter(is_there).count()
         };
-        let shown: Vec<_> = meant.iter().filter(is_there).take(ROWS).cloned().collect();
+        let shown: Vec<_> = meant
+            .iter()
+            .filter(is_there)
+            .take(ROWS as usize)
+            .cloned()
+            .collect();
         let names = Names::of(
             visit,
             shown.iter().map(|claim| claim.patient_id),
@@ -270,6 +290,7 @@ impl List {
             meant,
             shown,
             matching,
+            closed,
             names,
         })
     }
@@ -297,6 +318,8 @@ pub(crate) async fn page(visit: &Visit, queue: &Queue, mistakes: &Mistakes) -> A
     let above = list.as_ref().ok().map(|list| {
         html! {
             (bands(visit, &list.claims))
+            // The sums and the counts are without them as well.
+            (closed(t, Closed::Accounts, list.closed))
             (Card {
                 overline: say!(t, "billing.claims.states"),
                 title: say!(t, "billing.claims.filterTitle"),
@@ -500,7 +523,9 @@ fn commands(t: Language) -> Html {
 fn table(visit: &Visit, queue: &Queue, list: &List) -> Html {
     let t = visit.t;
     if list.shown.is_empty() {
-        return nothing(t, queue);
+        // With all of them in closed accounts nobody can say that there are no claims.
+        let are_closed = list.claims.is_empty() && list.closed > 0;
+        return html! { @if !are_closed { (nothing(t, queue)) } };
     }
     let is_listed = |tick: &&String| {
         let mut ids = list.shown.iter().map(|claim| claim.id.to_string());
@@ -775,8 +800,8 @@ async fn move_one(
 impl Outcome {
     fn told(&self, t: Language, bulk: &Bulk) -> Told {
         let state = in_a_sentence(t, bulk.to);
-        let from = bulk.from.first().map(|state| in_a_sentence(t, *state));
-        let from = from.unwrap_or_default();
+        let from = bulk.from.iter().map(|state| in_a_sentence(t, *state));
+        let from = t.list(&from.collect::<Vec<_>>());
         let mut parts = Vec::new();
         if self.moved > 0 {
             parts.push(say!(t, "billing.claims.toast.movedTo", state = state));
@@ -834,6 +859,9 @@ impl Outcome {
             say!(t, "billing.claims.toast.noneMoved").to_owned()
         };
         let is_all = parts.len() == usize::from(self.moved > 0);
+        if self.moved > 0 && bulk.to == ClaimStatus::Submitted {
+            parts.push(say!(t, "billing.claims.toast.unsent").to_owned());
+        }
         Told {
             tone: if is_all { Tone::Success } else { Tone::Danger },
             ..Told::done(title, parts.join(" "))
@@ -842,12 +870,4 @@ impl Outcome {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn without_a_claim_every_age_is_there_with_nothing_in_it() {
-        let now = "2026-08-12T10:20:00Z".parse().unwrap();
-        assert_eq!(by_age(&[], now), [(0, 0); 4]);
-    }
-}
+mod tests;

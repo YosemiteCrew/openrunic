@@ -1,13 +1,18 @@
 //! The page of a day.
 
+use openrunic_api_core::Principal;
 use openrunic_api_patients::path::{APPOINTMENTS, PATIENTS};
 use openrunic_api_platform::path::{FACILITIES, ME, USERS};
 use openrunic_app_core::testing::{Role, Visitor};
+use openrunic_database::Filter;
+use openrunic_database::tables::registration::Patient;
+use openrunic_database::tables::scheduling::{Appointment, AppointmentStatus};
 use serde_json::json;
 
 use crate::clinic::{
     EXAMPLA, LINDQVIST, OKAFOR, SITE, TESTINA, clinic, clinician, problem, rows_of, site,
 };
+use crate::support::{desk, patient};
 
 /// The names of everything of one kind.
 fn names(visitor: &Visitor, role: Role) -> Vec<String> {
@@ -183,6 +188,27 @@ async fn the_chosen_visit_stands_beside_the_day_with_what_can_be_done() {
         .await;
     let question = format!("/schedule/check-in?visit={visit}");
     assert_eq!(clinic.visitor.address(), question);
+}
+
+/// Their visits stay on the days on which they were.
+#[tokio::test]
+async fn beside_a_visit_somebody_who_has_died_has_the_age_that_they_reached() {
+    let mut clinic = clinic().await;
+    clinic.patients[0] = patient(
+        "OR-000001",
+        "Testina",
+        "Patientsson",
+        json!({ "birthDate": "1940-03-01", "deceasedAt": "2023-05-10T00:00:00.000Z" }),
+    );
+    // Somebody has booked for them by mistake, and once they came themselves.
+    for (day, age) in [("2026-08-12", "83 y"), ("2019-02-28", "78 y")] {
+        clinic.visits.clear();
+        let visit = clinic.comes(&format!("{day}T10:40:00Z"), 20, json!({}));
+        clinic
+            .open(&format!("/schedule?day={day}&visit={visit}"))
+            .await;
+        clinic.rail().says(&format!("OR-000001 · {age}"));
+    }
 }
 
 #[tokio::test]
@@ -475,6 +501,19 @@ async fn one_press_turns_to_another_day_and_back_to_today() {
 }
 
 #[tokio::test]
+async fn the_numbers_beside_the_day_say_which_day_they_are_of() {
+    let mut clinic = clinic().await;
+    for (address, day) in [
+        ("/schedule", "Today"),
+        ("/schedule?day=2026-08-12", "Today"),
+        ("/schedule?day=2026-08-13", "13 Aug 2026"),
+    ] {
+        clinic.open(address).await;
+        clinic.rail().says(&format!("{day} Day at a glance"));
+    }
+}
+
+#[tokio::test]
 async fn an_empty_day_says_so_and_offers_what_follows_from_it() {
     let mut clinic = clinic().await;
     clinic.open("/schedule?day=2026-08-15").await;
@@ -498,17 +537,18 @@ async fn a_day_that_did_not_come_is_no_empty_day() {
     for path in [FACILITIES, USERS, APPOINTMENTS] {
         clinic.tells();
         clinic.api.says("GET", path, 500, &json!({}));
+        clinic.visitor.open("/schedule").await;
+        assert!(clinic.visitor.find("Add walk-in").is_disabled());
         clinic.visitor.open("/schedule?day=2026-08-13").await;
         let visitor = &clinic.visitor;
         let alert = visitor.find(Role::Alert);
         alert.says("The server could not answer");
-        alert.says("today's schedule");
+        alert.says("the schedule of this day");
         visitor.does_not_see("No appointments on this day");
         // Nothing is counted that nobody knows.
         visitor.does_not_see("Day at a glance");
         visitor.sees("13 Aug 2026. The clinic day, per provider, with status inline.");
         assert!(visitor.find("Find available").is_disabled());
-        assert!(visitor.find("Add walk-in").is_disabled());
         assert!(!commands(visitor).contains(&"Find available slots".to_owned()));
     }
     clinic.tells();
@@ -618,6 +658,7 @@ async fn somebody_sees_the_site_where_they_work_and_can_choose_another() {
     );
     clinic.visitor.sees("12 Aug 2026 at Birch Test Annex.");
     assert!(clinic.asked().contains(&format!("facilityId={birch}")));
+    assert!(clinic.asks_for_one_site());
 
     // Whoever has none sees the first one.
     clinic.works_at(None);
@@ -747,4 +788,74 @@ async fn a_clinician_to_whom_nobody_comes_has_an_empty_column() {
         let columns: Vec<_> = columns.iter().map(|column| column.name()).collect();
         assert_eq!(columns, [name]);
     }
+}
+
+/// The API says nothing about the visits at a site that somebody has not been given, so a page that opened there would show
+/// a failure to whoever has just signed in.
+#[tokio::test]
+async fn only_the_sites_that_somebody_may_see_are_offered() {
+    let mut clinic = clinic().await;
+    clinic.comes("10:40", 20, json!({}));
+    let (birch, alder) = (
+        "00000000-0000-4000-8000-00000000a000",
+        "00000000-0000-4000-8000-00000000a002",
+    );
+    let annex = json!({ "id": birch, "name": "Birch Test Annex" });
+    clinic.sites.insert(0, site(annex));
+    let rooms = json!({ "id": alder, "name": "Alder Test Rooms" });
+    clinic.sites.insert(0, site(rooms));
+
+    // Neither the first one by name, nor the one the record calls their main one.
+    clinic.may_see(Some(alder), Some(&[SITE, birch]));
+    clinic.open("/schedule").await;
+    clinic.visitor.sees("12 Aug 2026 at Birch Test Annex.");
+    let facility = clinic.visitor.find(Role::Combobox.named("Facility"));
+    let offered: Vec<_> = facility.all(Role::Option);
+    assert_eq!(offered.len(), 2);
+    clinic.visitor.does_not_see("Alder Test Rooms");
+    // An address from somebody else leads to a site of their own.
+    clinic.open(&format!("/schedule?facility={alder}")).await;
+    clinic.visitor.sees("12 Aug 2026 at Birch Test Annex.");
+
+    clinic.may_see(None, Some(&[SITE]));
+    clinic.open("/schedule").await;
+    clinic.visitor.sees("12 Aug 2026 at Cedar Test Clinic.");
+    clinic.visitor.finds_no(Role::Combobox.named("Facility"));
+
+    // Whoever has been given none is refused by the API, and the page does not say that there is no site.
+    clinic.may_see(None, Some(&[]));
+    clinic.open("/schedule").await;
+    clinic.visitor.sees("12 Aug 2026 at Alder Test Rooms.");
+}
+
+/// Somebody can be booked at another site of the practice than the one that registered them. Whoever works only there has
+/// to know who is in front of them.
+#[tokio::test]
+async fn whoever_is_expected_has_a_name_wherever_they_were_registered() {
+    let desk = desk().await;
+    let everybody = desk.demo.rows::<Patient>(&Filter::default()).await.unwrap();
+    let booked = Filter::default().is("status", AppointmentStatus::Booked);
+    let booked = desk.demo.rows::<Appointment>(&booked).await.unwrap();
+    let is_from_elsewhere = |visit: &&Appointment| {
+        let patient = everybody
+            .iter()
+            .find(|patient| Some(patient.id) == visit.patient_id);
+        let registered = patient.and_then(|patient| patient.primary_facility_id);
+        registered.is_some_and(|site| site != visit.facility_id)
+    };
+    let visit = booked.iter().find(is_from_elsewhere).unwrap();
+    let patient = everybody
+        .iter()
+        .find(|patient| Some(patient.id) == visit.patient_id)
+        .unwrap();
+
+    let who = Principal {
+        facilities: vec![visit.facility_id],
+        ..desk.demo.principal("front-desk")
+    };
+    let mut visitor = desk.server.signed_in_with(&desk.demo, who);
+    let day = visit.start.day();
+    visitor.open(&format!("/schedule?day={day}")).await;
+    visitor.sees(&patient.family_name);
+    visitor.does_not_see("Name not available");
 }

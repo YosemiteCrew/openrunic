@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::support::{Practice, at, practice, with};
 
-async fn report(practice: &Practice, patient: Uuid, name: &str, different: Value) -> Uuid {
+pub async fn report(practice: &Practice, patient: Uuid, name: &str, different: Value) -> Uuid {
     let row = json!({
         "patientId": patient,
         "status": "FINAL",
@@ -47,7 +47,7 @@ async fn analyte(practice: &Practice, patient: Uuid, report: Uuid, name: &str, d
         .unwrap();
 }
 
-async fn document(practice: &Practice, patient: Uuid, title: &str, different: Value) {
+pub async fn document(practice: &Practice, patient: Uuid, title: &str, different: Value) {
     let row = json!({
         "patientId": patient,
         "category": "11502-2",
@@ -183,6 +183,10 @@ async fn a_result_never_claims_to_be_normal_when_nobody_knows_the_limits() {
     analyte(&practice, patient, blood, "Strep A", words).await;
     let beyond = json!({ "sequence": 5, "valueNumber": 500, "valueText": ">500", "unit": "mg/dL" });
     analyte(&practice, patient, blood, "Glucose", beyond).await;
+    let marked = json!({ "sequence": 6, "valueText": "Growth", "interpretationCode": "A" });
+    analyte(&practice, patient, blood, "Throat swab", marked).await;
+    let within = json!({ "sequence": 7, "valueNumber": 142, "unit": "mmol/L", "referenceLow": 135, "referenceHigh": 145, "interpretationCode": "H" });
+    analyte(&practice, patient, blood, "Sodium", within).await;
     let visitor = practice.clinician(&at(patient, "?tab=results")).await;
     let rows = visitor
         .find(Role::Table.named("Results, most recent first"))
@@ -211,6 +215,11 @@ async fn a_result_never_claims_to_be_normal_when_nobody_knows_the_limits() {
     // The number is known, and what it counts is not.
     assert_eq!(of("Leucocytes")[2], "5 (unit not recorded)");
     assert_eq!(of("Strep A")[2], "Negative");
+    assert_eq!(of("Strep A")[4], "No range recorded");
+    // The laboratory says it with a code, and has sent no flag. A word is neither above nor below anything.
+    assert_eq!(of("Throat swab")[4], "Flagged by the laboratory");
+    // It knows more than the two limits. That the value is out of them would contradict what stands beside it.
+    assert_eq!(of("Sodium")[4], "In rangeFlagged by the laboratory");
     // The machine measures no further than that. It is not the value.
     assert_eq!(of("Glucose")[2], "500 (>500) mg/dL");
 }

@@ -4,16 +4,18 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::SignedDuration;
 use openrunic_api_claims::path::CLAIMS;
+use openrunic_api_core::Principal;
 use openrunic_api_payments::path::WORKLIST;
 use openrunic_app_core::testing::{Element, Role, Visitor};
 use openrunic_database::tables::clinical::{ClinicalNote, NoteState};
 use openrunic_database::tables::financial::{Claim, ClaimStatus, Statement, StatementStatus};
 use openrunic_database::tables::orders::{AbnormalFlag, DiagnosticReport};
-use openrunic_database::tables::practice::User;
+use openrunic_database::tables::practice::{Facility, User};
 use openrunic_database::tables::scheduling::{Appointment, AppointmentStatus};
 use serde_json::json;
+use uuid::Uuid;
 
-use crate::support::{Practice, dollars, nothing_yet, practice, problem};
+use crate::support::{Practice, dollars, nothing_yet, practice, problem, rows_of};
 
 const TODAY: &str = "2026-08-12";
 
@@ -103,6 +105,123 @@ async fn every_number_is_counted_in_the_practice_and_says_what_it_is_a_number_of
     assert_eq!(readout(&visitor, "Claims needing attention"), expected);
 }
 
+/// The number of a readout, and how much it is without.
+fn counted(visitor: &Visitor, label: &str) -> (usize, usize) {
+    let text = readout(visitor, label);
+    let first = |text: &str| text.trim().split(' ').next().unwrap().parse().unwrap();
+    let without = text.split_once("Without ");
+    (
+        first(text.strip_prefix(label).unwrap()),
+        without.map_or(0, |(_, text)| first(text)),
+    )
+}
+
+/// Nobody but an administrator works at every site. What is closed to them must neither take the rest away nor be missing
+/// without a word.
+#[tokio::test]
+async fn what_is_closed_to_somebody_is_in_no_number_and_is_said_beside_it() {
+    let practice = practice().await;
+    let site = practice.demo.id_of::<Facility>("code", "RIV").await;
+    let site = site.unwrap();
+    // Nobody has given this nurse a task about anybody yet, and the site is the only reason to open a chart.
+    let nurse = practice
+        .demo
+        .id_of::<User>("email", "p.nurseman@demo.invalid");
+    let nurse = nurse.await.unwrap().to_string();
+    let there = async |role: &str| {
+        let who = Principal {
+            subject: nurse.clone(),
+            facilities: vec![site],
+            ..practice.demo.principal(role)
+        };
+        let mut visitor = practice.server.signed_in_with(&practice.demo, who);
+        visitor.open("/reports").await;
+        visitor
+    };
+    let clinician = there("clinician").await;
+    let results = practice.rows::<DiagnosticReport>().await;
+    let results = results.iter().filter(|result| result.reviewed_at.is_none());
+    for (label, all) in [
+        ("Unsigned notes", unsigned(&practice).await.len()),
+        ("Results awaiting review", results.count()),
+    ] {
+        let (shown, closed) = counted(&clinician, label);
+        assert!(closed > 0, "{label}");
+        assert_eq!(shown + closed, all, "{label}");
+    }
+    clinician.sees("Whoever has seen the patient or is in their care team can open such a chart");
+    clinician.does_not_see("can open such an account");
+
+    let biller = there("biller").await;
+    let claims = practice.rows::<Claim>().await;
+    let settled = [
+        ClaimStatus::Scrubbed,
+        ClaimStatus::Paid,
+        ClaimStatus::Rebilled,
+        ClaimStatus::Void,
+    ];
+    let unsettled = claims
+        .iter()
+        .filter(|claim| !settled.contains(&claim.status));
+    let everywhere = practice.at("biller", "/reports").await;
+    let label = "Claims needing attention";
+    let (shown, closed) = counted(&biller, label);
+    let (all, none) = counted(&everywhere, label);
+    assert_eq!(none, 0);
+    assert!(
+        shown < all && all <= shown + closed,
+        "{shown} and {closed} of {all}"
+    );
+    assert!(closed <= unsettled.count(), "{closed}");
+    assert!(counted(&everywhere, "Visits today").0 >= counted(&biller, "Visits today").0);
+    assert!(readout(&biller, "Accounts receivable").contains("Without "));
+    biller.sees("Whoever can open the chart of the patient can open such an account");
+    everywhere.does_not_see("Without ");
+    everywhere.does_not_see("can open such an account");
+}
+
+/// Somebody who can open none of it reads nothing that sounds as if there were none.
+#[tokio::test]
+async fn whoever_can_open_nothing_is_not_told_that_nothing_is_left_to_do() {
+    let practice = practice().await;
+    let nurse = practice
+        .demo
+        .id_of::<User>("email", "p.nurseman@demo.invalid");
+    let nurse = nurse.await.unwrap().to_string();
+    let nowhere = async |role: &str| {
+        let who = Principal {
+            subject: nurse.clone(),
+            facilities: Vec::new(),
+            ..practice.demo.principal(role)
+        };
+        let mut visitor = practice.server.signed_in_with(&practice.demo, who);
+        visitor.open("/reports").await;
+        visitor
+    };
+    let clinician = nowhere("clinician").await;
+    let notes = unsigned(&practice).await.len();
+    assert_eq!(counted(&clinician, "Unsigned notes"), (0, notes));
+    clinician.does_not_see("Every note is signed");
+    clinician.does_not_see("Nothing to report yet");
+
+    let biller = nowhere("biller").await;
+    let claims = practice.rows::<Claim>().await;
+    let owes = |claim: &&Claim| {
+        use ClaimStatus::{Acknowledged, Denied, Partial, Rejected, Submitted};
+        let open = [Submitted, Acknowledged, Rejected, Denied, Partial];
+        open.contains(&claim.status)
+    };
+    let statements = practice.rows::<Statement>().await;
+    let is_open = |statement: &&Statement| {
+        let open = [StatementStatus::Generated, StatementStatus::Sent];
+        open.contains(&statement.status) && statement.balance_cents > 0
+    };
+    let owed = claims.iter().filter(owes).count() + statements.iter().filter(is_open).count();
+    let without = format!("Without {owed} that are closed to you.");
+    let receivable = readout(&biller, "Accounts receivable");
+    assert!(receivable.contains(&without), "{receivable}, not {owed}");
+}
+
 #[tokio::test]
 async fn what_is_owed_is_the_open_part_of_the_claims_and_the_open_statements() {
     let practice = practice().await;
@@ -153,6 +272,44 @@ async fn what_is_owed_is_the_open_part_of_the_claims_and_the_open_statements() {
     assert_eq!(ages.len(), payers.len());
     for (age, (label, payer)) in ages.iter().zip(payers) {
         assert!(age.starts_with(label) && age.contains(payer), "{age}");
+    }
+}
+
+/// A statement of $1,000.00 and one of 500.00 euros are not $1,500.00.
+#[tokio::test]
+async fn debts_in_two_currencies_stand_beside_each_other() {
+    let practice = practice().await;
+    practice.api.answers("GET", CLAIMS, &rows_of(&[]));
+    let owes = |cents: i32, currency: &str| {
+        json!({
+            "statementId": Uuid::from_u128(1), "patientId": Uuid::from_u128(2), "status": "SENT",
+            "balanceCents": cents, "currency": currency, "daysOverdue": 0, "bucket": "current",
+            "noticesSent": 0, "lastNoticeAt": null, "action": "wait", "actionableAt": null,
+            "lastPaymentAt": null, "lastPaymentCents": null,
+        })
+    };
+    let both = vec![owes(100_000, "USD"), owes(50_000, "EUR")];
+    let euros = vec![owes(50_000, "EUR")];
+    for (statements, owed) in [(both, "€500.00 + $1,000.00"), (euros, "€500.00")] {
+        let worklist = json!({ "total": statements.len(), "items": statements });
+        practice.api.answers("GET", WORKLIST, &worklist);
+        let visitor = practice.at("biller", "/reports").await;
+        assert_eq!(
+            readout(&visitor, "Accounts receivable"),
+            format!(
+                "Accounts receivable {owed} {owed} is patient responsibility Open Accounts receivable"
+            )
+        );
+        let ages = visitor.find(Role::List.named("Accounts receivable by age"));
+        assert_eq!(
+            entries(&ages),
+            [
+                format!("0 to 30 days {owed} Payer $0.00, patient {owed}"),
+                "31 to 60 days $0.00 Payer $0.00, patient $0.00".to_owned(),
+                "61 to 90 days $0.00 Payer $0.00, patient $0.00".to_owned(),
+                "Over 90 days $0.00 Payer $0.00, patient $0.00".to_owned(),
+            ]
+        );
     }
 }
 

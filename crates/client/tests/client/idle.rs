@@ -80,6 +80,27 @@ fn a_clock_that_is_put_back_starts_the_time_again_and_adds_nothing() {
 }
 
 #[test]
+fn the_server_is_asked_at_most_once_in_a_few_seconds_when_somebody_comes_back() {
+    let mut presence = a_quarter_of_an_hour();
+    assert!(!presence.has_to_ask(2_999.0), "it was asked for the page");
+    assert!(presence.has_to_ask(3_000.0));
+    assert!(!presence.has_to_ask(3_000.0));
+    assert!(!presence.has_to_ask(5_999.0));
+    assert!(presence.has_to_ask(6_000.0));
+    // How long ago that was is not known after the clock was put back.
+    assert!(presence.has_to_ask(1_000.0));
+    assert!(!presence.has_to_ask(1_001.0));
+}
+
+#[test]
+fn coming_back_to_a_page_is_no_sign_of_somebody() {
+    let mut presence = a_quarter_of_an_hour();
+    assert!(presence.has_to_ask(14.0 * MINUTE));
+    assert_eq!(presence.remaining(14.0 * MINUTE), MINUTE);
+    assert_eq!(presence.sign(14.0 * MINUTE), Sign::Tell);
+}
+
+#[test]
 fn a_session_that_is_over_ends_however_much_somebody_does() {
     let mut presence = a_quarter_of_an_hour();
     presence.ends_in(600.0, 0.0);

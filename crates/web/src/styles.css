@@ -453,6 +453,12 @@
   border-bottom: var(--hairline) solid var(--border-hairline);
 }
 
+/* The line is for what comes after it. */
+.or-auth__sso:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
 .or-auth__sso-link {
   display: block;
   padding: var(--space-3);

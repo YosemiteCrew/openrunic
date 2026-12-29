@@ -184,6 +184,31 @@ async fn a_facility_that_somebody_else_has_changed_is_not_written_over() {
     assert_eq!(saved.phone.as_deref(), Some("+1 555 0142 001"));
 }
 
+/// The form of whoever comes second still says what was there before, also in the fields that they have not touched.
+#[tokio::test]
+async fn whoever_comes_second_saves_only_what_they_have_typed() {
+    let practice = practice().await;
+    let cedar = practice.facility("Cedar Clinic").await;
+    let mut visitor = practice.admin(&address(cedar.id)).await;
+    let theirs = json!({ "phone": "+1 555 0142 777", "city": "Placeholder Falls" });
+    changes(&practice, cedar.id, theirs).await;
+    visitor.fill("Facility NPI", "1999999992");
+    visitor.press("Save facility").await;
+
+    visitor.sees("Somebody else changed this in the meantime");
+    assert_eq!(visitor.find("Phone").value(), "+1 555 0142 777");
+    assert_eq!(visitor.find("Phone").description(), "");
+    assert_eq!(visitor.find("Facility NPI").value(), "1999999992");
+    visitor.press("Save facility").await;
+    visitor.sees("Cedar Clinic was saved");
+    let saved = practice.facility("Cedar Clinic").await;
+    let saved = (saved.phone, saved.city, saved.npi);
+    let expected = ["+1 555 0142 777", "Placeholder Falls", "1999999992"];
+    let expected = expected.map(|value| Some(value.to_owned()));
+    let [phone, city, npi] = expected;
+    assert_eq!(saved, (phone, city, npi));
+}
+
 /// The answer got lost, and the change was saved all the same. Whoever tries again must not read that somebody else was
 /// faster: it was they themselves.
 #[tokio::test]

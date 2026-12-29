@@ -12,3 +12,5 @@ mod reading;
 mod signing;
 #[cfg(test)]
 mod support;
+#[cfg(test)]
+mod written;

@@ -6,17 +6,21 @@ use maud::{Html, html};
 use openrunic_api_claims::claims::{ClaimAnswer, ClaimQuery};
 use openrunic_api_claims::path::CLAIMS;
 use openrunic_api_claims::remittances::RemittanceAnswer;
+use openrunic_api_core::Flag;
 use openrunic_api_payments::path::WORKLIST;
-use openrunic_api_payments::worklist::{AgeingBucket, NextAction, Worklist, WorklistEntry};
-use openrunic_app_core::format::Money;
-use openrunic_app_core::{Answer, Page, Visit};
-use openrunic_database::tables::financial::ClaimStatus;
+use openrunic_api_payments::worklist::{
+    AgeingBucket, NextAction, Worklist, WorklistEntry, WorklistQuery,
+};
+use openrunic_app_core::format::{Money, beside, sums};
+use openrunic_app_core::{Answer, Closed, Page, Visit, closed};
+use openrunic_database::tables::financial::{ClaimStatus, RemittanceStatus};
 use openrunic_i18n::{Language, Message, counted, message, say};
 use openrunic_ui::{
     Badge, BadgeTone, Button, ButtonVariant, Card, Icon, Press, Size, StatusTone, VitalStat,
 };
 
-use crate::shared::{self, beside, dollars, known, strip, sum};
+use crate::shared::{dollars, known, strip, sum};
+use crate::stage::TURNED_DOWN;
 use crate::{charges, queue, remittances};
 
 /// A page of billing, with what it is called and what it is for.
@@ -59,28 +63,58 @@ const AREAS: [Area; 5] = [
 struct Today {
     /// The claims that only have to be sent.
     ready: Option<Vec<ClaimAnswer>>,
+    /// The claims that somebody has to correct and bill again.
     denied: Option<Vec<ClaimAnswer>>,
-    /// The remittances that no payment was made of yet.
-    unposted: Option<Vec<RemittanceAnswer>>,
+    /// The remittances that the page behind this number lists.
+    remittances: Option<Vec<RemittanceAnswer>>,
     /// What patients owe.
     owed: Option<Vec<WorklistEntry>>,
+    /// How much there is of each in accounts that are closed to whoever is looking.
+    closed: ClosedAccounts,
+}
+
+/// How much the readouts are without.
+#[derive(Clone, Copy, Default)]
+struct ClosedAccounts {
+    ready: u64,
+    denied: u64,
+    owed: u64,
 }
 
 impl Today {
     async fn of(visit: &Visit) -> Answer<Self> {
-        let claims = async |status| {
-            let query = ClaimQuery {
-                status: Some(status),
-                ..ClaimQuery::default()
-            };
-            known(visit.all(CLAIMS, &query).await)
+        let claims = async |states: &[ClaimStatus]| {
+            let (mut all, mut closed): (Vec<ClaimAnswer>, _) = (Vec::new(), 0);
+            for status in states {
+                let query = ClaimQuery {
+                    status: Some(*status),
+                    ..ClaimQuery::default()
+                };
+                let (some, more) = visit.all_open(CLAIMS, &query).await?;
+                all.extend(some);
+                closed += more;
+            }
+            Ok((all, closed))
         };
-        let worklist: Option<Worklist> = known(visit.get(WORKLIST).await)?;
+        let open = WorklistQuery {
+            leave_out_closed: Some(Flag::True),
+            ..WorklistQuery::default()
+        };
+        let worklist: Option<Worklist> = known(visit.find(WORKLIST, &open).await)?;
+        let listed = known(remittances::listed(visit).await)?;
+        let (ready, not_ready) = known(claims(&[ClaimStatus::Scrubbed]).await)?.unzip();
+        let (denied, not_denied) = known(claims(&TURNED_DOWN).await)?.unzip();
+        let not_owed = worklist.as_ref().and_then(|worklist| worklist.left_out);
         Ok(Self {
-            ready: claims(ClaimStatus::Scrubbed).await?,
-            denied: claims(ClaimStatus::Denied).await?,
-            unposted: known(remittances::unposted(visit).await)?,
+            ready,
+            denied,
+            remittances: listed.map(|(remittances, _)| remittances),
             owed: worklist.map(|worklist| still_owed(worklist.items)),
+            closed: ClosedAccounts {
+                ready: not_ready.unwrap_or_default(),
+                denied: not_denied.unwrap_or_default(),
+                owed: not_owed.unwrap_or_default(),
+            },
         })
     }
 }
@@ -96,8 +130,11 @@ pub(crate) async fn show(visit: Visit) -> Answer {
     let t = visit.t;
     let subject = say!(t, "billing.home.subject");
     let today = Today::of(&visit).await;
-    let owed = today.as_ref().ok().and_then(|today| today.owed.as_deref());
-    let oldest = owed.map(|owed| aged(t, owed));
+    let owed = today.as_ref().ok().and_then(|today| {
+        let owed = today.owed.as_deref()?;
+        Some((owed, today.closed.owed))
+    });
+    let oldest = owed.map(|(owed, closed)| aged(t, owed, closed));
     let money = visit.part(subject, today, |today| readouts(t, &today))?;
     let body = html! {
         (money)
@@ -113,7 +150,10 @@ pub(crate) async fn show(visit: Visit) -> Answer {
 
 fn readouts(t: Language, today: &Today) -> Html {
     let ready = today.ready.as_ref().map(|claims| {
-        let (state, words) = if claims.is_empty() {
+        let (state, words) = if claims.is_empty() && today.closed.ready > 0 {
+            // Nobody can say here that nothing is waiting.
+            (StatusTone::Neutral, String::new())
+        } else if claims.is_empty() {
             (
                 StatusTone::Success,
                 say!(t, "billing.home.nothingWaiting").to_owned(),
@@ -133,13 +173,17 @@ fn readouts(t: Language, today: &Today) -> Html {
             "billing.home.deniedClaims.other",
             claims.len(),
         );
-        let state = red_if(!claims.is_empty());
+        let state = match (claims.is_empty(), today.closed.denied) {
+            (true, 1..) => StatusTone::Neutral,
+            (none, _) => red_if(!none),
+        };
         let label = say!(t, "billing.home.denied");
         (label, dollars(t, amount).text(), state, words)
     });
-    let exceptions = today.unposted.as_ref().map(|remittances| {
+    let exceptions = today.remittances.as_ref().map(|remittances| {
         let count = sum(remittances.iter().map(|one| one.exception_count));
-        let words = match (count, remittances.len()) {
+        let waits = |one: &&RemittanceAnswer| one.status != RemittanceStatus::Posted;
+        let words = match (count, remittances.iter().filter(waits).count()) {
             (0, 0) => say!(t, "billing.home.allPosted").to_owned(),
             (0, waiting) => counted!(
                 t,
@@ -168,7 +212,7 @@ fn readouts(t: Language, today: &Today) -> Html {
             (StatusTone::Neutral, words)
         };
         let label = say!(t, "billing.home.patientAr");
-        (label, beside(&shared::owed(t, owed)), state, words)
+        (label, beside(&come_to(t, owed)), state, words)
     });
     let known: Vec<_> = [ready, denied, exceptions, owed]
         .into_iter()
@@ -186,6 +230,7 @@ fn readouts(t: Language, today: &Today) -> Html {
         .collect();
     html! {
         @if !readouts.is_empty() { (strip(say!(t, "billing.home.strip"), &readouts)) }
+        (closed(t, Closed::Accounts, today.closed.ready + today.closed.denied + today.closed.owed))
     }
 }
 
@@ -195,6 +240,12 @@ const fn red_if(is_bad: bool) -> StatusTone {
     } else {
         StatusTone::Success
     }
+}
+
+/// What these balances come to, with one amount for each currency.
+fn come_to<'a>(t: Language, owed: impl IntoIterator<Item = &'a WorklistEntry>) -> Vec<Money<'a>> {
+    let owed = owed.into_iter();
+    sums(t, owed.map(|entry| (&*entry.currency, entry.balance_cents)))
 }
 
 fn over_90<'a>(
@@ -242,8 +293,9 @@ fn areas(t: Language) -> Html {
     }
 }
 
-/// The money that has waited longest, because the chance to get it falls with every month.
-fn aged(t: Language, owed: &[WorklistEntry]) -> Html {
+/// The money that has waited longest, because the chance to get it falls with every month. With `closed` balances that
+/// are not among these nobody can say that nothing is so old.
+fn aged(t: Language, owed: &[WorklistEntry], closed: u64) -> Html {
     let accounts = accounts(over_90(owed));
     let sentence = counted!(
         t,
@@ -262,11 +314,11 @@ fn aged(t: Language, owed: &[WorklistEntry]) -> Html {
             title: say!(t, "billing.home.agedBalances"),
             body: html! {
                 p class="or-body" {
-                    @for amount in shared::owed(t, over_90(owed)) {
+                    @for amount in come_to(t, over_90(owed)) {
                         (Money { is_total: true, ..amount }) " "
                     }
                     (sentence) " "
-                    (Badge { label, tone, ..Badge::default() })
+                    @if accounts > 0 || closed == 0 { (Badge { label, tone, ..Badge::default() }) }
                 }
                 (Button {
                     label: say!(t, "billing.home.openStatements"),

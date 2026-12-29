@@ -6,7 +6,7 @@ use openrunic_api_core::{Direction, Flag, Page as Rows, Paging};
 use openrunic_api_patients::path::PATIENTS;
 use openrunic_api_patients::patients::{PatientAnswer, PatientQuery};
 use openrunic_api_platform::audit::{
-    AuditEventAnswer, AuditQuery, AuditSort, CHECKED, VerificationAnswer,
+    AuditEventAnswer, AuditQuery, AuditSort, CHECKED, VerificationAnswer, VerificationQuery,
 };
 use openrunic_api_platform::path;
 use openrunic_app_core::{
@@ -55,6 +55,8 @@ pub(crate) struct Shown {
     patient: Option<Uuid>,
     /// Which page of them. The first has no number.
     page: Option<u64>,
+    /// The number of the newest event when somebody turned the first page.
+    up_to: Option<i64>,
 }
 
 impl Shown {
@@ -84,9 +86,32 @@ impl Shown {
             purpose_of_use: self.purpose.clone(),
             from: Some(from.begins()),
             to: Some(after.begins()),
+            up_to_seq: self.up_to,
             sort: AuditSort::Seq,
             order: Direction::Desc,
             ..AuditQuery::default()
+        }
+    }
+
+    /// The same events as these, whatever is written down from now on. Whoever reads the trail is written down in it as
+    /// well, and each new event would move an old one from its page to the next.
+    ///
+    /// Only the first page has the newest of all in it. A later one has its number from the address.
+    pub(crate) fn as_of(&self, events: &Rows<AuditEventAnswer>) -> Self {
+        let newest = events.first().filter(|_| events.page.page == 1);
+        let newest = newest.and_then(|event| event.seq.parse().ok());
+        Self {
+            up_to: self.up_to.or(newest),
+            ..self.clone()
+        }
+    }
+
+    /// The same on the first page, which is always the one with the newest events.
+    fn on_the_first_page(&self) -> Self {
+        Self {
+            page: None,
+            up_to: None,
+            ..self.clone()
         }
     }
 
@@ -106,11 +131,28 @@ impl Shown {
 #[serde(default)]
 pub(crate) struct Checking {
     check: bool,
+    /// The number of the event after which it goes on, and the hash of that one.
+    after: Option<i64>,
+    hash: Option<String>,
 }
 
 /// The address that checks the chain.
 pub(crate) fn check(shown: &Shown) -> String {
-    address(&address(AUDIT, shown), &Checking { check: true })
+    let from_the_first_on = Checking {
+        check: true,
+        ..Checking::default()
+    };
+    address(&address(AUDIT, shown), &from_the_first_on)
+}
+
+/// The address that goes on where a check has ended.
+fn go_on(shown: &Shown, found: &VerificationAnswer) -> String {
+    let after = Checking {
+        check: true,
+        after: found.tail_seq.as_deref().and_then(|seq| seq.parse().ok()),
+        hash: found.tail_hash.clone(),
+    };
+    address(&address(AUDIT, shown), &after)
 }
 
 /// Whose chart somebody asks for. An MRN names a patient, so it is sent like a form and never written into an address.
@@ -141,7 +183,11 @@ pub(crate) async fn show(
     Asked(checking): Asked<Checking>,
 ) -> Answer {
     let check = if checking.check {
-        Some(visit.get(path::VERIFICATION).await)
+        let after = VerificationQuery {
+            after_seq: checking.after,
+            after_hash: checking.hash,
+        };
+        Some(visit.find(path::VERIFICATION, &after).await)
     } else {
         None
     };
@@ -157,8 +203,7 @@ pub(crate) async fn ask(Asked(asked): Asked<Shown>, change: Change<Wanted>) -> A
     let mut mistakes = Mistakes::default();
     let mut shown = Shown {
         patient: None,
-        page: None,
-        ..asked
+        ..asked.on_the_first_page()
     };
     let mut unknown = None;
     let mrn = format::mrn(&change.values.mrn);
@@ -216,6 +261,7 @@ impl Trail {
             let paging = Paging {
                 page,
                 page_size: EVENTS,
+                ..Paging::default()
             };
             shown.query(visit, paging)
         };
@@ -275,8 +321,10 @@ pub(crate) async fn page(visit: &Visit, shown: &Shown, beside: Beside<'_>) -> An
     };
     let label = say!(t, "admin.areas.audit.label");
     let file = address(export::FILE, shown);
+    // Whoever looks into one chart asks about that one. Everything else that is chosen would only hide some of them.
     let emergencies = Shown {
         breakglass: true,
+        patient: shown.patient,
         ..shown.days()
     };
     Ok(Page {
@@ -335,11 +383,11 @@ fn notice(
     can_check: bool,
 ) -> Answer<Html> {
     let t = visit.t;
-    let is_in_order = matches!(&found, Some(Ok(found)) if found.valid);
+    let is_in_order = matches!(&found, Some(Ok(found)) if found.valid && found.complete);
     let found = found
         .map(|found| {
             visit.part(say!(t, "admin.audit.check.subject"), found, |it| {
-                checked(t, &it)
+                checked(t, shown, &it)
             })
         })
         .transpose()?;
@@ -379,7 +427,7 @@ fn notice(
 }
 
 /// What the check has found, and how far it went. "In order" without that would promise more than was looked at.
-fn checked(t: Language, found: &VerificationAnswer) -> Html {
+fn checked(t: Language, shown: &Shown, found: &VerificationAnswer) -> Html {
     let last = found.tail_seq.as_deref().unwrap_or_default();
     let broken = found.broken_at_seq.as_deref().unwrap_or_default();
     let reason = found.reason.as_deref().unwrap_or_default();
@@ -390,7 +438,7 @@ fn checked(t: Language, found: &VerificationAnswer) -> Html {
                 message: &say!(t, "admin.audit.check.broken.message", reason = reason),
                 ..Alert::new(AlertTone::Danger, say!(t, "admin.audit.check.danger"))
             })
-        } @else if found.checked == 0 {
+        } @else if found.tail_seq.is_none() {
             p class="or-small" { (say!(t, "admin.audit.check.nothing")) }
         } @else {
             p class="or-small" {
@@ -404,6 +452,15 @@ fn checked(t: Language, found: &VerificationAnswer) -> Html {
                 @if !found.complete {
                     " " (say!(t, "admin.audit.check.partly", most = t.number(CHECKED)))
                 }
+            }
+            @if !found.complete {
+                (Button {
+                    label: say!(t, "admin.audit.check.next"),
+                    variant: ButtonVariant::Ghost,
+                    size: Size::Small,
+                    press: Press::Open(&go_on(shown, found)),
+                    ..Button::default()
+                })
             }
         }
         @if !found.recorded { p class="or-small" { (say!(t, "admin.audit.check.notRecorded")) } }
@@ -455,8 +512,7 @@ fn filters(
     // only when the form in it still goes to the same address.
     let there = Shown {
         patient: None,
-        page: None,
-        ..shown.clone()
+        ..shown.on_the_first_page()
     };
     let there = address(AUDIT, &there);
     let fields = html! {
@@ -594,18 +650,19 @@ fn actors(shown: &Shown, trail: Option<&Trail>) -> Vec<(String, String)> {
     with_chosen(actors, shown.actor.as_ref())
 }
 
-/// The actions that have a name, and the others that are on the page.
+/// What the API writes down by itself, whatever else is on the page, and what was chosen.
 fn actions(t: Language, shown: &Shown, trail: Option<&Trail>) -> Vec<(String, String)> {
-    let mut actions: Vec<_> = ACTIONS
-        .iter()
-        .map(|(code, word)| ((*code).to_owned(), t.text(*word).to_owned()))
-        .collect();
-    for event in trail.iter().flat_map(|trail| trail.events.iter()) {
-        if !actions.iter().any(|(code, _)| *code == event.action) {
-            actions.push((event.action.clone(), event.action.clone()));
+    let written = ACTIONS.iter().map(|(code, _)| *code);
+    let events = trail.iter().flat_map(|trail| trail.events.iter());
+    let on_the_page = events.map(|event| event.action.as_str());
+    let mut codes: Vec<&str> = Vec::new();
+    for code in written.chain(on_the_page).chain(shown.action.as_deref()) {
+        if !codes.contains(&code) {
+            codes.push(code);
         }
     }
-    with_chosen(actions, shown.action.as_ref())
+    let choice = |code: &str| (code.to_owned(), trail::choice(t, code));
+    codes.into_iter().map(choice).collect()
 }
 
 fn purposes(t: Language, shown: &Shown) -> Vec<(String, String)> {
@@ -749,9 +806,13 @@ fn pages(t: Language, shown: &Shown, events: &Rows<AuditEventAnswer>) -> Html {
         total = t.number(total),
     );
     let turn = |label: &'static str, page: u64| {
-        let there = Shown {
-            page: (page > 1).then_some(page),
-            ..shown.clone()
+        let there = if page > 1 {
+            Shown {
+                page: Some(page),
+                ..shown.as_of(events)
+            }
+        } else {
+            shown.on_the_first_page()
         };
         html! {
             (Button {

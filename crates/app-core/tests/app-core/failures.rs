@@ -6,6 +6,7 @@ use axum::routing::{get, post};
 use maud::{Html, html};
 use openrunic_app_core::testing::{self, Role, Server, StandIn};
 use openrunic_app_core::{Answer, App, Change, Failure, FailureKind, Mistakes, Page, Reply, Visit};
+use openrunic_i18n::Language;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::time::{Duration, Instant};
@@ -50,7 +51,8 @@ async fn every_way_to_fail_has_a_page_of_its_own() {
             403,
             403,
             "Your role cannot open this",
-            "Your role does not include access to this screen. Ask a practice admin to grant it.",
+            "Your role does not include access to this screen. Roles are given where your practice manages its \
+             sign-ins.",
             false,
         ),
         (
@@ -160,6 +162,51 @@ async fn nobody_is_led_to_an_address_that_only_takes_a_form() {
     assert!(!page.contains(r#"href="/visits""#), "{page}");
 }
 
+/// Somebody who lacks a site asks for that site. If the page spoke of their role, an admin would give them one for nothing.
+#[tokio::test]
+async fn a_refusal_says_what_is_missing() {
+    let api = api().await;
+    let server = Server::new(app(), &api);
+    let mut visitor = server.signed_in("clinician");
+    let closed = "This remittance has lines about accounts that you cannot open (2).";
+    for (reason, title, sentence) in [
+        (
+            None,
+            "Your role cannot open this",
+            "Your role does not include access to this screen. Roles are given where your practice manages its \
+             sign-ins.",
+        ),
+        (
+            Some("facility"),
+            "That is at another site",
+            "openrunic cannot show this screen, because it belongs to a site that you do not have access to. Sites \
+             are added where your practice manages its sign-ins.",
+        ),
+        (Some("closed-accounts"), "That request was refused", closed),
+    ] {
+        let mut problem = json!({ "title": "Problem", "detail": closed, "requestId": "req-7" });
+        if let Some(reason) = reason {
+            problem["reason"] = json!(reason);
+        }
+        api.says("GET", PEOPLE, 403, &problem);
+        visitor.open("/people").await;
+        assert_eq!(visitor.status(), 403);
+        visitor.find(Role::Heading.named(title));
+        let alert = visitor.find(Role::Alert);
+        alert.says(sentence);
+        alert.says("Request id req-7");
+    }
+    visitor.reads("es");
+    api.says(
+        "GET",
+        PEOPLE,
+        403,
+        &json!({ "title": "Problem", "reason": "facility" }),
+    );
+    visitor.open("/people").await;
+    visitor.find(Role::Heading.named("Pertenece a otra sede"));
+}
+
 #[tokio::test]
 async fn an_api_that_is_gone_and_one_that_says_something_else_are_two_things() {
     let api = api().await;
@@ -229,6 +276,28 @@ async fn a_page_can_say_what_there_was_to_see() {
     api.says("GET", PATIENT, 404, &json!({ "title": "Not found" }));
     visitor.open("/chart").await;
     visitor.sees("openrunic could not find this patient. It may have been merged or removed.");
+}
+
+/// The API does not tell a chart that is closed to somebody from one that is not there.
+#[test]
+fn a_chart_that_is_not_there_may_be_closed() {
+    let of = |kind| Failure::new(kind).in_a_chart("this patient");
+    let explained = |kind, t| of(kind).explained(t, "this patient");
+    let (title, message) = explained(FailureKind::NotFound, Language::En);
+    assert_eq!(title, "Not found");
+    assert_eq!(
+        message,
+        "openrunic could not find this patient, or the chart is closed to you. Whoever has seen the patient or is \
+         in their care team can open such a chart, and so can everybody who works at a site where the patient is \
+         booked or was within the last year."
+    );
+    let (_, message) = explained(FailureKind::NotFound, Language::Es);
+    assert!(message.contains("o la historia clínica está cerrada para usted. Quien haya atendido"));
+    // Nothing else that can go wrong has to do with that.
+    for kind in [FailureKind::Forbidden, FailureKind::Unreachable] {
+        let plain = Failure::new(kind).explained(Language::En, "this patient");
+        assert_eq!(explained(kind, Language::En), plain);
+    }
 }
 
 /// Whoever gave up earlier would say that nobody knows whether it was saved, and it would be there a moment later. The

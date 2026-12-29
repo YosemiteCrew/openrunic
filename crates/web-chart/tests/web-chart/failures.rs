@@ -336,7 +336,7 @@ fn signs_in_again(practice: &crate::support::Practice, visitor: &mut Visitor) {
 type Typed<'a> = &'a [(&'a str, &'a str)];
 
 #[tokio::test]
-async fn what_was_typed_outlives_the_session() {
+async fn a_form_that_is_sent_after_the_session_has_ended_is_kept() {
     let practice = practice().await;
     let patient = practice.newcomer(json!({})).await;
     let latex = practice.allergy(patient, "Latex", json!({})).await;

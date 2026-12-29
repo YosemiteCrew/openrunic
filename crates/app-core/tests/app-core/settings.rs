@@ -106,6 +106,50 @@ fn a_server_does_not_start_with_settings_it_cannot_use_and_names_all_of_them() {
 }
 
 #[test]
+fn a_sign_in_server_is_offered_over_https_or_on_this_computer_and_an_app_starts_with_any() {
+    let signing_in_with = |issuer| {
+        settings(&[
+            key(),
+            ("OIDC_ISSUER", issuer),
+            ("OIDC_CLIENT_ID", "openrunic-web"),
+            (
+                "OIDC_REDIRECT_URI",
+                "https://openrunic.example.org/auth/callback",
+            ),
+        ])
+    };
+    for issuer in [
+        "https://id.example.org/practice",
+        "https://localhost:8443",
+        "http://localhost:8080/practice/",
+        "http://127.0.0.1:8080",
+        "http://[::1]:8080",
+    ] {
+        let settings = signing_in_with(issuer);
+        assert!(settings.has_sign_in_server(), "{issuer}");
+        assert!(settings.remarks.is_empty(), "{:?}", settings.remarks);
+    }
+    for issuer in [
+        "http://id.example.org/practice",
+        "http://localhost.example.org",
+        "http://127.0.0.1.example.org",
+        "http://identity:8080/practice",
+        "http://10.0.0.5",
+        "id.example.org",
+    ] {
+        let settings = signing_in_with(issuer);
+        assert!(!settings.has_sign_in_server(), "{issuer}");
+        assert_eq!(
+            settings.remarks,
+            [
+                "OIDC_ISSUER is not an address that begins with https://, so signing in with the sign-in server is not \
+                 offered"
+            ]
+        );
+    }
+}
+
+#[test]
 fn a_server_does_not_start_without_a_key_that_nobody_else_can_know() {
     let name = "SESSION_COOKIE_SECRET";
     for given in [vec![], vec![(name, "generate-me")], vec![(name, "  ")]] {

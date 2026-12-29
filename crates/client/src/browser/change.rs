@@ -16,6 +16,8 @@ const OUR_CONTROLS: &str = "[data-connection], [data-dictate], [data-read-aloud]
 /// Whether what is in an element stays although the page changes: in one of our controls, and in a
 /// conversation the server does not repeat. What a page says for browsers without scripts was read
 /// as text here and as elements there, and nobody sees either.
+///
+/// Where nothing is yet there is nothing to keep, and it begins with what has arrived.
 fn keeps_its_content(element: &Element) -> bool {
     is(element, OUR_CONTROLS) || is(element, "[data-keep], noscript")
 }
@@ -26,7 +28,7 @@ pub fn change(old: &Element, new: &Element, why: &Change<'_>) {
     if old.is_equal_node(Some(new)) {
         return;
     }
-    let keeps = keeps_its_content(old) && keeps_its_content(new);
+    let keeps = old.has_child_nodes() && keeps_its_content(old) && keeps_its_content(new);
     change_attributes(old, new);
     if !keeps {
         change_children(old, new, why);

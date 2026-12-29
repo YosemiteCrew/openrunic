@@ -500,43 +500,82 @@ async fn whatever_nobody_knows_yet_is_passed_over() {
     assert_eq!(answer.ended, Ended::Complete);
 }
 
+fn tokens(read: u64, wrote: u64) -> Usage {
+    Usage {
+        input_tokens: read,
+        output_tokens: wrote,
+    }
+}
+
+/// What such a stream is counted as, the most that an answer to the same question can be counted as, and
+/// whether the answer is used.
+async fn counted(body: &str) -> (Usage, Usage, bool) {
+    let endpoint = Listening::new(vec![stream(body, 50)]).await;
+    let client = client(CHAT, &endpoint.address, &[]);
+    let (_, usage, answer) = ask(&*client, &question_with_tools("What is new?")).await;
+    (usage, endpoint.asked()[0].at_most(), answer.is_ok())
+}
+
 #[tokio::test]
 async fn what_an_answer_came_to_is_the_last_that_is_said_about_it() {
     let usage = async |events_: &[Value]| {
-        let body = events(events_) + "data: [DONE]\n\n";
-        let (_, usage, answer) = comes(stream(&body, 50)).await;
-        assert!(answer.is_ok());
-        (usage.input_tokens, usage.output_tokens)
+        let (usage, _, is_used) = counted(&(events(events_) + "data: [DONE]\n\n")).await;
+        assert!(is_used);
+        usage
     };
     assert_eq!(
         usage(&[text("a"), stop("stop"), came_to(7, 3)]).await,
-        (7, 3)
+        tokens(7, 3)
     );
     // Some say it with every piece.
-    let counted = |count: Value, mut event: Value| {
+    let with = |count: Value, mut event: Value| {
         event["usage"] = count;
         event
     };
     let running = [
-        counted(
+        with(
             json!({ "prompt_tokens": 7, "completion_tokens": 1 }),
             text("a"),
         ),
-        counted(
+        with(
             json!({ "prompt_tokens": 7, "completion_tokens": 2 }),
             text("b"),
         ),
         stop("stop"),
     ];
-    assert_eq!(usage(&running).await, (7, 2));
-    // Nobody has to say it, or all of it.
-    assert_eq!(usage(&[text("a"), stop("stop")]).await, (0, 0));
-    assert_eq!(
-        usage(&[counted(json!({ "prompt_tokens": 7 }), stop("stop"))]).await,
-        (7, 0)
-    );
-    let odd = json!({ "prompt_tokens": -1, "completion_tokens": "3" });
-    assert_eq!(usage(&[counted(odd, stop("stop"))]).await, (0, 0));
+    assert_eq!(usage(&running).await, tokens(7, 2));
+    // Then an answer that breaks off has cost what was said last.
+    let (broken_off, _, is_used) = counted(&events(&running[..1])).await;
+    assert_eq!((broken_off, is_used), (tokens(7, 1), false));
+}
+
+/// A budget would never be used up on an endpoint that keeps quiet about its tokens if they counted as
+/// none.
+#[tokio::test]
+async fn an_answer_that_does_not_say_what_it_came_to_counts_as_the_longest_there_could_be() {
+    let says = |count: Value| {
+        let mut last = stop("stop");
+        last["usage"] = count;
+        events(&[text("a"), last]) + "data: [DONE]\n\n"
+    };
+    for body in [
+        says(Value::Null),
+        says(json!({})),
+        says(json!({ "prompt_tokens": 7 })),
+        says(json!({ "completion_tokens": 3 })),
+        says(json!({ "prompt_tokens": -1, "completion_tokens": "3" })),
+        // Nobody answers a question without having read it, or without having written anything.
+        says(json!({ "prompt_tokens": 0, "completion_tokens": 3 })),
+        says(json!({ "prompt_tokens": 7, "completion_tokens": 0 })),
+        // Where the numbers come last, an answer that breaks off has none.
+        events(&[text("The first half of")]),
+    ] {
+        let (usage, most, is_used) = counted(&body).await;
+        assert_eq!(usage, most, "{body}");
+        assert_eq!(is_used, body.contains("[DONE]"), "{body}");
+        assert_eq!(most.output_tokens, 256);
+        assert!(most.input_tokens > 200, "{most:?}");
+    }
 }
 
 #[tokio::test]

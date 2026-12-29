@@ -264,7 +264,7 @@ const NARROW: &[Grant] = &[Grant {
 }];
 
 /// The permissions a tool for the practice could ask for.
-const ALL: [&str; 15] = [
+const ALL: [&str; 16] = [
     "patient.read",
     "appointment.read",
     "appointment.write",
@@ -280,6 +280,7 @@ const ALL: [&str; 15] = [
     "document.read",
     "audit.query",
     "payment.read",
+    "user.read",
 ];
 
 fn staff(roles: &[&str], scopes: &[&str]) -> Principal {
@@ -336,10 +337,12 @@ fn a_grant_is_worth_nothing_without_the_permission() {
     let search_only = staff(&["biller"], &["patient.read"]);
     assert_eq!(visible(ALLOWLIST, &search_only), ["chart.search"]);
     // One of the two permissions a tool names is not enough.
-    let half = staff(&["front-desk"], &["appointment.read"]);
-    assert_eq!(visible(ALLOWLIST, &half), ["appointments.findSlots"]);
-    let half = staff(&["front-desk"], &["appointment.write"]);
-    assert_eq!(visible(ALLOWLIST, &half), [""; 0]);
+    for half in ["appointment.read", "appointment.write", "user.read"] {
+        let half = staff(&["front-desk"], &[half]);
+        assert_eq!(visible(ALLOWLIST, &half), [""; 0]);
+    }
+    let both = staff(&["front-desk"], &["appointment.read", "user.read"]);
+    assert_eq!(visible(ALLOWLIST, &both), ["appointments.findSlots"]);
     // Everything an administrator may do today, and still no audit query.
     let but_one: Vec<_> = ALL
         .into_iter()

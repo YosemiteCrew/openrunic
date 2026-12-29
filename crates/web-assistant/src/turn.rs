@@ -186,6 +186,17 @@ fn failure(t: Language, trouble: &Trouble) -> Html {
         },
         |(_, title, message)| (t.text(*title), t.text(*message)),
     );
+    alert(t, title, message)
+}
+
+/// The same where there is no turn that could have failed, because the API has not even said what the assistant is. There
+/// is no field then, so to ask again is not what helps.
+pub(crate) fn unreached(t: Language) -> Html {
+    let title = say!(t, "assistant.failure.transport.title");
+    alert(t, title, say!(t, "assistant.failure.transport.noField"))
+}
+
+fn alert(t: Language, title: &str, message: &str) -> Html {
     html! {
         (Alert {
             title,
@@ -205,6 +216,7 @@ fn source(t: Language, source: &Source) -> Html {
         "ClinicalNote" => say!(t, "assistant.citation.note"),
         "DiagnosticReport" => say!(t, "assistant.citation.result"),
         "ProblemList" => say!(t, "assistant.citation.problemList"),
+        "User" => say!(t, "assistant.citation.colleague"),
         other => other,
     };
     html! {

@@ -8,13 +8,14 @@ use openrunic_api_assistant::{
 };
 use openrunic_app_core::{Form, Page, PostForm, Visit, field};
 use openrunic_assistant_panel::{
-    COMPOSER, Dictation, DictationWords, Question, ReadAloud, ReadAloudWords, Turn, host,
+    COMPOSER, Conversation, Dictation, DictationWords, Question, ReadAloud, ReadAloudWords, Turn,
+    host,
 };
 use openrunic_i18n::{Language, say};
 use openrunic_ui::{Button, ButtonVariant, Icon, IconButton, Press, Textarea};
 use uuid::Uuid;
 
-use crate::turn::CONVERSATION;
+use crate::turn::{CONVERSATION, unreached};
 use crate::{ASSISTANT, About, CLOSE, OPEN, PASS};
 
 /// The ids of what changes when somebody opens the panel or closes it: the button in the top bar, and the place beside
@@ -31,14 +32,20 @@ const PANEL: &str = "or-assistant-panel";
 /// The field for a question.
 const FIELD: &str = "assistant-composer-question";
 
+/// The class of the conversation.
+const TRANSCRIPT: &str = "or-assistant__transcript";
+
 /// Something that stays as it is while the page around it changes, as long as somebody has the same screen open.
 ///
 /// The server does not know whether the panel is open. The program in the browser puts it into the inner element and
 /// keeps what is in the outer one, on every page that has an element of the same name.
-pub(crate) fn kept(what: &str, screen: &str, content: &Html) -> Html {
+///
+/// `content` is `None` on a page that does not know what belongs there. If the program has nothing to keep either, the
+/// next page that knows it fills the place.
+pub(crate) fn kept(what: &str, screen: &str, content: Option<&Html>) -> Html {
     html! {
         div class="or-assistant-place" id={ (what) "-beside-" (screen) } data-keep {
-            div class="or-assistant-place" id=(what) { (content) }
+            @if let Some(content) = content { div class="or-assistant-place" id=(what) { (content) } }
         }
     }
 }
@@ -70,8 +77,9 @@ pub(crate) fn opener(t: Language, about: &About, is_open: bool) -> Html {
 }
 
 /// The panel. It stands beside the page and never in front of it: whoever asks about a chart goes on reading the chart,
-/// so everything around it can be used as before.
-pub(crate) fn open(visit: &Visit, tools: &ToolsAnswer, chart: Option<Uuid>) -> Html {
+/// so everything around it can be used as before. `tools` is `None` when the API has not said what the assistant is, or
+/// says that there is none for whoever asks.
+pub(crate) fn open(visit: &Visit, tools: Option<&ToolsAnswer>, chart: Option<Uuid>) -> Html {
     let t = visit.t;
     let close = IconButton {
         form: CLOSING,
@@ -99,18 +107,24 @@ pub(crate) fn open(visit: &Visit, tools: &ToolsAnswer, chart: Option<Uuid>) -> H
 pub(crate) fn closed(t: Language, chart: Option<Uuid>) -> Html {
     html! {
         aside class="or-assistant" id=(PANEL) hidden {
-            div class="or-assistant__inside" {
-                (transcript(t, None, 0))
-                (composer(t, chart, &Html::default(), false))
-            }
+            div class="or-assistant__inside" { (rest(t, chart)) }
         }
+    }
+}
+
+/// What stays while nobody can ask anything: the conversation, and what somebody has begun to ask. The program in the
+/// browser finds both again, because everything stands in as many elements as when the field is there.
+fn rest(t: Language, chart: Option<Uuid>) -> Html {
+    html! {
+        (Conversation::transcript_so_far(TRANSCRIPT))
+        div hidden { (composer(t, chart, &Html::default(), false)) }
     }
 }
 
 /// The assistant as a page, with the turn that was just answered. This is what a browser without our program gets.
 pub(crate) fn page(
     visit: &Visit,
-    tools: &ToolsAnswer,
+    tools: Option<&ToolsAnswer>,
     chart: Option<Uuid>,
     turn: Option<&Turn>,
     next: u32,
@@ -122,16 +136,20 @@ pub(crate) fn page(
 /// Everything below the name of the panel.
 ///
 /// What the assistant is for, which model answers and where a question goes stand above the field and not behind a link,
-/// because whoever types is the one whose words are sent.
+/// because whoever types is the one whose words are sent. When the API has not said that, there is no field.
 fn content(
     visit: &Visit,
-    tools: &ToolsAnswer,
+    tools: Option<&ToolsAnswer>,
     chart: Option<Uuid>,
     turn: Option<&Turn>,
     next: u32,
     is_beside: bool,
 ) -> Html {
     let t = visit.t;
+    let status = CONVERSATION.status(t, "or-visually-hidden", turn);
+    let Some(tools) = tools else {
+        return html! { (unreached(t)) (status) (rest(t, chart)) };
+    };
     let count = t.number(tools.tools.len());
     let record = chart.map(|chart| chart.to_string()).unwrap_or_default();
     let dictation = dictation(t, tools.dictation.as_ref(), &record);
@@ -145,11 +163,11 @@ fn content(
             summary class="or-caption" { (say!(t, "assistant.panel.capabilities", count = count)) }
             ul { @for tool in &tools.tools { li class="or-caption" { (tool.summary) } } }
         }
-        (CONVERSATION.status(t, "or-visually-hidden", turn))
+        (status)
         (transcript(t, turn, next))
         (voice(visit, &record))
         // Whoever opens the panel wants to write. On a page of its own there is something to read first.
-        (composer(t, chart, &dictation, is_beside))
+        div { (composer(t, chart, &dictation, is_beside)) }
     }
 }
 
@@ -173,7 +191,7 @@ fn model(t: Language, model: &ModelAnswer) -> Html {
 fn transcript(t: Language, turn: Option<&Turn>, next: u32) -> Html {
     let intro =
         html! { p class="or-body or-assistant__intro" { (say!(t, "assistant.panel.intro")) } };
-    CONVERSATION.transcript(t, "or-assistant__transcript", &intro, turn, next)
+    CONVERSATION.transcript(t, TRANSCRIPT, &intro, turn, next)
 }
 
 fn voice(visit: &Visit, record: &str) -> Html {

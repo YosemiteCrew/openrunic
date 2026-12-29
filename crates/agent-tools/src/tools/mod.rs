@@ -17,6 +17,7 @@ mod forms;
 mod inbox;
 mod patient;
 mod priorauth;
+mod providers;
 mod referrals;
 mod shared;
 

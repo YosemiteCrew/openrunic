@@ -84,6 +84,15 @@ impl Conversation {
         }
     }
 
+    /// The same place with nothing in it, for a panel in which nobody can ask anything at the moment.
+    ///
+    /// The conversation that is on the page stays there. Where there is none yet, the next
+    /// [`transcript`](Self::transcript) begins it.
+    #[must_use]
+    pub fn transcript_so_far(class: &str) -> Html {
+        html! { div class=(class) id=(TRANSCRIPT) data-keep {} }
+    }
+
     /// Where a screen reader hears how it is with the last question. `class` hides it from everybody else.
     ///
     /// The conversation itself is not read out while it grows, because a screen reader would begin again with every
@@ -98,7 +107,8 @@ impl Conversation {
     }
 
     /// Asks the API, and answers with what comes back: bit by bit where the program in the browser takes it, and with a
-    /// whole page otherwise. `page` draws that page, with the turn or without any when nothing was asked.
+    /// whole page otherwise. `page` draws that page, with the turn or without any when nothing was asked. Where the
+    /// program takes the answer bit by bit it is never sent.
     ///
     /// It only ever reads. ADR-0005 wants the records read again before a person approves a change, and there is no page
     /// that does so.
@@ -113,7 +123,11 @@ impl Conversation {
     ) -> Answer<Reply> {
         let asked = change.values.question.trim();
         if asked.is_empty() {
-            return change.ask(page(None));
+            return if change.takes_pieces() {
+                change.pieces(&at(TURNS), "", async |_| Ok(()))
+            } else {
+                change.ask(page(None))
+            };
         }
         let number = change.values.turn;
         let mut turn = Turn::new(number, asked, self.reader);

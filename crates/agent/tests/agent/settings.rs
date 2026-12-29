@@ -246,9 +246,9 @@ fn a_spare_has_to_be_where_the_first_one_is() {
         spare[1],
         ("OPENRUNIC_AGENT_FALLBACK_PHI_EGRESS", "configured-baa"),
     ];
-    let differs = "The fallback endpoint has a different egress posture from the primary one. Failing \
-                   over from a local endpoint to a hosted one turns an outage into a breach, so it must \
-                   be configured and acknowledged as its own decision.";
+    let differs = "The fallback endpoint has a different egress posture from the primary one. Going \
+                   from a local endpoint to a hosted one because of an outage would be a breach. Name one \
+                   of the same kind, or leave it out: it is checked and not asked yet.";
     assert_eq!(refused(&[&LOCAL, &AGREED[1..], &hosted]), differs);
     assert_eq!(refused(&[&REMOTE, &AGREED, &spare]), differs);
     assert!(

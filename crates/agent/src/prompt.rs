@@ -1,8 +1,9 @@
 //! What the model is told about its work.
 //!
-//! The audit trail names the template, its version and the hash of the text, and never holds the
-//! text. So what a model was told in some past turn can be found in this repository's history. That
-//! only works as long as [`VERSION`] changes with every change to a text in here.
+//! The audit trail names the template, its version, the moment that stands in the text and the hash of
+//! it, and never holds the text. So what a model was told in some past turn can be found in this
+//! repository's history. That only works as long as [`VERSION`] changes with every change to a text in
+//! here.
 //!
 //! Read every line below as public. Whoever can put text into a chart can have the model repeat it,
 //! and nothing in here protects anything. What does is the list of who may use which tool, the two
@@ -10,12 +11,13 @@
 //! whether or not the model reads a word of this.
 
 use openrunic_agent_tools::{Principal, Tier, Tool};
+use openrunic_schema::Instant;
 use serde_json::{Value, json};
 
 use crate::hash::hash_of;
 
 /// The version of the texts in here.
-pub(crate) const VERSION: &str = "1";
+pub(crate) const VERSION: &str = "2";
 
 const SHARED: &str = "\
 You are the openrunic assistant, working inside an electronic medical record for a member of clinic staff.
@@ -38,8 +40,9 @@ pub(crate) const fn template(half: Tier) -> &'static str {
     }
 }
 
-/// The text for one half, with the tools it has.
-pub(crate) fn system(half: Tier, principal: &Principal, tools: &[&Tool]) -> String {
+/// The text for one half, with the tools it has and the moment at which the turn has begun. A model does not know what
+/// day it is, and would look for tomorrow's appointments on some day that it takes for tomorrow.
+pub(crate) fn system(half: Tier, principal: &Principal, began: Instant, tools: &[&Tool]) -> String {
     let work = match half {
         Tier::Read => READS,
         Tier::Draft => DRAFTS,
@@ -56,8 +59,10 @@ pub(crate) fn system(half: Tier, principal: &Principal, tools: &[&Tool]) -> Stri
             tools.iter().map(line).collect::<String>()
         )
     };
+    let day = began.strftime("%A");
     format!(
-        "{SHARED}\n\n{work}\nYou are acting for a member of staff whose roles are: {roles}.\n{tools}"
+        "{SHARED}\n\n{work}\nYou are acting for a member of staff whose roles are: {roles}.\nIt is {day}, {began}, in \
+         universal time. The times in the records are in universal time as well.\n{tools}"
     )
 }
 

@@ -9,11 +9,11 @@ use reqwest::{
     redirect::Policy,
 };
 use serde_json::Value;
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep};
 
 use super::arriving::Arriving;
 use crate::{
-    Answer, Misconfigured, ModelError, ModelSettings, Piece,
+    Answer, Misconfigured, ModelError, ModelSettings, Piece, Usage,
     hash::written,
     settings::{ADDRESS, KEY},
 };
@@ -28,7 +28,8 @@ const SILENCE: Duration = Duration::from_secs(300);
 /// How long to wait before the second and before the third try. There is no fourth.
 const WAITS: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(4)];
 
-/// An endpoint may say how long to wait, up to this. Beyond it nobody would still be there.
+/// For how long the same thing is asked again, with the time an endpoint wants to be left alone. Beyond it nobody
+/// would still be there.
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
 
 /// How much of a refusal is read, in bytes. The words that are looked for are at its beginning.
@@ -117,7 +118,7 @@ impl Endpoint {
         })
     }
 
-    /// Asks until something answers, and at most three times.
+    /// Asks until something answers, at most three times and not again after a minute.
     ///
     /// It is only asked again when nothing of an answer has arrived. After that the person has begun
     /// to read, and a second answer would not go on where the first one stopped.
@@ -126,16 +127,19 @@ impl Endpoint {
         body: &Value,
         begin: impl Fn() -> D,
     ) -> Result<Reading<D>, ModelError> {
+        let began = Instant::now();
         let mut waits = WAITS.into_iter();
         loop {
             let (error, asked_for) = match self.attempt(body, begin()).await {
                 Ok(reading) => return Ok(reading),
                 Err(failed) => failed,
             };
-            let Some(wait) = waits.next().filter(|_| may_pass(&error)) else {
+            let wait = waits.next().map(|wait| asked_for.unwrap_or(wait));
+            let in_time = |wait: &Duration| began.elapsed() + *wait < LONGEST_WAIT;
+            let Some(wait) = wait.filter(|wait| may_pass(&error) && in_time(wait)) else {
                 return Err(error);
             };
-            sleep(asked_for.unwrap_or(wait)).await;
+            sleep(wait).await;
         }
     }
 
@@ -145,8 +149,17 @@ impl Endpoint {
         body: &Value,
         decoder: D,
     ) -> Result<Reading<D>, (ModelError, Option<Duration>)> {
+        let sent = written(body);
+        // An endpoint need not say what an answer came to, and an answer that breaks off has mostly not
+        // said it yet. A budget is never used up by what counts as nothing. So a guess on the high side
+        // comes first, and whatever the endpoint says takes its place: a token for every two bytes that
+        // it is sent, and all that it may write.
+        let at_most = Usage {
+            input_tokens: u64::try_from(sent.len().div_ceil(2)).unwrap_or(u64::MAX),
+            output_tokens: body["max_tokens"].as_u64().unwrap_or_default(),
+        };
         let asked = self.client.post(self.url.clone());
-        let asked = asked.headers(self.headers.clone()).body(written(body));
+        let asked = asked.headers(self.headers.clone()).body(sent);
         let alone = |error| (error, None);
         let response = asked
             .send()
@@ -164,7 +177,7 @@ impl Endpoint {
         let mut reading = Reading {
             arriving: Arriving::new(response),
             decoder,
-            ready: VecDeque::new(),
+            ready: VecDeque::from([Piece::Usage(at_most)]),
             over: false,
         };
         // An endpoint that is overloaded may say so in the first event of a stream it had already

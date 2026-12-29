@@ -191,28 +191,26 @@ impl fmt::Display for Report {
 
         let capabilities = self.capabilities();
         let system_prompt = if capabilities.system_prompt {
-            "sent natively"
+            "reaches the model"
         } else {
-            "MERGED into the first message, because it was dropped"
+            "DROPPED"
         };
         let forced = if capabilities.tool_choice {
-            "used"
+            "done"
         } else {
-            "not used; a text-only turn is re-prompted once"
+            "ignored"
         };
         let parallel = if capabilities.parallel_tool_calls {
-            "used"
+            "several at once"
         } else {
-            "not used; one call per step"
+            "one at a time"
         };
         let structured = match capabilities.structured_output {
-            StructuredOutput::Strict => "constrained decoding",
-            StructuredOutput::JsonMode => "schema in the prompt, one repair retry",
-            StructuredOutput::PromptOnly => {
-                "schema in the prompt, then fail closed to the deterministic path"
-            }
+            StructuredOutput::Strict => "always in the shape that was asked for",
+            StructuredOutput::JsonMode => "mostly in the shape that was asked for",
+            StructuredOutput::PromptOnly => "not to be relied on",
         };
-        writeln!(f, "\nWhat the loop will do on this endpoint:")?;
+        writeln!(f, "\nWhat this endpoint can do:")?;
         writeln!(f, "  system prompt        {system_prompt}")?;
         writeln!(f, "  forced tool calls    {forced}")?;
         writeln!(f, "  parallel tool calls  {parallel}")?;
@@ -229,8 +227,8 @@ impl fmt::Display for Report {
             }
         }
         f.write_str(
-            "\nApproval gating, tenant scoping and the audit record do not vary by endpoint.\nA weaker \
-             model gets fewer tools and more confirmations, never looser rules.",
+            "\nThe assistant asks every endpoint as if it could do the least of this.\nApproval gating, \
+             tenant scoping and the audit record do not vary by endpoint.",
         )
     }
 }

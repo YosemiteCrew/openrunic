@@ -9,7 +9,7 @@ use openrunic_agent::{
 };
 use openrunic_api_assistant::{
     path,
-    turns::{Event, Mode, NewTurn, StepState, TurnOutcome},
+    turns::{Event, LONGEST_MESSAGE, Mode, NewTurn, StepState, TurnOutcome},
 };
 use openrunic_api_core::Principal;
 use openrunic_database::tables::{records::AuditEvent, registration::Patient};
@@ -277,6 +277,25 @@ async fn an_assistant_whose_work_cannot_be_written_down_does_not_work() {
         "{:?}",
         demo.log()
     );
+}
+
+/// The API and the assistant behind it count alike, so whatever the one lets in the other one answers.
+#[tokio::test]
+async fn a_question_can_be_as_long_whatever_signs_are_in_it() {
+    let signs = ["x", "\u{e4}", "\u{1f600}"];
+    let demo = practice(signs.map(|_| Step::says("That was long.")).to_vec()).await;
+    let clinician = demo.signed_in_as("clinician");
+    for sign in signs {
+        let of = |length| NewTurn {
+            message: sign.repeat(length),
+            ..question()
+        };
+        let events = ask(&clinician, &of(LONGEST_MESSAGE)).await;
+        assert_eq!(failures(&events), [""; 0], "{sign}");
+        assert_eq!(how_it_ended(&events), TurnOutcome::Completed);
+        let answer = clinician.post(path::TURNS, &of(LONGEST_MESSAGE + 1)).await;
+        assert_eq!(answer.status, 422, "{sign}");
+    }
 }
 
 #[tokio::test]

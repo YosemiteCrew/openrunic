@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use super::{
     cases::{self, Case},
-    shared::{Card, Coded, Moment, Nullable, Page, Retrieval, Source, given, written},
+    shared::{Card, Coded, Moment, Nullable, Page, Retrieval, Source, given, of_many, written},
 };
 use crate::{
     Affected, Commit, Context, Definition, Draft, Effect, Error, Method, Proposal, Request,
@@ -97,15 +97,13 @@ async fn triage(asked: Denials, context: Context) -> Result<Retrieval<Denial>, E
         ("to", asked.to.map(|to| to.to_string())),
     ]);
     let query_ran = format!("claim status=denied{}", written(&terms));
-    let mut query = vec![
-        ("pageSize", MOST_ROWS.to_string()),
-        ("status", "DENIED".to_owned()),
-    ];
+    let mut query = of_many(MOST_ROWS);
+    query.push(("status", "DENIED".to_owned()));
     query.extend(terms);
     let request = Request::get("/bff/v0/claims", query);
     let page: Page<Claim> = context.read(TRIAGE, "a claim list", request).await?;
     let denials = page.data.into_iter().map(denial).collect();
-    Ok(Retrieval::new(query_ran, page.page.total, denials))
+    Ok(Retrieval::new(query_ran, page.page.total, denials).without(page.left_out))
 }
 
 fn denial(claim: Claim) -> Denial {

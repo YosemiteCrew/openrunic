@@ -110,7 +110,7 @@ const STAFF: [Row; 17] = {
             Read,
             12,
             false,
-            &["appointment.read"],
+            &["appointment.read", "user.read"],
             &["clinician", "front-desk"],
         ),
         (
@@ -371,7 +371,8 @@ fn a_tool_takes_what_the_model_was_told_it_takes() {
             "{resource: \"patient\", text?: text 1..120, family?: text 1..80, given?: text 1..80, \
              birthDate?: date, active?: boolean} \
              or {resource: \"appointment\", from?: moment, to?: moment, \
-             status?: proposed|booked|arrived|fulfilled|cancelled|noshow, providerId?: uuid} \
+             status?: proposed|booked|arrived|fulfilled|cancelled|noshow, \
+             provider?: text 1..128} \
              or {resource: \"encounter\", from?: moment, to?: moment}"
                 .to_owned(),
         ),
@@ -429,7 +430,7 @@ fn a_tool_takes_what_the_model_was_told_it_takes() {
         ),
         (
             "appointments.findSlots",
-            "{providerId: uuid, from: moment, to: moment, durationMinutes: whole 5..240}"
+            "{provider: text 1..128, from: moment, to: moment, durationMinutes: whole 5..240}"
                 .to_owned(),
         ),
         (

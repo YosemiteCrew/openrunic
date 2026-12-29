@@ -469,14 +469,28 @@ async fn whatever_nobody_knows_yet_is_passed_over() {
     );
 }
 
+/// What these events are counted as, the most that an answer to the same question can be counted as, and
+/// whether the answer is used.
+async fn counted(events: &[Value]) -> (Usage, Usage, bool) {
+    let endpoint = Listening::new(vec![stream(&named(events), 60)]).await;
+    let client = client(MESSAGES, &endpoint.address, &[]);
+    let (_, usage, answer) = ask(&*client, &question_with_tools("What is new?")).await;
+    (usage, endpoint.asked()[0].at_most(), answer.is_ok())
+}
+
+/// An empty message whose first and whose last event say this about what it came to.
+fn costs(first: Value, last: Value) -> Vec<Value> {
+    let mut events = message(&[], "end_turn");
+    events[0]["message"]["usage"] = first;
+    events[1]["usage"] = last;
+    events
+}
+
 #[tokio::test]
 async fn what_an_answer_came_to_counts_what_was_read_from_a_cache() {
     let usage = async |first: Value, last: Value| {
-        let mut events = message(&[], "end_turn");
-        events[0]["message"]["usage"] = first;
-        events[1]["usage"] = last;
-        let (_, usage, answer) = comes(&named(&events), 60).await;
-        assert!(answer.is_ok());
+        let (usage, _, is_used) = counted(&costs(first, last)).await;
+        assert!(is_used);
         (usage.input_tokens, usage.output_tokens)
     };
     let first = json!({ "input_tokens": 25, "output_tokens": 1 });
@@ -487,19 +501,50 @@ async fn what_an_answer_came_to_counts_what_was_read_from_a_cache() {
     // The second time says all of it again and not what came on top.
     let last = json!({ "input_tokens": 30, "output_tokens": 15 });
     assert_eq!(usage(first.clone(), last).await, (30, 15));
+    // Some have only counted then what they wrote, and say 0 for the rest.
+    let last = json!({ "input_tokens": 0, "output_tokens": 15 });
+    assert_eq!(usage(first.clone(), last).await, (25, 15));
     let cached = json!({
         "input_tokens": 5,
         "cache_creation_input_tokens": 100,
         "cache_read_input_tokens": 20,
         "output_tokens": 1,
     });
-    assert_eq!(usage(cached, Value::Null).await, (125, 1));
-    // Nobody has to say it.
-    assert_eq!(usage(Value::Null, Value::Null).await, (0, 0));
     assert_eq!(
-        usage(first, json!({ "output_tokens": null })).await,
-        (25, 1)
+        usage(cached, json!({ "output_tokens": 15 })).await,
+        (125, 15)
     );
+}
+
+/// A budget would never be used up on an endpoint that keeps quiet about its tokens if they counted as
+/// none.
+#[tokio::test]
+async fn an_answer_that_does_not_say_what_it_came_to_counts_as_the_longest_there_could_be() {
+    let first = json!({ "input_tokens": 25, "output_tokens": 1 });
+    let nothing = json!({ "input_tokens": 0, "output_tokens": 0 });
+    let half = begin(0, json!({ "type": "text", "text": "The first half of" }));
+    for events in [
+        costs(Value::Null, Value::Null),
+        costs(json!({ "input_tokens": 25 }), Value::Null),
+        costs(Value::Null, json!({ "output_tokens": 15 })),
+        // Nobody answers a question without having read it, or without having written anything.
+        costs(nothing.clone(), json!({ "output_tokens": 15 })),
+        costs(first.clone(), nothing),
+        // The one token at the beginning is not what was written in the end.
+        costs(first.clone(), Value::Null),
+        costs(first, json!({ "output_tokens": null })),
+        // The numbers at the beginning are from before anything was written, so they say nothing about an
+        // answer that breaks off.
+        vec![start(), half, text(0, " it")],
+    ] {
+        let (usage, most, is_used) = counted(&events).await;
+        assert_eq!(usage, most, "{events:?}");
+        let is_whole = events.last() == Some(&json!({ "type": "message_stop" }));
+        assert_eq!(is_used, is_whole, "{events:?}");
+        assert_eq!(most.output_tokens, 256);
+        assert!(most.input_tokens > 200, "{most:?}");
+    }
+    // Nobody has to say it.
     let without = json!({ "type": "message_stop" });
     assert_eq!(answer(&[without]).await, Ok(Answer::default()));
 }

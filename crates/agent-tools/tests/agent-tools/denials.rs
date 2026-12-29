@@ -34,7 +34,9 @@ async fn a_denied_claim_comes_with_its_kind_and_with_what_to_look_at() {
     let (from, to) = ("2026-01-01T00:00:00.000Z", "2026-02-01T00:00:00.000Z");
     let sent = json!({ "from": from, "to": to });
     let found = run(&tools::denial_triage(), testing::principal(), &api, sent).await;
-    let request = format!("GET /bff/v0/claims pageSize=20 status=DENIED from={from} to={to}");
+    let request = format!(
+        "GET /bff/v0/claims pageSize=20 leaveOutClosed=true status=DENIED from={from} to={to}"
+    );
     assert_eq!(asked(&api), [request]);
     assert_eq!(
         found.unwrap(),
@@ -154,10 +156,24 @@ async fn everything_that_was_denied_is_asked_for_when_nothing_is_said() {
     .await;
     assert_eq!(
         asked(&api),
-        ["GET /bff/v0/claims pageSize=20 status=DENIED"]
+        ["GET /bff/v0/claims pageSize=20 leaveOutClosed=true status=DENIED"]
     );
     let nothing = json!({ "queryRan": "claim status=denied", "total": 0, "shown": 0, "rows": [] });
     assert_eq!(found.unwrap(), nothing);
+}
+
+#[tokio::test]
+async fn denials_in_closed_accounts_are_counted_and_not_kept_quiet() {
+    let list = with(page([]), json!({ "leftOut": 2 }));
+    let api = api([("/bff/v0/claims", list)]);
+    let found = run(
+        &tools::denial_triage(),
+        testing::principal(),
+        &api,
+        json!({}),
+    )
+    .await;
+    assert_eq!(found.unwrap()["closedToThisPerson"], 2);
 }
 
 #[tokio::test]

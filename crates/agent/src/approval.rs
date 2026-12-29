@@ -5,8 +5,9 @@
 //! fits that one change and no other, it works once, and it runs out. A model never confirms
 //! anything: it is not given a session to do it with.
 //!
-//! What waits is held in memory and is gone when the program stops. The person is then shown the
-//! change again, which is the safe way round.
+//! What waits is held in memory and is gone when the program stops, and so is what was confirmed. The
+//! person is then shown the change again, which is the safe way round. Before that they are asked to look
+//! at the record, because the change may have been made.
 
 use std::{
     collections::{HashMap, hash_map::Entry},
@@ -32,6 +33,12 @@ const WAITS: SignedDuration = SignedDuration::from_mins(15);
 
 /// How long it is remembered after that, so that somebody who comes too late is told so.
 const REMEMBERED: SignedDuration = SignedDuration::from_hours(24);
+
+/// The rule against a confirmation that somebody has used before.
+const USED: &str = "already-used";
+
+/// The rule against one for a change that is not known here, or not any more.
+pub(crate) const UNKNOWN: &str = "unknown-proposal";
 
 /// What confirmations are signed with. It does not print.
 #[derive(Clone)]
@@ -154,10 +161,10 @@ impl Approvals {
         let Changes { pending, used } = &mut *changes;
         // The change is gone by then. That it was confirmed before is the better answer.
         if used.contains_key(signature) {
-            return Err("already-used");
+            return Err(USED);
         }
         let Entry::Occupied(waiting) = pending.entry(id) else {
-            return Err("unknown-proposal");
+            return Err(UNKNOWN);
         };
         let change = waiting.get();
         let signature_fits =
@@ -198,9 +205,11 @@ impl Approvals {
 pub enum ApprovalError {
     /// The confirmation does not hold, because of this rule. Nothing was done.
     Refused(&'static str),
-    /// The API did not make the change. The confirmation is used up all the same.
+    /// The API did not make the change, or did not say whether it did. The confirmation is used up all the
+    /// same.
     NotSaved(ToolError),
-    /// It could not be written down what happened.
+    /// It could not be written down what somebody decided about the change, and then nothing was changed, or
+    /// what became of it.
     Unrecorded,
 }
 
@@ -223,10 +232,23 @@ impl From<Unrecorded> for ApprovalError {
 
 impl fmt::Display for ApprovalError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Whoever asks for a change again that was made already has it twice. So they are only told that
+        // nothing came of it when that is known.
         match self {
+            Self::Refused(USED) => f.write_str(
+                "That change was confirmed before. Look at the record before you ask for it again.",
+            ),
+            Self::Refused(UNKNOWN) => write!(
+                f,
+                "That confirmation is no longer valid ({UNKNOWN}). Look at the record before you ask for it \
+                 again."
+            ),
             Self::Refused(rule) => write!(
                 f,
                 "That confirmation is no longer valid ({rule}). Ask for it again."
+            ),
+            Self::NotSaved(error) if error.may_have_been_done() => f.write_str(
+                "It is not known whether that change was made. Look at the record before you try again.",
             ),
             Self::NotSaved(error) => error.fmt(f),
             Self::Unrecorded => f.write_str(

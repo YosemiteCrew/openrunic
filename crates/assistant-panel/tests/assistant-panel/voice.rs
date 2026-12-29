@@ -1,5 +1,8 @@
 //! The microphone, the voice, and whether there is an assistant at all.
 
+use std::net::TcpListener;
+use std::time::{Duration, Instant};
+
 use axum::Router;
 use axum::http::Request;
 use axum::routing::{get, post};
@@ -210,52 +213,75 @@ async fn the_service_gets_a_language_and_nothing_about_anybody() {
     assert!(!answer.contains("credential"), "{answer}");
 }
 
+/// A page that is there already waits for no answer. But whoever has something open must not lose it because the API was
+/// slow once, so a page can tell that there is no assistant from not knowing whether there is one.
 #[tokio::test]
-async fn an_assistant_that_does_not_answer_is_none() {
+async fn an_assistant_that_does_not_answer_is_not_the_same_as_none() {
     async fn show(visit: Visit) -> Answer {
-        let count = configured(&visit).await.map(|tools| tools.tools.len());
-        Ok(Page::new(
-            "Day",
-            html! { p { (format!("{count:?} tools")) } },
-        ))
+        let is_there = match configured(&visit).await {
+            Ok(Some(tools)) => format!("{} tools", tools.tools.len()),
+            Ok(None) => "There is none.".to_owned(),
+            Err(_) => "Nobody knows.".to_owned(),
+        };
+        Ok(Page::new("Day", html! { p { (is_there) } }))
     }
-    let api = StandIn::start().await;
+    let nobody = TcpListener::bind("127.0.0.1:0").unwrap();
+    let api = StandIn::before(&format!("http://{}", nobody.local_addr().unwrap())).await;
     let server = Server::new(testing::app(Router::new().route("/day", get(show))), &api);
     let mut visitor = server.signed_in("clinician");
-    api.answers(
-        "GET",
-        TOOLS,
-        &json!({
+    // It takes longer than a page waits, and the page is there all the same.
+    let asked = Instant::now();
+    visitor.open("/day").await;
+    visitor.sees("Nobody knows.");
+    assert!(asked.elapsed() < Duration::from_secs(8));
+    let has = |tools: Value| {
+        json!({
             "model": {
                 "modelId": "small-model",
                 "endpointHost": "127.0.0.1",
                 "remote": false,
                 "dataLeavesDeployment": false,
             },
-            "tools": [],
-        }),
-    );
+            "tools": tools,
+        })
+    };
+    // It could read nothing for somebody whose role has none of its tools.
+    api.answers("GET", TOOLS, &has(json!([])));
     visitor.open("/day").await;
-    visitor.sees("Some(0) tools");
+    visitor.sees("There is none.");
+    let search = json!({
+        "id": "chart.search",
+        "tier": "READ",
+        "summary": "Looks up patients.",
+        "requiredScopes": ["patient.read"],
+        "approval": "never",
+    });
+    api.answers("GET", TOOLS, &has(json!([search])));
+    visitor.open("/day").await;
+    visitor.sees("1 tools");
     // What somebody may use of it depends on who they are.
     assert_eq!(
         api.took("GET", TOOLS).token.as_deref(),
         Some("token-of-clinician")
     );
-    for status in [401, 403, 404, 500] {
-        api.says(
-            "GET",
-            TOOLS,
-            status,
-            &json!({ "title": "No", "status": status }),
-        );
+    for (status, says) in [
+        (401, "Nobody knows."),
+        (403, "There is none."),
+        (404, "There is none."),
+        (429, "Nobody knows."),
+        (500, "Nobody knows."),
+        (501, "There is none."),
+        (503, "Nobody knows."),
+    ] {
+        let problem = json!({ "title": "No", "status": status });
+        api.says("GET", TOOLS, status, &problem);
         visitor.open("/day").await;
-        visitor.sees("None tools");
+        visitor.sees(says);
     }
     api.answers("GET", TOOLS, &json!({ "model": "something else" }));
     visitor.open("/day").await;
-    visitor.sees("None tools");
+    visitor.sees("Nobody knows.");
     api.is_silent("GET", TOOLS);
     visitor.open("/day").await;
-    visitor.sees("None tools");
+    visitor.sees("Nobody knows.");
 }

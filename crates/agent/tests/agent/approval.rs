@@ -125,43 +125,70 @@ async fn a_change_is_made_with_the_request_the_screens_send_as_the_person_who_co
     assert_eq!(call.principal.user, PATIENT);
     assert_eq!(call.credential.authorization(), "Bearer another-token");
 
-    // Who confirmed it and when stands in the trail, with the run that prepared it.
-    let [entry] = audit.events().try_into().unwrap();
-    assert_eq!(
-        (entry.action, entry.target),
-        ("agent.toolCall", "AgentToolCall")
-    );
-    assert_eq!(entry.outcome, Outcome::Success);
-    assert_eq!(
-        entry.metadata,
-        json!({
-            "viaAgent": {
-                "agentRunId": "00000000-0000-0000-0000-000000000001",
-                "model": "a-local-model",
-                "surface": "staff",
-                "mode": "execute",
-                "endpointHost": "model:8000",
-                "egressed": false,
-            },
-            "toolId": "probe.draft",
-            "toolArgsHash": entry.id,
-            "resultCount": 1,
-            "resultIds": [PATIENT],
-            "decision": "approved",
-            "purposeOfUse": "TREAT",
-            "proposalKind": "task.create",
-            "approverUserId": PATIENT,
-            "approvedAt": 1_772_442_000_000_i64,
-        })
-    );
+    // Who confirmed it and when stands in the trail, with the run that prepared it. The first entry says
+    // that they did, and the second what became of it.
+    let entries = audit.events();
+    let expected = [("propose", 0, json!([])), ("execute", 1, json!([PATIENT]))];
+    assert_eq!(entries.len(), expected.len());
+    for (entry, (mode, count, ids)) in entries.iter().zip(expected) {
+        assert_eq!(
+            (entry.action, entry.target),
+            ("agent.toolCall", "AgentToolCall")
+        );
+        assert_eq!(entry.outcome, Outcome::Success);
+        assert_eq!(
+            entry.metadata,
+            json!({
+                "viaAgent": {
+                    "agentRunId": "00000000-0000-0000-0000-000000000001",
+                    "model": "a-local-model",
+                    "surface": "staff",
+                    "mode": mode,
+                    "endpointHost": "model:8000",
+                    "egressed": false,
+                },
+                "toolId": "probe.draft",
+                "toolArgsHash": entry.id,
+                "resultCount": count,
+                "resultIds": ids,
+                "decision": "approved",
+                "purposeOfUse": "TREAT",
+                "proposalKind": "task.create",
+                "approverUserId": PATIENT,
+                "approvedAt": 1_772_442_000_000_i64,
+            })
+        );
+    }
 }
 
 #[tokio::test]
 async fn a_confirmation_works_once() {
     let waiting = waiting(|_| {}).await;
     assert!(waiting.confirm(waiting.confirmation()).await.is_ok());
-    assert_eq!(waiting.refused(|_| {}).await, "already-used");
+    // Whoever did not hear what became of it may press once more, and must not have it made twice.
+    let again = waiting.confirm(waiting.confirmation()).await.unwrap_err();
+    assert!(matches!(again, ApprovalError::Refused("already-used")));
+    assert_eq!(
+        again.to_string(),
+        "That change was confirmed before. Look at the record before you ask for it again."
+    );
     assert_eq!(waiting.made().len(), 1);
+}
+
+#[tokio::test]
+async fn after_a_restart_a_confirmation_changes_nothing_and_says_to_look_at_the_record() {
+    let before = waiting(|_| {}).await;
+    let api = RecordedApi::new(api);
+    // It signs with the same secret and has forgotten everything else.
+    let after = Assistant::new(parts_of(ScriptedModel::new(Vec::new()), api.clone()));
+    let audit = RecordedAudit::new();
+    let refused = after.approve(before.confirmation(), &*audit).await;
+    assert_eq!(
+        refused.unwrap_err().to_string(),
+        "That confirmation is no longer valid (unknown-proposal). Look at the record before you ask for it \
+         again."
+    );
+    assert!(api.calls().is_empty());
 }
 
 #[tokio::test]
@@ -407,53 +434,106 @@ async fn a_refusal_is_recorded_under_the_rule_that_was_in_the_way() {
     );
 }
 
+/// The API refuses with this status.
+fn refuses(status: u16) -> Error {
+    Error::Refused {
+        status,
+        method: Method::Post,
+        path: "/bff/v0/tasks".to_owned(),
+    }
+}
+
+/// What the API answers in place of the change may leave open whether it was made. Whoever is then told
+/// that it was not makes it a second time.
 #[tokio::test]
-async fn a_change_the_api_does_not_make_is_not_said_to_be_made() {
-    let waiting = waiting(|parts| {
-        parts.api = RecordedApi::new(|request| match request.method {
-            Method::Get => api(request),
-            _ => Err(Error::Refused {
-                status: 409,
-                method: Method::Post,
-                path: "/bff/v0/tasks".to_owned(),
-            }),
+async fn a_change_is_only_said_not_to_be_made_when_that_is_known() {
+    let not_known =
+        "It is not known whether that change was made. Look at the record before you try again.";
+    for (answer, said) in [
+        (
+            (|| refuses(409)) as fn() -> Error,
+            "The openrunic API answered 409 for POST /bff/v0/tasks.",
+        ),
+        (
+            || refuses(499),
+            "The openrunic API answered 499 for POST /bff/v0/tasks.",
+        ),
+        (|| refuses(500), not_known),
+        (|| refuses(503), not_known),
+        (
+            || Error::Unreachable("this server".to_owned(), "it took too long".into()),
+            not_known,
+        ),
+        (
+            || Error::NotJson(serde_json::from_str::<Value>("<html>").unwrap_err()),
+            not_known,
+        ),
+    ] {
+        let waiting = waiting(|parts| {
+            parts.api = RecordedApi::new(move |request| match request.method {
+                Method::Get => api(request),
+                _ => Err(answer()),
+            });
         });
-    });
-    let waiting = waiting.await;
-    let audit = RecordedAudit::new();
-    let confirmation = waiting.confirmation();
-    let failed = waiting
-        .assistant()
-        .approve(confirmation, &*audit)
-        .await
-        .unwrap_err();
-    assert_eq!(failed.code(), "AGENT_TOOL_FAILED");
-    assert_eq!(failed.to_string(), failed.source().unwrap().to_string());
-    let [entry] = audit.events().try_into().unwrap();
-    assert_eq!(entry.outcome, Outcome::Failure);
-    assert_eq!(entry.metadata["decision"], "approved");
-    assert_eq!(entry.metadata["resultCount"], 0);
-    assert_eq!(entry.metadata["resultIds"], json!([]));
-    // It may have been made all the same, so nobody can simply try again.
+        let waiting = waiting.await;
+        let audit = RecordedAudit::new();
+        let confirmation = waiting.confirmation();
+        let failed = waiting.assistant().approve(confirmation, &*audit).await;
+        let failed = failed.unwrap_err();
+        assert_eq!(failed.code(), "AGENT_TOOL_FAILED");
+        assert_eq!(failed.to_string(), said);
+        // Whoever looks after the assistant finds the reason behind it.
+        assert_eq!(failed.source().unwrap().to_string(), answer().to_string());
+
+        // The trail says for good that it was confirmed. It does not say for good that nothing came of it
+        // when nobody knows.
+        let [confirmed, made] = audit.events().try_into().unwrap();
+        assert_eq!(confirmed.outcome, Outcome::Success);
+        assert_eq!(made.outcome, Outcome::Failure);
+        let may_have_been_made = if said == not_known {
+            json!(true)
+        } else {
+            Value::Null
+        };
+        for (entry, mode, open) in [
+            (confirmed, "propose", Value::Null),
+            (made, "execute", may_have_been_made),
+        ] {
+            assert_eq!(entry.metadata["viaAgent"]["mode"], mode);
+            assert_eq!(entry.metadata["decision"], "approved");
+            assert_eq!(entry.metadata["resultCount"], 0);
+            assert_eq!(entry.metadata["resultIds"], json!([]));
+            assert_eq!(entry.metadata["mayHaveBeenMade"], open, "{said}");
+        }
+        // Nobody can simply try again.
+        assert_eq!(waiting.refused(|_| {}).await, "already-used");
+    }
+}
+
+#[tokio::test]
+async fn a_confirmation_that_cannot_be_recorded_changes_nothing() {
+    let waiting = waiting(|_| {}).await;
+    let broken = RecordedAudit::breaking_after(0);
+    let mut other = waiting.confirmation();
+    other.input = Value::Null;
+    // The first is refused, and the second is as good as one can be.
+    for confirmation in [other, waiting.confirmation()] {
+        let answer = waiting.assistant().approve(confirmation, &*broken).await;
+        assert!(matches!(answer, Err(ApprovalError::Unrecorded)));
+        assert!(waiting.made().is_empty());
+    }
+    // It is used up all the same, so the change has to be prepared and shown again.
     assert_eq!(waiting.refused(|_| {}).await, "already-used");
+    assert!(waiting.made().is_empty());
 }
 
 #[tokio::test]
 async fn somebody_is_told_when_it_could_not_be_recorded_what_became_of_a_change() {
     let waiting = waiting(|_| {}).await;
-    let broken = RecordedAudit::breaking_after(0);
-    let mut confirmation = waiting.confirmation();
-    confirmation.input = Value::Null;
-    let refused = waiting.assistant().approve(confirmation, &*broken).await;
-    assert!(matches!(refused, Err(ApprovalError::Unrecorded)));
-    assert!(waiting.made().is_empty());
-
+    let breaks = RecordedAudit::breaking_after(1);
     let confirmation = waiting.confirmation();
-    let made = waiting
-        .assistant()
-        .approve(confirmation, &*broken)
-        .await
-        .unwrap_err();
+    let made = waiting.assistant().approve(confirmation, &*breaks).await;
+    let made = made.unwrap_err();
     assert_eq!(made.code(), "AGENT_TOOL_FAILED");
     assert_eq!(
         made.to_string(),
@@ -461,6 +541,13 @@ async fn somebody_is_told_when_it_could_not_be_recorded_what_became_of_a_change(
     );
     assert!(made.source().is_none());
     assert_eq!(waiting.made().len(), 1);
+    // Who confirmed it is in the trail all the same.
+    let [confirmed] = breaks.events().try_into().unwrap();
+    assert_eq!(confirmed.outcome, Outcome::Success);
+    assert_eq!(confirmed.metadata["viaAgent"]["mode"], "propose");
+    assert_eq!(confirmed.metadata["decision"], "approved");
+    assert_eq!(confirmed.metadata["approverUserId"], json!(USER));
+    assert_eq!(confirmed.metadata["resultCount"], 0);
 }
 
 #[tokio::test]
@@ -472,7 +559,8 @@ async fn a_change_that_is_discarded_is_gone_and_that_is_recorded() {
             .reject(waiting.proposal, &principal, audit);
         rejected.await.map_err(|error| error.to_string())
     };
-    let unknown = "That confirmation is no longer valid (unknown-proposal). Ask for it again.";
+    let unknown = "That confirmation is no longer valid (unknown-proposal). Look at the record before you ask for it \
+                   again.";
     let audit = RecordedAudit::new();
 
     // Somebody of another practice cannot do it, and is not told that there is one.

@@ -39,7 +39,7 @@ network, and none.
 | `OPENRUNIC_AGENT_OUTPUT_PRICE_CENTS`           | What a million tokens cost that it writes. Only a local endpoint may leave the two out. |
 | `OPENRUNIC_AGENT_DAILY_BUDGET_CENTS`           | Where a practice stops for the day. 2000 unless it says otherwise.                      |
 | `OPENRUNIC_AGENT_MONTHLY_BUDGET_CENTS`         | Where it stops for the month. 40000 unless it says otherwise.                           |
-| `OPENRUNIC_AGENT_FALLBACK_*`                   | A spare endpoint. Refused unless it is where the first one is.                          |
+| `OPENRUNIC_AGENT_FALLBACK_*`                   | A spare endpoint. Refused unless it is where the first one is, and not asked yet.       |
 
 **A remote endpoint takes two decisions**: its address with the key, and the agreement with somebody
 who answers for it. One setting must not be able to start health records flowing. If the second is
@@ -70,22 +70,30 @@ nobody here knows. So no rule is a sentence in a prompt.
 - **A person makes every change.** The assistant shows what it prepared, with a signature over the
   exact input, the proposal, the person and the practice. It holds once and for fifteen minutes.
   Confirming is a request of its own, by somebody who has the permission themselves, and it goes
-  through the address the screens use.
+  through the address the screens use. When nobody knows whether a change was made, because the
+  answer to it got lost or the program was started again, the person is asked to look at the record
+  before they ask for it once more.
 - **It says where it has it from.** What was read goes to the screen beside the answer, with the way to
   each record, so that somebody can look.
 - **It ranks nobody.** No tool answers who is sicker or what is more urgent, and none may be added.
 - **It stops.** A person has one turn at a time. Each half of it runs five tools at most, and then the
-  model is asked once more, for its answer. After a minute it is not asked again. A practice has a
+  model is asked once more, for its answer. After a minute it is asked nothing more, and a question that
+  an endpoint did not answer is repeated for a minute at most. A practice has a
   budget for the day and one for the month, and its patients share one half of each, so that they
   cannot use up what the staff needs. When one of them is spent there is no assistant until the next
   day or month, and nothing else changes. What was spent is only in the memory of the program, so a
-  restart begins again at nothing.
+  restart begins again at nothing. A budget stops what begins after it is spent. Whoever has asked by
+  then still gets an answer, so it can be exceeded by one turn for each of them. An endpoint that does
+  not say how much it has read and written is counted high: a token for every two bytes that it was
+  sent, and the longest answer that it may give.
 - **It is written down.** One entry for each turn, for each call that ran and for each that was
-  refused. The person stays the one who acted, and the assistant stands beside them. The entries hold
-  ids, codes, numbers and hashes and no text, because nothing can be taken out of the trail again.
-  What cannot be written down does not go on.
-- **A weaker endpoint makes it do less, never more.** What an endpoint cannot do decides how it is
-  asked, and nothing there can change who has to confirm.
+  refused. A change that somebody confirms has two: that they confirmed it, before anything is
+  changed, and after it what became of it, or that this is not known. The person stays the one who
+  acted, and the assistant stands beside them. The entries hold ids, codes, numbers and hashes and no
+  text, because nothing can be taken out of the trail again. What cannot be written down does not go
+  on.
+- **An endpoint changes nothing about the rules.** Every one is asked as if it could do the least of
+  what the format has, and nothing there can change who has to confirm.
 
 A stream of events is also what keeps a turn going. When the reader goes away and the stream is
 dropped, the answer or the tool that is under way comes to its end and nothing new begins. Only then
@@ -113,7 +121,7 @@ OPENRUNIC_AGENT_BASE_URL=http://localhost:8000/v1 OPENRUNIC_AGENT_MODEL=the-mode
 ```
 
 It asks thirty questions of nine kinds, made of invented words and small numbers, and says whether
-the assistant can run there, how much of the format there is, and what it does instead of the rest.
+the assistant can run there and how much of the format there is.
 Run it **before anybody relies on an endpoint**. It ends with `0` when the endpoint can be used, `1`
 when it cannot, and `2` when there is nothing to ask or the settings are wrong.
 

@@ -13,7 +13,9 @@ use axum::routing::{get, post};
 use maud::{Html, html};
 use openrunic_api_assistant::path;
 use openrunic_api_assistant::tools::ToolsAnswer;
-use openrunic_app_core::{Answer, Asked, Change, Command, Page, Reply, Visit};
+use openrunic_app_core::{
+    Answer, Asked, Change, Command, Failure, FailureKind, Page, Reply, Visit,
+};
 use openrunic_assistant_panel::{Question, configured, pass};
 use openrunic_i18n::say;
 use openrunic_ui::{Icon, Press};
@@ -45,7 +47,8 @@ pub fn pages() -> Router {
         .route(PASS, post(pass))
 }
 
-/// What the frame of the app shows of the assistant. Everything in it is empty when the practice has none.
+/// What the frame of the app shows of the assistant. Everything in it is empty when the practice has none. When the API
+/// was too slow to say so, there are the two places for it with nothing in them.
 #[derive(Clone, Debug, Default)]
 pub struct Beside {
     /// What opens it, for the top bar.
@@ -63,12 +66,22 @@ pub struct Beside {
 /// `screen` names what somebody has open. The panel and the conversation stay as long as it is the same, whatever else
 /// changes on the page, and are gone on the next one: what was asked about one record must not stand beside another.
 pub async fn beside(visit: &Visit, screen: &str) -> Beside {
-    let Some(tools) = configured(visit).await else {
-        return Beside::default();
+    let is_here = visit.path.strip_prefix(ASSISTANT);
+    let is_here = is_here.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+    let tools = match configured(visit).await {
+        Ok(Some(tools)) => tools,
+        // The program keeps what is in the places, so nobody loses a conversation because the API was slow once.
+        Err(_) if !is_here => {
+            return Beside {
+                opener: panel::kept(OPENER, screen, None),
+                place: panel::kept(PLACE, screen, None),
+                ..Beside::default()
+            };
+        }
+        Ok(None) | Err(_) => return Beside::default(),
     };
     let connects = tools.dictation.map(|service| service.endpoint);
-    let is_here = visit.path.strip_prefix(ASSISTANT);
-    if is_here.is_some_and(|rest| rest.is_empty() || rest.starts_with('/')) {
+    if is_here {
         // It is the page.
         return Beside {
             connects,
@@ -92,8 +105,8 @@ pub async fn beside(visit: &Visit, screen: &str) -> Beside {
     };
     let opener = panel::opener(t, &about, false);
     Beside {
-        opener: panel::kept(OPENER, screen, &opener),
-        place: panel::kept(PLACE, screen, &Html::default()),
+        opener: panel::kept(OPENER, screen, Some(&opener)),
+        place: panel::kept(PLACE, screen, Some(&Html::default())),
         command: Some(html! { (command) }),
         connects,
     }
@@ -117,31 +130,53 @@ struct About {
     screen: String,
 }
 
-/// What the API says about the assistant, for a page that is about it: without one there is no page.
+/// What the API says about the assistant, for a page that is about it: without one there is no page, and none for whoever
+/// has no tool of it, see [`configured`].
 async fn tools(visit: &Visit) -> Answer<ToolsAnswer> {
-    visit.get(path::TOOLS).await
+    let tools: ToolsAnswer = visit.get(path::TOOLS).await?;
+    if tools.tools.is_empty() {
+        let assistant = say!(visit.t, "assistant.subject");
+        return Err(Failure::new(FailureKind::Forbidden).about(assistant));
+    }
+    Ok(tools)
 }
 
 async fn show(visit: Visit, Asked(about): Asked<About>) -> Answer {
     let tools = tools(&visit).await?;
-    Ok(panel::page(&visit, &tools, about.chart, None, 0))
+    Ok(panel::page(&visit, Some(&tools), about.chart, None, 0))
 }
 
 async fn ask(change: Change<Question>) -> Answer<Reply> {
-    let tools = tools(&change).await?;
+    let tools = if change.takes_pieces() {
+        // The page stays, and what goes wrong is a part of the conversation.
+        None
+    } else {
+        Some(tools(&change).await?)
+    };
     let (chart, next) = (change.values.chart, change.values.turn.saturating_add(1));
-    let page = |turn: Option<&_>| -> Page { panel::page(&change, &tools, chart, turn, next) };
+    let page =
+        |turn: Option<&_>| -> Page { panel::page(&change, tools.as_ref(), chart, turn, next) };
     CONVERSATION.answer(&change, page).await
 }
 
+/// Opens the panel, whatever the API says. Whoever presses the button has a page in front of them, perhaps with
+/// something in it that is not saved, and a page that only says what has failed would take it away.
+///
+/// It waits for the API no longer than a page does. Meanwhile somebody goes on writing, and the panel takes the focus when
+/// it opens.
 async fn open(change: Change<About>) -> Answer<Reply> {
-    let tools = tools(&change).await?;
     let chart = change.values.chart;
     if !change.takes_pieces() {
-        return change.ask(panel::page(&change, &tools, chart, None, 0));
+        let tools = tools(&change).await?;
+        return change.ask(panel::page(&change, Some(&tools), chart, None, 0));
     }
+    let tools = match configured(&change).await {
+        // Whoever is not signed in any more is sent to sign in.
+        Err(failure) if failure.kind == FailureKind::SignedOut => return Err(failure),
+        tools => tools.ok().flatten(),
+    };
     let opener = panel::opener(change.t, &change.values, true);
-    let opened = panel::open(&change, &tools, chart);
+    let opened = panel::open(&change, tools.as_ref(), chart);
     turned(&change, opener, opened)
 }
 
@@ -149,7 +184,7 @@ async fn close(change: Change<About>) -> Answer<Reply> {
     let chart = change.values.chart;
     if !change.takes_pieces() {
         let tools = tools(&change).await?;
-        return change.ask(panel::page(&change, &tools, chart, None, 0));
+        return change.ask(panel::page(&change, Some(&tools), chart, None, 0));
     }
     let opener = panel::opener(change.t, &change.values, false);
     turned(&change, opener, panel::closed(change.t, chart))

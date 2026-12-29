@@ -1,5 +1,7 @@
 //! A practice with an assistant, and an API behind it that says what a test has told it.
 
+use std::net::TcpListener;
+
 use axum::Router;
 use axum::http::Request;
 use axum::routing::get;
@@ -43,6 +45,15 @@ pub async fn practice() -> (StandIn, Server) {
     api.answers("GET", TOOLS, &tools(Value::Null));
     let server = Server::new(app(), &api);
     (api, server)
+}
+
+/// The same practice while the API takes its time over whatever no test has said an answer to. It is slow for as long as
+/// the last of the three is there.
+pub async fn slow_practice() -> (StandIn, Server, TcpListener) {
+    let nobody = TcpListener::bind("127.0.0.1:0").unwrap();
+    let api = StandIn::before(&format!("http://{}", nobody.local_addr().unwrap())).await;
+    let server = Server::new(app(), &api);
+    (api, server, nobody)
 }
 
 /// The pages of the assistant, and a few others that it stands beside.

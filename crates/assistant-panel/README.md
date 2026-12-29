@@ -9,7 +9,7 @@ clinician do not read the same page.
 - `Conversation` asks the API and shows the answer while it is written. An app gives it two functions: one that draws a
   turn, and one that says in a sentence how it is with it.
 - `Dictation` and `ReadAloud` are the two controls for the voice, and `pass` is the page that opens the way to a service.
-- `configured` says whether a practice has an assistant.
+- `configured` says whether a practice has an assistant, or that the API has not said so in time.
 
 ## How an app uses it
 

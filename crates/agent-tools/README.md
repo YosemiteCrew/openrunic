@@ -10,6 +10,7 @@ The tools the assistant may reach, who may use which, and how far each one sees.
 | How do I run one?                                           | `tool.run(sent, &context)`                               |
 | How does a tool ask the API?                                | `ApiClient`; `HttpApi` is the one that speaks HTTP       |
 | It went wrong. May the turn go on?                          | `error.ends_turn()`, and `error.code()` says what it was |
+| It went wrong. May the change have been made all the same?  | `error.may_have_been_done()`                             |
 | A person approved a draft. How is the change made?          | `context.call(commit.into())`, as the one who approved   |
 | How do I test something that runs tools, without a network? | the feature `testing`, with `testing::RecordedApi`       |
 
@@ -39,6 +40,13 @@ assistant is not a second door with a lock of its own.
   tell the two apart. A result that names another practice ends the turn, and so does one that names
   another chart where only the open one may be shown: leaving the row out would hide the defect that
   brought it here.
+- **A search over many patients says what it is without.** Nobody can open every chart, and one that is closed would
+  keep all the others back. So `chart.search` and `denial.triage` ask for the open ones, and `closedToThisPerson` is how
+  many more there are. It has a name of its own for the model, which reads nothing else about it.
+- **Beside an open chart everything is about its patient.** The visits and appointments are asked for with the number of
+  that patient, so "the last visit" cannot be that of somebody else. Without an open chart every row says whose it is.
+- **A colleague is found by name.** Nobody types a number, and a model that has to give one makes one up. "Dr." in front
+  of the name is no part of it. When several have the name, the answer is who they are, and has no times.
 - **A draft changes nothing.** A tool that is not a read gives back a `Draft`: what a person will
   see, which records it is about, and the request that would make the change. Nobody has made that
   request yet.

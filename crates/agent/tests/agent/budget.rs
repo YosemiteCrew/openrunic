@@ -16,7 +16,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::support::{
-    AGREED, Clock, PRICES, REMOTE, asks, failures, parts, run, secret, source, turn,
+    AGREED, Clock, Listening, PRICES, REMOTE, asks, events, failures, parts, refusal, run, secret,
+    source, stream as streamed, turn,
 };
 
 /// An assistant that says the same thing every time, for two cents.
@@ -78,13 +79,14 @@ async fn a_message_that_is_too_long_is_refused_and_not_cut() {
     assert_eq!(recorded["decision"], "refused");
     assert_eq!(recorded["transcriptHash"], "");
 
-    // It is counted as the box on the screen counts it, where some signs are two characters.
+    // The API counts signs as well. The field on the screen counts some of them twice, so it never takes
+    // more than this.
     assert_eq!(
-        failures(&said("\u{1f600}".repeat(4000)).await.events),
+        failures(&said("\u{1f600}".repeat(8000)).await.events),
         [""; 0]
     );
     assert_eq!(
-        failures(&said("\u{1f600}".repeat(4001)).await.events),
+        failures(&said("\u{1f600}".repeat(8001)).await.events),
         ["AGENT_TURN_LIMIT"]
     );
 }
@@ -262,6 +264,46 @@ async fn a_price_and_a_budget_in_the_settings_stop_the_assistant() {
     });
     let assistant = Assistant::new(parts);
     assert_eq!(cost(&asks(&assistant, asked()).await), 1_800);
+    assert_eq!(
+        refused(&assistant, asked()).await.unwrap().0,
+        "AGENT_QUOTA_EXCEEDED"
+    );
+}
+
+/// An endpoint that is paid for need not say how much it has read and written, and some refuse even to be
+/// asked.
+#[tokio::test]
+async fn a_budget_is_used_up_as_well_where_the_endpoint_does_not_count() {
+    let endpoint = Listening::with(|_, asked| {
+        if asked.body.get("stream_options").is_some() {
+            return refusal("400 Bad Request", "", "{}");
+        }
+        let says = json!({ "choices": [{ "delta": { "content": "Nothing new." } }] });
+        streamed(&(events(&[says]) + "data: [DONE]\n\n"), 50)
+    });
+    let endpoint = endpoint.await;
+    let secret = secret();
+    let mut settings = vec![
+        ("OPENRUNIC_AGENT_BASE_URL", endpoint.address.as_str()),
+        ("OPENRUNIC_AGENT_MODEL", "a-model"),
+        ("OPENRUNIC_AGENT_APPROVAL_SECRET", &secret),
+        ("OPENRUNIC_AGENT_DAILY_BUDGET_CENTS", "4"),
+    ];
+    settings.extend(PRICES);
+    let parts = Parts::read(source(&settings), RecordedApi::empty()).unwrap();
+    let assistant = Assistant::new(parts.unwrap());
+    let answered = asks(&assistant, asked()).await;
+    assert_eq!(failures(&answered), [""; 0]);
+    let [_, question] = endpoint.asked().try_into().unwrap();
+    let Usage {
+        input_tokens,
+        output_tokens,
+    } = question.at_most();
+    let cents = (input_tokens * 300 + output_tokens * 1_500).div_ceil(1_000_000);
+    assert!(cents >= 4, "{cents}");
+    let spent =
+        json!({ "inputTokens": input_tokens, "outputTokens": output_tokens, "costCents": cents });
+    assert_eq!(json!(answered.last())["usage"], spent);
     assert_eq!(
         refused(&assistant, asked()).await.unwrap().0,
         "AGENT_QUOTA_EXCEEDED"

@@ -69,7 +69,7 @@ impl error::Error for Unrecorded {}
 pub(crate) enum Decision {
     /// A change was prepared.
     Proposed,
-    /// A person made it.
+    /// A person confirmed it.
     Approved,
     /// A person discarded it.
     Rejected,

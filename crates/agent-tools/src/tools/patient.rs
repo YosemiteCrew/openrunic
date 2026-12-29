@@ -24,7 +24,7 @@ use openrunic_schema::Instant;
 use schemars::JsonSchema;
 use serde::{Deserialize, de::DeserializeOwned};
 
-use super::shared::{Card, Nullable, Owned, Page, Retrieval, cut};
+use super::shared::{Card, LONGEST_APPOINTMENT, Nullable, Owned, Page, Retrieval, Terms, cut};
 use crate::{Context, Definition, Error, Request, Surface, Tier, Tool};
 
 const RECORD: &str = "record.list";
@@ -162,7 +162,7 @@ fn shown<Row>(
     context: &Context,
     name: &str,
     page: Page<Owned<Row>>,
-    is_so: fn(&Row) -> bool,
+    is_so: impl Fn(&Row) -> bool,
     card: fn(Row) -> Card,
 ) -> Retrieval<Owned<Card>> {
     let chart = context.principal().chart.map(|chart| chart.to_string());
@@ -218,8 +218,9 @@ fn vaccination(row: Vaccination) -> Card {
 /// Lists the reader's appointments, those to come or those that were, as `now` divides them.
 ///
 /// The model says which of the two and never from when. A date it worked out would be right most of
-/// the time, and a list that is off by a day looks right. Booking and changing stay on the portal's
-/// own screens.
+/// the time, and a list that is off by a day looks right. An appointment is to come until its time is
+/// over, as on the portal's own screen: somebody who is a little late asks for it as well. One that was
+/// cancelled is not to come. Booking and changing stay on the portal's own screens.
 #[must_use]
 pub fn visits_list(now: fn() -> Instant) -> Tool {
     let definition = Definition {
@@ -259,7 +260,19 @@ struct Appointment {
     kind: Kind,
     status: String,
     start: String,
+    end: Instant,
     duration_minutes: u32,
+}
+
+impl Appointment {
+    /// Whether it is over, or will not take place.
+    fn is_over(&self, now: Instant) -> bool {
+        let is_done = matches!(
+            self.status.as_str(),
+            "CANCELLED" | "CHECKED_OUT" | "FULFILLED" | "NOSHOW"
+        );
+        is_done || self.end <= now
+    }
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -272,21 +285,53 @@ async fn visits(
     context: Context,
     now: Instant,
 ) -> Result<Retrieval<Owned<Card>>, Error> {
-    let (name, order, from_or_to) = match asked.when {
-        When::Upcoming => ("upcoming", "asc", "from"),
-        When::Past => ("past", "desc", "to"),
+    let (name, wants_past) = match asked.when {
+        When::Upcoming => ("upcoming", false),
+        When::Past => ("past", true),
     };
-    let query = vec![
+    let found = if wants_past {
+        // The screen has what was cancelled among those that were, whenever it would have been.
+        let cancelled = vec![
+            ("status", "CANCELLED".to_owned()),
+            ("from", now.to_string()),
+        ];
+        let (mut found, before) = tokio::try_join!(
+            these(&context, "desc", cancelled),
+            these(&context, "desc", vec![("to", now.to_string())]),
+        )?;
+        let room = MOST_VISITS.saturating_sub(found.data.len());
+        found.data.extend(before.data.into_iter().take(room));
+        found.page.total += before.page.total;
+        found
+    } else {
+        // The API goes by when they begin.
+        let from = Instant::from(*now - LONGEST_APPOINTMENT);
+        these(&context, "asc", vec![("from", from.to_string())]).await?
+    };
+    let is_so =
+        |row: &Appointment| row.status != "ENTERED_IN_ERROR" && row.is_over(now) == wants_past;
+    Ok(shown(&context, name, found, is_so, visit))
+}
+
+/// The reader's appointments that these terms are true of, by when they begin.
+async fn these(
+    context: &Context,
+    order: &str,
+    terms: Terms,
+) -> Result<Page<Owned<Appointment>>, Error> {
+    let mut query = vec![
         ("pageSize", MOST_VISITS.to_string()),
         ("sort", "start".to_owned()),
         ("order", order.to_owned()),
-        (from_or_to, now.to_string()),
     ];
+    query.extend(terms);
     let request = Request::get("/bff/v0/appointments", query);
-    let Page { data, page } = context.read(VISITS, "a list", request).await?;
-    let data = data.into_iter().filter_map(of_somebody).collect();
-    let is_so = |row: &Appointment| row.status != "ENTERED_IN_ERROR";
-    Ok(shown(&context, name, Page { data, page }, is_so, visit))
+    let found: Page<Appointment> = context.read(VISITS, "a list", request).await?;
+    Ok(Page {
+        data: found.data.into_iter().filter_map(of_somebody).collect(),
+        page: found.page,
+        left_out: found.left_out,
+    })
 }
 
 /// An appointment, unless it is a time held for nobody yet. That one has no chart to check and so is
@@ -359,8 +404,9 @@ async fn bills(asked: WhichBills, context: Context) -> Result<Retrieval<Owned<Ca
     let name = match asked.which {
         Which::Unpaid => {
             // The API leaves out the others. Doing that here would say that there is nothing to pay
-            // when the first page has nothing on it.
+            // when the first page has nothing on it. A bill that was paid stays sent.
             query.push(("status", "SENT".to_owned()));
+            query.push(("isOwed", true.to_string()));
             "unpaid"
         }
         Which::All => "all",
@@ -380,9 +426,14 @@ fn bill(row: Statement) -> Card {
         _ if row.status == "PAID" => ("Still to pay", 0),
         owed => ("Still to pay", owed),
     };
+    let status = if row.balance_cents == 0 {
+        "PAID"
+    } else {
+        &row.status
+    };
     Card::new("Bill", row.id, "balanceCents", &label)
         .with(line, amount(cents, &row.currency))
-        .with("Status", in_plain_words(&row.status))
+        .with("Status", in_plain_words(status))
         .with_known("Paid on", row.paid_at.0.as_deref().map(day_of))
 }
 

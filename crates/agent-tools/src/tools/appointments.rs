@@ -10,7 +10,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
-use super::shared::{Moment, Page};
+use super::{
+    providers::{Provider, providers},
+    shared::{Card, LONGEST_APPOINTMENT, Moment, Page, cut},
+};
 use crate::{
     Affected, Commit, Context, Definition, Draft, Effect, Error, Method, Proposal, Request,
     Surface, Tier, Tool,
@@ -26,22 +29,19 @@ const STEP: SignedDuration = SignedDuration::from_mins(15);
 
 const LONGEST_WINDOW: SignedDuration = SignedDuration::from_hours(24 * 14);
 
-/// The longest an appointment can be. One that began this long before a window may still reach into
-/// it.
-const LONGEST_APPOINTMENT: SignedDuration = SignedDuration::from_hours(24);
-
 /// Finds times a provider is free.
 ///
-/// The model chooses the provider, the window and how long it takes. What is free follows from the
-/// appointments there are, by counting. A model does not solve that kind of puzzle, and a time that
-/// looks right and is not is worse than none.
+/// The model says who, in which window and for how long. What is free follows from the appointments
+/// there are, by counting. A model does not solve that kind of puzzle, and a time that looks right and
+/// is not is worse than none. That is also why it says a name and no number: nobody has told it one, and
+/// in the schedule of somebody who does not exist every time is free.
 #[must_use]
 pub fn appointments_find_slots() -> Tool {
     let definition = Definition {
         id: FIND,
         tier: Tier::Read,
         surface: Surface::Staff,
-        scopes: &["appointment.read"],
+        scopes: &["appointment.read", "user.read"],
         summary: "Finds free appointment slots for a provider inside a window.",
         activity: "Checking the schedule",
         most_rows: MOST_SLOTS,
@@ -53,7 +53,9 @@ pub fn appointments_find_slots() -> Tool {
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Window {
-    provider_id: Uuid,
+    // As much of the name as somebody has said.
+    #[schemars(length(min = 1, max = 128))]
+    provider: String,
     from: Moment,
     to: Moment,
     #[schemars(range(min = 5, max = 240))]
@@ -65,6 +67,12 @@ struct Window {
 struct Slots {
     #[schemars(length(max = 512))]
     query_ran: String,
+    /// Whose schedule it is. When several people have this name, all of them, and nothing was looked for.
+    #[schemars(length(max = 100))]
+    providers: Vec<Card>,
+    /// Why nothing was looked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
     /// How many appointments the answer was worked out from.
     considered_count: usize,
     slots: Vec<Slot>,
@@ -103,7 +111,29 @@ async fn find_slots(asked: Window, context: Context) -> Result<Slots, Error> {
     if to <= from || *to - *from > LONGEST_WINDOW {
         return Err(Error::Arguments(FIND));
     }
-    let mut schedule = schedule(asked.provider_id, from, &asked.to, &context).await?;
+    let named = providers(FIND, &asked.provider, Provider::works_here, &context).await?;
+    let found = Slots {
+        query_ran: cut(
+            &format!(
+                "provider={} from={} to={} minutes={}",
+                asked.provider, asked.from, asked.to, asked.duration_minutes
+            ),
+            512,
+        ),
+        providers: named.iter().map(Provider::card).collect(),
+        reason: None,
+        considered_count: 0,
+        slots: Vec::new(),
+    };
+    let [provider] = named.as_slice() else {
+        let several = "Several people have this name, so no times were looked for. Ask which of \
+                       them is meant.";
+        return Ok(Slots {
+            reason: Some(several.to_owned()),
+            ..found
+        });
+    };
+    let mut schedule = schedule(provider.id, from, &asked.to, &context).await?;
     schedule.retain(|appointment| appointment.touches(from, to));
 
     let duration = SignedDuration::from_mins(asked.duration_minutes.into());
@@ -124,12 +154,9 @@ async fn find_slots(asked: Window, context: Context) -> Result<Slots, Error> {
         .take(MOST_SLOTS)
         .collect();
     Ok(Slots {
-        query_ran: format!(
-            "provider={} from={} to={} minutes={}",
-            asked.provider_id, asked.from, asked.to, asked.duration_minutes
-        ),
         considered_count: schedule.len(),
         slots,
+        ..found
     })
 }
 

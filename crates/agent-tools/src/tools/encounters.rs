@@ -3,8 +3,10 @@
 //! The model says which encounter and nothing else. What comes back is the patient's current
 //! problems, medicines and allergies and their latest vaccinations, observations and visits, each
 //! as a card that names the row and the field it was read from, so that a clinician can look. It
-//! only reads, and draws no conclusion.
+//! only reads, and draws no conclusion. What counts as a current medicine is for the API to say: a
+//! prescription does too, when the list of what they take says nothing newer about it.
 
+use openrunic_schema::words_beside;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::try_join;
@@ -65,7 +67,8 @@ struct Section {
     state: String,
     count: usize,
     reason: Nullable<String>,
-    #[schemars(length(max = 50))]
+    // Fifty of a list, and the medicines come from two.
+    #[schemars(length(max = 100))]
     items: Vec<Card>,
 }
 
@@ -102,6 +105,17 @@ struct Medicine {
     effective_start: Nullable<String>,
 }
 
+/// What this practice has prescribed, and nobody has written on the list of what they take.
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+struct Prescription {
+    id: String,
+    display: String,
+    sig_text: String,
+    status: String,
+    written_at: String,
+}
+
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct Allergy {
@@ -125,6 +139,7 @@ struct Immunisation {
 #[serde(rename_all = "camelCase")]
 struct Observation {
     id: String,
+    status: String,
     display: String,
     value_number: Nullable<f64>,
     value_text: Nullable<String>,
@@ -144,34 +159,42 @@ async fn prepare(asked: EncounterReference, context: Context) -> Result<Brief, E
         patient: &patient,
         context: &context,
     };
-    let (problems, medicines, allergies, immunisations, observations, encounters) = try_join!(
-        list.active(
-            "problems",
-            "/bff/v0/problems",
-            "clinicalStatus",
-            "recordedAt"
-        ),
-        list.active(
-            "medications",
-            "/bff/v0/medications/statements",
-            "status",
-            "reportedAt"
-        ),
-        list.active(
-            "allergies",
-            "/bff/v0/allergies",
-            "clinicalStatus",
-            "recordedAt"
-        ),
-        list.latest(
-            "immunisations",
-            "/bff/v0/immunisations",
-            20,
-            "administeredAt"
-        ),
-        list.latest("observations", "/bff/v0/observations", 20, "effectiveAt"),
-        list.latest("encounters", "/bff/v0/encounters", 10, "startedAt"),
-    )?;
+    let (problems, medicines, prescriptions, allergies, immunisations, observations, encounters) =
+        try_join!(
+            list.active(
+                "problems",
+                "/bff/v0/problems",
+                "clinicalStatus",
+                "recordedAt"
+            ),
+            list.active(
+                "medications",
+                "/bff/v0/medications/statements",
+                "status",
+                "reportedAt"
+            ),
+            list.read(
+                "prescriptions",
+                "/bff/v0/medications/prescriptions",
+                vec![("besideTheList", true.to_string())],
+                50,
+                "writtenAt"
+            ),
+            list.active(
+                "allergies",
+                "/bff/v0/allergies",
+                "clinicalStatus",
+                "recordedAt"
+            ),
+            list.latest(
+                "immunisations",
+                "/bff/v0/immunisations",
+                20,
+                "administeredAt"
+            ),
+            list.latest("observations", "/bff/v0/observations", 20, "effectiveAt"),
+            list.latest("encounters", "/bff/v0/encounters", 10, "startedAt"),
+        )?;
 
     // An encounter that changed in the meantime is not described from two versions of itself.
     let now: Owned<Encounter> = read(asked.encounter_id, &context).await?;
@@ -190,7 +213,11 @@ async fn prepare(asked: EncounterReference, context: Context) -> Result<Brief, E
     Ok(Brief {
         sections: [
             section("active-problems", problems.into_iter().map(problem)),
-            section("current-medications", medicines.into_iter().map(medicine)),
+            section(
+                "current-medications",
+                (medicines.into_iter().map(medicine))
+                    .chain(prescriptions.into_iter().map(prescription)),
+            ),
             section("active-allergies", allergies.into_iter().map(allergy)),
             section(
                 "recent-immunisations",
@@ -198,7 +225,7 @@ async fn prepare(asked: EncounterReference, context: Context) -> Result<Brief, E
             ),
             section(
                 "recent-observations",
-                observations.into_iter().map(observation),
+                observations.into_iter().filter(is_so).map(observation),
             ),
             section("recent-encounters", others.map(card)),
         ],
@@ -302,6 +329,13 @@ fn medicine(row: Medicine) -> Card {
         .with_known("effectiveStart", row.effective_start.0)
 }
 
+fn prescription(row: Prescription) -> Card {
+    Card::new("MedicationRequest", row.id, "display", &row.display)
+        .with("sigText", row.sig_text)
+        .with("status", row.status)
+        .with("writtenAt", row.written_at)
+}
+
 fn allergy(row: Allergy) -> Card {
     Card::new(
         "Allergy",
@@ -320,14 +354,32 @@ fn immunisation(row: Immunisation) -> Card {
         .with("administeredAt", row.administered_at)
 }
 
+/// Whether it was measured at all. The API has no question that leaves out the others.
+fn is_so(row: &Observation) -> bool {
+    !matches!(row.status.as_str(), "CANCELLED" | "ENTERED_IN_ERROR")
+}
+
 fn observation(row: Observation) -> Card {
-    let number = row.value_number.0.map(|number| number.to_string());
-    let value = number.or(row.value_text.0).or(row.value_code.0);
-    let value = value.map(|value| match row.unit.0 {
+    let (text, unit) = (row.value_text.0, row.unit.0.as_deref());
+    let value = match row.value_number.0 {
+        // Beside 20 there can be "<20", and then nobody has measured 20.
+        Some(number) => {
+            let words = text.as_deref();
+            Some(
+                match words.and_then(|words| words_beside(number, words, unit)) {
+                    Some(words) => format!("{number} ({words})"),
+                    None => number.to_string(),
+                },
+            )
+        }
+        None => text.or(row.value_code.0),
+    };
+    let value = value.map(|value| match unit {
         Some(unit) => format!("{value} {unit}"),
         None => value,
     });
     Card::new("Observation", row.id, "display", &row.display)
+        .with("status", row.status)
         .with_known("value", value)
         .with_known("interpretationCode", row.interpretation_code.0)
         .with("effectiveAt", row.effective_at)

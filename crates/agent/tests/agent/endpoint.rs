@@ -437,8 +437,29 @@ async fn falls_silent(answer: Vec<u8>) -> String {
 async fn an_endpoint_that_says_nothing_is_not_waited_for_for_ever() {
     let address = falls_silent(Vec::new()).await;
     let client = client("anthropic", &address, &[]);
+    let began = tokio::time::Instant::now();
     let error = ask(&*client, &question("Hello?")).await.2.unwrap_err();
     assert!(matches!(error, ModelError::Unreachable(_)), "{error:?}");
+    // Whoever has asked is gone after five minutes, so it is not asked a second time.
+    let passed = began.elapsed().as_secs();
+    assert!((300..310).contains(&passed), "{passed}");
+}
+
+#[tokio::test]
+async fn nothing_is_asked_again_when_a_minute_would_be_over() {
+    let endpoint = Listening::with(|_, _| {
+        std::thread::sleep(Duration::from_secs(1));
+        refusal("503 Service Unavailable", "retry-after: 59.5\r\n", "")
+    })
+    .await;
+    let began = Instant::now();
+    let refused = ModelError::Refused {
+        status: 503,
+        kind: None,
+    };
+    assert_eq!(asked("anthropic", &endpoint).await, Err(refused));
+    assert_eq!(endpoint.asked().len(), 1);
+    assert!(began.elapsed() < Duration::from_secs(30));
 }
 
 #[tokio::test]

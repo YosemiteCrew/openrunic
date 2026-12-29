@@ -3,9 +3,11 @@
 //! It waits until a person makes it or discards it. Both are requests of their own that somebody sends who
 //! has signed in, and the assistant can send neither.
 
+use std::time::Duration;
+
 use openrunic_agent::{ApprovalError, Confirmation};
 use openrunic_api_core::{
-    About, Body, Caller, Id, Method, NoContent, Problem, Response, Route, content, signed_in,
+    About, Body, Caller, Id, Kind, Method, NoContent, Problem, Response, Route, content, signed_in,
 };
 use openrunic_schema::{Rules, json};
 use schemars::JsonSchema;
@@ -33,6 +35,10 @@ impl Rules for NewApproval {}
 
 const ID: &str = "Proposal id (UUID).";
 
+/// How long a confirmation may take. The change has a quarter of a minute, like everything that a tool asks.
+/// The rest is for writing down before it that somebody confirmed it, and after it what became of it.
+const LONGEST: Duration = Duration::from_secs(60);
+
 pub(crate) fn approve_route() -> Route {
     Route::new(
         Method::POST,
@@ -49,7 +55,12 @@ pub(crate) fn approve_route() -> Route {
         },
     )
     .id_is(ID)
-    .says(409, "The confirmation is no longer valid.")
+    .says(
+        409,
+        "The confirmation is no longer valid, the change was refused, or it is not known whether it was made. \
+            The detail says which.",
+    )
+    .may_take(LONGEST)
 }
 
 pub(crate) fn reject_route() -> Route {
@@ -90,8 +101,18 @@ async fn approve(
     let entries = Entries(caller.trail());
     let made = assistant.approve(confirmation, &entries).await;
     let answer = made.map_err(|error| match error {
-        ApprovalError::Unrecorded => Problem::internal(error),
-        refused => Problem::conflict(refused.to_string()).titled(refused.code()),
+        // Why it was not written down is in the log already. The change may have been made by then.
+        ApprovalError::Unrecorded => Problem::new(Kind::InternalError, error.to_string()),
+        refused => {
+            if let ApprovalError::NotSaved(why) = &refused
+                && why.may_have_been_done()
+            {
+                // Whoever confirmed it is told to look at the record. Why nobody knows is for whoever runs this.
+                let unknown = "it is not known whether a confirmed change was made";
+                entries.0.tell(unknown, why);
+            }
+            Problem::conflict(refused.to_string()).titled(refused.code())
+        }
     })?;
     Ok(content("application/json", json::write(&answer)?))
 }

@@ -61,8 +61,8 @@ A `wss` address is for programs of an operator's own. The apps open a session ov
   from the network goes in, with the credential of the person who is asking. Who they are, what they may do,
   whose chart they may open and what is written down is decided there, for every request again. This crate
   knows no other group of routes and reads no row for a tool, and it must stay that way: a shorter way would
-  be one without those checks. An operator who runs the API in several parts names another address with
-  `OPENRUNIC_AGENT_API_BASE_URL`, and the tools ask there over the network.
+  be one without those checks. When the tools are to ask at another address, such as that of a proxy in front of
+  the API, an operator names it with `OPENRUNIC_AGENT_API_BASE_URL`, and they ask there over the network.
 - **An assistant that is not set up does not exist.** Its addresses answer 404 like any other that there is
   none of, and the published document leaves them out. A refusal would say that there is something to get at.
 - **A mistake in its settings stops the assistant and nothing else.** The operator reads why in the log, and
@@ -75,6 +75,12 @@ A `wss` address is for programs of an operator's own. The apps open a session ov
 - **Nothing is changed in a turn.** A change is prepared, and a person makes it with a request of their own.
   What comes with it is good for this change, this input and one time. The route that makes the change checks
   the person once more.
+- **A change that was made leads to whoever confirmed it.** It is asked for with the number of the request
+  that confirmed it, so there is one number for both in the log and in the audit trail. Only an API at
+  another address gives it one of its own. A confirmation may take a minute: who confirmed the change is
+  written down before it is made, and what became of it after that.
+- **Nobody is told that a change was not made when that is not known.** The answer to it can get lost after the
+  change was kept. Whoever confirmed it is then asked to look at the record, and the log says why nobody knows.
 - **What the model said when it failed is in the log and not in the answer.** It can hold what was asked, or
   the name of an account.
 - **The events are written down here a second time.** `openrunic-agent` says what happened, and an app has to

@@ -6,13 +6,16 @@ use std::{
 };
 
 use openrunic_agent_tools::{Answer, ApiClient, Credential, Error, Method, Principal, Request};
-use openrunic_api_core::axum::{
-    self, Router,
-    body::{Body, Bytes},
-    http::{
-        self, StatusCode,
-        header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE},
+use openrunic_api_core::{
+    axum::{
+        self, Router,
+        body::{Body, Bytes},
+        http::{
+            self, StatusCode,
+            header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE},
+        },
     },
+    current_request,
 };
 use serde_json::Value;
 use tokio::time::timeout;
@@ -103,7 +106,7 @@ fn written(
             .extend_pairs(&asked.query)
             .finish();
     }
-    let request = http::Request::builder()
+    let mut request = http::Request::builder()
         .method(match asked.method {
             Method::Get => http::Method::GET,
             Method::Post => http::Method::POST,
@@ -115,6 +118,12 @@ fn written(
         // mixed up here, and it ends as a refusal and not as somebody else's rows.
         .header("x-openrunic-tenant", principal.practice.to_string())
         .header(ACCEPT, "application/json");
+    if let Some(number) = current_request() {
+        // What is asked for a request that is being answered has its number, so that whoever finds a change in
+        // the log or in the audit trail finds who confirmed it. A turn goes on after its answer has begun, and
+        // what is asked in one has numbers of its own.
+        request = request.header("x-request-id", number);
+    }
     match &asked.body {
         Some(body) => request
             .header(CONTENT_TYPE, "application/json")

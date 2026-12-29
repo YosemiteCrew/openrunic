@@ -46,8 +46,7 @@ pub enum TurnEvent {
         /// The next piece, which can end in the middle of a word.
         text: String,
     },
-    /// What was read, once all of it was. An answer without this names no record: it can still rest on
-    /// free times that were counted, or on entries of the audit trail.
+    /// What was read, once all of it was. An answer without this rests on no record.
     Sources {
         /// Every record, once and in the order they were read.
         entries: Vec<Source>,
@@ -144,7 +143,8 @@ pub struct Source {
     pub untrusted: bool,
 }
 
-/// What a turn took.
+/// What a turn took. Where the endpoint does not say how much it read and wrote, this is a guess on the
+/// high side.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Spent {

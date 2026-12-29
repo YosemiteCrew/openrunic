@@ -21,6 +21,7 @@ use jiff::{SignedDuration, Timestamp};
 use openrunic_agent_tools::{
     Context, Credential, Draft, Error as ToolError, Principal, Tier, Tool,
 };
+use openrunic_schema::Instant;
 use serde_json::{Value, json};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
@@ -123,6 +124,7 @@ pub(crate) async fn run(
         context: &context,
         events,
         audit: &*audit,
+        began,
         until: began.checked_add(allowed).unwrap_or(Timestamp::MAX),
         usage: Usage::default(),
     };
@@ -220,7 +222,8 @@ pub(crate) async fn run(
             "purposeOfUse": principal.purpose_of_use,
             "promptTemplateId": prompt::template(half),
             "promptTemplateVersion": prompt::VERSION,
-            "systemPromptHash": hash_of(&prompt::system(half, &principal, tools).into()),
+            "startedAt": began,
+            "systemPromptHash": hash_of(&prompt::system(half, &principal, began, tools).into()),
             "toolManifestVersion": prompt::manifest(&[readers.as_slice(), &drafters].concat()),
             "transcriptHash": transcript,
             "retrievalSet": read.collect::<Vec<_>>(),
@@ -284,6 +287,7 @@ struct Running<'a> {
     context: &'a Context,
     events: UnboundedSender<TurnEvent>,
     audit: &'a dyn AuditSink,
+    began: Instant,
     until: Timestamp,
     /// What all answers together have come to.
     usage: Usage,
@@ -337,7 +341,7 @@ impl<'a> Running<'a> {
     ) -> Result<(), Halt> {
         let limits = &self.parts.settings.limits;
         let capabilities = self.parts.capabilities;
-        let system = prompt::system(half, self.via.principal, tools);
+        let system = prompt::system(half, self.via.principal, self.began, tools);
         let mut messages: Vec<_> = told.into_iter().map(Message::User).collect();
         if !capabilities.system_prompt
             && let Some(Message::User(first)) = messages.first_mut()

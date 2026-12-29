@@ -2,21 +2,30 @@
 //! in the browser.
 
 use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
 
 use axum::http::Request;
-use openrunic_api_assistant::path::{TOOLS, TURNS};
-use openrunic_app_core::testing::{Named, Role};
+use openrunic_api_assistant::{
+    path::{TOOLS, TURNS},
+    turns::{LONGEST_MESSAGE, NewTurn},
+};
+use openrunic_app_core::testing::{Named, Role, Server};
 use serde_json::{Value, json};
 
 use crate::support::{
-    CHART, answered, asks, beside_a_page, finished, practice, says, sent, source, sources, tools,
-    words,
+    CHART, answered, asks, beside_a_page, finished, practice, says, sent, slow_practice, source,
+    sources, tools, words,
 };
 
 const QUESTION: &str = "Ask about this record";
 
 fn the_panel() -> Named<'static> {
     Role::Complementary.named("Assistant")
+}
+
+/// What the API says when it has no answer.
+fn problem(status: u16) -> Value {
+    json!({ "title": "Not now", "status": status })
 }
 
 /// A question can be a long one, and nobody writes it twice because they had to sign in first.
@@ -43,6 +52,25 @@ async fn a_question_outlives_the_session_it_was_typed_in() {
     visitor.sees(WORDS);
 }
 
+/// The API refuses a longer one, and whoever has written it would only be told that there is no answer. A browser counts
+/// some signs twice and the API counts each of them once, so whatever the field takes the API takes as well.
+#[tokio::test]
+async fn a_question_can_be_as_long_as_the_api_takes_it() {
+    let (api, server) = practice().await;
+    let mut visitor = beside_a_page(&server, "/day").await;
+    let field = visitor.find(QUESTION);
+    let most = LONGEST_MESSAGE.to_string();
+    assert_eq!(field.attribute("maxlength"), Some(&*most));
+    for question in [
+        "a".repeat(LONGEST_MESSAGE),
+        "\u{1f600}".repeat(LONGEST_MESSAGE / 2),
+    ] {
+        asks(&api, &mut visitor, &question, &answered()).await;
+        let asked = openrunic_schema::read::<NewTurn>(api.took("POST", TURNS).json()).unwrap();
+        assert_eq!(asked.message, question);
+    }
+}
+
 /// The one in the top bar.
 fn the_button() -> Named<'static> {
     Role::Button.named("Assistant")
@@ -58,13 +86,8 @@ async fn a_practice_without_an_assistant_sees_nothing_of_it() {
     let mut visitor = server.signed_in("clinician");
     let page = sent(&mut visitor, "/day", None).await;
     assert!(page.contains("assistant-opener"), "{page}");
-    for (status, answer) in [
-        (404, json!({ "title": "Not found", "status": 404 })),
-        (403, json!({ "title": "Forbidden", "status": 403 })),
-        (500, json!({ "title": "It broke", "status": 500 })),
-        (200, json!({ "tools": "are not what they were" })),
-    ] {
-        api.says("GET", TOOLS, status, &answer);
+    for status in [403, 404, 501] {
+        api.says("GET", TOOLS, status, &problem(status));
         // Not even an empty place, or a word that somebody could wonder about.
         let page = sent(&mut visitor, "/day", None).await;
         assert!(
@@ -76,15 +99,56 @@ async fn a_practice_without_an_assistant_sees_nothing_of_it() {
             "{status}: {page}"
         );
     }
-    api.says(
-        "GET",
-        TOOLS,
-        404,
-        &json!({ "title": "Not found", "status": 404 }),
-    );
+    api.says("GET", TOOLS, 404, &problem(404));
     visitor.open("/assistant").await;
     assert_eq!(visitor.status(), 404);
     visitor.does_not_see(QUESTION);
+}
+
+/// Every answer to an administrator would be withheld, because it could not name a single record.
+#[tokio::test]
+async fn whoever_has_none_of_its_tools_sees_nothing_of_the_assistant() {
+    let (api, server) = practice().await;
+    api.answers("GET", TOOLS, &tools(json!({ "tools": [] })));
+    let mut visitor = server.signed_in("admin");
+    let page = sent(&mut visitor, "/day", None).await;
+    assert!(!page.to_lowercase().contains("assistant"), "{page}");
+    assert!(page.contains("What this page is about."), "{page}");
+    // It has an address, which can stand in a bookmark.
+    visitor.open("/assistant").await;
+    assert_eq!(visitor.status(), 403);
+    visitor.sees("Your role does not include access to the assistant.");
+    visitor.does_not_see(QUESTION);
+}
+
+/// The program in the browser keeps what is in the two places as long as the next page has them. So a conversation that
+/// is open goes on beside a page for which the API was too slow, and a page that somebody begins with shows nothing.
+#[tokio::test]
+async fn a_page_that_does_not_hear_of_the_assistant_in_time_leaves_what_is_open_alone() {
+    let address = format!("/patients/{CHART}/insurance");
+    let is_left_alone = async |server: &Server, case: &str| {
+        let page = sent(&mut server.signed_in("clinician"), &address, None).await;
+        for what in ["opener", "place"] {
+            let empty = format!("id=\"assistant-{what}-beside-{address}\" data-keep></div>");
+            assert!(page.contains(&empty), "{case}: {empty}: {page}");
+        }
+        assert!(!page.contains("Assistant"), "{case}: {page}");
+        assert!(page.contains("What this page is about."), "{case}: {page}");
+    };
+    let (api, server, _nobody) = slow_practice().await;
+    is_left_alone(&server, "too slow").await;
+    for status in [429, 500, 503] {
+        api.says("GET", TOOLS, status, &problem(status));
+        is_left_alone(&server, &status.to_string()).await;
+    }
+    api.answers("GET", TOOLS, &json!({ "tools": "are not what they were" }));
+    is_left_alone(&server, "unreadable").await;
+    api.is_silent("GET", TOOLS);
+    is_left_alone(&server, "silent").await;
+    // The page of the assistant has no place beside it.
+    api.says("GET", TOOLS, 503, &problem(503));
+    let page = sent(&mut server.signed_in("clinician"), "/assistant", None).await;
+    assert!(!page.contains("data-keep"), "{page}");
 }
 
 #[tokio::test]
@@ -227,7 +291,7 @@ async fn the_conversation_is_there_again_when_the_panel_is_opened_once_more() {
 
 #[tokio::test]
 async fn a_closed_panel_has_no_microphone_and_no_voice_and_keeps_what_was_typed() {
-    let (_, server) = practice().await;
+    let (api, server) = practice().await;
     let mut visitor = server.signed_in("clinician");
     let about = format!("chart={CHART}");
     let open = sent(&mut visitor, "/assistant/open", Some(&about)).await;
@@ -238,8 +302,10 @@ async fn a_closed_panel_has_no_microphone_and_no_voice_and_keeps_what_was_typed(
     }
     let panel = "<aside class=\"or-assistant\" id=\"or-assistant-panel\" hidden>";
     assert!(closed.contains(panel), "{closed}");
+    api.says("GET", TOOLS, 503, &problem(503));
+    let silent = sent(&mut visitor, "/assistant/open", Some(&about)).await;
     // The program leaves a field alone that is there before and after, in a form about the same chart.
-    for said in [open, closed] {
+    for said in [open, closed, silent] {
         let (_, form) = said.split_once("<form id=\"assistant-composer\"").unwrap();
         let (form, _) = form.split_once("</form>").unwrap();
         assert!(form.contains("name=\"question\""), "{form}");
@@ -371,20 +437,84 @@ async fn an_api_that_has_gone_away_is_a_failure_in_the_conversation() {
     let (api, server) = practice().await;
     let mut visitor = beside_a_page(&server, "/day").await;
     visitor.fill(QUESTION, "Why?");
-    api.says(
-        "POST",
-        TURNS,
-        503,
-        &json!({ "title": "Not now", "status": 503 }),
-    );
+    api.says("GET", TOOLS, 503, &problem(503));
+    api.says("POST", TURNS, 503, &problem(503));
     visitor.press(Role::Button.named("Ask")).await;
     let panel = visitor.find(the_panel());
     panel.says("You asked: Why?");
     panel.says("The assistant could not be reached");
     panel.says("The assistant could not answer.");
+    // The page beside it is the one that was there.
+    visitor.sees("What this page is about.");
     // Whoever wants to can ask again.
     asks(&api, &mut visitor, "Why?", &answered()).await;
     visitor.find(the_panel()).says("The knee was swollen.");
+}
+
+/// Nobody could read above the field where a question goes, so there is none until the API says so.
+#[tokio::test]
+async fn a_panel_that_the_api_says_nothing_about_opens_with_the_reason_and_loses_nothing() {
+    let (api, server) = practice().await;
+    let mut visitor = server.signed_in("clinician");
+    visitor.takes_pieces();
+    visitor.open("/day").await;
+    for status in [403, 404, 500, 501, 503] {
+        api.says("GET", TOOLS, status, &problem(status));
+        visitor.press(the_button()).await;
+        let panel = visitor.find(the_panel());
+        panel.says("The assistant could not be reached");
+        // There is no field, so what helps is not to ask again.
+        panel.says("Close the assistant and open it again");
+        panel.says("Charts, the schedule and orders are unaffected.");
+        visitor.finds_no(QUESTION);
+        visitor.does_not_see("Ask about the record in front of you.");
+        visitor.sees("What this page is about.");
+        visitor.press(the_cross()).await;
+        visitor.finds_no(the_panel());
+    }
+    // It opens as ever when the API is there again.
+    api.answers("GET", TOOLS, &tools(json!({})));
+    visitor.press(the_button()).await;
+    let panel = visitor.find(the_panel());
+    panel.says("Ask about the record in front of you.");
+    panel.says("What it can reach here (2)");
+    visitor.does_not_see("The assistant could not be reached");
+    asks(&api, &mut visitor, "Why?", &answered()).await;
+    visitor.press(the_cross()).await;
+    // The conversation stands there also when it cannot go on.
+    api.is_silent("GET", TOOLS);
+    visitor.press(the_button()).await;
+    let panel = visitor.find(the_panel());
+    panel.says("The assistant could not be reached");
+    panel.says("You asked: Why? The knee was swollen.");
+    visitor.finds_no(QUESTION);
+}
+
+/// Whoever has pressed the button goes on writing in the page, and the panel takes the focus when it opens.
+#[tokio::test]
+async fn a_panel_does_not_wait_for_an_api_that_says_nothing() {
+    let (_, server, _nobody) = slow_practice().await;
+    let mut visitor = server.signed_in("clinician");
+    let asked = Instant::now();
+    let opened = sent(&mut visitor, "/assistant/open", Some("")).await;
+    assert!(asked.elapsed() < Duration::from_secs(8));
+    assert!(
+        opened.contains("The assistant could not be reached"),
+        "{opened}"
+    );
+}
+
+#[tokio::test]
+async fn whoever_opens_the_panel_and_is_not_signed_in_any_more_is_sent_to_sign_in() {
+    let (api, server) = practice().await;
+    let mut visitor = server.signed_in("clinician");
+    visitor.takes_pieces();
+    visitor.open("/day").await;
+    api.says("GET", TOOLS, 401, &problem(401));
+    visitor.press(the_button()).await;
+    let address = visitor.address();
+    assert!(address.starts_with("/sign-in"), "{address}");
+    visitor.does_not_see("What this page is about.");
 }
 
 #[tokio::test]

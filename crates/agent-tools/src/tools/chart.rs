@@ -3,12 +3,21 @@
 //! It gives back records and never a statement about them. The model turns the question into a
 //! query, and what comes back is what is stored. When it goes wrong it finds nothing, and that
 //! shows, which no other tool for the practice can say of itself.
+//!
+//! Visits and appointments are those of the chart that is open. Without one they are those of many
+//! patients, and every card says whose it is.
+
+use std::collections::BTreeSet;
 
 use openrunic_schema::Day;
 use schemars::JsonSchema;
 use serde::{Deserialize, de::DeserializeOwned};
+use uuid::Uuid;
 
-use super::shared::{Card, Moment, Page, Retrieval, Terms, given, written};
+use super::{
+    providers::{Provider, providers},
+    shared::{Card, Moment, Nullable, Page, Retrieval, Terms, given, of_many, written},
+};
 use crate::{Context, Definition, Error, Principal, Request, Surface, Tier, Tool};
 
 const ID: &str = "chart.search";
@@ -58,7 +67,9 @@ enum Query {
         to: Option<Moment>,
         #[schemars(extend("enum" = ["proposed", "booked", "arrived", "fulfilled", "cancelled", "noshow"]))]
         status: Option<String>,
-        provider_id: Option<uuid::Uuid>,
+        // As much of the name as somebody has said.
+        #[schemars(length(min = 1, max = 128))]
+        provider: Option<String>,
     },
     Encounter {
         from: Option<Moment>,
@@ -80,6 +91,15 @@ struct Patient {
 struct Name {
     given: String,
     family: String,
+}
+
+/// Something that happened or will happen, and to whom. A time can be held for nobody yet.
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+struct Happening<Row> {
+    patient_id: Nullable<String>,
+    #[serde(flatten)]
+    row: Row,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -123,69 +143,125 @@ async fn search(query: Query, context: Context) -> Result<Retrieval<Card>, Error
                 ("birthDate", birth_date.map(|date| date.to_string())),
                 ("active", active.map(|active| active.to_string())),
             ]);
-            let named = !works_claims_only(context.principal());
-            let card = move |row| patient(row, named);
-            find(&context, "patient", "/bff/v0/patients", terms, card).await
+            let query_ran = format!("patient{}", written(&terms));
+            let page: Page<Patient> = ask(&context, PATIENTS, terms).await?;
+            let cards = page.data.into_iter().map(|row| patient(row, &context));
+            let found = Retrieval::new(query_ran, page.page.total, cards.collect());
+            Ok(found.without(page.left_out))
         }
         Query::Appointment {
             from,
             to,
             status,
-            provider_id,
+            provider,
         } => {
+            let mut with = None;
+            if let Some(name) = &provider {
+                let named = providers(ID, name, |_| true, &context).await?;
+                let [provider] = named.as_slice() else {
+                    // Nothing says which of them is meant, so these people are the answer.
+                    let cards: Vec<_> = named.iter().map(Provider::card).collect();
+                    let query_ran = format!("provider={name}");
+                    return Ok(Retrieval::new(query_ran, cards.len(), cards));
+                };
+                with = Some(provider.id);
+            }
+            // Whoever asks from a moment on wants to know what comes next, and everybody else what was last.
+            let order = if from.is_some() { "asc" } else { "desc" };
             let terms = given([
                 ("from", from.map(|from| from.to_string())),
                 ("to", to.map(|to| to.to_string())),
                 ("status", status),
-                ("providerId", provider_id.map(|id| id.to_string())),
+                ("provider", provider),
+                ("order", Some(order.to_owned())),
             ]);
-            find(
-                &context,
-                "appointment",
-                "/bff/v0/appointments",
-                terms,
-                appointment,
-            )
-            .await
+            let path = "/bff/v0/appointments";
+            find(&context, "appointment", path, terms, with, appointment).await
         }
         Query::Encounter { from, to } => {
             let terms = given([
                 ("from", from.map(|from| from.to_string())),
                 ("to", to.map(|to| to.to_string())),
+                ("order", Some("desc".to_owned())),
             ]);
-            find(
-                &context,
-                "encounter",
-                "/bff/v0/encounters",
-                terms,
-                encounter,
-            )
-            .await
+            let path = "/bff/v0/encounters";
+            find(&context, "encounter", path, terms, None, encounter).await
         }
     }
 }
 
-/// Asks for records of one kind and puts each on a card.
-async fn find<Row: DeserializeOwned + JsonSchema>(
+const PATIENTS: &str = "/bff/v0/patients";
+
+/// Asks the API for a list.
+async fn ask<Row: DeserializeOwned + JsonSchema>(
     context: &Context,
-    kind: &str,
     path: &str,
     terms: Terms,
-    card: impl Fn(Row) -> Card + Send,
-) -> Result<Retrieval<Card>, Error> {
-    let query_ran = format!("{kind}{}", written(&terms));
-    let mut query = vec![("pageSize", MOST_ROWS.to_string())];
+) -> Result<Page<Row>, Error> {
+    let mut query = of_many(MOST_ROWS);
     query.extend(terms.into_iter().map(|(name, value)| match name {
         // Two things the API calls by another name than the person who reads the query back.
         "text" => ("q", value),
         "status" => (name, value.to_uppercase()),
         _ => (name, value),
     }));
-    let page: Page<Row> = context
-        .read(ID, "a list", Request::get(path, query))
-        .await?;
-    let cards = page.data.into_iter().map(card).collect();
-    Ok(Retrieval::new(query_ran, page.page.total, cards))
+    let list = Request::get(path, query);
+    context.read(ID, "a list", list).await
+}
+
+/// Asks for what happens to patients and puts each on a card. Beside an open chart that is what happens to this one, and
+/// nobody has to be told whose it is.
+async fn find<Row: DeserializeOwned + JsonSchema>(
+    context: &Context,
+    kind: &str,
+    path: &str,
+    mut terms: Terms,
+    provider: Option<Uuid>,
+    card: fn(Row) -> Card,
+) -> Result<Retrieval<Card>, Error> {
+    let chart = context.principal().chart;
+    let of = if chart.is_some() {
+        " of the open chart"
+    } else {
+        ""
+    };
+    let query_ran = format!("{kind}{of}{}", written(&terms));
+    // The API goes by numbers.
+    terms.retain(|(name, _)| *name != "provider");
+    terms.extend(provider.map(|provider| ("providerId", provider.to_string())));
+    terms.extend(chart.map(|chart| ("patientId", chart.to_string())));
+    let page: Page<Happening<Row>> = ask(context, path, terms).await?;
+    let people = match chart {
+        Some(_) => Vec::new(),
+        None => people(context, &page.data).await?,
+    };
+    let cards = page.data.into_iter().map(|Happening { patient_id, row }| {
+        let card = card(row);
+        match patient_id.0 {
+            Some(id) if chart.is_none() => {
+                let theirs = people.iter().find(|person| person.id == id);
+                let name = theirs.map(|person| called(person, context));
+                card.of(name.as_deref().unwrap_or("somebody at another site"))
+            }
+            _ => card,
+        }
+    });
+    Ok(Retrieval::new(query_ran, page.page.total, cards.collect()).without(page.left_out))
+}
+
+/// Everybody whom these are about. The API leaves out who is registered at another site and has nothing to do with whoever
+/// asks.
+async fn people<Row>(context: &Context, rows: &[Happening<Row>]) -> Result<Vec<Patient>, Error> {
+    let ids: BTreeSet<_> = rows
+        .iter()
+        .filter_map(|row| row.patient_id.0.as_deref())
+        .collect();
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ids = ids.into_iter().collect::<Vec<_>>().join(",");
+    let page: Page<Patient> = ask(context, PATIENTS, vec![("ids", ids)]).await?;
+    Ok(page.data)
 }
 
 /// Whether this person works claims and not charts. Then a patient is a number and a date of birth,
@@ -196,12 +272,18 @@ fn works_claims_only(principal: &Principal) -> bool {
     is("biller") && !is("clinician")
 }
 
-fn patient(row: Patient, named: bool) -> Card {
-    let label = if named {
-        format!("{}, {}", row.name.family, row.name.given)
-    } else {
+/// What a patient goes by for whoever asks.
+fn called(row: &Patient, context: &Context) -> String {
+    if works_claims_only(context.principal()) {
         row.mrn.clone()
-    };
+    } else {
+        format!("{}, {}", row.name.family, row.name.given)
+    }
+}
+
+fn patient(row: Patient, context: &Context) -> Card {
+    let named = !works_claims_only(context.principal());
+    let label = called(&row, context);
     Card::new("Patient", row.id, "mrn", &label)
         .with("Medical record number", row.mrn)
         .with("Date of birth", row.birth_date)

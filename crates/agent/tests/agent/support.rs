@@ -339,6 +339,19 @@ pub struct Asked {
     pub body: Value,
 }
 
+impl Asked {
+    /// What an answer to this is counted as when the endpoint does not say what it came to: a token for
+    /// every two bytes that were sent, and as much written as it was allowed to write.
+    pub fn at_most(&self) -> Usage {
+        let mut headers = self.headers.iter();
+        let length = headers.find_map(|header| header.strip_prefix("content-length: "));
+        Usage {
+            input_tokens: length.unwrap().parse::<u64>().unwrap().div_ceil(2),
+            output_tokens: self.body["max_tokens"].as_u64().unwrap(),
+        }
+    }
+}
+
 impl Listening {
     /// Answers each request with the next of these, and hangs up on whoever asks after the last.
     pub async fn new(answers: Vec<Vec<u8>>) -> Self {

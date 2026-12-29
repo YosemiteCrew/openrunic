@@ -3,7 +3,8 @@
 use std::sync::Arc;
 
 use openrunic_agent_tools::{
-    ALLOWLIST, ApiClient, Context, Credential, Principal, Registry, Tier, Tool, catalogue,
+    ALLOWLIST, ApiClient, Context, Credential, Error as ToolError, Principal, Registry, Tier, Tool,
+    catalogue,
 };
 use openrunic_schema::Instant;
 use serde_json::{Value, json};
@@ -13,7 +14,7 @@ use uuid::Uuid;
 use crate::{
     ApprovalError, AuditSink, Capabilities, Misconfigured, ModelClient, ModelSettings, Outcome,
     Settings, SigningKey, Turn, TurnEvents,
-    approval::Approvals,
+    approval::{Approvals, Pending, UNKNOWN},
     audit::{Called, Decision, Via},
     budget::Budget,
     hash::hash_of,
@@ -145,12 +146,14 @@ impl Assistant {
     /// Makes a change a person has confirmed, with the request the screens would send, as that person.
     /// What comes back is what the API answered.
     ///
-    /// Let it run to its end. Dropped in between, it may have made the change and not written that down.
+    /// That they confirmed it is written down before anything is asked of the API, and what became of it
+    /// once that is known. Let it run to its end. Dropped in between, it may have made the change and
+    /// written down only the first.
     ///
     /// # Errors
     ///
-    /// When the confirmation does not hold, when the API does not make the change, or when it cannot be
-    /// written down.
+    /// When the confirmation does not hold, when the API does not make the change or does not say whether
+    /// it did, or when one of the two cannot be written down. Without the first nothing is changed.
     pub async fn approve(
         &self,
         confirmation: Confirmation,
@@ -186,29 +189,43 @@ impl Assistant {
             }
         };
 
-        let change = pending.change;
+        let Pending {
+            run,
+            tool,
+            arguments,
+            change,
+            ..
+        } = pending;
+        let run = run.to_string();
         let context = Context::new(approver, credential, Arc::clone(&parts.api));
-        let made = context.call(change.commit.into()).await;
-        let affected = change.affects.iter().filter(|_| made.is_ok());
-        let made_or_not = Called {
-            tool: pending.tool,
-            arguments: pending.arguments,
-            count: usize::from(made.is_ok()),
-            ids: affected.map(|record| record.id.to_string()).collect(),
-            decision: Decision::Approved,
-            outcome: match made {
-                Ok(_) => Outcome::Success,
-                Err(_) => Outcome::Failure,
-            },
-            more: json!({
-                "proposalKind": change.kind,
-                "approverUserId": context.principal().user,
-                "approvedAt": now.as_millisecond(),
-            }),
+        let entry = |mode, answered: Option<&Result<Value, ToolError>>| {
+            let is_made = matches!(answered, Some(Ok(_)));
+            let failed = answered.and_then(|answer| answer.as_ref().err());
+            let affected = change.affects.iter().filter(|_| is_made);
+            self.via(&run, context.principal(), mode).called(Called {
+                tool,
+                arguments: arguments.clone(),
+                count: usize::from(is_made),
+                ids: affected.map(|record| record.id.to_string()).collect(),
+                decision: Decision::Approved,
+                outcome: match failed {
+                    None => Outcome::Success,
+                    Some(_) => Outcome::Failure,
+                },
+                more: json!({
+                    "proposalKind": change.kind,
+                    "approverUserId": context.principal().user,
+                    "approvedAt": now.as_millisecond(),
+                    // An entry stays as it is for good, so it says when nobody knew.
+                    "mayHaveBeenMade": failed.filter(|error| error.may_have_been_done()).map(|_| true),
+                }),
+            })
         };
-        let run = pending.run.to_string();
-        let via = self.via(&run, context.principal(), "execute");
-        audit.record(via.called(made_or_not)).await?;
+        // The change is kept in a transaction of its own. If this came only after it, a program that stops in
+        // between would leave a change of which nobody could say who confirmed it.
+        audit.record(entry("propose", None)).await?;
+        let made = context.call(change.commit.into()).await;
+        audit.record(entry("execute", Some(&made))).await?;
         made.map_err(ApprovalError::NotSaved)
     }
 
@@ -224,7 +241,7 @@ impl Assistant {
         audit: &dyn AuditSink,
     ) -> Result<(), ApprovalError> {
         let discarded = self.0.approvals.discard(proposal, principal.practice);
-        let pending = discarded.ok_or(ApprovalError::Refused("unknown-proposal"))?;
+        let pending = discarded.ok_or(ApprovalError::Refused(UNKNOWN))?;
         let rejected = Called {
             tool: pending.tool,
             arguments: pending.arguments,

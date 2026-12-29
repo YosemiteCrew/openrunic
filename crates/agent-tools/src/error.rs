@@ -23,7 +23,7 @@ pub enum Error {
     },
     /// The API answered with something that is not JSON.
     NotJson(serde_json::Error),
-    /// The API at this address could not be asked.
+    /// The API at this address could not be asked, or its answer did not arrive.
     Unreachable(String, Box<dyn error::Error + Send + Sync>),
     /// The API refused, or failed.
     Refused {
@@ -92,6 +92,18 @@ impl Error {
                 | Self::OtherOrganisation(_)
                 | Self::OtherChart(_)
                 | Self::OtherEncounterChart { .. }
+        )
+    }
+
+    /// Whether the API may have done what it was asked to all the same.
+    ///
+    /// An answer that got lost or that nobody can read does not say, and an API that failed may have done
+    /// so after it had kept a change. Somebody who takes that for a refusal makes the change a second time.
+    #[must_use]
+    pub const fn may_have_been_done(&self) -> bool {
+        matches!(
+            self,
+            Self::NotJson(_) | Self::Unreachable(..) | Self::Refused { status: 500.., .. }
         )
     }
 }

@@ -117,13 +117,13 @@ async fn asks(visitor: &mut Visitor, question: &str) {
 }
 
 /// What the browser gets for a question, as it is sent.
-async fn pieces(visitor: &mut Visitor) -> String {
+async fn pieces(visitor: &mut Visitor, question: &str) -> String {
     let request = Request::post("/staff")
         .header("sec-fetch-site", "same-origin")
         .header("content-type", "application/x-www-form-urlencoded")
         .header("x-openrunic-stream", "1");
     let answer = visitor
-        .send(request.body("question=Why".to_owned()).unwrap())
+        .send(request.body(format!("question={question}")).unwrap())
         .await;
     String::from_utf8(answer.into_body()).unwrap()
 }
@@ -343,6 +343,8 @@ async fn nobody_is_asked_nothing() {
     visitor.open("/staff").await;
     asks(&mut visitor, " \n ").await;
     visitor.sees("Ask something.");
+    // The program has the page already, with whatever somebody has written on it.
+    assert_eq!(pieces(&mut visitor, "+%0D%0A+").await, "");
     assert!(api.asked().is_empty());
 }
 
@@ -374,7 +376,7 @@ async fn the_question_is_on_the_page_before_the_api_has_said_anything() {
             finished("failed"),
         ],
     );
-    let said = pieces(&mut server.signed_in("clinician")).await;
+    let said = pieces(&mut server.signed_in("clinician"), "Why").await;
     let place = |text: &str| {
         said.find(text)
             .unwrap_or_else(|| panic!("{text} is not in {said}"))
@@ -393,7 +395,7 @@ async fn words_are_text_while_they_arrive_as_well() {
     let picture = [words("It"), words(" <img"), words(" src=\"/x\">")];
     let end = [sources(&["Visit"]), finished("completed")];
     says(&api, &[picture.as_slice(), &end].concat());
-    let said = pieces(&mut server.signed_in("clinician")).await;
+    let said = pieces(&mut server.signed_in("clinician"), "Why").await;
     for added in [" &lt;img", " src=&quot;/x&quot;&gt;"] {
         let piece = format!("data-how=\"append\">{added}</template>");
         assert!(said.contains(&piece), "{piece}: {said}");
@@ -407,7 +409,7 @@ async fn words_that_change_nothing_about_the_end_are_sent_only_once() {
     let mut events = vec![words("It"); 200];
     events.extend([sources(&["Visit"]), finished("completed")]);
     says(&api, &events);
-    let said = pieces(&mut server.signed_in("clinician")).await;
+    let said = pieces(&mut server.signed_in("clinician"), "Why").await;
     // The turn and the sentence about it: at the beginning, after the first word and after the records.
     assert!(said.matches("data-when=\"stopped\"").count() <= 6, "{said}");
     assert_eq!(

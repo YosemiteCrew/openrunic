@@ -3,7 +3,10 @@
 use std::collections::BTreeSet;
 
 use openrunic_agent_tools::catalogue;
-use openrunic_api_assistant::path::{TOOLS, TURNS};
+use openrunic_api_assistant::{
+    path::{TOOLS, TURNS},
+    turns::{LONGEST_MESSAGE, NewTurn},
+};
 use openrunic_api_portal::path::PATIENT;
 use openrunic_app_core::testing::{Role, Visitor};
 use serde_json::{Value, json};
@@ -69,7 +72,7 @@ async fn whoever_is_not_signed_in_any_more_signs_in_and_comes_back() {
 /// A question can be a long one, and nobody writes it twice because they had to sign in first.
 #[tokio::test]
 async fn a_question_outlives_the_session_it_was_typed_in() {
-    const QUESTION: &str = "What did the practice write down about my last visit?";
+    const QUESTION: &str = "Which vaccinations are on my record, and when did I get them?";
     let (api, server) = practice().await;
     let mut visitor = testina(&server).await;
     api.says("GET", PATIENT, 401, &problem(401));
@@ -325,16 +328,27 @@ async fn the_field_is_empty_and_can_be_used_while_an_answer_arrives() {
     assert!(places.into_iter().eq(conversation), "{said}");
 }
 
-/// The API refuses a longer one, and whoever has written it would only be told that there is no answer.
+/// The API refuses a longer one, and whoever has written it would only be told that there is no answer. A browser counts
+/// some signs twice and the API counts each of them once, so whatever the field takes the API takes as well.
 #[tokio::test]
 async fn a_question_can_be_as_long_as_the_api_takes_it() {
     let (api, server) = practice().await;
     let mut visitor = testina(&server).await;
     let field = visitor.find("Your question");
-    assert_eq!(field.attribute("maxlength"), Some("8000"));
-    let longest = "When? ".repeat(1333) + "a";
-    asks(&api, &mut visitor, &longest, &answered()).await;
-    assert_eq!(questions(&api)[0]["message"], longest);
+    let most = LONGEST_MESSAGE.to_string();
+    assert_eq!(field.attribute("maxlength"), Some(&*most));
+    let longest = [
+        "a".repeat(LONGEST_MESSAGE),
+        "\u{1f600}".repeat(LONGEST_MESSAGE / 2),
+    ];
+    for question in &longest {
+        asks(&api, &mut visitor, question, &answered()).await;
+    }
+    let asked: Vec<NewTurn> = questions(&api)
+        .into_iter()
+        .map(|question| openrunic_schema::read(question).unwrap())
+        .collect();
+    assert!(asked.iter().map(|asked| &asked.message).eq(&longest));
 }
 
 #[tokio::test]
@@ -379,7 +393,7 @@ async fn an_offer_puts_its_question_into_the_field_and_asks_nothing() {
     let (api, server) = practice().await;
     let mut visitor = server.signed_in("patient-portal");
     let visits = "When is my next appointment, and what is it for?";
-    let bills = "What is left to pay, and which visits is it for?";
+    let bills = "What is left to pay?";
     for (address, question) in [
         ("/assistant?about=visits", visits),
         ("/assistant?about=bills", bills),
@@ -588,6 +602,6 @@ async fn the_page_is_in_the_language_of_whoever_reads_it() {
     visitor.open("/assistant?about=bills").await;
     assert_eq!(
         visitor.find("Su pregunta").value(),
-        "¿Qué me queda por pagar y a qué visitas corresponde?"
+        "¿Qué me queda por pagar?"
     );
 }

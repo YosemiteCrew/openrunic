@@ -79,7 +79,7 @@ impl Budget {
         limits: &Limits,
         now: Instant,
     ) -> Result<Waiting, Refusal> {
-        if message.encode_utf16().count() > limits.input_characters {
+        if message.chars().count() > limits.input_characters {
             return Err(Refusal::MessageTooLong(limits.input_characters));
         }
         if turn >= limits.turns {

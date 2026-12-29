@@ -10,6 +10,7 @@ use openrunic_agent::{
     Assistant, ModelClient, ModelRequest, Parts, Pieces,
     testing::{ScriptedModel, Step},
 };
+use openrunic_agent_tools::ApiClient;
 use openrunic_api_assistant::{
     ThisApi, path,
     realtime::{Dictation, Minter, Minting, Wanted},
@@ -80,8 +81,17 @@ pub async fn practice(steps: Vec<Step>) -> Demo {
 
 /// The same with this model, and with dictation or without.
 pub async fn with(model: Arc<dyn ModelClient>, dictation: Option<Dictation>) -> Demo {
+    behind(model, dictation, |this_api| this_api).await
+}
+
+/// The same when there is something between the tools and this server.
+pub async fn behind(
+    model: Arc<dyn ModelClient>,
+    dictation: Option<Dictation>,
+    something: impl FnOnce(Arc<ThisApi>) -> Arc<dyn ApiClient>,
+) -> Demo {
     let this_api = ThisApi::new();
-    let api = Arc::clone(&this_api);
+    let api = something(Arc::clone(&this_api));
     let mut parts = Parts::read(local, api).unwrap().unwrap();
     parts.client = model;
     let mut all = openrunic_api_patients::routes();

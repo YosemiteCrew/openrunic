@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::{
-    Offered, arguments, body,
+    Offered, arguments, body, came_to,
     endpoint::{Decoder, Endpoint, Reading, refusal},
     halves::{self, Shown, joined},
     sent_name, shown_again,
@@ -209,23 +209,23 @@ impl Arrived {
         }
     }
 
-    /// Takes over what the answer has come to so far. It is given twice, and the second time may leave
-    /// out what it said the first time.
-    fn count(&mut self, usage: Option<&Value>, ready: &mut VecDeque<Piece>) {
+    /// Notes what the answer has come to so far. It is given twice, and the second time may leave out
+    /// what it said the first time, or say 0 for what was read.
+    fn count(&mut self, usage: Option<&Value>) {
         let count = |name| usage?.get(name)?.as_u64();
         let read = [
             "input_tokens",
             "cache_creation_input_tokens",
             "cache_read_input_tokens",
         ];
-        let read: Vec<_> = read.into_iter().filter_map(count).collect();
-        if !read.is_empty() {
-            self.usage.input_tokens = read.into_iter().fold(0, u64::saturating_add);
+        let read = read.into_iter().filter_map(count);
+        let read = read.fold(0, u64::saturating_add);
+        if read > 0 {
+            self.usage.input_tokens = read;
         }
         if let Some(wrote) = count("output_tokens") {
             self.usage.output_tokens = wrote;
         }
-        ready.push_back(Piece::Usage(self.usage));
     }
 
     fn show(&mut self, text: &str, ready: &mut VecDeque<Piece>) {
@@ -241,7 +241,12 @@ impl Decoder for Arrived {
         let event = halves::read(data)
             .map_err(|_| ModelError::Unreadable("part of it is not what the format allows"))?;
         match event {
-            Event::MessageStart { message } => self.count(message.get("usage"), ready),
+            // This is from before anything was written, and an answer that breaks off has cost more. So it
+            // is only handed on with what comes at the end, and what it says was written counts for nothing.
+            Event::MessageStart { message } => {
+                self.count(message.get("usage"));
+                self.usage.output_tokens = 0;
+            }
             Event::ContentBlockStart {
                 index,
                 content_block,
@@ -274,7 +279,8 @@ impl Decoder for Arrived {
                 if let Some(reason) = delta.get("stop_reason").and_then(Value::as_str) {
                     self.reason = Some(reason.to_owned());
                 }
-                self.count(Some(&usage), ready);
+                self.count(Some(&usage));
+                ready.extend(came_to(self.usage));
             }
             Event::MessageStop => self.over = true,
             Event::Error { error } => return Err(refusal(None, &error)),

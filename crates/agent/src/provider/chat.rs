@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{
-    Offered, arguments, body,
+    Offered, arguments, body, came_to,
     endpoint::{Decoder, Endpoint, Reading, refusal},
     halves::{self, Shown, joined},
     sent_name, shown_again,
@@ -40,7 +40,7 @@ impl ChatCompletions {
             async move { self.endpoint.open(&body, || Arrived::new(request)).await }
         };
         // Without being asked for it an endpoint does not say what an answer came to, and then the
-        // budget would count nothing. One that does not know the question may refuse it, and is asked
+        // budget can only count a guess. One that does not know the question may refuse it, and is asked
         // without.
         match ask(true).await {
             Err(ModelError::Refused {
@@ -261,13 +261,11 @@ impl Decoder for Arrived {
             }
             self.reason = choice.finish_reason.or(self.reason.take());
         }
-        if chunk.usage.is_object() {
-            let count = |name| chunk.usage.get(name).and_then(Value::as_u64);
-            ready.push_back(Piece::Usage(Usage {
-                input_tokens: count("prompt_tokens").unwrap_or_default(),
-                output_tokens: count("completion_tokens").unwrap_or_default(),
-            }));
-        }
+        let count = |name| chunk.usage.get(name).and_then(Value::as_u64);
+        ready.extend(came_to(Usage {
+            input_tokens: count("prompt_tokens").unwrap_or_default(),
+            output_tokens: count("completion_tokens").unwrap_or_default(),
+        }));
         Ok(false)
     }
 

@@ -175,7 +175,8 @@ pub struct Source {
     pub untrusted: bool,
 }
 
-/// What a turn took.
+/// What a turn took. Where the model does not say how much it read and wrote, this is a guess on the high
+/// side.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Usage {

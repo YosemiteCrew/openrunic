@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use crate::{Misconfigured, ModelClient, ModelSettings, Offer, Provider};
+use crate::{Misconfigured, ModelClient, ModelSettings, Offer, Piece, Provider, Usage};
 use {chat::ChatCompletions, messages::Messages};
 
 /// A client for the endpoint somebody configured.
@@ -61,6 +61,14 @@ fn body(mut fields: Value) -> Value {
         fields.retain(|_, value| !value.is_null());
     }
     fields
+}
+
+/// What an endpoint says that an answer came to, when it has counted. One that says 0 for what it read or
+/// for what it wrote has not, and neither has one that leaves it out: there is always a question and an
+/// answer.
+fn came_to(usage: Usage) -> Option<Piece> {
+    let is_counted = usage.input_tokens > 0 && usage.output_tokens > 0;
+    is_counted.then_some(Piece::Usage(usage))
 }
 
 /// What a tool is sent, once all of it has arrived. A model that has nothing to say about it sends

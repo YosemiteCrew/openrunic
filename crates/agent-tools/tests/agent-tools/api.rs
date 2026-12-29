@@ -284,6 +284,34 @@ async fn an_address_that_asks_for_encryption_is_not_asked_without() {
 }
 
 #[test]
+fn only_a_refusal_says_that_nothing_was_done() {
+    let refused = |status| Error::Refused {
+        status,
+        method: Method::Post,
+        path: "/bff/v0/appointments".to_owned(),
+    };
+    let not_json = serde_json::from_str::<Value>("<html>").unwrap_err();
+    for (error, may_have_been_done) in [
+        (refused(307), false),
+        (refused(403), false),
+        (refused(409), false),
+        (refused(499), false),
+        (refused(500), true),
+        (refused(504), true),
+        (Error::NotJson(not_json), true),
+        (
+            Error::Unreachable("this server".to_owned(), "it took too long".into()),
+            true,
+        ),
+        // These are said before anybody is asked.
+        (Error::Arguments("appointments.propose"), false),
+        (Error::Failed("There is no such time.".to_owned()), false),
+    ] {
+        assert_eq!(error.may_have_been_done(), may_have_been_done, "{error}");
+    }
+}
+
+#[test]
 fn a_credential_does_not_print() {
     let shown = format!("{:?}", Credential::new("Bearer caller-token"));
     assert_eq!(shown, "Credential");

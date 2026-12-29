@@ -2,6 +2,7 @@
 
 use std::{fmt, str::FromStr};
 
+use jiff::SignedDuration;
 use openrunic_schema::Instant;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -101,9 +102,13 @@ impl<Row> Owned<Row> {
 
 /// One page of a list, as the API gives it.
 #[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct Page<Row> {
     pub data: Vec<Row>,
     pub page: Extent,
+    /// How many more there are in charts and accounts that are closed to whoever asks. Only a question about many
+    /// patients has an answer to that.
+    pub left_out: Option<usize>,
 }
 
 /// How much there is beyond a page.
@@ -150,6 +155,13 @@ impl Card {
         }
     }
 
+    /// The same card, and whose record it is. The label says it as well, because that is all that whoever reads the answer
+    /// sees of a card.
+    pub fn of(mut self, patient: &str) -> Self {
+        self.label = cut(&format!("{patient}: {}", self.label), 256);
+        self.with("Patient", patient)
+    }
+
     /// The same card with one more line on it.
     pub fn with(mut self, name: &str, value: impl ToString) -> Self {
         self.fields.push(Field {
@@ -173,6 +185,9 @@ pub(super) fn cut(text: &str, most: usize) -> String {
     text.chars().take(most).collect()
 }
 
+/// The longest an appointment can be. One that began this long before a moment may still go on then.
+pub(super) const LONGEST_APPOINTMENT: SignedDuration = SignedDuration::from_hours(24);
+
 /// Records that were found.
 ///
 /// How many there are is given next to how many are shown, because nobody can tell a complete
@@ -185,6 +200,10 @@ pub(super) struct Retrieval<Row> {
     query_ran: String,
     total: usize,
     shown: usize,
+    /// How many more there are in charts and accounts that whoever asks cannot open. They are not in the total. The model
+    /// has nothing but the name of this to go by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    closed_to_this_person: Option<usize>,
     rows: Vec<Row>,
 }
 
@@ -194,9 +213,25 @@ impl<Row> Retrieval<Row> {
             query_ran: query_ran.into(),
             total,
             shown: rows.len(),
+            closed_to_this_person: None,
             rows,
         }
     }
+
+    /// The same, and how many more there are in charts and accounts that are closed to whoever asks.
+    pub fn without(mut self, left_out: Option<usize>) -> Self {
+        self.closed_to_this_person = left_out.filter(|left_out| *left_out > 0);
+        self
+    }
+}
+
+/// What a question about many patients begins with. One closed chart would keep the others back as well, so the API is
+/// asked for the open ones and for how many are left out.
+pub(super) fn of_many(most_rows: usize) -> Terms {
+    vec![
+        ("pageSize", most_rows.to_string()),
+        ("leaveOutClosed", true.to_string()),
+    ]
 }
 
 /// What is asked for, as names and values.

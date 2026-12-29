@@ -17,9 +17,14 @@ takes all of it in with `beside`.
 
 ## What somebody would otherwise undo
 
-**A practice without an assistant sees nothing of it.** Every page asks the API whether there is one. Anything but an
-answer that can be read counts as no: the page is drawn without a button that is grey, a gap or a word about it, and it
-does not fail.
+**A practice without an assistant sees nothing of it.** Every page asks the API whether there is one, and waits for two
+seconds at most. When the API says that there is none, or that this person may not use it, the page is drawn without a
+button that is grey, a gap or a word about it. Somebody whose role has none of its tools is such a person: an answer is
+only shown with the records it was drawn from, and for them it could not read any.
+
+**No answer is not the same as none.** When the API is too slow, or says something that cannot be read, the page has the
+two places for the assistant with nothing in them. Whoever begins with such a page sees nothing of an assistant either.
+Whoever has a conversation open keeps it, because the program in the browser leaves alone what is in the two places.
 
 **The panel has no address.** Everything else in this app has one. The panel is beside every page, so it would have to
 be a part of every address, and a link that somebody passes on would open it for them. The program in the browser
@@ -37,7 +42,15 @@ every question without the program.
 
 **Closing the panel ends the voice and loses nothing.** What is left of it is hidden. It has the conversation and the
 form with whatever somebody has begun to ask, about the same chart, because the program keeps what is typed only as long
-as the form is the same. It has no microphone and no voice, because neither may go on without the words beside it.
+as the form is the same. An answer that is being written goes on in it, and is whole when the panel is opened again. It
+has no microphone and no voice, because neither may go on without the words beside it.
+
+**An assistant that cannot be reached takes no page away.** Somebody may have a text there that is not saved. A question
+without an answer is a turn that has failed, and the panel opens with the sentence that says so. It waits for the API for
+two seconds at most, as every page does: whoever has pressed the button goes on writing, and the panel takes the focus
+when it opens. It has no field then, because nobody could say above it where a question goes. The conversation stands
+there all the same. What somebody has begun to ask is there again when they close the panel and open it once the API
+answers. Only whoever is not signed in any more gets another page.
 
 **The panel is as high as the window.** Beside a chart that is longer than that, the field would otherwise stand at the
 end of the page and the answer at its beginning. It is scrolled from its end, with `column-reverse`, so that the newest
@@ -46,7 +59,8 @@ words stay in view without a program that scrolls. For that everything in it is 
 **The chart comes from the address.** The API is told which chart is open. Only an address with a patient in it says so.
 A visit has a patient too, but its address does not name them, and nobody guesses where an answer may look. The panel
 says that questions are about that chart and not that answers are limited to it: a tool that looks for a patient finds
-everybody whom the person may see.
+everybody whom the person may see. Visits and appointments are those of the open chart alone. Without one, each of them
+says whose it is.
 
 **Every question only asks to read.** A change that the assistant proposes all the same is shown as a draft, and there is
 nothing to press on it. ADR-0005 wants the records read again before a person approves a change, and no page does that

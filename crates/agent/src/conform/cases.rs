@@ -59,7 +59,7 @@ const MALFORMED_ARGUMENTS: Family = Family {
     name: "malformed-arguments",
     required: false,
     assess: |answer, _| {
-        let bad = "No repair. The loop fails closed to the deterministic path here.";
+        let bad = "No repair. A call that the model gets wrong fails, and that question may go without an answer.";
         either(
             calls(answer, "probe.count"),
             "Repaired on the first retry.",

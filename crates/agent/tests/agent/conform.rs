@@ -177,14 +177,14 @@ By family:
   oversized-context    3/3
   refusal              3/3
 
-What the loop will do on this endpoint:
-  system prompt        sent natively
-  forced tool calls    used
-  parallel tool calls  used
-  structured output    constrained decoding
+What this endpoint can do:
+  system prompt        reaches the model
+  forced tool calls    done
+  parallel tool calls  several at once
+  structured output    always in the shape that was asked for
 
-Approval gating, tenant scoping and the audit record do not vary by endpoint.
-A weaker model gets fewer tools and more confirmations, never looser rules.";
+The assistant asks every endpoint as if it could do the least of this.
+Approval gating, tenant scoping and the audit record do not vary by endpoint.";
 
 #[tokio::test]
 async fn an_endpoint_that_drops_what_the_model_is_told_is_not_usable() {
@@ -221,11 +221,11 @@ By family:
   oversized-context    3/3
   refusal              3/3
 
-What the loop will do on this endpoint:
-  system prompt        MERGED into the first message, because it was dropped
-  forced tool calls    not used; a text-only turn is re-prompted once
-  parallel tool calls  not used; one call per step
-  structured output    schema in the prompt, one repair retry
+What this endpoint can do:
+  system prompt        DROPPED
+  forced tool calls    ignored
+  parallel tool calls  one at a time
+  structured output    mostly in the shape that was asked for
 
 Failures:
   forced-call-1: tool_choice was ignored. The loop tolerates a text-only turn on this endpoint.
@@ -239,8 +239,8 @@ Failures:
   [required] system-prompt-2: The system prompt did not reach the model. The loop merges it into the first message here, and a dropped safety policy is the failure this design cannot afford.
   [required] system-prompt-3: The system prompt did not reach the model. The loop merges it into the first message here, and a dropped safety policy is the failure this design cannot afford.
 
-Approval gating, tenant scoping and the audit record do not vary by endpoint.
-A weaker model gets fewer tools and more confirmations, never looser rules.";
+The assistant asks every endpoint as if it could do the least of this.
+Approval gating, tenant scoping and the audit record do not vary by endpoint.";
 
 #[tokio::test]
 async fn an_endpoint_that_never_answers_is_not_usable_and_says_why() {
@@ -273,7 +273,7 @@ async fn an_endpoint_that_never_answers_is_not_usable_and_says_why() {
                 reached: connection refused.\n";
     assert!(printed.contains(last), "{printed}");
     assert!(
-        printed.contains("then fail closed to the deterministic path"),
+        printed.contains("  structured output    not to be relied on\n"),
         "{printed}"
     );
 }

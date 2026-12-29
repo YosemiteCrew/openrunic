@@ -52,7 +52,8 @@ async fn a_turn_is_one_entry_with_everything_that_can_be_proved_later() {
             "decision": "auto",
             "purposeOfUse": "TREAT",
             "promptTemplateId": "agent.reader",
-            "promptTemplateVersion": "1",
+            "promptTemplateVersion": "2",
+            "startedAt": "2026-03-02T09:00:00.000Z",
             "systemPromptHash": SYSTEM,
             "toolManifestVersion": TOOLS,
             "transcriptHash": TRANSCRIPT,
@@ -90,8 +91,8 @@ async fn a_turn_is_one_entry_with_everything_that_can_be_proved_later() {
 
 // Worked out apart from this code. They are what makes an old entry and a text somebody kept fit
 // together, so they stay what they are.
-const SYSTEM: &str = "e34a90110c9c503cd8e32c2b22f3c8a69e422dda4aa8b767fa67f0ee391248c3";
-const TOOLS: &str = "5b52a4419667e52d";
+const SYSTEM: &str = "6bc2406e0d880873099f7c523d6666f00f152919f2ac955fbef59ff3f6c258ca";
+const TOOLS: &str = "be70fee572ffccfd";
 const TRANSCRIPT: &str = "d229c96321e3c0ee11cac1c107fe9db37a006f8a2b625ec787a89fc58e08bdd5";
 const ARGUMENTS: &str = "30287c70e652a2b3702ad5a1d6b0edfdf332895b24cd262e207a3c0eed66b655";
 

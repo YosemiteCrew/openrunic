@@ -67,6 +67,17 @@ fn medicine() -> Value {
     })
 }
 
+fn prescription() -> Value {
+    json!({
+        "id": "prescription-1",
+        "patientId": PATIENT,
+        "display": "Amoxicillin 500 mg oral capsule",
+        "sigText": "Take 1 capsule three times daily",
+        "status": "TRANSMITTED",
+        "writtenAt": "2026-08-30T10:00:00.000Z"
+    })
+}
+
 fn allergy() -> Value {
     json!({
         "id": "allergy-1",
@@ -92,6 +103,7 @@ fn blood_pressure() -> Value {
     json!({
         "id": "observation-1",
         "patientId": PATIENT,
+        "status": "FINAL",
         "display": "Systolic blood pressure",
         "valueNumber": 138,
         "valueText": null,
@@ -103,9 +115,10 @@ fn blood_pressure() -> Value {
 }
 
 /// The lists the API has, by the end of their path, and what the message calls each.
-const LISTS: [(&str, &str); 6] = [
+const LISTS: [(&str, &str); 7] = [
     ("problems", "problems"),
     ("medications/statements", "medications"),
+    ("medications/prescriptions", "prescriptions"),
     ("allergies", "allergies"),
     ("immunisations", "immunisations"),
     ("observations", "observations"),
@@ -117,6 +130,7 @@ fn answers(visit: Value, lists: Value) -> impl Fn(&Request) -> Value + Send + Sy
     let usual = json!({
         "problems": [problem()],
         "medications/statements": [medicine()],
+        "medications/prescriptions": [],
         "allergies": [allergy()],
         "immunisations": [vaccination()],
         "observations": [blood_pressure()],
@@ -159,6 +173,11 @@ async fn a_brief_holds_what_is_on_record_and_where_each_of_it_is() {
             list(
                 "medications/statements",
                 "status=ACTIVE pageSize=50 sort=reportedAt"
+            ),
+            // Which of them count beside that list is for the API to say.
+            list(
+                "medications/prescriptions",
+                "besideTheList=true pageSize=50 sort=writtenAt"
             ),
             list(
                 "allergies",
@@ -244,6 +263,7 @@ async fn a_brief_holds_what_is_on_record_and_where_each_of_it_is() {
                 section("recent-observations", card(
                     "Observation", "observation-1", "Systolic blood pressure", "display",
                     &[
+                        ("status", "FINAL"),
                         ("value", "138 mmHg"),
                         ("interpretationCode", "H"),
                         ("effectiveAt", "2026-08-01T10:00:00.000Z"),
@@ -261,6 +281,47 @@ async fn a_brief_holds_what_is_on_record_and_where_each_of_it_is() {
             ]
         })
     );
+}
+
+/// Whoever reads that there are no current medicines may prescribe a second time what was prescribed here.
+#[tokio::test]
+async fn what_was_prescribed_here_is_among_the_current_medicines() {
+    let lists = json!({ "medications/prescriptions": [prescription()] });
+    for (listed, count) in [(json!([]), 1), (json!([medicine()]), 2)] {
+        let lists = with(lists.clone(), json!({ "medications/statements": listed }));
+        let brief = brief(&chart(visit(), lists)).await.unwrap();
+        let section = &brief["sections"][1];
+        assert_eq!(
+            (&section["section"], &section["count"]),
+            (&json!("current-medications"), &json!(count))
+        );
+        let card = &section["items"][count - 1];
+        assert_eq!(card["label"], "Amoxicillin 500 mg oral capsule");
+        let shown = [
+            "sigText: Take 1 capsule three times daily",
+            "status: TRANSMITTED",
+            "writtenAt: 2026-08-30T10:00:00.000Z",
+        ];
+        assert_eq!(fields(card), shown);
+        assert_eq!(source(card), "MedicationRequest/prescription-1/display");
+    }
+}
+
+/// 210 mmHg that were written into the wrong chart are nobody's blood pressure.
+#[tokio::test]
+async fn what_was_never_measured_is_not_in_a_brief() {
+    let in_state = |status: &str| with(blood_pressure(), json!({ "status": status }));
+    for (status, count) in [
+        ("REGISTERED", 1),
+        ("PRELIMINARY", 1),
+        ("CORRECTED", 1),
+        ("CANCELLED", 0),
+        ("ENTERED_IN_ERROR", 0),
+    ] {
+        let lists = json!({ "observations": [in_state(status)] });
+        let brief = brief(&chart(visit(), lists)).await.unwrap();
+        assert_eq!(brief["sections"][4]["count"], count, "{status}");
+    }
 }
 
 #[tokio::test]
@@ -296,7 +357,11 @@ async fn a_line_that_nobody_filled_in_is_left_out() {
     assert_eq!(lines(2), ["criticality: HIGH"]);
     assert_eq!(
         lines(4),
-        ["value: 138", "effectiveAt: 2026-08-01T10:00:00.000Z"]
+        [
+            "status: FINAL",
+            "value: 138",
+            "effectiveAt: 2026-08-01T10:00:00.000Z"
+        ]
     );
 }
 
@@ -318,6 +383,35 @@ async fn an_observation_shows_what_was_measured_as_it_is_stored() {
         (
             with(blood_pressure(), json!({ "valueNumber": 0 })),
             Some("0 mmHg"),
+        ),
+        // Whoever reads only the number takes "<20" for 20.
+        (
+            with(
+                blood_pressure(),
+                json!({ "valueNumber": 20, "valueText": "<20" }),
+            ),
+            Some("20 (<20) mmHg"),
+        ),
+        (
+            with(
+                blood_pressure(),
+                json!({ "valueNumber": 20, "valueText": " 20.0" }),
+            ),
+            Some("20 mmHg"),
+        ),
+        (
+            with(
+                blood_pressure(),
+                json!({ "valueNumber": 20, "valueText": " " }),
+            ),
+            Some("20 mmHg"),
+        ),
+        (
+            with(
+                blood_pressure(),
+                json!({ "valueNumber": 20, "valueText": "20 mmHg" }),
+            ),
+            Some("20 mmHg"),
         ),
         // Written out, because an exponent is easily overlooked.
         (
@@ -387,6 +481,7 @@ async fn a_part_with_nothing_in_it_says_so() {
     let nothing = json!({
         "problems": [],
         "medications/statements": [],
+        "medications/prescriptions": [],
         "allergies": [],
         "immunisations": [],
         "observations": [],
@@ -421,6 +516,7 @@ async fn a_row_of_another_chart_ends_the_turn_whichever_list_it_is_in() {
     let usual = [
         problem(),
         medicine(),
+        prescription(),
         allergy(),
         vaccination(),
         blood_pressure(),
@@ -503,7 +599,7 @@ async fn an_encounter_that_changed_in_between_is_not_described() {
         error.to_string(),
         "The encounter changed while it was being read. Ask again for its current state."
     );
-    assert_eq!(api.calls().len(), 8);
+    assert_eq!(api.calls().len(), 9);
 
     let brief = brief(&changes_after(2)).await.unwrap();
     assert_eq!(brief["sourceVersion"], "2026-09-12T08:00:00.000Z");
@@ -515,6 +611,7 @@ async fn an_encounter_is_only_shown_while_its_chart_is_open() {
     let nothing = json!({
         "problems": [],
         "medications/statements": [],
+        "medications/prescriptions": [],
         "allergies": [],
         "immunisations": [],
         "observations": [],

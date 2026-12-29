@@ -10,7 +10,8 @@
 
 use std::{error, fmt, time::Duration};
 
-use url::{Host, Position, Url};
+use openrunic_schema::Place;
+use url::{Position, Url};
 
 use crate::Rate;
 
@@ -169,9 +170,9 @@ impl Settings {
         let spare = ModelSettings::read(&get, &SPARE)?;
         if spare.is_some_and(|spare| spare.leaves_deployment != model.leaves_deployment) {
             return Err(Misconfigured::new(
-                "The fallback endpoint has a different egress posture from the primary one. Failing \
-                 over from a local endpoint to a hosted one turns an outage into a breach, so it must \
-                 be configured and acknowledged as its own decision.",
+                "The fallback endpoint has a different egress posture from the primary one. Going \
+                 from a local endpoint to a hosted one because of an outage would be a breach. Name one \
+                 of the same kind, or leave it out: it is checked and not asked yet.",
             ));
         }
 
@@ -247,7 +248,12 @@ impl ModelSettings {
 
         Ok(Some(Self {
             provider,
-            leaves_deployment: leaves_deployment(get, names, address, is_local(&url))?,
+            leaves_deployment: leaves_deployment(
+                get,
+                names,
+                address,
+                Place::of(&url) <= Place::OwnNetwork,
+            )?,
             address: address.to_owned(),
             host: url[Position::BeforeHost..Position::AfterPort].to_owned(),
             model,
@@ -316,22 +322,6 @@ fn leaves_deployment(
             _ => format!("{egress} must be one of none, configured-baa, unreviewed."),
         },
     ))
-}
-
-/// Whether an address is on the practice's own network.
-///
-/// What cannot be shown to be is taken to be outside, and then the operator has to say something about
-/// it. The other way round, a public address could pass for one that needs no agreement.
-fn is_local(url: &Url) -> bool {
-    match url.host() {
-        Some(Host::Ipv4(address)) => address.is_loopback() || address.is_private(),
-        Some(Host::Ipv6(address)) => address.is_loopback(),
-        // A name without a dot is another container, or another machine in the same building.
-        Some(Host::Domain(name)) => {
-            !name.contains('.') || name.ends_with(".local") || name.ends_with(".internal")
-        }
-        None => false,
-    }
 }
 
 /// Why there is no assistant although somebody asked for one, as a sentence for the operator. It

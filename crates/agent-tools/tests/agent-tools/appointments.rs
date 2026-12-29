@@ -17,8 +17,19 @@ fn appointment(status: &str, start: &str, minutes: u32) -> Value {
     json!({ "id": OTHER_RECORD, "status": status, "start": start, "durationMinutes": minutes })
 }
 
+const COLLEAGUES: &str = "/bff/v0/users";
+
+fn colleague(id: &str, given: &str, status: &str) -> Value {
+    json!({ "id": id, "givenName": given, "familyName": "Testberg", "status": status })
+}
+
+/// The one who has the name in [`window`].
+fn boris() -> Value {
+    page([colleague(RECORD, "Boris", "ACTIVE")])
+}
+
 fn window(from: &str, to: &str, minutes: u16) -> Value {
-    json!({ "providerId": RECORD, "from": from, "to": to, "durationMinutes": minutes })
+    json!({ "provider": "Testberg", "from": from, "to": to, "durationMinutes": minutes })
 }
 
 const NINE: &str = "2026-09-01T09:00:00.000Z";
@@ -26,7 +37,7 @@ const HALF_PAST_TEN: &str = "2026-09-01T10:30:00.000Z";
 
 /// The times of day that are offered between nine and half past ten.
 async fn free(appointments: impl IntoIterator<Item = Value>) -> (Value, Vec<String>) {
-    let api = api([(SCHEDULE, page(appointments))]);
+    let api = api([(COLLEAGUES, boris()), (SCHEDULE, page(appointments))]);
     let sent = window(NINE, HALF_PAST_TEN, 30);
     let found = run(
         &tools::appointments_find_slots(),
@@ -44,7 +55,7 @@ async fn free(appointments: impl IntoIterator<Item = Value>) -> (Value, Vec<Stri
 #[tokio::test]
 async fn free_times_follow_from_what_is_booked() {
     let booked = appointment("BOOKED", "2026-09-01T09:15:00.000Z", 30);
-    let api = api([(SCHEDULE, page([booked]))]);
+    let api = api([(COLLEAGUES, boris()), (SCHEDULE, page([booked]))]);
     let sent = window(NINE, HALF_PAST_TEN, 30);
     let found = run(
         &tools::appointments_find_slots(),
@@ -55,15 +66,26 @@ async fn free_times_follow_from_what_is_booked() {
     .await;
     assert_eq!(
         asked(&api),
-        [format!(
-            "GET {SCHEDULE} pageSize=100 page=1 providerId={RECORD} \
-             from=2026-08-31T09:00:00.000Z to={HALF_PAST_TEN}"
-        )]
+        [
+            format!("GET {COLLEAGUES} isProvider=true pageSize=100 q=Testberg"),
+            format!(
+                "GET {SCHEDULE} pageSize=100 page=1 providerId={RECORD} \
+                 from=2026-08-31T09:00:00.000Z to={HALF_PAST_TEN}"
+            )
+        ]
     );
     assert_eq!(
         found.unwrap(),
         json!({
-            "queryRan": format!("provider={RECORD} from={NINE} to={HALF_PAST_TEN} minutes=30"),
+            "queryRan": format!("provider=Testberg from={NINE} to={HALF_PAST_TEN} minutes=30"),
+            // An answer is shown with the records it was drawn from, and this is what was looked at.
+            "providers": [{
+                "type": "User",
+                "id": RECORD,
+                "label": "Boris Testberg",
+                "fields": [],
+                "source": { "resourceType": "User", "resourceId": RECORD, "field": "familyName" }
+            }],
             "consideredCount": 1,
             "slots": [
                 { "start": "2026-09-01T09:45:00.000Z", "end": "2026-09-01T10:15:00.000Z" },
@@ -71,6 +93,125 @@ async fn free_times_follow_from_what_is_booked() {
             ]
         })
     );
+}
+
+/// Nobody types only the name that stands in the record, and the list finds more than that name.
+#[tokio::test]
+async fn a_colleague_is_found_by_the_name_that_people_say() {
+    let called = |id: &str, given: &str, family: &str| {
+        json!({
+            "id": id, "givenName": given, "familyName": family, "credential": "MD",
+            "status": "ACTIVE",
+        })
+    };
+    let boris = || vec![called(RECORD, "Boris", "Testberg")];
+    let several = || {
+        vec![
+            called(OTHER_RECORD, "Exampla", "Nguyen"),
+            called(RECORD, "Testo", "Ng"),
+            called(OTHER_RECORD, "Angela", "Young"),
+        ]
+    };
+    let one_has_left = || {
+        let left = json!({ "status": "DEACTIVATED" });
+        let mut colleagues = several();
+        colleagues[1] = with(colleagues[1].clone(), left);
+        colleagues
+    };
+    for (said, asks, colleagues, found) in [
+        ("Dr. Testberg", "Testberg", boris(), &["Boris Testberg"][..]),
+        ("dra Testberg", "Testberg", boris(), &["Boris Testberg"]),
+        (
+            "Prof.Dr. Testberg",
+            "Testberg",
+            boris(),
+            &["Boris Testberg"],
+        ),
+        (
+            "Testberg, Boris",
+            "Testberg Boris",
+            boris(),
+            &["Boris Testberg"],
+        ),
+        (
+            "B. testberg MD",
+            "B testberg MD",
+            boris(),
+            &["Boris Testberg"],
+        ),
+        (
+            "Dr. Testberg-Quill",
+            "Testberg Quill",
+            vec![called(RECORD, "Boris", "Testberg-Quill")],
+            &["Boris Testberg-Quill"],
+        ),
+        ("Dr. Ng", "Ng", several(), &["Testo Ng"]),
+        // The time of somebody else is no answer to that either.
+        ("Dr. Ng", "Ng", one_has_left(), &[]),
+        ("Nguy", "Nguy", several(), &["Exampla Nguyen"]),
+        // The words are in "Exampla" and "Testo", and nobody is called that.
+        ("pla", "pla", several(), &[]),
+        ("esto", "esto", several(), &[]),
+        // A title alone is all that was said.
+        ("Doctor", "Doctor", several(), &[]),
+    ] {
+        let api = api([(COLLEAGUES, page(colleagues)), (SCHEDULE, page([]))]);
+        let sent = with(window(NINE, HALF_PAST_TEN, 30), json!({ "provider": said }));
+        let tool = tools::appointments_find_slots();
+        let answer = run(&tool, testing::principal(), &api, sent).await;
+        let theirs = format!("GET {COLLEAGUES} isProvider=true pageSize=100 q={asks}");
+        assert_eq!(asked(&api)[0], theirs, "{said}");
+        let names = answer.map_or_else(
+            |_| Vec::new(),
+            |answer| {
+                let people = answer["providers"].as_array().unwrap().iter();
+                let name = |one: &Value| one["label"].as_str().unwrap().to_owned();
+                people.map(name).collect()
+            },
+        );
+        assert_eq!(names, found, "{said}");
+    }
+}
+
+/// In the schedule of somebody who does not exist every time is free, and in that of somebody who has left as well.
+#[tokio::test]
+async fn times_are_only_those_of_the_one_who_is_meant() {
+    let both = [
+        colleague(RECORD, "Boris", "ACTIVE"),
+        colleague(OTHER_RECORD, "Exampla", "INVITED"),
+    ];
+    let find = async |colleagues: Vec<Value>| {
+        let api = api([(COLLEAGUES, page(colleagues)), (SCHEDULE, page([]))]);
+        let sent = window(NINE, HALF_PAST_TEN, 30);
+        let tool = tools::appointments_find_slots();
+        let found = run(&tool, testing::principal(), &api, sent).await;
+        (found, asked(&api).len())
+    };
+    let (found, asked) = find(both.to_vec()).await;
+    let found = found.unwrap();
+    assert_eq!(asked, 1, "the schedule of neither was read");
+    assert_eq!(found["slots"], json!([]));
+    let names = [
+        &found["providers"][0]["label"],
+        &found["providers"][1]["label"],
+    ];
+    assert_eq!(names, ["Boris Testberg", "Exampla Testberg"]);
+    let reason = found["reason"].as_str().unwrap();
+    assert!(reason.contains("no times were looked for"), "{reason}");
+
+    let gone = |status| colleague(OTHER_RECORD, "Exampla", status);
+    for nobody in [vec![], vec![gone("SUSPENDED")], vec![gone("DEACTIVATED")]] {
+        let (found, asked) = find(nobody).await;
+        let error = found.unwrap_err();
+        assert!(error.to_string().starts_with("Nobody"), "{error}");
+        assert_eq!((error.code(), asked), ("AGENT_TOOL_FAILED", 1));
+    }
+    let [boris, exampla] = both;
+    let (found, asked) = find(vec![boris, gone("DEACTIVATED")]).await;
+    assert_eq!(asked, 2);
+    assert_eq!(found.unwrap()["slots"].as_array().unwrap().len(), 5);
+    // Somebody who was invited can be booked before they sign in for the first time.
+    assert_eq!(find(vec![exampla]).await.1, 2);
 }
 
 #[tokio::test]
@@ -121,7 +262,7 @@ async fn an_appointment_nobody_comes_to_takes_no_time() {
 #[tokio::test]
 async fn a_dozen_times_are_enough() {
     let sent = window(NINE, "2026-09-15T09:00:00.000Z", 15);
-    let api = RecordedApi::empty();
+    let api = api([(COLLEAGUES, boris()), (SCHEDULE, page([]))]);
     let found = run(
         &tools::appointments_find_slots(),
         testing::principal(),
@@ -139,6 +280,9 @@ async fn a_schedule_is_read_to_its_end() {
     // A busy day has more appointments than the API gives at a time.
     let answers = |last: Vec<Value>| {
         RecordedApi::new(move |request| {
+            if request.path == COLLEAGUES {
+                return Ok(boris());
+            }
             let (_, number) = &request.query[1];
             let short = appointment("BOOKED", "2026-09-01T08:00:00.000Z", 5);
             let rows = match number.as_str() {
@@ -155,13 +299,13 @@ async fn a_schedule_is_read_to_its_end() {
     let api = answers(vec![appointment("BOOKED", NINE, 10)]);
     let found = run(&tool, testing::principal(), &api, sent.clone()).await;
     assert_eq!(found.unwrap()["slots"], json!([]));
-    assert_eq!(api.calls().len(), 2);
+    assert_eq!(api.calls().len(), 3);
 
     // One that was taken off the list in between is not waited for.
     let api = answers(Vec::new());
     let found = run(&tool, testing::principal(), &api, sent).await;
     assert_eq!(found.unwrap()["slots"].as_array().unwrap().len(), 1);
-    assert_eq!(api.calls().len(), 2);
+    assert_eq!(api.calls().len(), 3);
 }
 
 #[tokio::test]
@@ -175,10 +319,10 @@ async fn a_window_that_cannot_be_searched_is_refused() {
         (two_weeks, true),
         ("2026-09-15T09:00:00.001Z", false),
     ] {
-        let api = RecordedApi::empty();
+        let api = api([(COLLEAGUES, boris()), (SCHEDULE, page([]))]);
         let found = run(&tool, testing::principal(), &api, window(NINE, to, 30)).await;
         assert_eq!(found.is_ok(), is_fine, "{to}");
-        assert_eq!(api.calls().len(), usize::from(is_fine));
+        assert_eq!(api.calls().len(), if is_fine { 2 } else { 0 });
         if let Err(error) = found {
             assert!(matches!(error, Error::Arguments("appointments.findSlots")));
         }
@@ -189,7 +333,7 @@ async fn a_window_that_cannot_be_searched_is_refused() {
 async fn no_time_is_offered_from_a_schedule_that_cannot_be_read() {
     let unreadable = page([appointment("BOOKED", "tomorrow morning", 30)]);
     for answer in [json!({ "appointments": [] }), unreadable] {
-        let api = api([(SCHEDULE, answer)]);
+        let api = api([(COLLEAGUES, boris()), (SCHEDULE, answer)]);
         let sent = window(NINE, HALF_PAST_TEN, 30);
         let found = run(
             &tools::appointments_find_slots(),
@@ -269,7 +413,7 @@ fn tool() -> Tool {
 async fn nothing_breaks_where_the_calendar_ends() {
     // The last moment there is comes at ten in the evening on this day.
     let booked = appointment("BOOKED", "9999-12-30T21:45:00.000Z", 1440);
-    let api = api([(SCHEDULE, page([booked]))]);
+    let api = api([(COLLEAGUES, boris()), (SCHEDULE, page([booked]))]);
     let sent = window("9999-12-30T21:00:00.000Z", "9999-12-30T22:00:00.000Z", 30);
     let find = tools::appointments_find_slots();
     let found = run(&find, testing::principal(), &api, sent).await;

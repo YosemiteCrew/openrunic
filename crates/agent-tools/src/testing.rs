@@ -46,6 +46,7 @@ pub fn principal() -> Principal {
             "task.write",
             "form.read",
             "form.write",
+            "user.read",
         ]),
     }
 }

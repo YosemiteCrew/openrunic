@@ -1,10 +1,11 @@
 //! What becomes of a change that the assistant prepared. The change here is always a booking.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use jiff::SignedDuration;
+use openrunic_agent_tools::{ApiClient, Credential, Error, Method, Principal as Asker, Request};
 use openrunic_api_assistant::{
-    path,
+    ThisApi, path,
     proposals::NewApproval,
     turns::{Event, Mode, NewTurn},
 };
@@ -12,13 +13,16 @@ use openrunic_api_core::{
     Principal,
     testing::{Answered, Demo},
 };
-use openrunic_database::{Filter, tables::scheduling::Appointment};
+use openrunic_database::{
+    Filter,
+    tables::{records::AuditEvent, scheduling::Appointment},
+};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::support::{
-    Later, ask, booked, follow_up, moment, neighbour, newcomer, noted, prepares, question, testina,
-    trail_since, with,
+    Later, ask, behind, booked, follow_up, moment, neighbour, newcomer, noted, prepares, question,
+    testina, trail_since, with,
 };
 
 /// A practice in which the assistant has prepared a booking for the front desk.
@@ -43,6 +47,15 @@ impl Waiting {
         let patient = testina(&demo).await;
         let mut input = follow_up(&demo).await;
         change(&mut input);
+        Self::prepared(demo, &model, "front-desk", patient, input).await
+    }
+
+    /// The same when this happens to the answer to a change.
+    async fn when(answer: OnItsWay) -> Self {
+        let model = Arc::<Later>::default();
+        let something = |api| Arc::new(Between { api, answer }) as Arc<dyn ApiClient>;
+        let demo = behind(model.clone(), None, something).await;
+        let (patient, input) = (testina(&demo).await, follow_up(&demo).await);
         Self::prepared(demo, &model, "front-desk", patient, input).await
     }
 
@@ -94,6 +107,61 @@ impl Waiting {
         let these = Filter::default().is("typeCode", "FOLLOWUP");
         self.demo.rows(&these).await.unwrap()
     }
+}
+
+/// What can happen to the answer to a change before the assistant has it.
+#[derive(Clone, Copy)]
+enum OnItsWay {
+    /// It takes longer than the half a minute that a request usually has.
+    TakesLong,
+    /// It gets lost.
+    IsLost,
+}
+
+/// What stands between the assistant's tools and this server. Whatever they only read comes through as it is.
+struct Between {
+    api: Arc<ThisApi>,
+    answer: OnItsWay,
+}
+
+impl ApiClient for Between {
+    fn call<'a>(
+        &'a self,
+        request: Request,
+        principal: &'a Asker,
+        credential: &'a Credential,
+    ) -> openrunic_agent_tools::Answer<'a> {
+        Box::pin(async move {
+            let is_read = request.method == Method::Get;
+            let answer = self.api.call(request, principal, credential).await;
+            match self.answer {
+                _ if is_read => answer,
+                OnItsWay::TakesLong => {
+                    // Nobody has anything to do now except to wait, so the clock runs ahead.
+                    tokio::time::pause();
+                    tokio::time::sleep(Duration::from_secs(40)).await;
+                    tokio::time::resume();
+                    answer
+                }
+                OnItsWay::IsLost => {
+                    let why = "it took too long".into();
+                    Err(Error::Unreachable("this server".to_owned(), why))
+                }
+            }
+        })
+    }
+}
+
+/// These entries, when they are about what somebody has confirmed or discarded.
+fn decisions(entries: &[AuditEvent]) -> Vec<&AuditEvent> {
+    let is_one = |entry: &&AuditEvent| entry.action == "agent.toolCall";
+    entries.iter().filter(is_one).collect()
+}
+
+/// How often the route for bookings was asked to book something, for whatever reason it did not.
+fn asked_to_book(demo: &Demo) -> usize {
+    let is_one = |told: &&String| told.starts_with("POST /bff/v0/appointments ");
+    demo.log().iter().filter(is_one).count()
 }
 
 /// What comes of a question for which the model asks the tool for this.
@@ -152,7 +220,8 @@ async fn nothing_is_booked_before_a_person_confirms_it_and_then_once() {
     assert_eq!(booked.patient_id, Some(waiting.patient));
     assert_eq!(json!(booked.start), waiting.input["start"]);
 
-    // The person who confirmed it has booked it. That the assistant prepared it is beside that.
+    // The person who confirmed it has booked it. That the assistant prepared it is beside that: before the
+    // booking there is who confirmed it, and after it what became of that.
     let entries = trail_since(&waiting.demo, before).await;
     let who = waiting.desk().subject;
     assert!(entries.iter().all(|entry| entry.actor_id == who));
@@ -161,15 +230,27 @@ async fn nothing_is_booked_before_a_person_confirms_it_and_then_once() {
         .find(|entry| entry.action == "appointment.created")
         .unwrap();
     assert_eq!(created.target_id.as_deref(), Some(&*booked.id.to_string()));
-    let approved = entries
-        .iter()
-        .find(|entry| entry.action == "agent.toolCall")
-        .unwrap();
-    assert_eq!(
-        (&*approved.outcome, noted(approved, "decision")),
-        ("success", &json!("approved"))
+    let [confirmed, made] = decisions(&entries)[..] else {
+        panic!("{entries:?}");
+    };
+    assert!(
+        confirmed.seq < created.seq && created.seq < made.seq,
+        "{entries:?}"
     );
-    assert_eq!(noted(approved, "approverUserId"), &json!(who));
+    for (entry, count) in [(confirmed, 0), (made, 1)] {
+        assert_eq!(
+            (&*entry.outcome, noted(entry, "decision")),
+            ("success", &json!("approved"))
+        );
+        assert_eq!(noted(entry, "approverUserId"), &json!(who));
+        assert_eq!(noted(entry, "resultCount"), &json!(count));
+    }
+    // Whoever finds the booking finds who confirmed it: all of this has the number of the one request.
+    let number = json!(answer.header("x-request-id"));
+    for entry in [confirmed, created, made] {
+        assert_eq!(noted(entry, "requestId"), &number, "{}", entry.action);
+    }
+    assert_eq!(asked_to_book(&waiting.demo), 1);
 
     // Whoever presses the button again books nothing.
     let again = waiting.confirm(waiting.desk(), &waiting.input).await;
@@ -254,14 +335,17 @@ async fn a_change_that_the_api_refuses_is_not_reported_as_made() {
         assert_eq!(refusal(&answer), not_saved());
         assert_eq!(waiting.booked().await, []);
         let entries = trail_since(&waiting.demo, before).await;
-        let approved = entries
-            .iter()
-            .find(|entry| entry.action == "agent.toolCall")
-            .unwrap();
-        assert_eq!(
-            (&*approved.outcome, noted(approved, "decision")),
-            ("failure", &json!("approved"))
-        );
+        let [confirmed, made] = decisions(&entries)[..] else {
+            panic!("{entries:?}");
+        };
+        for (entry, outcome) in [(confirmed, "success"), (made, "failure")] {
+            assert_eq!(
+                (&*entry.outcome, noted(entry, "decision")),
+                (outcome, &json!("approved"))
+            );
+            // The API has said no, so nobody has to wonder.
+            assert_eq!(noted(entry, "mayHaveBeenMade"), &Value::Null);
+        }
     }
 
     // A site that there is none of: the assistant can prepare that, and nobody can book it.
@@ -386,8 +470,59 @@ async fn a_confirmation_that_was_never_given_out_is_refused() {
     assert_eq!(waiting.booked().await, []);
 }
 
-/// The trail takes no name with a sign in it that is none, which stands for a database that is gone. By then
-/// the change was made or was not. Either way nobody is told that all is well, and nobody can repeat it.
+/// Writing down comes on top of the change, and nobody would know what became of it if the server gave up
+/// before that.
+#[tokio::test]
+async fn a_confirmation_has_the_time_to_write_down_what_became_of_a_change() {
+    let waiting = Waiting::when(OnItsWay::TakesLong).await;
+    let before = waiting.demo.trail().await.unwrap().len();
+    let answer = waiting.confirm(waiting.desk(), &waiting.input).await;
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    assert_eq!(waiting.booked().await.len(), 1);
+    let entries = trail_since(&waiting.demo, before).await;
+    assert_eq!(decisions(&entries).len(), 2, "{entries:?}");
+}
+
+#[tokio::test]
+async fn a_change_is_not_said_to_have_failed_when_the_answer_to_it_got_lost() {
+    let waiting = Waiting::when(OnItsWay::IsLost).await;
+    let before = waiting.demo.trail().await.unwrap().len();
+    let answer = waiting.confirm(waiting.desk(), &waiting.input).await;
+    assert_eq!(refusal(&answer), not_saved());
+    assert_eq!(
+        answer.problem().unwrap().detail,
+        "It is not known whether that change was made. Look at the record before you try again."
+    );
+    // It was, and whoever looks at the record sees it.
+    assert_eq!(waiting.booked().await.len(), 1);
+    let entries = trail_since(&waiting.demo, before).await;
+    let [_, made] = decisions(&entries)[..] else {
+        panic!("{entries:?}");
+    };
+    assert_eq!(made.outcome, "failure");
+    assert_eq!(noted(made, "mayHaveBeenMade"), &json!(true));
+    // Whoever looks after the server finds the reason.
+    let line = format!(
+        "{} {}: it is not known whether a confirmed change was made: The openrunic API at this server could not be \
+         reached.: it took too long",
+        answer.header("x-request-id"),
+        path::approve(waiting.proposal)
+    );
+    let log = waiting.demo.log();
+    assert!(log.contains(&line), "{log:?}");
+
+    // Pressing the button once more is what most people do then.
+    let again = waiting.confirm(waiting.desk(), &waiting.input).await;
+    assert_eq!(refusal(&again), no_longer_valid());
+    assert_eq!(
+        again.problem().unwrap().detail,
+        "That change was confirmed before. Look at the record before you ask for it again."
+    );
+    assert_eq!(waiting.booked().await.len(), 1);
+}
+
+/// The trail takes no name with a sign in it that is none, which stands for a database that is gone. A change
+/// is not made without a word about who confirmed it, and nobody can use the confirmation again.
 #[tokio::test]
 async fn a_confirmation_that_cannot_be_written_down_is_not_reported_as_done() {
     let unwritable = |waiting: &Waiting| Principal {
@@ -403,6 +538,12 @@ async fn a_confirmation_that_cannot_be_written_down_is_not_reported_as_done() {
     let waiting = Waiting::new().await;
     let answer = waiting.confirm(unwritable(&waiting), &waiting.input).await;
     assert_eq!(answer.status, 500, "{}", answer.text());
+    assert_eq!(
+        answer.problem().unwrap().detail,
+        "What happened to that change could not be recorded. Look at the record before you try again."
+    );
+    assert!(waiting.demo.log().iter().any(|told| told.contains(line)));
+    assert_eq!(asked_to_book(&waiting.demo), 0);
     let again = waiting.confirm(waiting.desk(), &waiting.input).await;
     assert_eq!(refusal(&again), no_longer_valid());
     assert_eq!(waiting.booked().await, []);

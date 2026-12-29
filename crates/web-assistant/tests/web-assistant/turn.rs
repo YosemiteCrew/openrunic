@@ -28,6 +28,7 @@ async fn every_claim_leads_to_the_record_it_was_drawn_from() {
             source("ClinicalNote", "note-7", "Progress note"),
             source("DiagnosticReport", "report-3", "X-ray of the knee"),
             source("ProblemList", "list-2", "of 1 August 2026"),
+            source("User", "user-3", "Boris Testberg"),
             source("Appointment", CHART, "on Monday"),
             // An address is made of an identifier and of nothing else.
             source("Patient", "../admin?a=b", "of somebody"),
@@ -51,9 +52,10 @@ async fn every_claim_leads_to_the_record_it_was_drawn_from() {
     visitor.sees("Note Progress note note-7");
     visitor.sees("Result X-ray of the knee report-3");
     visitor.sees("Problem list of 1 August 2026 list-2");
+    visitor.sees("Colleague Boris Testberg user-3");
     visitor.sees(&format!("Appointment on Monday {CHART}"));
     visitor.sees("Patient of somebody ../admin?a=b");
-    visitor.sees("Answer ready, drawn from 9 records.");
+    visitor.sees("Answer ready, drawn from 10 records.");
 }
 
 #[tokio::test]

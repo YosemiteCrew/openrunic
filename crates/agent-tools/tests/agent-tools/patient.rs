@@ -3,6 +3,8 @@
 //! What matters most is said about all three at once: whatever is asked, and whatever the API gives
 //! back, nobody is shown a row of somebody else.
 
+use std::sync::Arc;
+
 use openrunic_agent_tools::{
     Error, Principal, Tool,
     testing::{PATIENT, RecordedApi},
@@ -67,8 +69,17 @@ fn appointment() -> Value {
         "type": { "display": "Follow-up" },
         "status": "BOOKED",
         "start": "2026-05-22T08:30:00.000Z",
+        "end": "2026-05-22T08:50:00.000Z",
         "durationMinutes": 20
     })
+}
+
+/// One that was before [`now`].
+fn earlier() -> Value {
+    with(
+        appointment(),
+        json!({ "start": "2026-02-02T08:30:00.000Z", "end": "2026-02-02T08:50:00.000Z" }),
+    )
 }
 
 fn bill() -> Value {
@@ -98,11 +109,26 @@ fn questions() -> [(Tool, Value, &'static str, Value); 8] {
         (part("allergies"), "/bff/v0/allergies", allergy()),
         (part("vaccinations"), "/bff/v0/immunisations", vaccination()),
         (visits("upcoming"), "/bff/v0/appointments", appointment()),
-        (visits("past"), "/bff/v0/appointments", appointment()),
+        (visits("past"), "/bff/v0/appointments", earlier()),
         (bills("unpaid"), "/bff/v0/statements", bill()),
         (bills("all"), "/bff/v0/statements", bill()),
     ]
     .map(|((tool, sent), path, row)| (tool, sent, path, row))
+}
+
+/// An API with these rows in one list. What was cancelled before its day is asked for by itself, and is not among them.
+fn has(path: &'static str, rows: impl IntoIterator<Item = Value>) -> Arc<RecordedApi> {
+    let rows = page(rows);
+    RecordedApi::new(move |request| {
+        assert_eq!(request.path, path);
+        let cancelled = ("status", "CANCELLED".to_owned());
+        let nothing = || page([]);
+        Ok(if request.query.contains(&cancelled) {
+            nothing()
+        } else {
+            rows.clone()
+        })
+    })
 }
 
 #[tokio::test]
@@ -137,10 +163,19 @@ async fn what_is_not_so_is_neither_shown_nor_counted() {
         ),
         ("clinicalStatus", "ACTIVE INACTIVE RESOLVED", ""),
         ("status", "COMPLETED", "NOT_DONE ENTERED_IN_ERROR"),
-        ("status", "BOOKED CANCELLED NOSHOW", "ENTERED_IN_ERROR"),
+        (
+            "status",
+            "PROPOSED BOOKED ARRIVED CHECKED_IN ROOMED",
+            "CANCELLED CHECKED_OUT FULFILLED NOSHOW ENTERED_IN_ERROR",
+        ),
+        (
+            "status",
+            "BOOKED CANCELLED CHECKED_OUT FULFILLED NOSHOW",
+            "ENTERED_IN_ERROR",
+        ),
         ("status", "SENT PAID", "DRAFT GENERATED VOID WRITTEN_OFF"),
     ];
-    let states = [0, 1, 2, 3, 4, 4, 5, 5].map(|question| states[question]);
+    let states = [0, 1, 2, 3, 4, 5, 6, 6].map(|question| states[question]);
     for ((tool, sent, path, row), (field, so, not_so)) in questions().into_iter().zip(states) {
         let in_state = |state: &str| with(row.clone(), json!({ field: state }));
         let of = |states: &str| -> Vec<_> { states.split_whitespace().map(in_state).collect() };
@@ -148,12 +183,12 @@ async fn what_is_not_so_is_neither_shown_nor_counted() {
         // Each by itself, because one that is left out for another would not be noticed in a number.
         let known = so.iter().map(|row| (row, 1));
         for (row, count) in known.chain(not_so.iter().map(|row| (row, 0))) {
-            let api = api([(path, page([row.clone()]))]);
+            let api = has(path, [row.clone()]);
             let shown = run(&tool, patient(), &api, sent.clone()).await.unwrap();
             assert_eq!(shown["rows"].as_array().unwrap().len(), count, "{row}");
         }
         let all = [so.clone(), not_so.clone()].concat();
-        let api = api([(path, page(all))]);
+        let api = has(path, all);
         let shown = run(&tool, patient(), &api, sent.clone()).await.unwrap();
         assert_eq!(shown["rows"].as_array().unwrap().len(), so.len(), "{sent}");
         assert_eq!(shown["total"], json!(so.len()), "{sent}");
@@ -189,10 +224,12 @@ async fn no_request_says_whose_records_it_wants() {
         let api = RecordedApi::empty();
         run(&tool, patient(), &api, sent).await.unwrap();
         let asked = asked(&api);
-        assert_eq!(asked.len(), 1);
-        assert!(asked[0].starts_with(&format!("GET {path} ")));
-        assert!(!asked[0].contains("patientId"), "{asked:?}");
-        assert!(!asked[0].contains(&PATIENT.to_string()), "{asked:?}");
+        assert!(!asked.is_empty());
+        for asked in asked {
+            assert!(asked.starts_with(&format!("GET {path} ")), "{asked}");
+            assert!(!asked.contains("patientId"), "{asked}");
+            assert!(!asked.contains(&PATIENT.to_string()), "{asked}");
+        }
     }
 }
 
@@ -257,7 +294,16 @@ async fn every_row_is_shown_with_its_chart_and_where_it_was_read() {
     // The two ways to ask for visits show the same, and so do the two for bills.
     let expected = [0, 1, 2, 3, 4, 4, 5, 5].map(|question| expected[question]);
     for ((tool, sent, path, row), (cited, label, lines)) in questions().into_iter().zip(expected) {
-        let api = api([(path, page([row]))]);
+        // Those that were are no longer booked, but nobody has to have said so.
+        let start = row["start"].as_str().unwrap_or_default().to_owned();
+        let lines: Vec<_> = lines
+            .iter()
+            .map(|line| match line.strip_prefix("Starts: ") {
+                Some(_) => format!("Starts: {start}"),
+                None => (*line).to_owned(),
+            })
+            .collect();
+        let api = has(path, [row]);
         let shown = run(&tool, patient(), &api, sent.clone()).await.unwrap();
         let (kind, field) = cited.split_once('/').unwrap();
         let card = &shown["rows"][0];
@@ -288,8 +334,15 @@ async fn what_somebody_wrote_or_graded_stays_out_of_the_conversation() {
 async fn how_many_there_are_is_said_next_to_how_many_are_shown() {
     for (tool, sent, path, row) in questions() {
         let api = api([(path, json!({ "data": [row], "page": { "total": 7 } }))]);
-        let shown = run(&tool, patient(), &api, sent).await.unwrap();
-        assert_eq!((&shown["total"], &shown["shown"]), (&json!(7), &json!(1)));
+        let shown = run(&tool, patient(), &api, sent.clone()).await.unwrap();
+        // Visits that were are those before now, and those that were cancelled later on.
+        let lists = if sent == json!({ "when": "past" }) {
+            2
+        } else {
+            1
+        };
+        let numbers = (&shown["total"], &shown["shown"]);
+        assert_eq!(numbers, (&json!(7 * lists), &json!(lists)), "{sent}");
     }
 }
 
@@ -299,8 +352,10 @@ async fn a_list_is_as_long_as_was_decided_and_is_not_cut_short() {
         let Tool { definition, .. } = &tool;
         let most = definition.most_rows;
         for (count, is_fine) in [(most, true), (most + 1, false)] {
-            let api = api([(path, page(vec![row.clone(); count]))]);
+            let api = has(path, vec![row.clone(); count]);
             let shown = run(&tool, patient(), &api, sent.clone()).await;
+            // There are two lists of visits that were. There is no room for all of both, and how many there are is said.
+            let is_fine = is_fine || sent == json!({ "when": "past" });
             assert_eq!(shown.is_ok(), is_fine);
             if let Err(error) = shown {
                 assert_eq!(
@@ -349,18 +404,101 @@ async fn a_medicine_without_a_start_has_no_line_for_it() {
 
 #[tokio::test]
 async fn the_api_is_asked_for_visits_from_now_on_or_until_now() {
-    for (when, terms) in [
-        ("upcoming", "order=asc from=2026-03-02T09:00:00.000Z"),
-        ("past", "order=desc to=2026-03-02T09:00:00.000Z"),
+    for (when, asks) in [
+        // One that has begun may still go on.
+        (
+            "upcoming",
+            ["order=asc from=2026-03-01T09:00:00.000Z"].as_slice(),
+        ),
+        (
+            "past",
+            &[
+                "order=desc status=CANCELLED from=2026-03-02T09:00:00.000Z",
+                "order=desc to=2026-03-02T09:00:00.000Z",
+            ],
+        ),
     ] {
         let api = RecordedApi::empty();
         let sent = json!({ "when": when });
         run(&tools::visits_list(now), patient(), &api, sent)
             .await
             .unwrap();
-        let request = format!("GET /bff/v0/appointments pageSize=20 sort=start {terms}");
-        assert_eq!(asked(&api), [request]);
+        let request =
+            |terms: &&str| format!("GET /bff/v0/appointments pageSize=20 sort=start {terms}");
+        let expected: Vec<_> = asks.iter().map(request).collect();
+        assert_eq!(asked(&api), expected);
     }
+}
+
+/// Somebody who is a little late asks when it was, and the screen has it among those to come as well.
+#[tokio::test]
+async fn an_appointment_is_to_come_until_its_time_is_over() {
+    let all = [
+        ("a week ago", "BOOKED", "02-23T09:00", "02-23T09:30"),
+        ("just over", "ARRIVED", "03-02T08:30", "03-02T09:00"),
+        ("left early", "CHECKED_OUT", "03-02T08:50", "03-02T09:20"),
+        ("going on", "ROOMED", "03-02T08:55", "03-02T09:25"),
+        ("all day", "BOOKED", "03-01T09:15", "03-02T09:15"),
+        ("next week", "BOOKED", "03-09T09:00", "03-09T09:30"),
+        ("called off", "CANCELLED", "03-10T09:00", "03-10T09:30"),
+    ]
+    .map(|(name, status, start, end)| {
+        let at = |time: &str| format!("2026-{time}:00.000Z");
+        let row = json!({
+            "type": { "display": name }, "status": status, "start": at(start), "end": at(end),
+        });
+        with(appointment(), row)
+    });
+    for (when, expected) in [
+        ("upcoming", ["all day", "going on", "next week"].as_slice()),
+        (
+            "past",
+            &["called off", "left early", "just over", "a week ago"],
+        ),
+    ] {
+        let all = all.clone();
+        // It finds them as the real one does.
+        let api = RecordedApi::new(move |request| {
+            let term = |name| {
+                let mut terms = request.query.iter();
+                terms
+                    .find(|(known, _)| *known == name)
+                    .map(|(_, value)| value.as_str())
+            };
+            let is_asked_for = |row: &&Value| {
+                let start = row["start"].as_str().unwrap();
+                term("from").is_none_or(|from| start >= from)
+                    && term("to").is_none_or(|to| start < to)
+                    && term("status").is_none_or(|status| row["status"] == status)
+            };
+            let mut rows: Vec<_> = all.iter().filter(is_asked_for).cloned().collect();
+            rows.sort_by_key(|row| row["start"].to_string());
+            if term("order") == Some("desc") {
+                rows.reverse();
+            }
+            Ok(page(rows))
+        });
+        let sent = json!({ "when": when });
+        let shown = run(&tools::visits_list(now), patient(), &api, sent).await;
+        let shown = shown.unwrap();
+        let rows = shown["rows"].as_array().unwrap();
+        let names: Vec<_> = rows
+            .iter()
+            .map(|row| row["label"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, expected);
+        assert_eq!(shown["total"], expected.len(), "{when}");
+    }
+}
+
+#[tokio::test]
+async fn no_more_visits_are_shown_than_there_is_room_for() {
+    let cancelled = with(appointment(), json!({ "status": "CANCELLED" }));
+    let api = api([("/bff/v0/appointments", page(vec![cancelled; 20]))]);
+    let sent = json!({ "when": "past" });
+    let shown = run(&tools::visits_list(now), patient(), &api, sent).await;
+    let shown = shown.unwrap();
+    assert_eq!((&shown["total"], &shown["shown"]), (&json!(40), &json!(20)));
 }
 
 #[tokio::test]
@@ -381,7 +519,8 @@ async fn a_time_held_for_nobody_yet_is_not_shown() {
 
 #[tokio::test]
 async fn the_api_is_asked_for_unpaid_bills_and_not_only_for_the_latest() {
-    for (which, status) in [("unpaid", " status=SENT"), ("all", "")] {
+    // One that was paid stays sent, and only what is left on it says that it was.
+    for (which, status) in [("unpaid", " status=SENT isOwed=true"), ("all", "")] {
         let api = RecordedApi::empty();
         run(
             &tools::bills_list(),
@@ -399,16 +538,18 @@ async fn the_api_is_asked_for_unpaid_bills_and_not_only_for_the_latest() {
 
 #[tokio::test]
 async fn an_amount_is_written_with_its_currency() {
-    for (status, cents, currency, line) in [
-        ("SENT", 4250, "EUR", "Still to pay: 42.50 EUR"),
-        ("SENT", 100, "USD", "Still to pay: 1.00 USD"),
-        ("SENT", 5, "USD", "Still to pay: 0.05 USD"),
-        ("SENT", 0, "USD", "Still to pay: 0.00 USD"),
+    let (sent, paid) = ("Status: Sent to you", "Status: Paid");
+    for (status, cents, currency, line, said) in [
+        ("SENT", 4250, "EUR", "Still to pay: 42.50 EUR", sent),
+        ("SENT", 100, "USD", "Still to pay: 1.00 USD", sent),
+        ("SENT", 5, "USD", "Still to pay: 0.05 USD", sent),
+        // On the screen a bill with nothing left on it is paid.
+        ("SENT", 0, "USD", "Still to pay: 0.00 USD", paid),
         // The amount stays on a bill that was paid.
-        ("PAID", 4250, "EUR", "Still to pay: 0.00 EUR"),
+        ("PAID", 4250, "EUR", "Still to pay: 0.00 EUR", paid),
         // What the practice owes the reader.
-        ("SENT", -1205, "GBP", "Credit: 12.05 GBP"),
-        ("PAID", -7, "GBP", "Credit: 0.07 GBP"),
+        ("SENT", -1205, "GBP", "Credit: 12.05 GBP", sent),
+        ("PAID", -7, "GBP", "Credit: 0.07 GBP", paid),
     ] {
         let bill = with(
             bill(),
@@ -422,7 +563,7 @@ async fn an_amount_is_written_with_its_currency() {
             json!({ "which": "all" }),
         )
         .await;
-        assert_eq!(fields(&shown.unwrap()["rows"][0])[0], line);
+        assert_eq!(fields(&shown.unwrap()["rows"][0])[..2], [line, said]);
     }
 }
 

@@ -210,6 +210,88 @@ fn a_file_that_the_report_leaves_out_is_a_finding() {
     );
 }
 
+/// Nothing builds it, so a test in it that would fail is as quiet as one that passes.
+#[test]
+fn a_test_that_no_line_names_is_a_finding() {
+    let names = |modules: &str| format!("//! Tests.\n\n{modules}");
+    let made = Repository::new()
+        .with(
+            "crates/a/Cargo.toml",
+            "[[bin]]\nname = \"scenes\"\npath = \"tests/scenes/run.rs\"\n",
+        )
+        .with(
+            "crates/a/src/lib.rs",
+            "mod money;\n#[cfg(test)]\nmod tests;\npub fn nothing() {}\n",
+        )
+        .with("crates/a/src/tests.rs", names("mod of_the_build;\n"))
+        .with("crates/a/src/tests/of_the_build.rs", FUNCTION)
+        .with("crates/a/src/tests/lost.rs", FUNCTION)
+        .with("crates/a/src/money.rs", "#[cfg(test)]\nmod tests;\n")
+        .with("crates/a/src/money/tests.rs", FUNCTION)
+        .with("crates/a/src/weight/tests.rs", FUNCTION)
+        .with("crates/a/tests/alone.rs", FUNCTION)
+        .with(
+            "crates/a/tests/a/main.rs",
+            names("#[cfg(test)]\nmod named;\n#[cfg(test)]\nmod deep;\n// mod said;\n"),
+        )
+        .with("crates/a/tests/a/named.rs", FUNCTION)
+        .with("crates/a/tests/a/forgotten.rs", FUNCTION)
+        // To talk about a module does not build it.
+        .with("crates/a/tests/a/said.rs", FUNCTION)
+        .with("crates/a/tests/a/deep/mod.rs", names("mod down;\n"))
+        .with("crates/a/tests/a/deep/down.rs", FUNCTION)
+        .with("crates/a/tests/a/deep/lost.rs", FUNCTION)
+        .with("crates/a/tests/a/named/lost.rs", FUNCTION)
+        .with("crates/a/tests/scenes/run.rs", names("mod day;\n"))
+        .with("crates/a/tests/scenes/day.rs", FUNCTION)
+        .with("crates/a/tests/scenes/night.rs", FUNCTION)
+        // Nothing is said there, so nothing is lost.
+        .with("crates/a/tests/a/data.txt", FUNCTION);
+    let ran = report_on(&made, &[all("crates/a/src/lib.rs")]);
+    assert_eq!(ran.code, Some(1));
+    let lost = [
+        "src/tests/lost.rs",
+        "src/weight/tests.rs",
+        "tests/a/deep/lost.rs",
+        "tests/a/forgotten.rs",
+        "tests/a/named/lost.rs",
+        "tests/a/said.rs",
+        "tests/scenes/night.rs",
+    ];
+    let lost = lost
+        .map(|file| format!("  no `mod` line leads to crates/a/{file}, so nothing builds it\n"));
+    assert_eq!(ran.err, refused(&lost.concat()));
+}
+
+/// All of its lines ran, so forty of them would hide forty that no test reaches.
+#[test]
+fn a_test_between_the_lines_it_tests_is_a_finding() {
+    let inside =
+        "pub fn nothing() {}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn one() {}\n}\n";
+    let made = Repository::new()
+        .with("crates/a/src/lib.rs", inside)
+        .with(
+            "crates/a/src/deep.rs",
+            "#[cfg(test)]\n#[rustfmt::skip]\npub(crate) mod helpers {}\n",
+        )
+        // One line that is only for tests, and a module with a file of its own, count for nothing.
+        .with(
+            "crates/a/src/names.rs",
+            "#[cfg(test)]\nuse a::b;\n#[cfg(test)]\nmod other;\n",
+        );
+    let ran = report_on(&made, &[all("crates/a/src/lib.rs")]);
+    assert_eq!(ran.code, Some(1));
+    let inside = |file: &str| {
+        format!(
+            "  {file} has tests in it, which would count as code that is covered: they need a file of their own\n"
+        )
+    };
+    assert_eq!(
+        ran.err,
+        refused(&(inside("crates/a/src/deep.rs") + &inside("crates/a/src/lib.rs")))
+    );
+}
+
 #[test]
 fn every_project_gets_the_lines_of_its_crates_with_paths_from_the_root() {
     let files = [

@@ -17,8 +17,8 @@
 # failure should go.
 #
 # Only CREATE ROLE is here. The privileges are granted by `migrate`, which runs as
-# the owner, refuses a role holding SUPERUSER or BYPASSRLS, and grants them again
-# every time it runs, so they are there after a restore as well. Doing it there
+# the owner, refuses a role holding SUPERUSER or BYPASSRLS, and grants them to a
+# role that has none yet. A restore has the same program grant them. Doing it there
 # rather than here means one description of what this role may do, in the place
 # that also creates the policies it is subject to.
 #

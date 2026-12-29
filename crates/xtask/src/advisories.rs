@@ -33,6 +33,8 @@ pub enum Scheme {
     Cve,
     /// `GO-`, from the Go project.
     Go,
+    /// `RUSTSEC-`, from the RustSec project.
+    RustSec,
 }
 
 /// Who gives out the identifiers of a scheme, and how they are written.
@@ -53,7 +55,7 @@ struct Register {
 }
 
 impl Scheme {
-    const ALL: [Self; 3] = [Self::Ghsa, Self::Cve, Self::Go];
+    const ALL: [Self; 4] = [Self::Ghsa, Self::Cve, Self::Go, Self::RustSec];
 
     fn register(self) -> Register {
         match self {
@@ -83,6 +85,15 @@ impl Scheme {
                 lengths: |lengths| matches!(lengths, [4, 1..=usize::MAX]),
                 alphabet: "0123456789",
                 address: |id| format!("https://vuln.go.dev/ID/{id}.json"),
+                tokens: &[],
+            },
+            Self::RustSec => Register {
+                name: "the RustSec advisory database",
+                prefix: "RUSTSEC-",
+                in_group: char::is_ascii_digit,
+                lengths: |lengths| lengths == [4, 4],
+                alphabet: "0123456789",
+                address: |id| format!("https://rustsec.org/advisories/{id}.html"),
                 tokens: &[],
             },
         }
@@ -179,11 +190,18 @@ pub struct Placeholder {
 
 /// The identifiers that are allowed not to exist. They are written in two pieces, because in one piece
 /// they would be a citation in this file, and none could ever be found to be out of use.
-pub const PLACEHOLDERS: &[Placeholder] = &[Placeholder {
-    id: concat!("GHSA-", "xxxx-xxxx-xxxx"),
-    documents: &[".grype.yaml"],
-    why: "it shows how an exception is written",
-}];
+pub const PLACEHOLDERS: &[Placeholder] = &[
+    Placeholder {
+        id: concat!("GHSA-", "xxxx-xxxx-xxxx"),
+        documents: &[".grype.yaml"],
+        why: "it shows how an exception is written",
+    },
+    Placeholder {
+        id: concat!("RUSTSEC-", "0000-0000"),
+        documents: &["deny.toml"],
+        why: "it shows how an exception is written",
+    },
+];
 
 /// Every identifier the tracked files name.
 #[derive(Debug, Default, PartialEq)]

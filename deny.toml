@@ -1,7 +1,7 @@
 # What a package has to be before anything here is built with it.
 #
-# `cargo deny check advisories licenses sources` applies this. CI runs it on every pull request, in
-# .github/workflows/supply-chain.yml, and anybody who installs cargo-deny gets the same answer.
+# `cargo deny check` applies this. CI runs it on every pull request, in .github/workflows/supply-chain.yml,
+# and anybody who installs cargo-deny gets the same answer.
 #
 # AN EXCEPTION IS A DECISION. It goes under `ignore` or `exceptions`, on a line of its own, with a
 # comment above it that says why it is acceptable, who owns it, and when it is looked at again:
@@ -82,6 +82,49 @@ exceptions = [
 unused-license-exception = "deny"
 # A test that is not shipped is still copied and run by everybody who works here.
 include-dev = true
+
+[bans]
+# Two versions of one package make a build larger and nothing worse.
+multiple-versions = "allow"
+
+[bans.build]
+# A build script runs on the computer of whoever compiles the package, before a line of ours does, and
+# it may do there whatever they may do. So a package that has one is named here, and one that gets its
+# first with an update is refused until somebody has read it. An addition is reviewed like code: the
+# pull request says what the script does.
+allow-build-scripts = [
+  "anyhow",
+  "aws-lc-rs",
+  "aws-lc-sys",
+  "cpufeatures",
+  "crc32fast",
+  "crossbeam-deque",
+  "crossbeam-epoch",
+  "crossbeam-utils",
+  "getrandom",
+  "httparse",
+  "icu_normalizer_data",
+  "icu_properties_data",
+  "libc",
+  "parking_lot_core",
+  "proc-macro2",
+  "proc-macro2-diagnostics",
+  "pulldown-cmark",
+  "quote",
+  "rayon-core",
+  "ref-cast",
+  "rustls",
+  "rustversion",
+  "serde",
+  "serde_core",
+  "serde_json",
+  "syn",
+  "thiserror",
+  "wasm-bindgen",
+  "wasm-bindgen-shared",
+  "web_atoms",
+  "zmij",
+]
 
 [sources]
 # From crates.io and nowhere else. No list of advisories covers a package from a Git repository.

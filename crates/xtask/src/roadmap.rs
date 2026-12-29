@@ -366,7 +366,7 @@ with what is planned.
 {sections}## Next
 
 The interface is written and the implementation plugs into it. Each of these becomes available to a \
-deployment the moment the content behind it is supplied, without a change to any screen.
+deployment once the content or the service behind it is there.
 
 {next_table}
 ## Later

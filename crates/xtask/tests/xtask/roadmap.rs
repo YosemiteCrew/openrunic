@@ -303,7 +303,7 @@ The [feature map](feature-map.md) shows them by the pillars of the product, with
 ## Next
 
 The interface is written and the implementation plugs into it. Each of these becomes available to a \
-deployment the moment the content behind it is supplied, without a change to any screen.
+deployment once the content or the service behind it is there.
 
 | Capability      | Area          | Where it plugs in |
 | --------------- | ------------- | ----------------- |

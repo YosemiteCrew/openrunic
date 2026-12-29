@@ -23,6 +23,8 @@ unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
 indexing_slicing = "deny"
+# An exception says why with `expect`, which also fails as soon as nothing needs it any more.
+allow_attributes = "deny"
 
 [workspace.dependencies]
 jiff = { version = "1.1", default-features = false, features = ["std"] }

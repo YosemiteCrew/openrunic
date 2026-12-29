@@ -93,7 +93,7 @@ impl State {
         match self {
             Self::Now => "In the current release. What stands after a colon says how far it goes",
             Self::Next => {
-                "The place where it plugs in is there. What plugs in needs a licence or a certificate"
+                "The place where it plugs in is there. What plugs in mostly needs a licence or a certificate"
             }
             Self::Later => "Waits for a body outside of this repository",
             Self::Planned => "Described and not there yet",

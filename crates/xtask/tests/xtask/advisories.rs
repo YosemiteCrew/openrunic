@@ -38,13 +38,16 @@ mod finding {
 
     #[test]
     fn every_kind_of_identifier_is_found_with_its_line() {
-        let text = format!("# {REAL} in mysql2\n\n# CVE-2025-60876 in busybox\nGO-2026-4337");
+        let text = format!(
+            "# {REAL} in mysql2\n\n# CVE-2025-60876 in busybox\nGO-2026-4337\nRUSTSEC-2021-0139"
+        );
         assert_eq!(
             citations(&text, "notes.md"),
             [
                 citation(REAL, Scheme::Ghsa, "notes.md", 1),
                 citation("CVE-2025-60876", Scheme::Cve, "notes.md", 3),
                 citation("GO-2026-4337", Scheme::Go, "notes.md", 4),
+                citation("RUSTSEC-2021-0139", Scheme::RustSec, "notes.md", 5),
             ]
         );
     }
@@ -81,6 +84,7 @@ mod finding {
             ("CVE-", "202-60876"),
             ("CVE-", "2025-6-0-8-7-6"),
             ("GO-", "206-4337"),
+            ("RUSTSEC-", "2021-139"),
         ] {
             let id = format!("{prefix}{rest}");
             for text in [
@@ -306,6 +310,11 @@ mod asking {
                 "GO-2026-4337",
                 "https://vuln.go.dev/ID/GO-2026-4337.json",
             ),
+            (
+                Scheme::RustSec,
+                "RUSTSEC-2021-0139",
+                "https://rustsec.org/advisories/RUSTSEC-2021-0139.html",
+            ),
         ] {
             let (lookup, asked) = asked(scheme, id, &[Ok(200)]);
             assert_eq!(
@@ -371,6 +380,7 @@ mod asking {
         let ghsa = |rest: &str| (Scheme::Ghsa, format!("GHSA-{rest}"));
         let cve = |rest: &str| (Scheme::Cve, format!("CVE-{rest}"));
         let go = |rest: &str| (Scheme::Go, format!("GO-{rest}"));
+        let rust = |rest: &str| (Scheme::RustSec, format!("RUSTSEC-{rest}"));
         for (scheme, id) in [
             ghsa("3f6p-5ww-9rcr"),
             ghsa("3f6p-5ww8x-9rcr"),
@@ -390,6 +400,10 @@ mod asking {
             go("2026-43-37"),
             go("2026"),
             go("2026-"),
+            rust("202-0139"),
+            rust("2021-139"),
+            rust("2021-01390"),
+            rust("2021-0139-1"),
         ] {
             let (lookup, asked) = asked(scheme, &id, &[]);
             assert_eq!((lookup.state, asked.len()), (State::Missing, 0), "{id}");

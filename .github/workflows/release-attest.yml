@@ -40,8 +40,10 @@ env:
   TAG: ${{ github.event.release.tag_name || inputs.tag }}
 
 jobs:
+  # It ends with the image. When what comes after that breaks off, the failed jobs are run again and go on with
+  # the image that is there. This one refuses to make it a second time.
   publish:
-    name: Publish and attest the image
+    name: Publish the image
     if: >-
       startsWith(github.event.release.tag_name || inputs.tag, 'api-v') ||
       startsWith(github.event.release.tag_name || inputs.tag, 'web-v')
@@ -50,8 +52,10 @@ jobs:
     permissions:
       contents: read
       packages: write # publish the image
-      id-token: write # sign, as this workflow and without a key that somebody keeps
-      attestations: write # record what was signed
+    outputs:
+      component: ${{ steps.published.outputs.component }}
+      image: ${{ steps.published.outputs.image }}
+      digest: ${{ steps.published.outputs.digest }}
     steps:
       - name: Refuse a run that was not started from the tag
         env:
@@ -96,7 +100,8 @@ jobs:
       - name: Refuse a tag that has an image
         run: |
           if said=$(docker manifest inspect "$IMAGE:$TAG" 2>&1); then
-            echo "::error::$IMAGE:$TAG is published already. A correction is a new version, see RELEASING.md."
+            echo "::error::$IMAGE:$TAG is published already. If the run that published it broke off, run the" \
+              "failed jobs of that run again, and only those. A correction is a new version, see RELEASING.md."
             exit 1
           fi
           if ! grep -qiE 'manifest unknown|no such manifest|name unknown' <<< "$said"; then
@@ -122,20 +127,53 @@ jobs:
           digest=$(docker image inspect "$IMAGE:$TAG" --format '{{range .RepoDigests}}{{println .}}{{end}}' |
             sed -n "s|^$IMAGE@||p")
           test -n "$digest"
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          {
+            echo "component=$COMPONENT"
+            echo "image=$IMAGE"
+            echo "digest=$digest"
+          } >> "$GITHUB_OUTPUT"
+
+  attest:
+    name: Attest the image
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write # put the signatures next to the image
+      id-token: write # sign, as this workflow and without a key that somebody keeps
+      attestations: write # record what was signed
+    env:
+      COMPONENT: ${{ needs.publish.outputs.component }}
+      IMAGE: ${{ needs.publish.outputs.image }}
+      DIGEST: ${{ needs.publish.outputs.digest }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install syft
+        uses: ./.github/actions/install
+        with:
+          programs: syft
+
+      - name: Sign in to the registry
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+        run: docker login ghcr.io --username "$ACTOR" --password-stdin <<< "$GH_TOKEN"
 
       - name: Sign where it came from
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ env.IMAGE }}
-          subject-digest: ${{ steps.published.outputs.digest }}
+          subject-digest: ${{ env.DIGEST }}
           # Next to the image, so that its name alone is enough to verify it.
           push-to-registry: true
 
       # Read back from the registry by its digest, so that they describe what was published.
       - name: List what is in it
-        env:
-          DIGEST: ${{ steps.published.outputs.digest }}
         run: |
           mkdir -p target/sbom
           syft scan "registry:$IMAGE@$DIGEST" \
@@ -146,7 +184,7 @@ jobs:
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-name: ${{ env.IMAGE }}
-          subject-digest: ${{ steps.published.outputs.digest }}
+          subject-digest: ${{ env.DIGEST }}
           sbom-path: target/sbom/openrunic-${{ env.COMPONENT }}-image.spdx.json
           push-to-registry: true
 
@@ -157,10 +195,11 @@ jobs:
           path: target/sbom/
           if-no-files-found: error
           retention-days: 90
+          # When this job is run again, those of the first time can be there already.
+          overwrite: true
 
       - name: Say how to verify it
         env:
-          DIGEST: ${{ steps.published.outputs.digest }}
           REPO: ${{ github.repository }}
         run: |
           cat >> "$GITHUB_STEP_SUMMARY" <<END
@@ -178,7 +217,7 @@ jobs:
   # A job of its own, so that what builds the image cannot write to the release.
   attach-image-sboms:
     name: Attach image SBOMs to the release
-    needs: publish
+    needs: attest
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

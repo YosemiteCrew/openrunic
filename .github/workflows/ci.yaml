@@ -163,7 +163,7 @@ jobs:
       # The lists come from Git, so a file that is not committed is not judged.
       - name: Shell scripts
         if: ${{ !cancelled() }}
-        run: git ls-files -z '*.sh' | xargs -0 -r shellcheck
+        run: git ls-files -z '*.sh' crates/xtask/hooks | xargs -0 -r shellcheck
 
       - name: Dockerfiles
         if: ${{ !cancelled() }}

@@ -6,7 +6,8 @@
 //! finer than a line, and the only place where half a condition shows that was never the case.
 //!
 //! What a report leaves out is worse than a bad number, because nothing says so. A file with a function
-//! in it that no test was built with is a finding here.
+//! in it that no test was built with is a finding here, and so is a file with tests that nothing builds.
+//! What it counts too much is no better: tests beside the code they test would be code that is covered.
 //!
 //! SonarQube Cloud gets the lines of the same run, in a file for each of its projects.
 
@@ -230,21 +231,7 @@ fn judge(root: &Path, files: &BTreeMap<String, Numbers>) -> Result<(), Failure> 
         }
     }
 
-    let sources: Vec<_> = blobs::tracked(root)?
-        .into_iter()
-        .filter(|file| file.path.ends_with(".rs"))
-        .filter(|file| crate_of(&file.path).is_some() && !file.path.starts_with(LEFT_OUT))
-        .collect();
-    // With its body. A trait can name a function without one, and there is nothing of that to run. The
-    // `;` that ends such a line is not the one inside the type of an array.
-    let function = r"(?m)^ *(?:pub(?:\([^)]*\))? )?(?:const |async )*fn \w(?:[^{;]|;[^\n])*\{";
-    let function = Regex::new(function)?;
-    for (file, text) in sources.iter().zip(blobs::texts(root, &sources)?) {
-        let has_function = text.is_some_and(|text| function.is_match(&text));
-        if has_function && !files.contains_key(&file.path) {
-            problems.push(format!("no test was built with {}", file.path));
-        }
-    }
+    problems.extend(unmeasured(root, files)?);
     println!(
         "  {LEFT_OUT} is not held to the bar, because only a build for a browser has it. \
          The tests of crates/client-files drive it there."
@@ -258,4 +245,100 @@ fn judge(root: &Path, files: &BTreeMap<String, Numbers>) -> Result<(), Failure> 
          `cargo llvm-cov --package openrunic-<crate> --show-missing-lines` lists the lines.",
         problems.join("\n  ")
     )))
+}
+
+/// What is wrong with the files themselves, which no report says.
+fn unmeasured(root: &Path, files: &BTreeMap<String, Numbers>) -> Result<Vec<String>, Failure> {
+    let is_read = |path: &str| path.ends_with(".rs") || path.ends_with("/Cargo.toml");
+    let tracked: Vec<_> = blobs::tracked(root)?
+        .into_iter()
+        .filter(|file| file.path.starts_with("crates/") && is_read(&file.path))
+        .collect();
+    let texts = blobs::texts(root, &tracked)?
+        .into_iter()
+        .map(Option::unwrap_or_default);
+    let texts: BTreeMap<_, _> = tracked
+        .iter()
+        .map(|file| file.path.as_str())
+        .zip(texts)
+        .collect();
+
+    // With its body. A trait can name a function without one, and there is nothing of that to run. The
+    // `;` that ends such a line is not the one inside the type of an array.
+    let function = r"(?m)^ *(?:pub(?:\([^)]*\))? )?(?:const |async )*fn \w(?:[^{;]|;[^\n])*\{";
+    let function = Regex::new(function)?;
+    let tests_inside =
+        r"(?m)^ *#\[cfg\(test\)\]\n(?: *#\[.*\]\n)* *(?:pub(?:\([^)]*\))? )?mod \w+ \{";
+    let tests_inside = Regex::new(tests_inside)?;
+    let module = Regex::new(r"(?m)^ *(?:pub(?:\([^)]*\))? )?mod (\w+);")?;
+
+    let mut problems = Vec::new();
+    for (path, text) in &texts {
+        if has_tests(path) {
+            if !is_built(path, &texts, &module) {
+                problems.push(format!(
+                    "no `mod` line leads to {path}, so nothing builds it"
+                ));
+            }
+        } else if crate_of(path).is_some() {
+            if tests_inside.is_match(text) {
+                problems.push(format!(
+                    "{path} has tests in it, which would count as code that is covered: they need a file \
+                     of their own"
+                ));
+            }
+            let is_measured = files.contains_key(*path) || path.starts_with(LEFT_OUT);
+            if function.is_match(text) && !is_measured {
+                problems.push(format!("no test was built with {path}"));
+            }
+        }
+    }
+    Ok(problems)
+}
+
+/// Whether a file has tests in it and nothing else, by its name. The report leaves out the same ones.
+fn has_tests(path: &str) -> bool {
+    path.ends_with("/tests.rs") || path.contains("/tests/")
+}
+
+/// Whether the compiler ever sees a file with tests: cargo begins with it, or another file names it.
+fn is_built(path: &str, texts: &BTreeMap<&str, String>, module: &Regex) -> bool {
+    let Some((folder, file)) = path.rsplit_once('/') else {
+        return false;
+    };
+    let (folder, name) = match file {
+        "mod.rs" => folder.rsplit_once('/').unwrap_or_default(),
+        _ => (folder, file.trim_end_matches(".rs")),
+    };
+    // The file whose module it is stands beside its folder, or in it if it is the first of a crate.
+    let is_above = |other: &str| {
+        let is_first = |file: &str| file == "mod.rs" || is_begun_with(other, texts);
+        other.strip_suffix(".rs") == Some(folder)
+            || other
+                .rsplit_once('/')
+                .is_some_and(|(beside, file)| beside == folder && is_first(file))
+    };
+    let names_it = |text: &str| module.captures_iter(text).any(|line| &line[1] == name);
+    is_begun_with(path, texts)
+        || texts
+            .iter()
+            .any(|(other, text)| is_above(other) && names_it(text))
+}
+
+/// Whether cargo begins a library, a program or a test with a file: by its place, or because the
+/// `Cargo.toml` of the crate says so.
+fn is_begun_with(path: &str, texts: &BTreeMap<&str, String>) -> bool {
+    let mut parts = path.splitn(3, '/');
+    let (Some(_), Some(home), Some(file)) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    let is_test = |file: &str| match file.split_once('/') {
+        None => true,
+        Some((_, rest)) => rest == "main.rs",
+    };
+    matches!(file, "src/lib.rs" | "src/main.rs")
+        || file.strip_prefix("tests/").is_some_and(is_test)
+        || texts
+            .get(format!("crates/{home}/Cargo.toml").as_str())
+            .is_some_and(|manifest| manifest.contains(&format!("path = \"{file}\"")))
 }

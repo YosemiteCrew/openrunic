@@ -3,6 +3,11 @@
 xtask = "run --quiet --package openrunic-xtask --"
 ops = "run --locked --quiet --release --package openrunic-ops --"
 
+# A version that is younger than this is not taken when somebody adds or updates a package. One that was published with a
+# stolen account is usually gone again within hours. What `Cargo.lock` has already is taken as it is.
+[registry]
+global-min-publish-age = "3 days"
+
 # The records of the demo practice are from August 2026, and some rules go by how long ago something was: whoever has
 # seen a patient within a year may open the chart. So every test lives on this day, whenever it is run. Only what is
 # built with the feature `testing` looks at it. See `Instant::now` in `crates/schema`.

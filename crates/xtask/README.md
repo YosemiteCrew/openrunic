@@ -125,7 +125,8 @@ Each task is a function in the library with a line in `TASKS`. To add one, write
 - **`verify` never passes over a gate because a program is missing.** It would be green because it could not look. So what
   needs a program that does not come with cargo is not in it, and `docs/quality-gates.md` has those commands.
 - **`coverage` never rounds up**, and a source file that the report leaves out is a finding. No test was built with it, so
-  no number would ever show it.
+  no number would ever show it. So is a test between the lines it tests, which would count as code that is covered, and a
+  file with tests that nothing builds.
 - **`migrations` goes by the name of a migration and by what it says**, and not by the folder it is in. It compares with the
   commit it is given, and by itself with where the branch left `origin/dev`.
 

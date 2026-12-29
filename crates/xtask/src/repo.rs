@@ -6,8 +6,8 @@ use std::process::Command;
 
 /// The top of the repository the command was started in.
 ///
-/// Not the one this program was built from: CI runs the base branch's copy of a check over the files
-/// of a pull request, so that a pull request cannot change the check it has to pass.
+/// Not the one this program was built from: a program that is kept from an earlier run looks at the
+/// repository it is started in.
 pub fn root() -> Result<PathBuf, Failure> {
     let top = git(Path::new("."), &["rev-parse", "--show-toplevel"])?;
     text(top).map(|path| PathBuf::from(path.trim_end_matches('\n')))

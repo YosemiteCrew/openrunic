@@ -3,8 +3,8 @@ name: Supply Chain
 # What this software is made of: a list of every package, what is known to be wrong with them, and
 # whether each has a licence that can be combined with ours.
 #
-# On a tag as well as on a release. A release that a workflow publishes starts no other workflow, and
-# then it is the tag that does.
+# On a tag as well as on a release. Neither starts anything when a workflow has made it, so release.yml
+# starts this one itself.
 
 on:
   pull_request:
@@ -158,7 +158,7 @@ jobs:
           programs: cargo-deny
 
       - name: Hold every package to deny.toml
-        run: cargo deny --locked check advisories licenses sources
+        run: cargo deny --locked check
 
   publish-release-sboms:
     name: Attach SBOMs to the release

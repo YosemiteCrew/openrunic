@@ -25,7 +25,7 @@
 # The version follows rust-toolchain.toml: the same one, or the newest there is an
 # image for until that one is published. The file itself is not copied, because
 # with it the compiler would be fetched a second time.
-ARG RUST_IMAGE=rust:1.100.1-alpine3.25@sha256:1906bb6dd3d6de828a5b0707f06fb35c1f1de4e79c3bceb0193df54e7caa6d32
+ARG RUST_IMAGE=rust:1.101.0-alpine3.25@sha256:8d4d01b8a90fa378730b35ca7a07c6dae02c95a3b4ca5e4905807206f26ae997
 
 # ---------------------------------------------------------------------------
 # build - compile both programs.

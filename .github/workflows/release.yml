@@ -4,7 +4,8 @@ name: Release
 # belong to them. RELEASING.md says what has to be done before.
 #
 # Every step looks before it acts. A run that ended half way is started again with the same version, and
-# one for a version that is published already changes nothing.
+# one for a version that is published already changes nothing. Only an image is never made twice: when its
+# own run broke off after publishing it, the failed jobs of that run are run again.
 
 on:
   workflow_dispatch:
@@ -39,6 +40,7 @@ jobs:
     permissions:
       contents: read
       checks: read # whether CI passed on this commit
+      actions: read # whether every package was found in order on it
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -85,18 +87,30 @@ jobs:
             exit 1
           fi
 
-      - name: CI passed on this commit
+      # Nothing that a release starts makes one of the first two, so their names are enough. The packages are
+      # looked at again from its tags, which are on this commit too. So that a release can be started a second
+      # time, only the run for the push to main counts for them.
+      - name: CI, the search for secrets and the look at the packages passed on this commit
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
         run: |
-          said=$(gh api "repos/$GH_REPO/commits/$SHA/check-runs?check_name=CI%20Required" \
-            --jq '[.check_runs[] | .conclusion // "not finished"] | unique | join(", ")')
-          if [[ $said != success ]]; then
-            echo "::error::CI Required on $SHA: ${said:-it has not run}. Wait for it, or put it right on dev."
-            exit 1
-          fi
+          refuse_unless_passed() {
+            if [[ $2 != success ]]; then
+              echo "::error::$1 on $SHA: ${2:-it has not run}. Wait for it, or put it right on dev."
+              exit 1
+            fi
+          }
+          for check in 'CI Required' 'Detect secrets (Gitleaks)'; do
+            said=$(gh api --method GET "repos/$GH_REPO/commits/$SHA/check-runs" -f "check_name=$check" \
+              --jq '[.check_runs[] | .conclusion // "not finished"] | unique | join(", ")')
+            refuse_unless_passed "$check" "$said"
+          done
+          said=$(gh api --method GET "repos/$GH_REPO/actions/workflows/supply-chain.yml/runs" \
+            -f "head_sha=$SHA" -f event=push -f branch=main \
+            --jq '[.workflow_runs[] | .conclusion // "not finished"] | unique | join(", ")')
+          refuse_unless_passed 'Supply Chain' "$said"
 
   release:
     name: Tag and publish
@@ -150,19 +164,21 @@ jobs:
       # A release that a workflow publishes starts no other workflow, so the two that belong to it are
       # started here, each from the tag, so that it describes the code that was released.
       #
-      # Only while their files are missing. Those are the last thing either of them does, so when they
+      # Only while one of their files is missing. Those are the last thing either of them does, so when all
       # are there it has finished, and an image that was published is not built again.
       - name: Start what makes the images and the lists
         run: |
           for tag in "api-v$VERSION" "web-v$VERSION"; do
             files=$(gh release view "$tag" --json assets --jq '.assets[].name')
-            if grep -q -- '-image\.spdx\.json$' <<< "$files"; then
+            # A list is one file as SPDX and one as CycloneDX.
+            has_list() { grep -Fxq "$1.spdx.json" <<< "$files" && grep -Fxq "$1.cdx.json" <<< "$files"; }
+            if has_list "openrunic-${tag%%-v*}-image"; then
               echo "The image of $tag is published."
             else
               gh workflow run release-attest.yml --ref "$tag" -f "tag=$tag"
               echo "Started the image of $tag."
             fi
-            if grep -Fxq openrunic.spdx.json <<< "$files"; then
+            if has_list openrunic; then
               echo "The lists of $tag are attached."
             else
               gh workflow run supply-chain.yml --ref "$tag" -f "release_tag=$tag"

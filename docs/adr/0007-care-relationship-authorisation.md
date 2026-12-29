@@ -4,6 +4,12 @@
 
 Accepted, with the amendments recorded under "What was built" below.
 
+Amended 2026-12-27 by [ADR-0009](0009-rust.md): the check is now where Decision 5 wanted it. Every route
+reads and writes through `Caller` in `crates/api-core/src/caller.rs`, which asks for the relationship
+before it hands out a row of a chart, so there is no call left that a new route could forget. The tests
+below that listed the routes went with the reason for them. `crates/api/tests/api/reach.rs` asks every
+published route as somebody who has no reason to open the chart.
+
 ## Date
 
 2026-08-25
@@ -249,6 +255,20 @@ a chart-scoped one. `Patient` is the one exception, and only for a search that n
 finding a patient by name and birth date is how registration reaches a chart there is no relationship
 with yet. A search of chart data that names a patient is gated on that chart whatever it finds, because
 an empty answer is about somebody too.
+
+**A list can go on without what is in closed charts, and says how much that is.**
+A list of a whole practice is read to find the one that waits: a critical value that nobody has signed, an
+order that never went out, a form that a patient has sent in, a visit that nobody has billed. Refused as a
+whole, such a list is empty for everybody who does not look after each patient in it. In a practice with two
+sites that is nearly everybody who works at one of them, and what nobody can read nobody can work on.
+With `leaveOutClosed`, and always when the charges are asked for with `unbilledOnly`, a list has the rows that
+the reader may open, and says how many others there are. The screens ask in this way and show the number. That
+number says that something is there, as the refusal does, and not whose it is or what. The gate stays the
+same: it is asked about every chart, and opening one that is on the page is recorded with its reason. A
+chart that is left out has no entry. Nobody asked for it and nothing of it was shown, and an entry for each
+would bury the attempts that a reviewer looks for. A list that names a patient, a visit, an order, reports or
+the one thing that a task is about is refused as a whole all the same, because a number would be about one
+patient there. So is work on a remittance as a whole, which moves the balance of everybody in it.
 
 **The relationship check is not audited as the reader's access.**
 Deciding whether a read is allowed means querying the rows that would authorise it - an encounter, an

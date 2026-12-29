@@ -5,11 +5,11 @@
 
 Everything below is counted from this repository at version **0.5.0**, not maintained alongside it. If a capability ships, the table changes on the next commit, because the table is generated from the same file the capability map lives in.
 
-**45 available now. 5 next. 3 later.** 31 FHIR R4 resource types served at the boundary. 2 languages. The [feature map](feature-map.md) shows them by the pillars of the product, with what is planned.
+**44 available now. 6 next. 3 later.** 31 FHIR R4 resource types served at the boundary. 2 languages. The [feature map](feature-map.md) shows them by the pillars of the product, with what is planned.
 
 ## Available now
 
-45 capabilities are in the current release.
+44 capabilities are in the current release.
 
 **Clinical core**
 
@@ -70,21 +70,21 @@ Everything below is counted from this repository at version **0.5.0**, not maint
 - Assistant / agentic layer
 - Document management and scanning
 - DICOM / imaging
-- Telehealth
 - Internationalisation
 - Inventory and dispensing
 
 ## Next
 
-The interface is written and the implementation plugs into it. Each of these becomes available to a deployment the moment the content behind it is supplied, without a change to any screen.
+The interface is written and the implementation plugs into it. Each of these becomes available to a deployment once the content or the service behind it is there.
 
-| Capability                          | Area          | Where it plugs in                                                                                                                                                                                                                                            |
-| ----------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Drug-drug interactions              | Clinical core | _Needs licensed content._ `MedicationSafetyPort` is the interface; `capabilities` tells the UI what was actually checked so an empty result never reads as a clean bill                                                                                      |
-| Dose range, renal and weight dosing | Clinical core | _Needs licensed content_, same port                                                                                                                                                                                                                          |
-| Transmission to pharmacy            | Prescribing   | _Needs certification_ with a national prescription routing network. `crates/adapters` holds the eRx seam                                                                                                                                                     |
-| Formulary and benefit check         | Prescribing   | _Needs licensed content._ The `Erx` trait in `crates/adapters` has it, with a typed result carrying tier, prior-auth flag, copay and alternatives                                                                                                            |
-| CPT and ICD-10 code sets            | Revenue cycle | _Needs licensed content_ - `crates/terminology` is bring-your-own by design, and `cargo ops terminology verify` is the way in: it checks the manifest, the licence attestation and the payload hash before a row is written. See docs/terminology-loading.md |
+| Capability                          | Area          | Where it plugs in                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ----------------------------------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Drug-drug interactions              | Clinical core | _Needs licensed content._ `MedicationSafetyPort` is the interface; `capabilities` tells the UI what was actually checked so an empty result never reads as a clean bill                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Dose range, renal and weight dosing | Clinical core | _Needs licensed content_, same port                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Transmission to pharmacy            | Prescribing   | _Needs certification_ with a national prescription routing network. `crates/adapters` holds the eRx seam                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| Formulary and benefit check         | Prescribing   | _Needs licensed content._ The `Erx` trait in `crates/adapters` has it, with a typed result carrying tier, prior-auth flag, copay and alternatives                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| CPT and ICD-10 code sets            | Revenue cycle | _Needs licensed content_ - `crates/terminology` is bring-your-own by design, and `cargo ops terminology verify` is the way in: it checks the manifest, the licence attestation and the payload hash before a row is written. See docs/terminology-loading.md                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| Telehealth                          | Platform      | _Buildable_ - no adapter for a video service is part of openrunic yet, and no page starts a visit. What is there works with the made-up service that development runs with: `TelehealthVisit` plus `/bff/v0/appointments/{id}/telehealth`, `/telehealth/{id}/join` and `/end`, over the `video` seam in `crates/adapters` - staff-only (every route 403s a portal/patient principal by design, tested). One room per appointment; join tokens are issued per participant, returned once and stored nowhere, and a visit that has ended issues none. The portal shows a patient where their own visit takes place, beside the appointment and for as long as the room is open. What lets them in is the link that the practice sends them |
 
 ## Later
 
@@ -104,29 +104,29 @@ These cannot be started inside this repository. Each needs an external body, and
 
 ## Languages
 
-**es**: 2109 of 3251 messages (65%).
+**es**: 2180 of 3340 messages (65%).
 
 | Area      |  en |  es |                      |
 | --------- | --: | --: | -------------------- |
 | admin     | 468 | 468 | `██████████████████` |
-| assistant |  78 |   0 | `░░░░░░░░░░░░░░░░░░` |
+| assistant |  81 |   0 | `░░░░░░░░░░░░░░░░░░` |
 | auth      |  26 |  26 | `██████████████████` |
-| billing   | 597 | 597 | `██████████████████` |
-| chart     | 454 |   0 | `░░░░░░░░░░░░░░░░░░` |
+| billing   | 612 | 612 | `██████████████████` |
+| chart     | 455 |   0 | `░░░░░░░░░░░░░░░░░░` |
 | clinical  |  10 |   0 | `░░░░░░░░░░░░░░░░░░` |
-| common    |  38 |  38 | `██████████████████` |
-| downtime  |  21 |  21 | `██████████████████` |
+| common    |  47 |  47 | `██████████████████` |
+| downtime  |  23 |  23 | `██████████████████` |
 | encounter |  98 |   0 | `░░░░░░░░░░░░░░░░░░` |
-| inbox     |  79 |  79 | `██████████████████` |
+| inbox     | 104 | 104 | `██████████████████` |
 | insurance |  54 |   0 | `░░░░░░░░░░░░░░░░░░` |
 | marketing | 162 | 162 | `██████████████████` |
 | nav       |  44 |  44 | `██████████████████` |
-| orders    | 208 |   0 | `░░░░░░░░░░░░░░░░░░` |
-| patients  | 132 |   0 | `░░░░░░░░░░░░░░░░░░` |
+| orders    | 210 |   0 | `░░░░░░░░░░░░░░░░░░` |
+| patients  | 137 |   0 | `░░░░░░░░░░░░░░░░░░` |
 | portal    | 356 | 356 | `██████████████████` |
-| reports   | 107 | 107 | `██████████████████` |
-| results   | 108 |   0 | `░░░░░░░░░░░░░░░░░░` |
-| schedule  | 190 | 190 | `██████████████████` |
+| reports   | 113 | 113 | `██████████████████` |
+| results   | 115 |   0 | `░░░░░░░░░░░░░░░░░░` |
+| schedule  | 204 | 204 | `██████████████████` |
 | shell     |  21 |  21 | `██████████████████` |
 
 ## Workspace

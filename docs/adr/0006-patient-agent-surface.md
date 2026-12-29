@@ -17,7 +17,8 @@ Amended 2026-12-27 by [ADR-0009](0009-rust.md), in where things are and not in a
 `crates/portal-assistant`, the routes are `crates/api-assistant`, and the test that holds every tool for
 patients to the three properties, against the allowlist, is `crates/agent-tools/tests/agent-tools/patient.rs`.
 A page is drawn on the server now, so whether there is an assistant is known before anything is shown, and
-nothing has to be left empty while somebody finds out.
+nothing has to be left empty while somebody finds out. No record stores patient-friendly wording yet, so
+the portal shows every term as it was recorded.
 
 ## Date
 

@@ -81,8 +81,9 @@ cargo ops setup
 ```
 
 That writes an `.env` with a password of its own for everything that needs one, builds the images,
-starts Postgres, the API and the staff app, applies every migration and adds the demo practice. With
-Docker and no Rust, the same takes a few more steps:
+starts Postgres, the API and the staff app, applies every migration and adds the demo practice. To sign
+in to the staff app as somebody of that practice, put `OPENRUNIC_DEMO_MODE=true` into `.env` and run
+`docker compose up --detach`. With Docker and no Rust, the same takes a few more steps:
 
 ```bash
 cp .env.example .env
@@ -134,7 +135,7 @@ The apps
   crates/browser-tests      The tests that use the apps and the gallery as a person does
 
 Health data
-  crates/fhir               FHIR R4: the types, and the way between them and our own tables
+  crates/fhir               FHIR R4: our records as resources, and a patient read from one
   crates/ccda               C-CDA R2.1 documents, written and read
   crates/hl7v2              HL7 v2: ADT, ORU, ORM, VXU and acknowledgements
   crates/x12                X12 5010: eligibility, claims, remittance, prior authorisation
@@ -176,11 +177,19 @@ cargo test -p openrunic-fhir
 cargo clippy -p openrunic-fhir --all-targets --all-features -- -D warnings
 ```
 
-New code comes with tests. CI holds every crate to 95% of its lines, functions and regions, and a
-change to a mapper in `crates/fhir` keeps the tests that go there and back again and adds any new field
-to them.
+One of those gates compares the migrations with `origin/dev`. A fork that was made with the main branch
+alone does not have it: add `dev` to the fork, and fetch it.
 
-CI runs every gate on every pull request, whatever it changes. Those that need another program, a
+New code comes with tests. CI holds every crate to 95% of its lines, functions and regions. The tests of
+`crates/fhir` know every column of every record, so a new one fails them until a resource says it or the
+list of what is left out names it.
+
+CI runs every gate on every pull request, whatever it changes. Two of them need something that GitHub
+gives to no fork. The analysis that looks for copied code and open findings is left out there, and
+`No named external product` ends red whatever is in the change. There is nothing for you to put right: a
+maintainer looks at both before it is merged.
+
+The gates that need another program, a
 browser or the internet are not part of `verify`, because a `verify` that left one out when its program
 is missing would report clean without having looked:
 
@@ -189,7 +198,7 @@ is missing would report clean without having looked:
 | Workflows              | `actionlint`                                                              |
 | Shell scripts          | `shellcheck $(git ls-files '*.sh' crates/xtask/hooks)`                    |
 | Dockerfiles            | `hadolint --config .hadolint.yaml $(git ls-files '*Dockerfile')`          |
-| Licences, advisories   | `cargo deny --locked check advisories licenses sources`                   |
+| Licences, advisories   | `cargo deny --locked check`                                               |
 | Coverage               | `cargo xtask coverage`                                                    |
 | A day at the practice  | `cargo run -p openrunic-browser-tests`                                    |
 | Install, backup, again | `cargo ops setup`, on a machine that has no installation you want to keep |
@@ -266,7 +275,7 @@ docs(repo): clarify release promotion flow
 ## Pull requests
 
 - **All PRs target the `dev` branch.** `main` is the release branch and only receives promotion
-  PRs and hotfixes (see [RELEASING.md](RELEASING.md)).
+  PRs from `dev`, a hotfix among them (see [RELEASING.md](RELEASING.md)).
 - Keep PRs focused. Unrelated cleanups belong in separate PRs.
 - Fill in the PR template, link the issue you are addressing, and confirm the checklist.
 - The "CI Required" aggregate check must be green before merge.

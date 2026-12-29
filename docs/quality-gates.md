@@ -27,6 +27,10 @@ Every pull request runs all of them, whatever it changes. Nothing works out whic
 repository a change touches, because a mistake in that would let something through that nobody has
 looked at.
 
+Two need a secret, and GitHub gives none to a pull request from a fork. `Sonar scan` and `Sonar bar` are
+left out there, and for Dependabot too. `No named external product` ends red, because a check that could
+not look has found nothing. A maintainer looks at both before such a change is merged.
+
 The first column is the name of the check on the pull request. The jobs of `ci.yaml` come together in
 `CI Required`.
 
@@ -43,7 +47,7 @@ The first column is the name of the check on the pull request. The jobs of `ci.y
 | `Migrations`                               | No migration that was merged has changed, and each is applied. One that takes something away is pointed out in the pull request and does not fail                                                                                                                                                                         | in `verify`                                                               |
 | `Clinical day, portal and layout`          | A working day of an invented practice against the real API, and the portal of its patients, in a real browser                                                                                                                                                                                                             | `cargo run -p openrunic-browser-tests`                                    |
 | `Install drill`                            | What an operator runs installs the product within 30 minutes, with nothing prepared, and an upgrade is not cleared without a backup                                                                                                                                                                                       | `cargo ops setup`, on a machine that has no installation you want to keep |
-| `Backup and restore drill`                 | A backup is taken, restored and compared within 15 minutes, and brings the practice back after its database was dropped                                                                                                                                                                                                   | the same                                                                  |
+| `Backup and restore drill`                 | A backup is taken. It is restored and compared within 15 minutes, and brings the practice back after a drop                                                                                                                                                                                                               | the same                                                                  |
 | `Sonar scan`, `Sonar bar`                  | [The three numbers](#the-sonar-bar-and-why-it-is-not-a-quality-gate) below                                                                                                                                                                                                                                                | no                                                                        |
 
 ### The other workflows
@@ -51,10 +55,10 @@ The first column is the name of the check on the pull request. The jobs of `ci.y
 | Check                                                      | Workflow                | What it asks                                                                                                                                                  | On your own computer                                                          |
 | ---------------------------------------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
 | `Storybook Required`                                       | `storybook.yml`         | Every component in the gallery of the design system, in every state, is drawn in a real browser and axe finds nothing in it                                   | the two commands in [crates/browser-tests](../crates/browser-tests/README.md) |
-| `Supply Chain Required`                                    | `supply-chain.yml`      | Every package is on the list of what this is made of, nothing critical is known about any of them, and each [is what it has to be](#what-a-package-has-to-be) | `cargo deny --locked check advisories licenses sources`                       |
+| `Supply Chain Required`                                    | `supply-chain.yml`      | Every package is on the list of what this is made of, nothing critical is known about any of them, and each [is what it has to be](#what-a-package-has-to-be) | `cargo deny --locked check`                                                   |
 | `Scan the image of ...`                                    | `container-scan.yml`    | Nothing critical is known about anything in the images a practice installs, and an image says what it is made of                                              | `docker build`, then `syft` and `grype`                                       |
 | `Scan infrastructure files (Trivy config + Compose guard)` | `iac-scan.yml`          | The Dockerfiles and the Compose file leave nothing open                                                                                                       | `trivy config`; `yq -o=json '.' docker-compose.yml \| cargo xtask compose -`  |
-| `Review dependency changes`                                | `dependency-review.yml` | A pull request brings in no package with a known vulnerability                                                                                                | no                                                                            |
+| `Review dependency changes`                                | `dependency-review.yml` | A pull request brings in no package with a known vulnerability that is moderate or worse                                                                      | no                                                                            |
 | `CodeQL`                                                   | `codeql.yml`            | Data from outside reaches nothing it should not, in the Rust sources and in the workflows                                                                     | no                                                                            |
 | `Audit workflow security (zizmor)`                         | `workflow-audit.yml`    | No workflow can be made to run what somebody outside wrote, or has more rights than it needs                                                                  | `zizmor --persona=pedantic --min-severity=low .github/`                       |
 | `Detect secrets (Gitleaks)`                                | `secret-scan.yml`       | No commit has a credential in it, not even one that a later commit takes out                                                                                  | `gitleaks git`                                                                |
@@ -84,6 +88,11 @@ the others.
 All tests run once, and `cargo xtask coverage` reads what that measured. It also names every file with
 a function in it that no test was built with, because a report says nothing about such a file, and
 nothing is easily taken for nothing wrong.
+
+What counts is the code, and not its tests. Those that stand beside the code have a file of their own,
+`src/<module>/tests.rs`, which the report leaves out like everything under `tests/`. A test between the
+lines it tests would be counted as code that is covered, so `coverage` names it. It also names a file
+with tests that no `mod` line leads to, because those never run.
 
 `crates/client/src/browser` is left out, since only a build for a browser has it. The tests of
 `crates/client-files` drive it there, with a page for each line of what it promises to one.
@@ -153,6 +162,8 @@ Everything is refused unless it is allowed:
 - **Nothing is known to be wrong with it**, whatever the score. A version its author took back is
   refused as well, and so is a package that nobody looks after any more.
 - **It comes from crates.io.** No list of advisories covers a package from a Git repository.
+- **It has no build script that nobody has read.** Such a script runs on the computer of whoever
+  compiles the package, so each package that may have one is named.
 
 syft and grype look at the same packages from another side: syft writes the list of what a release is
 made of, and grype compares it with more than one source of vulnerabilities. They also look at the
@@ -227,13 +238,17 @@ things.
 manifest that was changed without the lock file fails there, and does not quietly bring in a version
 nobody has seen.
 
-**Majors arrive in their own pull request.** Minor and patch updates - which are nearly always safe,
-and which carry most security fixes - stay pooled and land quickly. Majors are the ones that break,
-and pooling them meant one broken major held every routine patch behind it. Separated, a broken major
-blocks only itself.
+**Majors arrive in their own pull request.** Minor and patch updates of crates and actions - which are
+nearly always safe, and which carry most security fixes - stay pooled and land quickly. Majors are the
+ones that break, and pooling them meant one broken major held every routine patch behind it. Separated, a
+broken major blocks only itself. The base images are the exception: all of their updates come together,
+so that what builds a program and what runs it do not drift apart.
 
 **Nothing new on its first day.** Dependabot waits five days before it proposes a version, and
-fourteen for a major. A release published with a stolen account is usually taken back within hours.
+fourteen for a major version of a crate. Whoever adds or updates a package by hand gets no version that is younger than
+three days: `.cargo/config.toml` says so, and cargo names the newer one it passed over. A release
+published with a stolen account is usually taken back within hours. A repair that cannot wait is
+brought in with `CARGO_REGISTRY_GLOBAL_MIN_PUBLISH_AGE=0`, and the pull request says why.
 
 **Nothing is held back without a reason.** An `ignore` entry in `.github/dependabot.yml` says why, and
 what has to happen before it can go. There is none at the moment.
@@ -256,8 +271,9 @@ condition.
 | Synthetic data only            | `crates/xtask/src/phi.rs`                                                |
 | Aikido                         | `.github/aikido-plan.json`, see [security-gates.md](security-gates.md)   |
 
-`cargo xtask exceptions` reads `.grype.yaml`, `.trivyignore` and `deny.toml`, refuses an entry without
-a date, and fails once the date has passed.
+`cargo xtask exceptions` reads `.grype.yaml`, `.trivyignore` and `deny.toml`, and looks through the code
+for the markers that a scanner obeys. It refuses an exception without a date, and fails once the date has
+passed.
 
 `.gitguardian.yaml` ignores **matches, never paths**. Path-ignoring a file means a real credential
 pasted there later goes unreported, and the file we would most be tempted to ignore is a test about

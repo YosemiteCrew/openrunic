@@ -8,20 +8,20 @@ today.
 
 ## The gates
 
-| Gate                                             | Workflow                | Protects against                                                  | Exceptions                               |
-| ------------------------------------------------ | ----------------------- | ----------------------------------------------------------------- | ---------------------------------------- |
-| CodeQL                                           | `codeql.yml`            | Injection, unsafe deserialisation, and the rest of the SAST set   | Dismiss in the Security tab              |
-| Secret scan (Gitleaks)                           | `secret-scan.yml`       | Credentials committed to history                                  | None: rotate, do not allowlist           |
-| Dependency review                                | `dependency-review.yml` | A pull request introducing a vulnerable or badly-licensed package | Change the dependency                    |
-| SBOM, dependency vulnerabilities, licence policy | `supply-chain.yml`      | Known CVEs in dependencies; non-AGPL-compatible licences          | `.grype.yaml`, `deny.toml`               |
-| **Container image vulnerabilities**              | `container-scan.yml`    | CVEs in the operating-system layer of the images clinics install  | `.grype.yaml` (shared)                   |
-| **Infrastructure misconfiguration**              | `iac-scan.yml`          | Production-hostile container and Compose defaults                 | `.trivyignore`                           |
-| **Workflow security**                            | `workflow-audit.yml`    | Template injection, credential persistence, over-broad tokens     | `.github/zizmor.yml`                     |
-| **Synthetic data only**                          | `phi-guard.yml`         | Real patient data reaching the repository                         | Allowlists in `crates/xtask/src/phi.rs`  |
-| **Release provenance**                           | `release-attest.yml`    | An operator installing an image nobody can trace                  | Not applicable                           |
-| **Exception expiry**                             | `exception-expiry.yml`  | An accepted finding outliving the reasoning that accepted it      | None, deliberately: it guards the others |
-| **Aikido coverage**                              | `aikido-coverage.yml`   | The Aikido review declining to run and reporting nothing at all   | `.github/aikido-plan.json` (see below)   |
-| PR governance                                    | `pr-governance.yml`     | Untitled or unscoped changes entering history                     | None                                     |
+| Gate                                             | Workflow                | Protects against                                                 | Exceptions                                 |
+| ------------------------------------------------ | ----------------------- | ---------------------------------------------------------------- | ------------------------------------------ |
+| CodeQL                                           | `codeql.yml`            | Injection, unsafe deserialisation, and the rest of the SAST set  | Dismiss in the Security tab                |
+| Secret scan (Gitleaks)                           | `secret-scan.yml`       | Credentials committed to history                                 | `.gitleaks.toml`: rotate, do not allowlist |
+| Dependency review                                | `dependency-review.yml` | A pull request introducing a vulnerable package                  | Change the dependency                      |
+| SBOM, dependency vulnerabilities, licence policy | `supply-chain.yml`      | Known CVEs in dependencies; non-AGPL-compatible licences         | `.grype.yaml`, `deny.toml`                 |
+| **Container image vulnerabilities**              | `container-scan.yml`    | CVEs in the operating-system layer of the images clinics install | `.grype.yaml` (shared)                     |
+| **Infrastructure misconfiguration**              | `iac-scan.yml`          | Production-hostile container and Compose defaults                | `.trivyignore`                             |
+| **Workflow security**                            | `workflow-audit.yml`    | Template injection, credential persistence, over-broad tokens    | `.github/zizmor.yml`                       |
+| **Synthetic data only**                          | `phi-guard.yml`         | Real patient data reaching the repository                        | Allowlists in `crates/xtask/src/phi.rs`    |
+| **Release provenance**                           | `release-attest.yml`    | An operator installing an image nobody can trace                 | Not applicable                             |
+| **Exception expiry**                             | `exception-expiry.yml`  | An accepted finding outliving the reasoning that accepted it     | None, deliberately: it guards the others   |
+| **Aikido coverage**                              | `aikido-coverage.yml`   | The Aikido review declining to run and reporting nothing at all  | `.github/aikido-plan.json` (see below)     |
+| PR governance                                    | `pr-governance.yml`     | Untitled or unscoped changes entering history                    | None                                       |
 
 The gates in bold are the subject of the rest of this page. The others are documented where they are
 configured.

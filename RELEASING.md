@@ -5,8 +5,8 @@ This document describes openrunic's branching and release model. The rationale i
 
 ## Branch model
 
-- **`main`** is the default and release branch. It only moves via promotion PRs from `dev` and via
-  hotfixes. What is on `main` is what we consider releasable.
+- **`main`** is the default and release branch. It only moves via promotion PRs from `dev`. What is
+  on `main` is what we consider releasable.
 - **`dev`** is the integration branch. **All feature and fix PRs target `dev`.**
 - Both branches are protected by rulesets; the "CI Required" aggregate check must pass before
   merge.
@@ -14,8 +14,9 @@ This document describes openrunic's branching and release model. The rationale i
   `main` whose head is another branch, and the `main` ruleset requires that check. Rulesets cannot
   express "only this branch may be the source", so the rule lives in
   `.github/workflows/promotion-guard.yaml`.
-- **Dependency updates never reach `main` directly.** Dependabot targets `dev` and pools every
-  update into one pull request. Dependabot _security_ updates are disabled in repository settings
+- **Dependency updates never reach `main` directly.** Dependabot targets `dev`. It pools the small
+  updates of crates and of actions into one pull request each, their major versions into another, and all
+  updates of base images into one. Dependabot _security_ updates are disabled in repository settings
   and must stay that way: they ignore `target-branch` and open one pull request per advisory
   against the default branch. Alerts stay on, and the pooled pull request carries the fix.
 
@@ -109,7 +110,7 @@ prose, which is the half that rots quietly, because nothing bumps a sentence at 
 `cargo xtask version-claims` holds those three to naming no version - see step 3.
 
 The practical rule: change these files on `dev` like everything else, then promote. Never patch
-them on `main` alone, and if a hotfix touches them, back-merge immediately.
+them on `main` alone.
 
 ## Release checklist
 
@@ -165,7 +166,8 @@ promotion; doing them afterwards means patching `main` directly, which this mode
    `main` holds a change `dev` does not have. If the second one fails, bring that change into `dev`
    with a pull request first.
 
-7. Wait for "CI Required" to pass on the merge commit on `main`.
+7. Wait until "CI Required", "Detect secrets (Gitleaks)" and the Supply Chain workflow have passed on
+   the merge commit on `main`.
 
 8. **Run the Release workflow from `main`** with the version as its only input:
 
@@ -175,7 +177,7 @@ promotion; doing them afterwards means patching `main` directly, which this mode
 
    `.github/workflows/release.yml` is the whole of the release, done the same way every time. It
    refuses to start unless every crate has that version, the notes file from steps 4 and 5
-   is in the tree, and CI passed on the commit. Then it creates `api-v<version>` and
+   is in the tree, and all that step 7 names passed on the commit. Then it creates `api-v<version>` and
    `web-v<version>` on that commit, publishes the two GitHub Releases, and for each tag starts
    `.github/workflows/release-attest.yml`, which builds, publishes and attests the container image
    and attaches its SBOMs, and `.github/workflows/supply-chain.yml`, which attaches the source
@@ -186,6 +188,9 @@ promotion; doing them afterwards means patching `main` directly, which this mode
    Each step checks before it acts, so a run that failed half way is simply started again. A run
    for a version that is already fully published changes nothing, and a published image is never
    built again over its tag: the image workflow refuses a tag that already exists in the registry.
+   When that workflow broke off after it had published the image, run its failed jobs again, and only
+   those: `gh run rerun <run> --failed`. They sign and list the image that is there. GitHub allows that
+   for 30 days.
    Do not create the tags or the releases by hand: a release published by hand is one nobody can
    say was made the same way as the last.
 
@@ -216,18 +221,23 @@ that points anywhere else.
 3. Promote and run the Release workflow as usual. The fix reaches operators as a new version, with
    its own images and provenance.
 
-**For operators.** `cargo ops upgrade` does not start without a verified backup behind it, and that
-backup is the way back:
+**For operators.** `cargo ops upgrade` asks for a verified backup before it starts, and that backup is
+the way back. Many releases do not need the second line, as it says below:
 
 ```bash
-docker compose stop web api
-cargo ops restore --yes  # only if the upgrade applied database changes
-git checkout api-v<previous>
-docker compose up --detach --build --wait
+docker compose stop web api &&
+  cargo ops restore backups/openrunic-<before the upgrade>.manifest.json --yes &&
+  git checkout api-v<previous> &&
+  docker compose up --detach --build --wait
 ```
 
-The restore comes before the checkout, because an older release may not have the same commands. The
-images have the same names in every release, so without `--build` the bad one would start again.
+**Name the backup that was taken before the upgrade.** Without a name the newest one is restored, and
+since the upgrade there may be another. The upgrade named the one it went by, in the line
+`data at risk`, and every backup has the moment it was taken in its name, in universal time.
+
+The restore comes before the checkout. It gives the role that the API connects as its rights in the
+restored database and applies nothing to it, which an older release may not do. The images have the same
+names in every release, so without `--build` the bad one would start again.
 
 Most releases only add to the database, and the previous version runs unchanged against the newer
 schema, so the restore is often unnecessary: check out the previous tag, build it and start it. When a release

@@ -102,8 +102,9 @@ omission: its badge endpoint answers HTTP 400 for both `security_hotspots` and
 `security_hotspots_reviewed`, so any badge claiming to show them renders as a broken image. The
 linked pages carry the real figure.
 
-Every pull request is analysed by SonarQube Cloud, CodeQL, Gitleaks, dependency review, and an SBOM
-supply-chain scan. Nothing merges on a green tick alone: the bar is a clean board.
+Every pull request is analysed by CodeQL, Gitleaks, dependency review and an SBOM supply-chain scan, and
+by SonarQube Cloud unless it comes from a fork or from Dependabot, which get no access to it. Nothing
+merges on a green tick alone: the bar is a clean board.
 
 openrunic is a modern, open platform for healthcare software. It is built by
 [Yosemite Crew](https://github.com/YosemiteCrew), the team behind the open-source operating system
@@ -136,18 +137,18 @@ A modern, fast, lightweight EMR:
 ## Project status
 
 **0.5.0.** Substantial EMR functionality has shipped and has tests behind it.
-[`docs/emr-capabilities.md`](docs/emr-capabilities.md) is the capability map: it records 45 of 53
+[`docs/emr-capabilities.md`](docs/emr-capabilities.md) is the capability map: it records 44 of 53
 capabilities as Done. Read it before assuming this project is either further along or further behind
-than it is.
+than it is. Some of the 44 have no page yet and can only be used through the API, and their rows say so.
 
-The eight that are not Done are worth reading as a group, because none of them is waiting on
-engineering. Four need licensed content that cannot be committed to an AGPL repository: drug-drug
-interactions, dose range and renal dosing, formulary and benefit check, and the CPT and ICD-10 code
-sets. Four need an external body: Direct secure messaging needs an accredited health information
-service provider, transmission to pharmacy needs certification with a national prescription routing
-network, controlled substances need DEA identity proofing, and ONC certification needs a testing
-body rather than a sprint. Each one has a named seam in the code rather than a gap: the
-adapter, the port or the loader is there, and what is missing is a licence or an accreditation.
+The nine that are not Done are worth reading as a group, because only one of them is waiting on
+engineering: a video visit needs an adapter for a video service, and a page that starts it. Four need
+licensed content that cannot be committed to an AGPL repository: drug-drug interactions, dose range
+and renal dosing, formulary and benefit check, and the CPT and ICD-10 code sets. Four need an external
+body: Direct secure messaging needs an accredited health information service provider, transmission to
+pharmacy needs certification with a national prescription routing network, controlled substances need
+DEA identity proofing, and ONC certification needs a testing body rather than a sprint. For the licensed
+content and for the pharmacies, the place it plugs into is in the code.
 
 Two things follow from a version that still starts with a zero, and they matter more than the
 feature list:
@@ -158,9 +159,10 @@ feature list:
 > application signs people in with the authorization code flow and PKCE. openrunic issues no
 > credentials of its own and stores no passwords.
 >
-> A deployment that configures none of that falls back to `OPENRUNIC_AUTH_MODE=demo-tokens`, which
-> maps a short list of tokens published in this repository onto demo users. The API prints a banner
-> saying so on every boot. That path is for a laptop, not for a network anyone else can reach.
+> For whoever configures none of that, `docker-compose.yml` sets `OPENRUNIC_AUTH_MODE=demo-tokens`. It
+> maps a short list of tokens published in this repository onto demo users, and the API prints a banner
+> saying so on every boot. That path is for a laptop, not for a network anyone else can reach. With
+> neither of the two, the API starts in development only.
 >
 > **APIs, schemas, and crate boundaries will change without notice. Do not run this in
 > production, and do not put real patient data into it.**
@@ -170,7 +172,8 @@ evaluation on a machine you control, on a network nobody else is on.
 
 [`docs/demo.md`](docs/demo.md) covers the other way to look at it: a public demonstration, which is the
 same installation with one setting. Every record in it is invented, everybody who visits can sign in as
-somebody of the demo practice, and what they change is gone when it is started again.
+somebody of the demo practice, and what they change is kept for everybody to see until its database is
+emptied.
 
 ## Tech stack
 
@@ -207,7 +210,7 @@ public pages), `portal` (the patient portal), `client` (the part of both that ru
 row-level security), `ui` (design tokens, components and their gallery), `i18n` (the texts of both apps,
 and their languages).
 
-**Interoperability** - `fhir` (R4 resources from and to the domain, round-trip tested), `ccda`
+**Interoperability** - `fhir` (the records as R4 resources, and a patient read from one), `ccda`
 (C-CDA R2.1 generate and import), `hl7v2` (ADT, ORU, ORM, VXU and acknowledgements), `x12`
 (270/271, 837P, 835, 277, 999, 278), `cds-hooks` (CDS Hooks 2.0 discovery, validation and cards),
 `terminology` (bring your own; nothing licence-restricted is committed).
@@ -258,6 +261,9 @@ docker compose up --build
 ```
 
 That brings up Postgres, the API and the staff app, applies every migration, and adds a demo practice.
+The public pages are open to everybody. To sign in as somebody of the demo practice, set
+`OPENRUNIC_DEMO_MODE=true` in `.env` first. Without that and without an identity provider, nobody can.
+
 Three keys in `.env.example` say `generate-me`: `POSTGRES_PASSWORD`, `OPENRUNIC_DB_APP_PASSWORD` and
 `SESSION_COOKIE_SECRET`. Replace all three. The staff app does not start with the last one as it is, but
 the database would, and everybody reading this repository knows that word. On a machine that has Rust,

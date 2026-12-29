@@ -48,7 +48,7 @@ Everything is written to the **`traffic-data`** branch:
 ```text
 history/clones.json    date -> { count, uniques }
 history/views.json     date -> { count, uniques }
-badges/*.json          shields.io endpoint payloads the README points at
+badges/*.json          shields.io endpoint payloads; the README has no badge of them on purpose
 README.md              a generated summary table
 ```
 

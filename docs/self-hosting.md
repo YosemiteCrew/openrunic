@@ -37,6 +37,9 @@ organised by what you see on screen, not by what is wrong underneath.
 You do **not** need to install a database or a web server. Both run inside
 containers that openrunic builds for you.
 
+`cargo ops setup` stops below 10 GB of free disk. Count on 20 all the same, because
+records and backups grow.
+
 Rust is a separate question. The commands for setup, backups and upgrades run
 from this repository rather than from inside a container, so a machine that will
 be looked after wants [rustup](https://rustup.rs) as well. The first of them takes
@@ -78,9 +81,9 @@ after fixing the third. It writes a `.env` from `.env.example` with a generated
 password for each of the two database roles and a generated session key, readable
 only by you. It builds
 the images, starts the stack, waits for every container to report healthy, and
-then reads the demo practice back out of Postgres, because "the containers
-started" and "the practice can book somebody in" are not the same claim. At the
-end it prints where to reach the application.
+then counts the patients and the appointments in the database, because "the
+containers started" and "the practice can book somebody in" are not the same
+claim. At the end it prints where to reach the application and how to sign in.
 
 It never prints a secret, and it never replaces a value that is already in `.env`.
 So it is safe to run again when a release needs a setting that your `.env` does
@@ -149,11 +152,15 @@ Every name in it is obviously fake ("Testina Patientsson", "Placeholder Mutual
 Health"). None of it is real patient information, and it never will be.
 
 To start with an empty database instead, set `OPENRUNIC_SEED=never` in `.env`
-before the first start. With `OPENRUNIC_ENV=production` in the same file, the
-first start stops until you have. If you change your mind, set it to `if-empty`
-and run `docker compose up -d`. The demo practice is only ever added to a
-database that has no practice in it, so once there is one, this setting has no
-effect.
+before the first start, and [put your own practice in](#begin-with-a-practice-of-your-own).
+With `OPENRUNIC_ENV=production` in the same file, the first start stops until you
+have. If you change your mind, set it to `if-empty` and run `docker compose up -d`.
+The demo practice is only ever added to a database that has no practice in it, so
+once there is one, this setting has no effect.
+
+The patient portal is not part of the stack yet. It is a program of its own, and
+[`crates/portal/README.md`](../crates/portal/README.md) says how to run it from the
+source.
 
 ### Signing in
 
@@ -197,6 +204,84 @@ against the ledger, and looking without touching are each a separate grant.
 These are not passwords and they are not secret. They are in the source code,
 and they exist so the demo practice can be looked at. See [Security](#security).
 
+### Begin with a practice of your own
+
+The demo practice is for trying openrunic out. For a practice of your own, start
+with an empty database: set `OPENRUNIC_SEED=never` in `.env` before the first start.
+No page makes the first practice yet, so you write it into the database yourself,
+once. Save this as `practice.sql`, with your own names in it:
+
+```sql
+BEGIN;
+SET LOCAL timezone = 'UTC';
+WITH practice AS (
+  INSERT INTO "Organisation" ("id", "slug", "name", "timezone", "updatedAt")
+  VALUES (gen_random_uuid(), 'riverside', 'Riverside Family Practice', 'America/Chicago', now())
+  RETURNING "id", "timezone"
+), site AS (
+  INSERT INTO "Facility" ("id", "tenantId", "name", "code", "timezone", "updatedAt")
+  SELECT gen_random_uuid(), "id", 'Riverside Clinic', 'MAIN', "timezone", now() FROM practice
+  RETURNING "id"
+), person AS (
+  INSERT INTO "User" ("id", "tenantId", "email", "givenName", "familyName", "status", "updatedAt")
+  SELECT gen_random_uuid(), "id", 'admin@example.org', 'Exampla', 'Newcomer', 'ACTIVE', now() FROM practice
+  RETURNING "id"
+), works_at AS (
+  INSERT INTO "UserFacility" ("id", "tenantId", "userId", "facilityId", "isPrimary", "updatedAt")
+  SELECT gen_random_uuid(), practice."id", person."id", site."id", true, now() FROM practice, person, site
+), roles AS (
+  INSERT INTO "Role" ("id", "tenantId", "key", "name", "isSystem", "updatedAt")
+  SELECT gen_random_uuid(), practice."id", one."key", one."name", true, now()
+  FROM practice, (VALUES
+    ('admin', 'Administrator'),
+    ('clinician', 'Clinician'),
+    ('front-desk', 'Front desk'),
+    ('biller', 'Biller'),
+    ('stock-keeper', 'Stock keeper'),
+    ('auditor', 'Auditor'),
+    ('read-only', 'Read only')
+  ) AS one ("key", "name")
+  RETURNING "id", "key"
+), first_role AS (
+  INSERT INTO "RoleAssignment" ("id", "tenantId", "userId", "roleId", "updatedAt")
+  SELECT gen_random_uuid(), practice."id", person."id", roles."id", now()
+  FROM practice, person, roles WHERE roles."key" = 'admin'
+)
+SELECT practice."id" AS tenant, person."id" AS sub, site."id" AS facilities FROM practice, person, site;
+COMMIT;
+```
+
+The code of the site is short. Staff see it where there is no room for the name. A
+time zone is written as `America/Chicago` or `Europe/Berlin`. The seven roles are
+the ones to choose from when a colleague is added. Then run it:
+
+```bash
+docker compose exec -T postgres psql -U openrunic -d openrunic -v ON_ERROR_STOP=1 < practice.sql
+```
+
+It answers with three numbers: your practice, its first administrator and its first
+site. Your sign-in server has to send them, and
+[Security](#what-your-sign-in-server-has-to-say) says how. From then on that
+administrator adds sites and colleagues under **Admin**.
+
+A colleague who was added there needs an account at your sign-in server as well, with
+the same role in it: what somebody may do is what the sign-in server says.
+
+No page adds an insurer yet, and without one nobody can record the policy of a
+patient. Write each of them into the database the same way:
+
+```sql
+BEGIN;
+SET LOCAL timezone = 'UTC';
+INSERT INTO "Payer" ("id", "tenantId", "name", "x12PayerId", "updatedAt")
+SELECT gen_random_uuid(), "id", 'Placeholder Mutual Health', 'PMH01', now() FROM "Organisation";
+COMMIT;
+```
+
+The code after the name is the one that claims to this insurer are addressed with.
+The policy of a patient is recorded through the API, at `POST /bff/v0/coverage`. The
+staff app shows the policies, and a page to add one is still to come.
+
 ---
 
 ## Everyday operation
@@ -217,6 +302,12 @@ paragraph.
 
 **The one dangerous command** is `docker compose down --volumes`. That deletes
 the database. There is no confirmation prompt and no undo.
+
+**There is one `api` container for an installation, and never two.** Who is busy
+with which record is known inside that program only. Two people who send the same
+prescription, or open the same visit by video, at the same moment take turns
+there. A second container would not know of the first, and the pharmacy could get
+the prescription twice.
 
 ### Is it healthy?
 
@@ -248,6 +339,11 @@ This writes two files into `./backups`:
 The manifest is what makes the backup checkable. It records how many rows were
 in each table, which database version wrote it, a checksum of the archive, and a
 fingerprint of one patient's entire chart.
+
+**Two things are not in it.** One is your `.env`. Keep a copy of that file somewhere
+safe, because it holds the passwords of the database. The other is the files behind
+documents, such as a scanned letter. openrunic keeps where a file is and its
+checksum, and not the file. Back up the place where they are at the same time.
 
 ### Prove the backup works
 
@@ -283,10 +379,22 @@ database it replaced is kept under a name with the date in it, for whatever you
 still need from it. The command says that name, and how to delete it. Until you do,
 the disk has to hold both.
 
+Without a name this takes the newest backup. To bring back another one, name its
+manifest. The timestamp in it is in universal time:
+
+```bash
+cargo ops restore backups/openrunic-<timestamp>.manifest.json --yes
+```
+
 A backup does not hold the rights of the database role that the API connects as.
-The restore gives them back by running the `migrate` container once more. When the
-backup is older than the release you are running, it does not do that by itself,
-because it would change the restored database as well. Then it says what to run.
+The restore gives them back, with the `migrate` image, and changes nothing else in
+what it has restored, also when the backup is older than the release you are
+running. Then it says what to run to go back to the release of the backup, or to go
+on with yours. [RELEASING.md](../RELEASING.md#rolling-back-a-release) has the whole
+way back after an upgrade.
+
+Afterwards, sign in as an administrator, open **Admin**, **Audit trail**, and press
+**Check the hash chain**. It says whether every entry it has read is as it was written.
 
 To restore beside the live database, so you can look before committing:
 
@@ -300,8 +408,9 @@ practice of a few thousand patients takes minutes rather than seconds, scaling
 with data volume rather than with table count.
 
 The target openrunic holds itself to is **fifteen minutes from a destroyed
-database to a working one**, and CI measures it on every change and fails if it
-is exceeded.
+database to a working one**. On every change CI restores a backup of the demo
+practice into a new database and compares the two, and fails if that alone takes
+longer.
 
 ### Where backups should live
 
@@ -339,10 +448,11 @@ taken by the thing that is about to change the database is a backup nobody has
 verified. A brand-new install with an empty database is exempt, because there is
 nothing to lose yet.
 
-**Most upgrades need no downtime.** openrunic only ships database changes that
-add things - a new column, a new table - which the running version simply
-ignores. So the upgrade applies the change first and swaps the application
-afterwards, and nobody notices.
+**Most upgrades need no quiet hour.** Most releases only add to the database - a new
+column, a new table - and the running version simply ignores that. So the upgrade
+applies the change while people work, and replaces the containers afterwards. For as
+long as that takes, the pages say that openrunic cannot be reached. It is about as
+long as a restart.
 
 **Some upgrades cannot work that way.** If a release removes or narrows
 something, the version that is currently running would break the moment the
@@ -407,14 +517,23 @@ do, the tokens above are published in the source, and anyone who can reach port
 anyone who can reach port 3000. Setting `OIDC_ISSUER`,
 `OIDC_AUDIENCE` and `OIDC_JWKS_URI` makes the API verify real tokens, and
 `OIDC_CLIENT_ID` with `OIDC_REDIRECT_URI` gives staff a sign-in that redirects
-to your provider. See `.env.example` for the full list. Without them, openrunic
-must only run on a machine that only you can reach.
+to your provider. See `.env.example` for the full list, and
+[below](#what-your-sign-in-server-has-to-say) for what its tokens have to say.
+Without them, openrunic must only run on a machine that only you can reach.
 
 The API refuses a half-set group on purpose: `OIDC_ISSUER`, `OIDC_AUDIENCE` and
 `OIDC_JWKS_URI` are set together or not at all, because an issuer with no key
 set would otherwise leave the stack quietly on the demo tokens while looking
-configured. All of these are read when a container starts, so changing one means
-`docker compose up -d` and not a rebuild.
+configured. `OIDC_JWKS_URI` begins with `https://`, or with `http://` on your own
+network: a name without a dot such as `identity`, one that ends in `.local` or
+`.internal`, or a private address such as `10.0.0.5`. With any other address the
+API does not start, and names the setting. All of these are read when a container
+starts, so changing one means `docker compose up -d` and not a rebuild.
+
+The sign-in for staff needs `https://` on your own network as well, both in
+`OIDC_ISSUER` and in the addresses that your provider publishes. Otherwise it is
+not offered, or nobody is sent there, and the log of the `web` container says why.
+The certificate has to come from a public authority: the images know no others.
 
 **An application of your own needs to be on a list.** The staff application asks
 the API from its own server, so there is nothing to set for it, whatever address
@@ -424,9 +543,10 @@ browser shows it, comma separated if there is more than one, for example
 `OPENRUNIC_ALLOWED_ORIGINS=https://app.example.org`. Run `docker compose up -d`
 after changing it.
 
-**Do not put it on the internet.** Not behind a password-protected reverse
-proxy either. The gap is not the front door; there is no lock on any of the
-rooms.
+**Do not put it on the internet.** Without an identity provider, a reverse proxy
+with a password in front does not help either. The gap is not the front door; there
+is no lock on any of the rooms. With one, this is still an early version, and the
+note at the top of this page holds.
 
 **The database port is not published**, deliberately. Postgres is reachable only
 from the other containers. Backups work through the container, so there is no
@@ -469,9 +589,9 @@ tenant isolation: the one that still holds when something above it goes wrong. A
 Postgres SUPERUSER bypasses them entirely, silently and completely, and
 `POSTGRES_USER` is a superuser because that is what the official image's initdb
 creates. So the API uses `OPENRUNIC_DB_APP_USER`, created on a first run by
-`ops/postgres/initdb/10-app-role.sh` and given what it needs by the `migrate`
-container every time that runs. The `migrate` container keeps the owner, because
-it creates tables and the API must not be able to.
+`ops/postgres/initdb/10-app-role.sh`. The `migrate` container gives it what it needs
+when it has nothing yet, and takes away what it must never have. That container
+keeps the owner, because it creates tables and the API must not be able to.
 
 That script runs once, on an empty data directory. **A stack upgrading a volume
 that already exists has to create the role by hand**, because initdb will not
@@ -499,6 +619,53 @@ Then put the same value in `OPENRUNIC_DB_APP_PASSWORD` and run
 rights, and starts the API with the new password.
 [`crates/database/README.md`](../crates/database/README.md) has the query that
 verifies it worked.
+
+### What your sign-in server has to say
+
+openrunic keeps no passwords, and no list of who may do what. Both come from your
+sign-in server, in the access token. That has to be a signed one, a JWT, and these
+are the claims that openrunic reads:
+
+| Claim               | What it says                                                                                                                             |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `iss`, `aud`, `exp` | The address in `OIDC_ISSUER`, the name in `OIDC_AUDIENCE`, and how long the token counts                                                 |
+| `sub`               | The number that this person has in openrunic                                                                                             |
+| `tenant`            | The number of the practice                                                                                                               |
+| `roles`             | A list of what they do: `admin`, `clinician`, `front-desk`, `biller`, `stock-keeper`, `auditor`, `read-only`. Without one, nothing opens |
+| `facilities`        | A list with the numbers of the sites they work at. An `admin` needs none and has all of them                                             |
+
+**Most servers have a `sub` of their own for everybody, so this needs a rule there.**
+With a number that nobody in the practice has, people can look and cannot sign or
+write in their name. With the number of a practice that is not there, every list is
+empty, and everything else says that openrunic does not have this practice.
+
+For a patient who signs in to the portal, `roles` is `patient-portal`, `actor_type` is
+`patient`, `scope` has `patient/*.read`, and both `sub` and `patient` are the number of
+their record. The portal also has to be switched on in that record.
+
+The roles that openrunic shows under **Admin**, **Users and roles** are there to be
+looked at. What somebody may do is what the token says.
+
+The numbers stand in the addresses: open a colleague, a site or a patient, and it is
+the last part. This lists those of the staff as well:
+
+```bash
+docker compose exec -T postgres psql -U openrunic -d openrunic -c 'SELECT "id", "givenName", "familyName", "email" FROM "User"'
+```
+
+### Encryption
+
+openrunic speaks plain HTTP, and what goes over your network has to be encrypted
+before it holds a real record. Put a web server with a certificate in front of port
+3000, and let people use its address.
+
+That is not only advice. The browser keeps a session only when it came over
+`https://`, or from the same computer as `http://localhost:3000`. So nobody can sign
+in from another computer without it. `OIDC_REDIRECT_URI` is the address that people
+use, with `/auth/callback` behind it.
+
+openrunic does not encrypt what is stored either. Encrypt the disk that Docker keeps
+its volumes on, and the place where the backups go.
 
 ---
 
@@ -536,7 +703,7 @@ charges:
 | `OPENRUNIC_AGENT_PHI_EGRESS_RESPONSIBLE_PARTY`                                                                                                   | Who answers for it                                                                                        |
 | `OPENRUNIC_AGENT_INPUT_PRICE_CENTS`, `OPENRUNIC_AGENT_OUTPUT_PRICE_CENTS`                                                                        | What it charges for a million tokens that the model reads, and for as many that it writes, in whole cents |
 | `OPENRUNIC_AGENT_DAILY_BUDGET_CENTS`, `OPENRUNIC_AGENT_MONTHLY_BUDGET_CENTS`                                                                     | Where the practice stops for the day (2000) and for the month (40000)                                     |
-| `OPENRUNIC_AGENT_FALLBACK_BASE_URL`, `OPENRUNIC_AGENT_FALLBACK_MODEL`, `OPENRUNIC_AGENT_FALLBACK_API_KEY`, `OPENRUNIC_AGENT_FALLBACK_PHI_EGRESS` | A spare endpoint. It is refused unless records leave for it as they do for the first                      |
+| `OPENRUNIC_AGENT_FALLBACK_BASE_URL`, `OPENRUNIC_AGENT_FALLBACK_MODEL`, `OPENRUNIC_AGENT_FALLBACK_API_KEY`, `OPENRUNIC_AGENT_FALLBACK_PHI_EGRESS` | A spare endpoint. It is refused unless records leave for it as they do for the first, and not asked yet   |
 
 When something is missing, the log of the API says what, and everything but the
 assistant works as before.
@@ -544,13 +711,15 @@ assistant works as before.
 The two budgets are for the whole practice. Its patients share one half of each,
 so that they cannot use up what the staff needs. What was spent is counted by the
 API while it runs: a restart begins again at nothing, so set a limit with the
-provider as well. A model on a server of your own costs nothing here unless you
-name a price for it.
+provider as well. Where an endpoint does not say how much it has read and written,
+that is estimated on the high side, and a budget is used up sooner. A model on a
+server of your own costs nothing here unless you name a price for it.
 
-The answers can be read aloud. Where a device has no voice of its own, a voice
-service of yours can do it: see "Hosted Voice" in `.env.example`. Dictation uses
-what the browser brings along. A dictation service of your own has to be added in
-the code of the API, and there is no setting for it.
+The answers can be read aloud. The device does that, or a voice service of yours
+in its place, which then gets the words of every answer that is read: see "Hosted
+Voice" in `.env.example`. Dictation uses what the browser brings along. A dictation
+service of your own has to be added in the code of the API, and there is no setting
+for it.
 
 ---
 
@@ -593,7 +762,9 @@ database the new one as [Security](#security) shows.
 
 If those lines are a warning that a role does not exist, `migrate` itself has
 succeeded, and it is the API that cannot connect until somebody has made that
-role. [Security](#security) says how.
+role. [Security](#security) says how. If they name a migration, or refuse a role
+or a table, [`crates/database/README.md`](../crates/database/README.md#setting-up-a-database)
+says what to do.
 
 ### The page loads but there are no patients in it
 

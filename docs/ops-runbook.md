@@ -34,6 +34,12 @@ database with no organisations in it**.
 `docker compose up` is something operators run many times against the same
 volume, and it must not fail the second time.
 
+**There is one `api` container for an installation, and never two.** A second one
+would know nothing of what the first has in its memory: what the assistant has
+cost so far, which of its changes wait for a person, the exports that other
+programs have asked for, and who is busy with which record. The last of these
+keeps two people from sending one prescription twice.
+
 ### Image sizes and why they are what they are
 
 | Image               | Size  | Notes                                                         |
@@ -98,8 +104,10 @@ where **the integral part must survive too** - `NUMERIC(10,2)` to
 `NUMERIC(11,4)` grows the precision and loses a digit before the decimal point,
 so it is reported.
 
-Anything the linter cannot prove safe, it reports. A false positive costs a
-reviewer thirty seconds; a false negative costs a restore.
+A type that the linter does not know is reported. A false positive costs a
+reviewer thirty seconds; a false negative costs a restore. A statement that it
+does not know is not: `TRUNCATE`, `DELETE` and what is inside a function or a
+`DO` block are for a person to read.
 
 **It does not block.** Findings are annotations on the diff. The expand half of
 an expand/contract pair is legitimate and necessary; what must not happen is it
@@ -164,22 +172,24 @@ cargo ops restore --yes
 docker compose restart api
 ```
 
-The budget is fifteen minutes end to end, asserted in CI.
+The target is fifteen minutes end to end. CI holds `cargo ops verify-backup` to it.
 
-A backup holds no rights of the role that the API connects as, so the restore
-runs `migrate` once more to give them back. When the release has migrations that
-the backup does not have, it does not, because `migrate` would apply them to what
-was just restored. Then it says what to run.
+A backup holds no rights of the role that the API connects as, so every restore
+gives them in the database it has made. It runs the `migrate` image with the
+command `grant`, which does what `migrate` does at its end and applies nothing.
+So the backup of an earlier release stays what that release can use. Which of the
+two releases to go on with is for the operator to say, and the restore says how.
 
-### Object storage
+### The files behind documents
 
-There isn't any yet, and the manifest says so explicitly in an empty
-`objectStores` array rather than by omission. Documents currently live in
-Postgres, so the dump is complete.
+**A backup has the record of a document and not its file.** openrunic keeps where
+the file is, its checksum and its size. The file itself stays in the storage of
+the practice and never passes through here. The manifest says so explicitly in an
+empty `objectStores` array rather than by omission.
 
-**When a blob store is added, the backup must capture it in the same pass.** A
-restore that brings back charts whose attachments are gone is worse than an
-obvious failure, because it looks like it worked.
+Back up that storage in the same pass. A restore that brings back charts whose
+attachments are gone is worse than an obvious failure, because it looks like it
+worked.
 
 ---
 
@@ -187,9 +197,11 @@ obvious failure, because it looks like it worked.
 
 The plan is made in `crates/ops/src/upgrade.rs`, from what the database says and
 before anything is done, so it can be tested without a cluster. Pending
-migrations that are all additive get the zero-downtime path: migrations first,
-containers second, old version serving throughout. Any pending destructive
-migration forces the maintenance-window path.
+migrations that are all additive need no window: migrations first, while the old
+version goes on serving, and containers second. There is one container of each
+program, so for as long as it takes to replace them the pages say that openrunic
+cannot be reached. Any pending destructive migration forces the maintenance-window
+path.
 
 A destructive migration that has **already been applied** does not force a
 window. Its risk is spent; holding a later upgrade for it would be superstition.
@@ -277,11 +289,11 @@ is saved, and it reads back from another page what it has saved.
 administrator reads in the audit trail what each of them did: that is where the
 drill proves that what happened was written down, by whom, and in which order.
 
-**Step 10 is not "post a remittance".** There is no posting control anywhere on
-that screen, deliberately - remittances arrive through the clearinghouse adapter
-and post themselves, so no file is ever handled by a human. The human act that
-remains is dispositioning the exception lines auto-posting could not resolve,
-and that is what the drill does.
+**In step 10 a person posts a remittance.** One comes in through `POST
+/bff/v0/remittances`, and nothing posts it by itself. Whoever works through them
+presses "Post the payment" and is asked once more, and then the money is in the
+ledger. Lines that fit no claim are not posted. They stay in the exception
+queue until somebody has decided about them.
 
 Without a browser or a database it ends with 2 and says what is missing. It never
 passes by not running.
@@ -292,12 +304,12 @@ passes by not running.
 
 Four jobs of `.github/workflows/ci.yaml`:
 
-| Job                               | What it proves                                       | Budget           |
-| --------------------------------- | ---------------------------------------------------- | ---------------- |
-| `Migrations`                      | what a new migration would break                     | -                |
-| `Clinical day, portal and layout` | the drill above, the portal, and the layout of pages | -                |
-| `Install drill`                   | `cargo ops setup` on a machine that has nothing yet  | 30 min, asserted |
-| `Backup and restore drill`        | backup, proof, a lost database, and getting it back  | 15 min, asserted |
+| Job                               | What it proves                                       | Budget                         |
+| --------------------------------- | ---------------------------------------------------- | ------------------------------ |
+| `Migrations`                      | what a new migration would break                     | -                              |
+| `Clinical day, portal and layout` | the drill above, the portal, and the layout of pages | -                              |
+| `Install drill`                   | `cargo ops setup` on a machine that has nothing yet  | 30 min, asserted               |
+| `Backup and restore drill`        | backup, proof, a lost database, and getting it back  | 15 min, asserted for the proof |
 
 The install and backup legs are by far the slowest in the pipeline. That is a
 deliberate trade: the claims they check are ones a clinic otherwise discovers at
@@ -323,9 +335,15 @@ top, `persist-credentials: false` on every checkout, and no `secrets: inherit`.
 ## Downtime mode
 
 Three states, because they need three different messages: `online`, `degraded`
-(the server is up, the database is not) and `offline` (nothing answers). A fourth
-message is for a change that was sent and got no answer: nobody knows whether it
-was made, and the banner says that.
+(the server is up, the database is not) and `offline` (nothing answers). Three more
+messages are about something that was sent from a page:
+
+- **It is not certain whether your last change was saved**: no answer came, so nobody
+  knows whether it was made.
+- **Your last change was not finished**: the answer was a question, or a mistake to put
+  right, and whoever sent it had gone on to another page already.
+- **The answer is not shown**: it was another page, mostly the one for signing in, and
+  what was typed on this one would have been lost.
 
 **The browser asks the app and not the API.** `/api/health` is an address of the
 app, which makes the check from inside the network, by service name. The API is
@@ -421,10 +439,10 @@ so.
 **The patient portal has no image yet.** `crates/portal` is a program like the
 other two, and the Compose file does not start it.
 
-**No object storage in the backup path.** See above. This becomes a data-loss
-bug the day attachments move out of Postgres.
+**A backup does not have the files behind documents.** See above. Whoever restores
+one without them has charts whose attachments cannot be opened.
 
 **The install budget is measured on one machine shape.** Almost all of it is
-compilation. Publishing pre-built images would take the first run from tens of
-minutes to about one, and is the obvious next improvement to the operator
-experience.
+compilation. Every release publishes its images, and the Compose file builds them
+all the same. With the published ones the first run would take about a minute, and
+that is the obvious next improvement to the operator experience.

@@ -7,12 +7,12 @@ What openrunic can do, what is planned, and which of its pillars each feature is
 [capability map](emr-capabilities.md) and from [what is planned](planned-features.md): a feature moves on it when its row
 moves there.
 
-| State           | Meaning                                                                              | Features |
-| --------------- | ------------------------------------------------------------------------------------ | -------: |
-| ● Available now | In the current release. What stands after a colon says how far it goes               |       45 |
-| ◐ Next          | The place where it plugs in is there. What plugs in needs a licence or a certificate |        5 |
-| ○ Later         | Waits for a body outside of this repository                                          |        3 |
-| ◇ Planned       | Described and not there yet                                                          |       55 |
+| State           | Meaning                                                                                     | Features |
+| --------------- | ------------------------------------------------------------------------------------------- | -------: |
+| ● Available now | In the current release. What stands after a colon says how far it goes                      |       44 |
+| ◐ Next          | The place where it plugs in is there. What plugs in mostly needs a licence or a certificate |        6 |
+| ○ Later         | Waits for a body outside of this repository                                                 |        3 |
+| ◇ Planned       | Described and not there yet                                                                 |       61 |
 
 What is planned has 222 parts besides, each with an issue of its own. A figure such as (+3) in a picture says how many
 a feature has, and [what is planned](planned-features.md) lists them.
@@ -24,12 +24,12 @@ a feature has, and [what is planned](planned-features.md) lists them.
 mindmap
   root((openrunic))
     Hospitals
-      Clinical core, 11 of 17
+      Clinical core, 11 of 19
       Interoperability, 6 of 9
-      Prescribing, 2 of 7
-      Revenue cycle, 5 of 9
-      Quality and compliance, 5 of 6
-      Platform, 11 of 14
+      Prescribing, 2 of 8
+      Revenue cycle, 5 of 10
+      Quality and compliance, 5 of 8
+      Platform, 10 of 14
       Studies, 0 of 5
       From molecule to patient, 0 of 1
       Across all areas, 0 of 1
@@ -38,7 +38,7 @@ mindmap
       Prescribing, 0 of 1
       Revenue cycle, 1 of 2
       Quality and compliance, 2 of 2
-      Platform, 9 of 12
+      Platform, 8 of 12
       Studies, 0 of 6
       From molecule to patient, 0 of 1
       Across all areas, 0 of 1
@@ -61,8 +61,8 @@ them.
 
 | Pillar     | Whom it is for                                                             | Available now | Next | Later | Planned |
 | ---------- | -------------------------------------------------------------------------- | ------------: | ---: | ----: | ------: |
-| Hospitals  | Care teams and the front desk, in the staff app                            |            40 |    5 |     3 |      21 |
-| Patients   | Patients and those who look after them, in the portal                      |            15 |    0 |     0 |      14 |
+| Hospitals  | Care teams and the front desk, in the staff app                            |            39 |    6 |     3 |      27 |
+| Patients   | Patients and those who look after them, in the portal                      |            14 |    1 |     0 |      14 |
 | Developers | Everybody who builds on top, through open standards                        |            16 |    0 |     1 |       6 |
 | Pharma     | Those who develop, test, make and supply medicines, in a workspace to come |             0 |    0 |     0 |      40 |
 
@@ -121,27 +121,29 @@ Care teams and the front desk, in the staff app.
 flowchart LR
   pillar(["Hospitals"]):::pillar
   pillar --- a0["Clinical core"]:::area
-  a0 --- a0now["● Patient registration, demographics<br/>● Scheduling, flow board<br/>● Encounters, clinical notes<br/>● Problem list, allergies, medications<br/>● Orders, specimens, results<br/>● Immunisations<br/>● Allergy screening at prescribing<br/>● Duplicate therapy screening<br/>● Vitals with growth percentiles<br/>● Clinical decision support (CDS Hooks)<br/>● Referral management"]:::now
+  a0 --- a0now["● Patient registration, demographics<br/>● Scheduling, flow board<br/>● Encounters, clinical notes<br/>● Problem list, allergies, medications<br/>● Orders, specimens, results<br/>● Immunisations<br/>● Allergy screening at prescribing<br/>● Duplicate therapy screening<br/>● Vitals with growth percentiles<br/>● Clinical decision support (CDS Hooks)<br/>● Referral management: API only"]:::now
   a0 --- a0next["◐ Drug-drug interactions<br/>◐ Dose range, renal and weight dosing"]:::next
-  a0 -.- a0planned["◇ Care plans, goals and care teams written in the chart<br/>◇ Referral cases that show what is missing and who does the next step<br/>◇ Imaging studies shown in the chart<br/>◇ Incoming documents sorted on a screen"]:::planned
+  a0 -.- a0planned["◇ Care plans, goals and care teams written in the chart<br/>◇ Referral cases that show what is missing and who does the next step<br/>◇ Imaging studies shown in the chart<br/>◇ Incoming documents sorted on a screen<br/>◇ Appointments moved and cancelled in the diary<br/>◇ Specimens tracked on a page"]:::planned
   pillar --- a1["Interoperability"]:::area
-  a1 --- a1now["● X12 eligibility (270/271)<br/>● X12 claims (837P), remittance (835), status (277), ack (999)<br/>● Prior authorisation (278)<br/>● C-CDA generate and import<br/>● HL7 v2 interfaces (ADT, ORU, ORM, VXU): codec<br/>● Immunisation registry submission"]:::now
+  a1 --- a1now["● X12 eligibility (270/271): codec<br/>● X12 claims (837P), remittance (835), status (277), ack (999): codec<br/>● Prior authorisation (278): codec<br/>● C-CDA generate and import: API only<br/>● HL7 v2 interfaces (ADT, ORU, ORM, VXU): codec<br/>● Immunisation registry submission: API only"]:::now
   a1 --- a1later["○ Direct secure messaging"]:::later
   a1 -.- a1planned["◇ Immunisation reports with everything the national guide asks for<br/>◇ Preview of a C-CDA document before anything is imported"]:::planned
   pillar --- a2["Prescribing"]:::area
-  a2 --- a2now["● Prescription authoring, sign, cancel<br/>● Safety screening before signing: advisory"]:::now
+  a2 --- a2now["● Prescription authoring, sign, cancel: API only<br/>● Safety screening before signing: advisory"]:::now
   a2 --- a2next["◐ Transmission to pharmacy<br/>◐ Formulary and benefit check"]:::next
   a2 --- a2later["○ Controlled substances (EPCS)"]:::later
-  a2 -.- a2planned["◇ Directory of pharmacies to choose from<br/>◇ Coverage and prior authorisation checked in the chart"]:::planned
+  a2 -.- a2planned["◇ Directory of pharmacies to choose from<br/>◇ Coverage and prior authorisation checked in the chart<br/>◇ Prescriptions written, signed and cancelled on a page"]:::planned
   pillar --- a3["Revenue cycle"]:::area
   a3 --- a3now["● Charge capture, claims, payments, remittance, statements<br/>● Eligibility checking: local only<br/>● Fee schedules, contract rates: library<br/>● Sliding scale, self-pay discounts: library<br/>● Collections and dunning"]:::now
   a3 --- a3next["◐ CPT and ICD-10 code sets"]:::next
-  a3 -.- a3planned["◇ Eligibility asked of the payer<br/>◇ Agreed rates used when charges are captured<br/>◇ Bills paid in the portal"]:::planned
+  a3 -.- a3planned["◇ Eligibility asked of the payer<br/>◇ Agreed rates used when charges are captured<br/>◇ Bills paid in the portal<br/>◇ Statements made on a page"]:::planned
   pillar --- a4["Quality and compliance"]:::area
-  a4 --- a4now["● Break-glass access<br/>● eCQM / quality measures<br/>● MIPS / promoting interoperability: library"]:::now
+  a4 --- a4now["● Break-glass access: API only<br/>● eCQM / quality measures: API only<br/>● MIPS / promoting interoperability: library"]:::now
   a4 --- a4later["○ ONC certification"]:::later
+  a4 -.- a4planned["◇ Emergency access to a chart asked for on a page<br/>◇ Quality measures shown on a page"]:::planned
   pillar --- a5["Platform"]:::area
-  a5 --- a5now["● Forms engine<br/>● Assistant / agentic layer<br/>● Document management and scanning: API only<br/>● DICOM / imaging: API only<br/>● Telehealth: staff-run visits<br/>● Internationalisation<br/>● Inventory and dispensing: API only"]:::now
+  a5 --- a5now["● Forms engine<br/>● Assistant / agentic layer<br/>● Document management and scanning: API only<br/>● DICOM / imaging: API only<br/>● Internationalisation<br/>● Inventory and dispensing: API only"]:::now
+  a5 --- a5next["◐ Telehealth"]:::next
   a5 -.- a5planned["◇ Appointments asked for and cancelled in the portal<br/>◇ Stockroom screens<br/>◇ Guided workflows for staff, patients and integrators"]:::planned
   pillar --- a6["Studies"]:::area
   a6 -.- a6planned["◇ Trial data, filled in from the clinical record where a site runs openrunic (+18)<br/>◇ Results of a study reviewed by the investigators at the site<br/>◇ One profile of a site for every study it is asked to join<br/>◇ Ethics committee reviews, from the submission to the letter (+5)<br/>◇ Participants found in the practice and invited by their own clinician (+2)"]:::planned
@@ -174,7 +176,8 @@ flowchart LR
   a2 --- a2now["● Charge capture, claims, payments, remittance, statements"]:::now
   a2 -.- a2planned["◇ Bills paid in the portal"]:::planned
   pillar --- a3["Platform"]:::area
-  a3 --- a3now["● Patient portal: reads, sign-in, messaging, forms<br/>● Forms engine<br/>● Assistant / agentic layer<br/>● Telehealth: staff-run visits<br/>● Internationalisation"]:::now
+  a3 --- a3now["● Patient portal: reads, sign-in, messaging, forms<br/>● Forms engine<br/>● Assistant / agentic layer<br/>● Internationalisation"]:::now
+  a3 --- a3next["◐ Telehealth"]:::next
   a3 -.- a3planned["◇ Appointments asked for and cancelled in the portal<br/>◇ Workspace for outside experts with records behind it<br/>◇ Guided workflows for staff, patients and integrators"]:::planned
   pillar --- a4["Studies"]:::area
   a4 -.- a4planned["◇ Participants found in the practice and invited by their own clinician (+2)<br/>◇ Studies that people find for themselves<br/>◇ One app for participants: questionnaires, consent and visits<br/>◇ Questionnaires that say when they are due, late or closed<br/>◇ Study card that a participant can show to any doctor<br/>◇ Caregivers and representatives with a login of their own"]:::planned
@@ -201,7 +204,7 @@ flowchart LR
   pillar --- a0["Clinical core"]:::area
   a0 --- a0now["● Clinical decision support (CDS Hooks)"]:::now
   pillar --- a1["Interoperability"]:::area
-  a1 --- a1now["● FHIR R4 boundary<br/>● SMART on FHIR discovery<br/>● SMART app launch and token exchange<br/>● X12 eligibility (270/271)<br/>● X12 claims (837P), remittance (835), status (277), ack (999)<br/>● Prior authorisation (278)<br/>● Bulk FHIR export ($export)<br/>● C-CDA generate and import<br/>● HL7 v2 interfaces (ADT, ORU, ORM, VXU): codec"]:::now
+  a1 --- a1now["● FHIR R4 boundary<br/>● SMART on FHIR discovery<br/>● SMART app launch and token exchange<br/>● X12 eligibility (270/271): codec<br/>● X12 claims (837P), remittance (835), status (277), ack (999): codec<br/>● Prior authorisation (278): codec<br/>● Bulk FHIR export ($export)<br/>● C-CDA generate and import: API only<br/>● HL7 v2 interfaces (ADT, ORU, ORM, VXU): codec"]:::now
   a1 -.- a1planned["◇ Preview of a C-CDA document before anything is imported"]:::planned
   pillar --- a2["Quality and compliance"]:::area
   a2 --- a2later["○ ONC certification"]:::later
@@ -261,41 +264,44 @@ flowchart LR
 | Dose range, renal and weight dosing                                 | ◐ Next          | ✓         |          |            |        | [capability map](emr-capabilities.md#clinical-core)          |
 | Vitals with growth percentiles                                      | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#clinical-core)          |
 | Clinical decision support (CDS Hooks)                               | ● Available now | ✓         |          | ✓          |        | [capability map](emr-capabilities.md#clinical-core)          |
-| Referral management                                                 | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#clinical-core)          |
+| Referral management: API only                                       | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#clinical-core)          |
 | Care plans, goals and care teams written in the chart               | ◇ Planned       | ✓         | ✓        |            |        | [#299](https://github.com/YosemiteCrew/openrunic/issues/299) |
 | Referral cases that show what is missing and who does the next step | ◇ Planned       | ✓         |          |            |        | [#471](https://github.com/YosemiteCrew/openrunic/issues/471) |
 | Imaging studies shown in the chart                                  | ◇ Planned       | ✓         |          |            |        | [capability map](emr-capabilities.md#platform)               |
 | Incoming documents sorted on a screen                               | ◇ Planned       | ✓         |          |            |        | [capability map](emr-capabilities.md#platform)               |
+| Appointments moved and cancelled in the diary                       | ◇ Planned       | ✓         |          |            |        | [capability map](emr-capabilities.md#clinical-core)          |
+| Specimens tracked on a page                                         | ◇ Planned       | ✓         |          |            |        | [capability map](emr-capabilities.md#clinical-core)          |
 
 ### Interoperability
 
-| Feature                                                          | State           | Hospitals | Patients | Developers | Pharma | Described in                                                 |
-| ---------------------------------------------------------------- | --------------- | --------- | -------- | ---------- | ------ | ------------------------------------------------------------ |
-| FHIR R4 boundary                                                 | ● Available now |           |          | ✓          |        | [capability map](emr-capabilities.md#interoperability)       |
-| SMART on FHIR discovery                                          | ● Available now |           |          | ✓          |        | [capability map](emr-capabilities.md#interoperability)       |
-| SMART app launch and token exchange                              | ● Available now |           |          | ✓          |        | [capability map](emr-capabilities.md#interoperability)       |
-| X12 eligibility (270/271)                                        | ● Available now | ✓         |          | ✓          |        | [capability map](emr-capabilities.md#interoperability)       |
-| X12 claims (837P), remittance (835), status (277), ack (999)     | ● Available now | ✓         |          | ✓          |        | [capability map](emr-capabilities.md#interoperability)       |
-| Prior authorisation (278)                                        | ● Available now | ✓         |          | ✓          |        | [capability map](emr-capabilities.md#interoperability)       |
-| Bulk FHIR export (`$export`)                                     | ● Available now |           |          | ✓          |        | [capability map](emr-capabilities.md#interoperability)       |
-| C-CDA generate and import                                        | ● Available now | ✓         |          | ✓          |        | [capability map](emr-capabilities.md#interoperability)       |
-| HL7 v2 interfaces (ADT, ORU, ORM, VXU): codec                    | ● Available now | ✓         |          | ✓          |        | [capability map](emr-capabilities.md#interoperability)       |
-| Direct secure messaging                                          | ○ Later         | ✓         |          |            |        | [capability map](emr-capabilities.md#interoperability)       |
-| Immunisation registry submission                                 | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#interoperability)       |
-| Immunisation reports with everything the national guide asks for | ◇ Planned       | ✓         |          |            |        | [#937](https://github.com/YosemiteCrew/openrunic/issues/937) |
-| Preview of a C-CDA document before anything is imported          | ◇ Planned       | ✓         |          | ✓          |        | [#477](https://github.com/YosemiteCrew/openrunic/issues/477) |
+| Feature                                                             | State           | Hospitals | Patients | Developers | Pharma | Described in                                                 |
+| ------------------------------------------------------------------- | --------------- | --------- | -------- | ---------- | ------ | ------------------------------------------------------------ |
+| FHIR R4 boundary                                                    | ● Available now |           |          | ✓          |        | [capability map](emr-capabilities.md#interoperability)       |
+| SMART on FHIR discovery                                             | ● Available now |           |          | ✓          |        | [capability map](emr-capabilities.md#interoperability)       |
+| SMART app launch and token exchange                                 | ● Available now |           |          | ✓          |        | [capability map](emr-capabilities.md#interoperability)       |
+| X12 eligibility (270/271): codec                                    | ● Available now | ✓         |          | ✓          |        | [capability map](emr-capabilities.md#interoperability)       |
+| X12 claims (837P), remittance (835), status (277), ack (999): codec | ● Available now | ✓         |          | ✓          |        | [capability map](emr-capabilities.md#interoperability)       |
+| Prior authorisation (278): codec                                    | ● Available now | ✓         |          | ✓          |        | [capability map](emr-capabilities.md#interoperability)       |
+| Bulk FHIR export (`$export`)                                        | ● Available now |           |          | ✓          |        | [capability map](emr-capabilities.md#interoperability)       |
+| C-CDA generate and import: API only                                 | ● Available now | ✓         |          | ✓          |        | [capability map](emr-capabilities.md#interoperability)       |
+| HL7 v2 interfaces (ADT, ORU, ORM, VXU): codec                       | ● Available now | ✓         |          | ✓          |        | [capability map](emr-capabilities.md#interoperability)       |
+| Direct secure messaging                                             | ○ Later         | ✓         |          |            |        | [capability map](emr-capabilities.md#interoperability)       |
+| Immunisation registry submission: API only                          | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#interoperability)       |
+| Immunisation reports with everything the national guide asks for    | ◇ Planned       | ✓         |          |            |        | [#937](https://github.com/YosemiteCrew/openrunic/issues/937) |
+| Preview of a C-CDA document before anything is imported             | ◇ Planned       | ✓         |          | ✓          |        | [#477](https://github.com/YosemiteCrew/openrunic/issues/477) |
 
 ### Prescribing
 
 | Feature                                               | State           | Hospitals | Patients | Developers | Pharma | Described in                                                 |
 | ----------------------------------------------------- | --------------- | --------- | -------- | ---------- | ------ | ------------------------------------------------------------ |
-| Prescription authoring, sign, cancel                  | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#prescribing)            |
+| Prescription authoring, sign, cancel: API only        | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#prescribing)            |
 | Safety screening before signing: advisory             | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#prescribing)            |
 | Transmission to pharmacy                              | ◐ Next          | ✓         |          |            |        | [capability map](emr-capabilities.md#prescribing)            |
 | Controlled substances (EPCS)                          | ○ Later         | ✓         |          |            |        | [capability map](emr-capabilities.md#prescribing)            |
 | Formulary and benefit check                           | ◐ Next          | ✓         |          |            |        | [capability map](emr-capabilities.md#prescribing)            |
 | Directory of pharmacies to choose from                | ◇ Planned       | ✓         | ✓        |            |        | [#325](https://github.com/YosemiteCrew/openrunic/issues/325) |
 | Coverage and prior authorisation checked in the chart | ◇ Planned       | ✓         |          |            |        | [#790](https://github.com/YosemiteCrew/openrunic/issues/790) |
+| Prescriptions written, signed and cancelled on a page | ◇ Planned       | ✓         |          |            |        | [capability map](emr-capabilities.md#prescribing)            |
 
 ### Revenue cycle
 
@@ -310,17 +316,20 @@ flowchart LR
 | Eligibility asked of the payer                           | ◇ Planned       | ✓         |          |            |        | [capability map](emr-capabilities.md#revenue-cycle) |
 | Agreed rates used when charges are captured              | ◇ Planned       | ✓         |          |            |        | [capability map](emr-capabilities.md#revenue-cycle) |
 | Bills paid in the portal                                 | ◇ Planned       | ✓         | ✓        |            |        | [capability map](emr-capabilities.md#platform)      |
+| Statements made on a page                                | ◇ Planned       | ✓         |          |            |        | [capability map](emr-capabilities.md#revenue-cycle) |
 
 ### Quality and compliance
 
-| Feature                                    | State           | Hospitals | Patients | Developers | Pharma | Described in                                                 |
-| ------------------------------------------ | --------------- | --------- | -------- | ---------- | ------ | ------------------------------------------------------------ |
-| Hash-chained audit log                     | ● Available now | ✓         | ✓        | ✓          |        | [capability map](emr-capabilities.md#quality-and-compliance) |
-| Row-level security                         | ● Available now | ✓         | ✓        | ✓          |        | [capability map](emr-capabilities.md#quality-and-compliance) |
-| Break-glass access                         | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#quality-and-compliance) |
-| eCQM / quality measures                    | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#quality-and-compliance) |
-| MIPS / promoting interoperability: library | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#quality-and-compliance) |
-| ONC certification                          | ○ Later         | ✓         |          | ✓          |        | [capability map](emr-capabilities.md#quality-and-compliance) |
+| Feature                                         | State           | Hospitals | Patients | Developers | Pharma | Described in                                                 |
+| ----------------------------------------------- | --------------- | --------- | -------- | ---------- | ------ | ------------------------------------------------------------ |
+| Hash-chained audit log                          | ● Available now | ✓         | ✓        | ✓          |        | [capability map](emr-capabilities.md#quality-and-compliance) |
+| Row-level security                              | ● Available now | ✓         | ✓        | ✓          |        | [capability map](emr-capabilities.md#quality-and-compliance) |
+| Break-glass access: API only                    | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#quality-and-compliance) |
+| eCQM / quality measures: API only               | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#quality-and-compliance) |
+| MIPS / promoting interoperability: library      | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#quality-and-compliance) |
+| ONC certification                               | ○ Later         | ✓         |          | ✓          |        | [capability map](emr-capabilities.md#quality-and-compliance) |
+| Emergency access to a chart asked for on a page | ◇ Planned       | ✓         |          |            |        | [capability map](emr-capabilities.md#quality-and-compliance) |
+| Quality measures shown on a page                | ◇ Planned       | ✓         |          |            |        | [capability map](emr-capabilities.md#quality-and-compliance) |
 
 ### Platform
 
@@ -335,7 +344,7 @@ flowchart LR
 | Assistant / agentic layer                            | ● Available now | ✓         | ✓        |            |        | [capability map](emr-capabilities.md#platform)               |
 | Document management and scanning: API only           | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#platform)               |
 | DICOM / imaging: API only                            | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#platform)               |
-| Telehealth: staff-run visits                         | ● Available now | ✓         | ✓        |            |        | [capability map](emr-capabilities.md#platform)               |
+| Telehealth                                           | ◐ Next          | ✓         | ✓        |            |        | [capability map](emr-capabilities.md#platform)               |
 | Internationalisation                                 | ● Available now | ✓         | ✓        |            |        | [capability map](emr-capabilities.md#platform)               |
 | Inventory and dispensing: API only                   | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#platform)               |
 | Appointments asked for and cancelled in the portal   | ◇ Planned       | ✓         | ✓        |            |        | [capability map](emr-capabilities.md#platform)               |

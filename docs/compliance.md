@@ -28,8 +28,8 @@ can build a compliant deployment on top of it:
 - **Least-privilege access design.** Authorization is designed around granting the minimum access
   a role needs, and access decisions are auditable.
 - **Encryption guidance, not assumptions.** Deployments are expected to use TLS in transit and
-  encryption at rest (Postgres-level or disk-level); documentation will state this explicitly
-  rather than assuming a hosting provider handles it.
+  encryption at rest (Postgres-level or disk-level). [The operator's guide](self-hosting.md#encryption)
+  says so and how, rather than assuming that a hosting provider handles it.
 - **No telemetry that exfiltrates health data.** openrunic does not phone home with patient data.
   Any future telemetry must be opt-in, documented, and structurally incapable of carrying PHI.
 
@@ -50,20 +50,21 @@ Findings that shape the FHIR boundary (researched August 2026):
   (US Core v10 + USCDI v7, expected around May 2027). Resource handling stays behind the mapping
   layer in `crates/fhir` so a future R4-to-R6 migration is a mapper change, not a rewrite.
 - **Terminology is bring-your-own.** SNOMED CT content is license-restricted and must never be
-  vendored into this repository. Terminology support will be a pluggable service interface
-  (for example Snowstorm Lite, HAPI terminology, or tx.fhir.org). LOINC, ICD-10-CM, and RxNorm
+  vendored into this repository. Whoever runs openrunic loads a file that they have the licence for, as
+  [terminology-loading.md](terminology-loading.md) describes. LOINC, ICD-10-CM, and RxNorm
   have friendlier licensing but still ship as deployment-time content, not repo content.
-- **Auth: OIDC first, SMART on FHIR later.** Bulk export has since arrived: `$export` is served at
+- **Auth: OIDC for people, SMART on FHIR for apps.** Bulk export is there: `$export` is served at
   system and Patient-compartment level, and it filters on the caller's own scopes rather than
   handing out everything. With `OIDC_ISSUER`, `OIDC_AUDIENCE` and `OIDC_JWKS_URI` set, the API
   verifies every bearer token against the published keys of that provider, and with
   `OIDC_CLIENT_ID` and `OIDC_REDIRECT_URI` the staff sign-in leads there. openrunic issues no
-  credentials of its own. An install that sets none of these keeps nobody out and says so on every
-  boot. SMART App Launch (v2 granular scopes) and SMART Backend Services are the outstanding piece:
-  `.well-known/smart-configuration` is served and claims only the launch modes that exist, but
-  there is no authorisation server behind it. The data-access layer already enforces scope-to-filter
+  credentials of its own. An install with Docker Compose that sets none of these takes the demo tokens, which
+  everybody can read in the source, and says so on every boot. openrunic is no authorisation server either: `.well-known/smart-configuration` names the one
+  of the deployment when it is set, and claims only the launch modes that exist. SMART Backend
+  Services are the outstanding piece. The data-access layer already enforces scope-to-filter
   rules, which is what keeps that layering additive. A token whose scopes name single kinds of records,
-  such as `user/Observation.rs`, is accepted under `/fhir` and nowhere else.
+  such as `user/Observation.rs`, is accepted under `/fhir` and nowhere else. A scope with a condition,
+  such as `user/Observation.rs?category=laboratory`, grants nothing yet.
 
 ## Future considerations, not current claims
 

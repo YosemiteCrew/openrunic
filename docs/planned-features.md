@@ -20,6 +20,8 @@ supply medicines. It is built once its design is agreed. The areas from "The way
 | Referral cases that show what is missing and who does the next step | **Planned** | Hospitals           | [#471](https://github.com/YosemiteCrew/openrunic/issues/471) |
 | Imaging studies shown in the chart                                  | **Planned** | Hospitals           | [capability map](emr-capabilities.md#platform)               |
 | Incoming documents sorted on a screen                               | **Planned** | Hospitals           | [capability map](emr-capabilities.md#platform)               |
+| Appointments moved and cancelled in the diary                       | **Planned** | Hospitals           | [capability map](emr-capabilities.md#clinical-core)          |
+| Specimens tracked on a page                                         | **Planned** | Hospitals           | [capability map](emr-capabilities.md#clinical-core)          |
 
 ## Interoperability
 
@@ -34,6 +36,7 @@ supply medicines. It is built once its design is agreed. The areas from "The way
 | ----------------------------------------------------- | ----------- | ------------------- | ------------------------------------------------------------ |
 | Directory of pharmacies to choose from                | **Planned** | Hospitals, Patients | [#325](https://github.com/YosemiteCrew/openrunic/issues/325) |
 | Coverage and prior authorisation checked in the chart | **Planned** | Hospitals           | [#790](https://github.com/YosemiteCrew/openrunic/issues/790) |
+| Prescriptions written, signed and cancelled on a page | **Planned** | Hospitals           | [capability map](emr-capabilities.md#prescribing)            |
 
 ## Revenue cycle
 
@@ -42,6 +45,14 @@ supply medicines. It is built once its design is agreed. The areas from "The way
 | Eligibility asked of the payer              | **Planned** | Hospitals           | [capability map](emr-capabilities.md#revenue-cycle) |
 | Agreed rates used when charges are captured | **Planned** | Hospitals           | [capability map](emr-capabilities.md#revenue-cycle) |
 | Bills paid in the portal                    | **Planned** | Hospitals, Patients | [capability map](emr-capabilities.md#platform)      |
+| Statements made on a page                   | **Planned** | Hospitals           | [capability map](emr-capabilities.md#revenue-cycle) |
+
+## Quality and compliance
+
+| Feature                                         | State       | For       | Described in                                                 |
+| ----------------------------------------------- | ----------- | --------- | ------------------------------------------------------------ |
+| Emergency access to a chart asked for on a page | **Planned** | Hospitals | [capability map](emr-capabilities.md#quality-and-compliance) |
+| Quality measures shown on a page                | **Planned** | Hospitals | [capability map](emr-capabilities.md#quality-and-compliance) |
 
 ## Platform
 

@@ -105,7 +105,7 @@ program that cargo does not bring, a browser, Docker or the internet:
 actionlint                                                      # .github/workflows
 shellcheck $(git ls-files '*.sh' crates/xtask/hooks)            # shell scripts and hooks
 hadolint --config .hadolint.yaml $(git ls-files '*Dockerfile')  # Dockerfiles
-cargo deny --locked check advisories licenses sources           # what the programs are built from
+cargo deny --locked check                                       # what the programs are built from
 cargo xtask coverage                                            # each crate by itself, to 95%
 cargo run -p openrunic-browser-tests                            # both apps in a real browser
 ```

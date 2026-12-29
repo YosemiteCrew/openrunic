@@ -40,14 +40,15 @@ docker compose down --volumes    # deletes the database, and with it all that vi
 docker compose up -d
 ```
 
-A line for `cron` does it. Whoever is signed in at that moment has to sign in again.
+A line for `cron` does it. Whoever is signed in at that moment stays signed in, and sees the practice as
+it was at the beginning.
 
 ## What a visitor sees
 
 They land on the public pages, which are the real ones. The sign-in page has six people to be, from
 the clinician to the auditor, under a heading that says **Demonstration** and a sentence saying that
-every record is invented, that everybody can see what is changed, and that it is thrown away. Inside,
-every screen has a **Demo data** badge in the top bar.
+every record is invented, and that what is changed is kept for everybody to see. Inside, every screen
+has a **Demo data** badge in the top bar.
 
 No page of a demonstration asks to be found by a search engine, the public ones included. They would
 compete with the real site for the same words, and teach a crawler that the canonical answer is a

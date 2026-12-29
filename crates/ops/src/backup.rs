@@ -357,7 +357,10 @@ pub(crate) fn restore(arguments: &Arguments, output: &mut Output) -> Result<Ende
     output.line(format_args!("\n  restored {restored} rows in {took}"));
     output.line(format_args!("  manifest recorded {recorded} rows"));
     if !is_complete {
-        output.line("\n  WARNING: the row count does not match the manifest.");
+        output.line(
+            "\n  WARNING: the row count does not match the manifest. Find out what is missing before\n\
+             \x20 anybody works with this, or restore another backup.",
+        );
     }
 
     // A new database knows nothing of the role the API connects as, and an earlier release may not
@@ -381,30 +384,49 @@ pub(crate) fn restore(arguments: &Arguments, output: &mut Output) -> Result<Ende
     let applied = session.applied_migrations()?;
     let plan = Plan::new(&migrations::lint(&release), &applied);
     let (new, unknown) = (plan.pending.len(), plan.unknown.len());
-    if unknown > 0 {
-        output.line(format_args!(
-            "\nThe backup has {unknown} migration(s) that this release does not know, so it is from a\n\
-             later one. To go on with that one, check it out and run\n\
-             `docker compose up --detach --build`. This one can only go on when that one has\n\
-             removed and narrowed nothing, which its notes say."
-        ));
+    match (unknown, new) {
+        (0, 0) => {}
+        (0, _) => output.line(format_args!(
+            "\nThis release has {new} migration(s) that the backup does not have, and none was applied."
+        )),
+        (_, 0) => output.line(format_args!(
+            "\nThe backup has {unknown} migration(s) that this release does not know, so it is from a later one."
+        )),
+        _ => output.line(format_args!(
+            "\nThe backup has {unknown} migration(s) that this release does not know, and lacks {new} that it has."
+        )),
     }
-    if new > 0 {
-        output.line(format_args!(
-            "\nThis release has {new} migration(s) that the backup does not have, and none was\n\
-             applied. To go back to the release that the backup is from, check that out and\n\
-             run `docker compose up --detach --build`. To go on with this one, run\n\
-             `cargo ops upgrade`."
-        ));
-    } else if is_usable {
-        output.line("\nRestart the stack so the API reconnects: `docker compose restart api`.");
-    }
-    Ok(match (is_done, unknown, new) {
-        (false, ..) => Ended::NotDone,
-        (true, 0, 0) => Ended::Done,
-        (true, 0, _) => Ended::Earlier,
-        (true, ..) => Ended::Later,
-    })
+    // One way to go on, and only when all of the data is there and the API may read it. Nobody here knows what the
+    // migrations of another release have changed. So with those there is no command that starts this one or upgrades
+    // to it.
+    let (ended, next) = match (is_done, unknown, new) {
+        (true, 0, 0) => (
+            Ended::Done,
+            "\nRestart the stack so the API reconnects: `docker compose restart api`.",
+        ),
+        (true, 0, _) => (
+            Ended::Earlier,
+            "To go back to the release that the backup is from, check that out and run\n\
+             `docker compose up --detach --build`. To go on with this one, run `cargo ops upgrade`.",
+        ),
+        (true, _, 0) => (
+            Ended::Later,
+            "Go on with that one: check it out and run `docker compose up --detach --build`. This one\n\
+             can only go on when that one has removed and narrowed nothing, which its notes say.",
+        ),
+        (true, ..) => (
+            Ended::Later,
+            "So neither of the two follows the other, and this one cannot go on with the backup. Check\n\
+             out the release that it is from, and run `docker compose up --detach --build`.",
+        ),
+        (false, 0, 0) => return Ok(Ended::NotDone),
+        (false, ..) => (
+            Ended::NotDone,
+            "See to what stands above first. How to go on after that is in docs/self-hosting.md.",
+        ),
+    };
+    output.line(next);
+    Ok(ended)
 }
 
 /// Restores an archive beside the live database, and only then gives it the name of that one. Answers what

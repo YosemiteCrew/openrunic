@@ -1027,20 +1027,20 @@ fn a_restore_that_lost_something_says_so() {
     let name = take(&installation);
     change(&installation, &name, &json!({ "totalRows": 10 }));
 
-    // What came back is all there is now, so it is made ready for the API all the same.
+    // What came back is all there is now, so it is made ready for the API all the same. Nobody is told to start it.
     let said = installation.run(&["restore", "--yes"]).refused();
     let warning = "
   restored 9 rows in 0.0s
   manifest recorded 10 rows
 
-  WARNING: the row count does not match the manifest.
+  WARNING: the row count does not match the manifest. Find out what is missing before
+  anybody works with this, or restore another backup.
 ";
-    let ready =
-        "\nRestart the stack so the API reconnects: `docker compose restart api`.\n".to_owned();
-    let ready = [granted(&database), ready].concat();
+    let ready = granted(&database);
     let aside = put_aside(&database);
     let expected = format!("{aside}{warning}{ready}");
     assert!(said.ends_with(&expected), "{said}");
+    assert_eq!(ways_on(&said), [""; 0]);
     assert_eq!(installation.started(), GRANT);
     // Two within a second would have the same name.
     forget(&database.replaced()[0]);
@@ -1051,10 +1051,10 @@ fn a_restore_that_lost_something_says_so() {
     assert!(said.ends_with(&format!("{warning}{ready}")), "{said}");
 
     // From an earlier release it is no better.
-    let path = format!("{MIGRATIONS}/20260103000000_drop/migration.sql");
-    installation.folder.write(&path, "");
+    goes_further(&installation, 1);
     let said = installation.run(&["restore", "--yes"]).refused();
-    assert!(said.ends_with(EARLIER), "{said}");
+    assert!(said.ends_with(&not_yet(EARLIER)), "{said}");
+    assert_eq!(ways_on(&said), [""; 0]);
 }
 
 #[test]
@@ -1090,10 +1090,9 @@ fn a_restore_that_breaks_off_leaves_the_live_database_as_it_was() {
 
 /// What a restore says when the backup is from an earlier release.
 const EARLIER: &str = "
-This release has 1 migration(s) that the backup does not have, and none was
-applied. To go back to the release that the backup is from, check that out and
-run `docker compose up --detach --build`. To go on with this one, run
-`cargo ops upgrade`.
+This release has 1 migration(s) that the backup does not have, and none was applied.
+To go back to the release that the backup is from, check that out and run
+`docker compose up --detach --build`. To go on with this one, run `cargo ops upgrade`.
 ";
 
 #[test]
@@ -1126,11 +1125,49 @@ fn a_restore_does_not_apply_what_somebody_goes_back_from() {
 
 /// What a restore says when the backup is from a later release.
 const LATER: &str = "
-The backup has 1 migration(s) that this release does not know, so it is from a
-later one. To go on with that one, check it out and run
-`docker compose up --detach --build`. This one can only go on when that one has
-removed and narrowed nothing, which its notes say.
+The backup has 1 migration(s) that this release does not know, so it is from a later one.
+Go on with that one: check it out and run `docker compose up --detach --build`. This one
+can only go on when that one has removed and narrowed nothing, which its notes say.
 ";
+
+/// What it says when the backup is from a release that went another way.
+const BESIDE: &str = "
+The backup has 1 migration(s) that this release does not know, and lacks 2 that it has.
+So neither of the two follows the other, and this one cannot go on with the backup. Check
+out the release that it is from, and run `docker compose up --detach --build`.
+";
+
+/// The same, when somebody has to see to something else first. Then it says which release the backup is from, and no
+/// command that starts one.
+fn not_yet(next: &str) -> String {
+    let found = next.lines().nth(1).unwrap();
+    let first =
+        "See to what stands above first. How to go on after that is in docs/self-hosting.md.";
+    format!("\n{found}\n{first}\n")
+}
+
+/// Gives the release as many migrations as this says, which no backup of before has.
+fn goes_further(installation: &Installation, migrations: usize) {
+    for migration in ["20260103000000_drop", "20260104000000_add"]
+        .iter()
+        .take(migrations)
+    {
+        let path = format!("{MIGRATIONS}/{migration}/migration.sql");
+        installation.folder.write(&path, "");
+    }
+}
+
+/// The commands in what was said that go on with the database.
+fn ways_on(said: &str) -> Vec<&str> {
+    let all = [
+        "docker compose restart",
+        "cargo ops upgrade",
+        "docker compose up",
+    ];
+    let mut all = Vec::from(all);
+    all.retain(|command| said.contains(command));
+    all
+}
 
 #[test]
 fn a_backup_of_a_later_release_is_not_taken_for_one_that_this_release_can_use() {
@@ -1141,37 +1178,39 @@ fn a_backup_of_a_later_release_is_not_taken_for_one_that_this_release_can_use() 
     // Somebody has gone back to the release before the last migration, and there is still a backup from after it.
     let last = format!("{MIGRATIONS}/20260102000000_add");
     std::fs::remove_dir_all(installation.folder.path().join(last)).unwrap();
-    let restart = "\nRestart the stack so the API reconnects: `docker compose restart api`.\n";
 
     let said = installation.run(&["restore", "--yes"]).later();
     assert_eq!(contents(&database), before);
     let granted = granted(&database);
-    let expected = format!("{granted}{LATER}{restart}");
-    assert!(said.ends_with(&expected), "{said}");
+    assert!(said.ends_with(&format!("{granted}{LATER}")), "{said}");
+    assert_eq!(ways_on(&said), ["docker compose up"]);
     forget(&database.replaced()[0]);
 
-    // When it lacks one of this release as well, neither of the two can simply go on, and it says so for both.
-    let path = format!("{MIGRATIONS}/20260103000000_drop/migration.sql");
-    installation.folder.write(&path, "");
+    // When it lacks some of this release as well, an upgrade would put them on top of what nobody here knows.
+    goes_further(&installation, 2);
     let said = installation.run(&["restore", "--yes"]).later();
-    let expected = format!("{granted}{LATER}{EARLIER}");
-    assert!(said.ends_with(&expected), "{said}");
+    assert!(said.ends_with(&format!("{granted}{BESIDE}")), "{said}");
+    assert_eq!(ways_on(&said), ["docker compose up"]);
     forget(&database.replaced()[0]);
 
     // And a restore that has lost something is none, whoever could go on with the rest.
     change(&installation, &name, &json!({ "totalRows": 10 }));
     let said = installation.run(&["restore", "--yes"]).refused();
+    let expected = format!("{granted}{}", not_yet(BESIDE));
     assert!(said.ends_with(&expected), "{said}");
+    assert_eq!(ways_on(&said), [""; 0]);
 }
 
 #[test]
 fn a_restored_database_the_api_cannot_use_yet_is_no_success() {
     let database = Database::new(PRACTICE);
     let fails = |what: &str| format!("echo {what} failed; echo why >&2; exit 1");
-    // Whichever release somebody goes on with then, they have to know that the tables are of another one.
+    // Whichever release somebody goes on with later, they have to know that the tables are of another one.
     for (step, said, next) in [
         ("* build migrate", "build failed", ""),
         ("* run *", "image is built\ngrant failed", EARLIER),
+        ("* run *", "image is built\ngrant failed", LATER),
+        ("* run *", "image is built\ngrant failed", BESIDE),
     ] {
         let what = if step.contains("build") {
             "build"
@@ -1179,9 +1218,15 @@ fn a_restored_database_the_api_cannot_use_yet_is_no_success() {
             "grant"
         };
         let installation = Installation::with(&database).docker(step, &fails(what));
-        if !next.is_empty() {
-            let path = format!("{MIGRATIONS}/20260103000000_drop/migration.sql");
-            installation.folder.write(&path, "");
+        let ahead = match next {
+            EARLIER => 1,
+            BESIDE => 2,
+            _ => 0,
+        };
+        goes_further(&installation, ahead);
+        if [LATER, BESIDE].contains(&next) {
+            let last = format!("{MIGRATIONS}/20260102000000_add");
+            std::fs::remove_dir_all(installation.folder.path().join(last)).unwrap();
         }
         take(&installation);
 
@@ -1196,10 +1241,16 @@ Giving the API its rights in it
 The data is back, but the API cannot use it yet: giving it its rights failed.
 The output above says why. Then run `docker compose build migrate` and
 `POSTGRES_DB={} docker compose run --rm --no-deps migrate grant`.
-{next}",
-            database.0
+{}",
+            database.0,
+            if next.is_empty() {
+                String::new()
+            } else {
+                not_yet(next)
+            }
         );
         assert!(ran.out.ends_with(&expected), "{}", ran.out);
+        assert_eq!(ways_on(&ran.out), [""; 0]);
         forget(&database.replaced()[0]);
     }
 }

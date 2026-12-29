@@ -29,7 +29,12 @@ that all of the backup is back:
 
 After a 3, `docker compose up` would apply what is missing without any of the checks of `upgrade`, and
 `docker compose restart` would start this release on tables that it does not know. After a 4, nothing here can
-say whether this release still finds what it reads.
+say whether this release still finds what it reads. When the backup lacks some as well, neither release follows the
+other, and only the one that it is from can go on with it.
+
+**What a restore says at its end is one way to go on, and never two that do not go together.** Only a database that
+this release knows is to be started with it, and only one that merely lacks something is to be upgraded. A restore
+that has lost something, or could not give the rights, says what to do about that and names no way to go on yet.
 
 ## What it works on
 

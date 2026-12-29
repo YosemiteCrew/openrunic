@@ -400,12 +400,12 @@ with 3 and not with 0, and the command above does not go on. You have the choice
 
 A script can go by how the restore ended:
 
-| It ends with  | What that means                                                                                            |
-| ------------- | ---------------------------------------------------------------------------------------------------------- |
-| 0             | Your release can go on with the data                                                                       |
-| 3             | An earlier release left it. Yours can go on after an upgrade                                               |
-| 4             | A later release left it. Go on with that one, as the restore says. Yours does not know what it has changed |
-| anything else | Something went wrong, and it says what                                                                     |
+| It ends with  | What that means                                                                                                                 |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| 0             | Your release can go on with the data                                                                                            |
+| 3             | An earlier release left it. Yours can go on after an upgrade                                                                    |
+| 4             | A release left it that yours does not know, mostly a later one. Check that one out and run `docker compose up --detach --build` |
+| anything else | Something went wrong, and it says what                                                                                          |
 
 Afterwards, sign in and open a patient. That the containers run does not mean that
 somebody can work. Then, as an administrator, open **Admin**, **Audit trail**, and press

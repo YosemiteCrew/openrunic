@@ -329,6 +329,62 @@ the backup.
     assert_eq!(ran.stopped(), expected);
 }
 
+/// An upgrade counts on what stands beside a backup. So it must not go on saying that this one is good.
+#[test]
+fn a_check_that_breaks_off_takes_back_that_a_backup_was_verified() {
+    let database = Database::new(PRACTICE);
+    let installation = Installation::with(&database);
+    let name = take(&installation);
+    verify(&installation, &[]).succeeded();
+    let (archive, verified) = (
+        format!("backups/{name}.dump"),
+        format!("backups/{name}.verified"),
+    );
+    let files = installation.folder.path();
+    let whole = std::fs::read(files.join(&archive)).unwrap();
+
+    for (left, problem) in [
+        // The list of what is in it stands at the start. So one that lost its end is only found out later.
+        (
+            whole.len() - 100,
+            "pg_restore failed, so nothing was restored",
+        ),
+        (20, "the archive is not a readable custom-format dump"),
+    ] {
+        installation.folder.write(&archive, &whole[..left]);
+        installation.folder.write(&verified, "");
+        let said = verify(&installation, &[]).stopped();
+        assert!(said.starts_with(problem), "{said}");
+        assert!(!files.join(&verified).exists(), "{left}");
+    }
+
+    std::fs::remove_file(files.join(&archive)).unwrap();
+    installation.folder.write(&verified, "");
+    let gone = format!("~/{archive}: No such file or directory (os error 2)\n");
+    assert_eq!(verify(&installation, &[]).stopped(), gone);
+    assert!(!files.join(&verified).exists());
+
+    // Both have to be known then: why it broke off, and what an upgrade would still believe.
+    installation.folder.write(&verified, "");
+    installation.folder.set_mode("backups", 0o555);
+    let ran = verify(&installation, &[]);
+    installation.folder.set_mode("backups", 0o755);
+    let expected = format!(
+        "
+This backup was verified before. That could not be taken back: ~/{verified}: Permission denied (os error 13)
+So `cargo ops upgrade` would still count on it.
+"
+    );
+    assert!(ran.out.ends_with(&expected), "{}", ran.out);
+    assert_eq!(ran.stopped(), gone);
+
+    // The next check that ends well puts it back.
+    installation.folder.write(&archive, &whole);
+    std::fs::remove_file(files.join(&verified)).unwrap();
+    verify(&installation, &[]).succeeded();
+    assert!(files.join(&verified).exists());
+}
+
 #[test]
 fn an_archive_with_nothing_in_it_is_not_a_backup() {
     let database = Database::new(PRACTICE);

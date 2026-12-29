@@ -16,6 +16,7 @@ use openrunic_api_payments::{
 use openrunic_database::{
     Filter,
     tables::{
+        clinical::Encounter,
         financial::{
             ChargeItem, Claim, ClaimLine, Payment, PaymentAllocation, Statement, StatementStatus,
         },
@@ -574,6 +575,31 @@ async fn a_charge_that_was_voided_is_not_there() {
     assert_eq!(left, []);
     // The bill itself says what it said.
     assert_eq!(row::<Statement>(&demo, bill.id).await.balance_cents, 2_500);
+}
+
+/// Its charges stay open until somebody voids them. Nobody asks the patient to pay for them.
+#[tokio::test]
+async fn a_visit_that_did_not_take_place_is_not_there() {
+    let demo = clinic_day().await;
+    let bill = owed(&demo, 31_000).await;
+    let everything = lines(&demo.signed_in_as("biller"), bill.id).await;
+    let first = Filter::default().is("id", everything[0].encounter_id);
+    for (status, there) in [
+        ("CANCELLED", &everything[1..]),
+        ("ENTERED_IN_ERROR", &everything[1..]),
+        ("PLANNED", &everything[..]),
+        ("IN_PROGRESS", &everything[..]),
+        ("ON_HOLD", &everything[..]),
+        ("COMPLETED", &everything[..]),
+    ] {
+        alter::<Encounter>(&demo, &first, json!({ "status": status })).await;
+        for reader in [
+            demo.signed_in_as("biller"),
+            in_the_portal(&demo, bill.patient_id),
+        ] {
+            assert_eq!(lines(&reader, bill.id).await, there, "{status}");
+        }
+    }
 }
 
 /// Like every list, this one has nothing from a site that the reader has no grant for. Patients see all

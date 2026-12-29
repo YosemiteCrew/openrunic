@@ -82,8 +82,8 @@ let found: Page<StatementAnswer> = /* what the server answers to GET address */;
   by now has paid for the rest of that visit, and too much for one charge is there for the others. An
   insurer gets back what it paid for a claim that is void, so that counts for nothing.
 - **The lines leave out visits at a site that the reader has no grant for,** like every list. So they can
-  come to less than the balance. A visit of which every charge was voided is not there either, and what
-  was paid for it has to be given back.
+  come to less than the balance. A visit of which every charge was voided is not there either, nor is one
+  that was cancelled or entered in error, and what was paid for it has to be given back.
 - **On hold is no state.** It would hide the bill from every report that asks for what was sent, although
   the money is still owed.
 - **Written off is not void.** Void says that the statement should never have been sent. The difference

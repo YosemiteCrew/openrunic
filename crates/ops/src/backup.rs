@@ -249,7 +249,16 @@ pub(crate) fn verify(arguments: &Arguments, output: &mut Output) -> Result<bool,
     output.line("");
     output.line("Restoring into a scratch database (the live one is not touched)");
     let started = Instant::now();
-    let checks = backup.verify(&installation)?;
+    let verified = marker(&backup.path);
+    let checks = backup.verify(&installation).inspect_err(|_| {
+        // It broke off, so nobody knows whether this one can be restored. It may have been good once.
+        if let Some(Err(cause)) = verified.as_deref().map(take_back) {
+            output.line(format_args!(
+                "\nThis backup was verified before. That could not be taken back: {cause}\n\
+                 So `cargo ops upgrade` would still count on it."
+            ));
+        }
+    })?;
     output.line("");
     for check in &checks {
         output.line(check.line("FAIL", 22));
@@ -264,7 +273,7 @@ pub(crate) fn verify(arguments: &Arguments, output: &mut Output) -> Result<bool,
              the backup.",
         );
     }
-    let Some(verified) = marker(&backup.path) else {
+    let Some(verified) = verified else {
         return Ok(is_good);
     };
     // An upgrade asks for this, and it keeps the backup while there is no newer one like it.
@@ -278,10 +287,15 @@ pub(crate) fn verify(arguments: &Arguments, output: &mut Output) -> Result<bool,
         }
         return Ok(true);
     }
-    // It may have been good once.
-    match fs::remove_file(&verified) {
-        Err(cause) if cause.kind() != ErrorKind::NotFound => Err(Error::file(&verified)(cause)),
-        _ => Ok(false),
+    take_back(&verified)?;
+    Ok(false)
+}
+
+/// Takes back that somebody has verified a backup, when anybody ever has. An upgrade counts on what stands there.
+fn take_back(marker: &Path) -> Result<(), Error> {
+    match fs::remove_file(marker) {
+        Err(cause) if cause.kind() != ErrorKind::NotFound => Err(Error::file(marker)(cause)),
+        _ => Ok(()),
     }
 }
 

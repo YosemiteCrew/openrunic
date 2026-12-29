@@ -72,7 +72,9 @@ with the value, at its own path, or at that of the enum or the flattened part it
 without a tag does not pass it on, and says what its `#[serde(expecting = "...")]` tells it to.
 
 A rule between two fields goes into `Rules`. `read_with_rules` reports the ones that are broken
-together with the limits that single fields break, once every field is there and can be read.
+together with the limits that single fields break, once every field is there and can be read. So does a
+limit that is narrower than the one in the description, such as what a column has room for: with
+`unless_refused` it is only reported where the description has not refused the same field already.
 
 ## Writing
 

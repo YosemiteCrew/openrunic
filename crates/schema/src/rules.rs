@@ -62,6 +62,16 @@ impl<'a> Broken<'a> {
         }
     }
 
+    /// The same for a field with a limit that is narrower than the one in its description, such as what a column has
+    /// room for. What the description has refused already is not reported once more: whoever sends a 0 hears that it is
+    /// too small, and not twice in other words.
+    pub fn unless_refused(&mut self, holds: bool, path: &str, message: &str) {
+        let at = self.path(path);
+        if self.issues.iter().all(|issue| issue.path != at) {
+            self.unless(holds, path, message);
+        }
+    }
+
     /// Checks the rules of a part of this value, and reports what it breaks under `path`.
     pub fn within(&mut self, path: &str, part: &impl Rules) {
         part.check(&mut Broken {

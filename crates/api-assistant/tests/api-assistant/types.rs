@@ -34,7 +34,7 @@ fn the_server_reads_every_request_the_apps_write() {
         turn_index: 0,
         mode: Mode::Read,
         chart_patient_id: None,
-        disclosure_shown: true,
+        disclosure_shown: false,
     };
     assert_eq!(short, expected);
     let signature = "a".repeat(64);

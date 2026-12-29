@@ -46,6 +46,10 @@ for 14 and for whatever number stands beside the word would answer for a value n
 The specification of `CMS165` takes no ranges and wants a distinct number for each half. That of `CMS122`
 says nothing about ranges, so one counts when there is no other answer in it.
 
+A unit counts when it is written in one of the ways that `MMHG` and `PER_CENT` in `src/measures.rs` list.
+Any other is another unit, however much it looks like it: `mm[Hg]2`, `%/min`. If a laboratory writes one
+of the two in a way of its own, it belongs into the list.
+
 What a remark means nobody can tell here, so any remark takes the number back, in words or as a code. So
 does a sign that contradicts the number.
 

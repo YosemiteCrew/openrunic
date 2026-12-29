@@ -2,7 +2,7 @@
 //! ledger can keep.
 
 use openrunic_api_core::Problem;
-use openrunic_inventory::{Quantity, QuantityError};
+use openrunic_inventory::Quantity;
 use openrunic_schema::{Broken, Issue};
 use serde::{Deserialize, Deserializer, Serialize, de::Error};
 
@@ -51,24 +51,22 @@ fn without_space(text: String) -> String {
     }
 }
 
-/// Refuses every one of these texts that is nothing but space. One with nothing in it at all is not
-/// reported here, because the description of the field does.
+/// Refuses every one of these texts that says nothing.
 pub(crate) fn not_blank<'a>(
     broken: &mut Broken<'_>,
     texts: impl IntoIterator<Item = (&'a str, Option<&'a String>)>,
 ) {
     for (path, text) in texts {
-        let says_something = text.is_none_or(|text| text.is_empty() || !words(text).is_empty());
-        broken.unless(says_something, path, BLANK);
+        let says_something = text.is_none_or(|text| !words(text).is_empty());
+        broken.unless_refused(says_something, path, BLANK);
     }
 }
 
-/// Refuses a figure that the ledger would have to round. One that is out of range is not reported here,
-/// because the description of the field does.
+/// Refuses a figure that the ledger would have to round, or has no room for.
 pub(crate) fn kept_exactly(broken: &mut Broken<'_>, path: &str, figure: f64) {
-    let too_fine = QuantityError::TooFine;
-    let fits = Quantity::exact(figure) != Err(too_fine);
-    broken.unless(fits, path, &too_fine.to_string());
+    if let Err(error) = Quantity::exact(figure) {
+        broken.unless_refused(false, path, &error.to_string());
+    }
 }
 
 /// A figure somebody has sent, as the ledger counts it.

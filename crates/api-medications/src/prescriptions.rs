@@ -129,7 +129,7 @@ pub struct NewPrescription {
 
 impl Rules for NewPrescription {
     fn check(&self, broken: &mut Broken<'_>) {
-        broken.unless(can_be_kept(self.quantity), "quantity", QUANTITY);
+        broken.unless_refused(can_be_kept(self.quantity), "quantity", QUANTITY);
     }
 }
 
@@ -197,7 +197,8 @@ pub struct PrescriptionChange {
 
 impl Rules for PrescriptionChange {
     fn check(&self, broken: &mut Broken<'_>) {
-        broken.unless(self.quantity.is_none_or(can_be_kept), "quantity", QUANTITY);
+        let kept = self.quantity.is_none_or(can_be_kept);
+        broken.unless_refused(kept, "quantity", QUANTITY);
     }
 }
 
@@ -226,9 +227,8 @@ impl Seen {
 }
 
 /// Whether the database has room for this quantity: nine digits, and three decimals to which it rounds.
-/// None at all is not reported here, because the description of the field does.
 fn can_be_kept(quantity: f64) -> bool {
-    quantity <= 0.0 || (0.000_5..999_999_999.999_5).contains(&quantity)
+    (0.000_5..999_999_999.999_5).contains(&quantity)
 }
 
 /// What to say when it has not.

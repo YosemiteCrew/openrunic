@@ -324,18 +324,6 @@ async fn nothing_is_recorded_that_cannot_be() {
             "lines.0.units",
         ),
         (
-            path::CLAIMS,
-            office.new_claim(),
-            of_line(json!({ "diagnosisPointers": [0] })),
-            "lines.0.diagnosisPointers.0",
-        ),
-        (
-            path::CLAIMS,
-            office.new_claim(),
-            of_line(json!({ "diagnosisPointers": [-1] })),
-            "lines.0.diagnosisPointers.0",
-        ),
-        (
             path::REMITTANCES,
             json!({ "payerId": office.payer }),
             json!({ "totalPaidCents": -1 }),
@@ -358,6 +346,15 @@ async fn nothing_is_recorded_that_cannot_be() {
         let issues = refused(&answer, 422).errors;
         let places: Vec<_> = issues.iter().map(|issue| issue.path.as_str()).collect();
         assert_eq!(places, [place], "{fields}: {answer}");
+    }
+    // The first diagnosis is 1. What is below that is no pointer, and none to a diagnosis of the claim either.
+    for pointer in [0, -1] {
+        let fields = of_line(json!({ "diagnosisPointers": [pointer] }));
+        let claim = with(office.new_claim(), fields);
+        let answer = biller.post(path::CLAIMS, &claim).await;
+        let issues = refused(&answer, 422).errors;
+        let places: Vec<_> = issues.iter().map(|issue| issue.path.as_str()).collect();
+        assert_eq!(places, ["lines.0.diagnosisPointers.0", "lines"], "{answer}");
     }
 }
 

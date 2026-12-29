@@ -653,11 +653,12 @@ async fn whoever_sent_a_prescription_is_told_when_the_record_cannot_say_so() {
     assert_eq!(as_kept(&demo, prescription.id).await, prescription);
 }
 
-/// The network says this after ten minutes, which is as long as an installation can wait for it.
+/// The network says this at the last moment. Ten minutes are as long as an installation can wait for it.
 async fn late(says: Value) -> Result<Value, Failure> {
     // Nobody has anything to do now except to wait, so the clock runs ahead.
     tokio::time::pause();
-    tokio::time::sleep(Duration::from_secs(10 * 60)).await;
+    // Those ten minutes began a moment ago. How long ago that was depends on how busy this computer is.
+    tokio::time::sleep(Duration::from_secs(10 * 60 - 1)).await;
     tokio::time::resume();
     Ok(says)
 }

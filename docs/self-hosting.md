@@ -358,7 +358,8 @@ row count, the migration history, and that patient's chart, field by field.
 Run this after every backup. It takes about as long as the backup did. A backup
 that fails this check is not a backup, and you want to find that out on a quiet
 Tuesday rather than during an outage. One that passes gets a third file,
-`openrunic-<timestamp>.verified`. An upgrade looks for it.
+`openrunic-<timestamp>.verified`. An upgrade looks for it. When a later check of the
+same backup fails or breaks off, that file is gone again until one passes.
 
 ### Restore
 

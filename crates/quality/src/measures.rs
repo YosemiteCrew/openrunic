@@ -109,7 +109,7 @@ fn comfort_care(context: &CriterionContext<'_>) -> bool {
 /// to compare with a limit: 24 kPa are 180 mmHg.
 fn by_day(
     value_set_url: &str,
-    is_unit: fn(&str) -> bool,
+    unit_of_the_limit: &[&str],
     context: &CriterionContext<'_>,
 ) -> BTreeMap<i64, Vec<Reading>> {
     let mut days = BTreeMap::<_, Vec<_>>::new();
@@ -117,8 +117,9 @@ fn by_day(
         let event = &measured.event;
         if context.period.contains(event.at) && (context.in_value_set)(value_set_url, event) {
             let day = (event.at - context.period.start).as_hours() / 24;
-            let has_unit = measured.unit.as_deref().is_some_and(is_unit);
-            let judged = |reading| if has_unit { reading } else { Reading::Doubtful };
+            let unit = measured.unit.as_deref();
+            let has_it = unit.is_some_and(|unit| is_one_of(unit_of_the_limit, unit));
+            let judged = |reading| if has_it { reading } else { Reading::Doubtful };
             days.entry(day)
                 .or_default()
                 .extend(measured.value.map(judged));
@@ -167,15 +168,40 @@ fn is_nine_or_less(percent: Reading) -> Option<bool> {
     }
 }
 
-/// `mm[Hg]` in UCUM, and "mmHg" or "mm Hg" the way people write it.
-fn is_mmhg(unit: &str) -> bool {
-    let letters: String = unit.chars().filter(char::is_ascii_alphabetic).collect();
-    letters.eq_ignore_ascii_case("mmhg")
-}
+/// Millimetres of mercury: the code of UCUM, the one of older messages, and what people write.
+const MMHG: &[&str] = &["mm[Hg]", "mm(Hg)", "mmHg"];
 
-/// `%`, and what laboratories write behind it: `%{HemoglobinA1C}`, "% of total Hgb".
-fn is_per_cent(unit: &str) -> bool {
-    unit.contains('%')
+/// Per cent, and per cent of what the way laboratories write it.
+const PER_CENT: &[&str] = &[
+    "%",
+    "percent",
+    "% Hb",
+    "% Hgb",
+    "% A1c",
+    "% HbA1c",
+    "% NGSP",
+    "% total Hb",
+    "% total Hgb",
+    "% of total Hb",
+    "% of total Hgb",
+];
+
+/// Whether a unit is written in one of these ways.
+///
+/// Blanks and capital letters do not make another unit of it. Neither do words in braces at its end, of
+/// which UCUM says that they mean nothing: `%{HemoglobinA1C}` is `%`. Everything else does, and `%/min` or
+/// `mm[Hg]2` is a unit of something else. One that nobody has listed is not known to be the same.
+fn is_one_of(spellings: &[&str], unit: &str) -> bool {
+    let unit = unit.trim_end();
+    let before_braces = unit
+        .strip_suffix('}')
+        .and_then(|rest| rest.rsplit_once('{'))
+        .map_or(unit, |(before, _)| before);
+    let signs = |text: &str| text.split_whitespace().collect::<String>();
+    let unit = signs(before_braces);
+    spellings
+        .iter()
+        .any(|spelling| signs(spelling).eq_ignore_ascii_case(&unit))
 }
 
 /// CMS165: Controlling High Blood Pressure.
@@ -224,7 +250,7 @@ pub const CMS165: MeasureDefinition = MeasureDefinition {
         // blood pressure; it is half a blood pressure. One that was refused is none at all.
         let [systolic, mut diastolic] = [vs::SYSTOLIC_BLOOD_PRESSURE, vs::DIASTOLIC_BLOOD_PRESSURE]
             .map(|half| {
-                let mut days = by_day(half, is_mmhg, context);
+                let mut days = by_day(half, MMHG, context);
                 days.retain(|_, readings| !readings.is_empty());
                 days
             });
@@ -271,7 +297,7 @@ pub const CMS122: MeasureDefinition = MeasureDefinition {
     denominator_exclusion: Some(|context| comfort_care(context).into()),
     denominator_exception: None,
     numerator: |context| {
-        by_day(vs::HBA1C_LABORATORY_TEST, is_per_cent, context)
+        by_day(vs::HBA1C_LABORATORY_TEST, PER_CENT, context)
             .last_key_value()
             .and_then(|(_, results)| is_low(results, is_nine_or_less))
             .map_or(CriterionResult::Unknown, |is_low| (!is_low).into())

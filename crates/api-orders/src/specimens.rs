@@ -143,10 +143,9 @@ pub struct SpecimenChange {
 
 impl Rules for SpecimenChange {
     fn check(&self, broken: &mut Broken<'_>) {
-        // The database has room for seven digits, and three decimals to which it rounds. None at all is not
-        // reported here, because the description of the field does.
-        let kept = |volume| volume <= 0.0 || (0.000_5..9_999_999.999_5).contains(&volume);
-        broken.unless(
+        // The database has room for seven digits, and three decimals to which it rounds.
+        let kept = |volume| (0.000_5..9_999_999.999_5).contains(&volume);
+        broken.unless_refused(
             self.volume_value.is_none_or(kept),
             "volumeValue",
             "expected a number from 0.001 to 9999999.999",

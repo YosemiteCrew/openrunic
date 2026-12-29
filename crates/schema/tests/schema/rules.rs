@@ -150,6 +150,76 @@ fn a_misspelled_field_is_found_in_a_value_of_several_shapes_too() {
     );
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+struct Dose {
+    #[schemars(extend("exclusiveMinimum" = 0))]
+    amount: f64,
+    /// Nothing is said about it here, so nothing but the rule looks at it.
+    rest: f64,
+}
+
+impl Rules for Dose {
+    fn check(&self, broken: &mut Broken<'_>) {
+        for (path, amount) in [("amount", self.amount), ("rest", self.rest)] {
+            let kept = (0.001..100.0).contains(&amount);
+            broken.unless_refused(kept, path, "expected a number from 0.001 to 100");
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct Doses {
+    #[expect(dead_code, reason = "only what is said about it is looked at")]
+    #[schemars(length(min = 1))]
+    amount: String,
+    doses: Vec<Dose>,
+}
+
+impl Rules for Doses {
+    fn check(&self, broken: &mut Broken<'_>) {
+        for (index, dose) in self.doses.iter().enumerate() {
+            broken.within(&format!("doses.{index}"), dose);
+        }
+    }
+}
+
+#[test]
+fn a_narrower_limit_does_not_repeat_what_the_description_has_refused() {
+    let refused = |value: Value| -> Vec<String> {
+        let issues = read_with_rules::<Dose>(value).err().unwrap_or_default();
+        issues.iter().map(ToString::to_string).collect()
+    };
+    let too_small = "amount: Too small: expected number to be >0";
+    let out_of_range = "expected a number from 0.001 to 100";
+    for (amount, expected) in [
+        (0.0, vec![too_small.to_owned()]),
+        (-1.0, vec![too_small.to_owned()]),
+        (0.0001, vec![format!("amount: {out_of_range}")]),
+        (100.0, vec![format!("amount: {out_of_range}")]),
+        (0.001, vec![]),
+        (99.9, vec![]),
+    ] {
+        let sent = json!({ "amount": amount, "rest": 1 });
+        assert_eq!(refused(sent), expected, "{amount}");
+    }
+    // Where the description says nothing, the rule says all of it.
+    assert_eq!(
+        refused(json!({ "amount": 1, "rest": 0 })),
+        [format!("rest: {out_of_range}")]
+    );
+}
+
+#[test]
+fn what_was_refused_somewhere_else_does_not_keep_a_limit_quiet() {
+    let sent = json!({ "amount": "", "doses": [
+        { "amount": 0, "rest": 1 },
+        { "amount": 500, "rest": 1 },
+    ] });
+    let issues = read_with_rules::<Doses>(sent).unwrap_err();
+    let paths: Vec<_> = issues.iter().map(|issue| issue.path.as_str()).collect();
+    assert_eq!(paths, ["amount", "doses.0.amount", "doses.1.amount"]);
+}
+
 #[test]
 fn a_type_without_rules_says_so_and_is_read_as_usual() {
     #[derive(Debug, Deserialize, JsonSchema, PartialEq)]

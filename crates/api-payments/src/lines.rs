@@ -12,9 +12,12 @@ use openrunic_api_core::{
 };
 use openrunic_database::{
     Filter, Order,
-    tables::financial::{
-        ChargeItem, ChargeItemStatus, Claim, ClaimLine, ClaimStatus, Payment, PaymentAllocation,
-        PaymentSource, PaymentStatus, Statement,
+    tables::{
+        clinical::{Encounter, EncounterStatus},
+        financial::{
+            ChargeItem, ChargeItemStatus, Claim, ClaimLine, ClaimStatus, Payment,
+            PaymentAllocation, PaymentSource, PaymentStatus, Statement,
+        },
     },
 };
 use openrunic_schema::{Day, Instant};
@@ -79,7 +82,8 @@ pub(crate) fn route() -> Route {
             description: "One line for each visit in its period, oldest first, with what was charged, \
                 what insurers paid, and what the patient still owes. Computed on read, so what the \
                 patient paid counts as soon as the payment is posted. What an insurer decided counts \
-                once its claim says so. Visits at a site without a grant are not among the lines.",
+                once its claim says so. Visits at a site without a grant are not among the lines, \
+                and neither are visits that were CANCELLED or ENTERED_IN_ERROR.",
             answers: &[(200, "The lines.")],
         },
     )
@@ -96,9 +100,13 @@ async fn lines(
     Ok(Json(Page::whole(ledger.lines(), 500)))
 }
 
-/// The charges of whoever a statement is for.
+/// The charges of whoever a statement is for. Nobody owes anything for a visit that did not take place, whatever was
+/// charged for it before that was known.
 fn charged_to(statement: &Statement) -> Filter {
-    Filter::default().is("patientId", statement.patient_id)
+    let billable = Filter::default().is_one_of("status", EncounterStatus::BILLABLE);
+    Filter::default()
+        .is("patientId", statement.patient_id)
+        .whose::<Encounter>("encounterId", billable)
 }
 
 const BY_DAY: [Order; 2] = [Order::Rising("serviceDate"), Order::Rising("id")];

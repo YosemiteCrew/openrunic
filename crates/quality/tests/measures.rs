@@ -509,10 +509,19 @@ fn compares_only_numbers_that_are_in_the_unit_of_the_limit() {
     };
     for (unit, [numerator, unknown]) in [
         (Some("mm[Hg]"), [1, 0]),
+        (Some("mm(Hg)"), [1, 0]),
         (Some("mmHg"), [1, 0]),
-        (Some("mm Hg"), [1, 0]),
+        (Some(" MM Hg "), [1, 0]),
+        (Some("mm[Hg]{sitting}"), [1, 0]),
         (Some("kPa"), [0, 1]),
         (Some("mm"), [0, 1]),
+        (Some("cm[Hg]"), [0, 1]),
+        (Some("mm[Hg]2"), [0, 1]),
+        (Some("mm[Hg]/min"), [0, 1]),
+        (Some("mm[Hg]{sitting}/min"), [0, 1]),
+        (Some("10*mm[Hg]"), [0, 1]),
+        (Some("{mm[Hg]}"), [0, 1]),
+        (Some(""), [0, 1]),
         (None, [0, 1]),
     ] {
         let pressure = in_unit(unit, pressure(24.0, 15.0));
@@ -526,7 +535,16 @@ fn compares_only_numbers_that_are_in_the_unit_of_the_limit() {
         (Some("%"), [1, 0]),
         (Some("%{HemoglobinA1C}"), [1, 0]),
         (Some("% of total Hgb"), [1, 0]),
+        (Some("%HbA1c"), [1, 0]),
+        (Some("Percent"), [1, 0]),
         (Some("mmol/mol"), [1, 1]),
+        (Some("%/min"), [1, 1]),
+        (Some("%2"), [1, 1]),
+        (Some("10%"), [1, 1]),
+        (Some("%{Hb}/{specimen}"), [1, 1]),
+        (Some("% change"), [1, 1]),
+        (Some("{%}"), [1, 1]),
+        (Some(""), [1, 1]),
         (None, [1, 1]),
     ] {
         let test = in_unit(unit, a1c(48.0));

@@ -44,13 +44,10 @@ pub struct NewTurn {
     /// where somebody has signed in to a chart of their own nobody looks at it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chart_patient_id: Option<Uuid>,
-    /// Whether the screen said what the assistant is and is not. The audit trail keeps that.
-    #[serde(default = "shown")]
+    /// Whether the screen said what the assistant is and is not. The audit trail keeps that. Whoever leaves it out has
+    /// not said so, and it keeps that it was not shown.
+    #[serde(default)]
     pub disclosure_shown: bool,
-}
-
-const fn shown() -> bool {
-    true
 }
 
 impl Rules for NewTurn {}

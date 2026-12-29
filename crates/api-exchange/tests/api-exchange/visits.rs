@@ -176,8 +176,9 @@ async fn nobody_who_waited_opens_a_second_room_when_the_service_did_not_answer_t
     let patient = patient_of_the_clinician(&demo).await;
     let appointment = booked(&demo, Some(patient), json!({})).await.id;
     service.says(async {
-        tokio::time::sleep(Duration::from_millis(400)).await;
-        Err(Failure::Timeout { after_ms: 400 })
+        // Long enough for the other one to ask as well, also where many tests run at once.
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        Err(Failure::Timeout { after_ms: 3000 })
     });
     let (address, nothing) = (path::open_visit(appointment), json!({}));
     let (one, other) = tokio::join!(

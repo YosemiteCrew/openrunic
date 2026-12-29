@@ -28,6 +28,20 @@ pub enum EncounterStatus {
     EnteredInError,
 }
 
+impl EncounterStatus {
+    /// The states of a visit that can be billed: all but cancelled and entered in error. The charges of such a visit stay
+    /// open until somebody voids them, and nobody owes anything for them.
+    ///
+    /// They are named one by one. From "none of these" Postgres expects next to no rows where a practice has them in few
+    /// states, and then goes through all of them for every charge.
+    pub const BILLABLE: [Self; 4] = [
+        Self::Planned,
+        Self::InProgress,
+        Self::OnHold,
+        Self::Completed,
+    ];
+}
+
 /// A visit. Checking somebody in does not add one: it begins when somebody begins it.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]

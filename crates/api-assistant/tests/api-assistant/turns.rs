@@ -339,4 +339,6 @@ async fn a_question_that_makes_no_sense_is_refused_before_anybody_is_asked() {
         .rfind(|entry| entry.action == "agent.turn")
         .unwrap();
     assert_eq!(noted(turn, "viaAgent")["mode"], "read");
+    // The trail does not claim what nobody has said.
+    assert_eq!(noted(turn, "disclosureShown"), false);
 }

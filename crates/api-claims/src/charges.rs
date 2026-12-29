@@ -184,14 +184,13 @@ pub struct ChargeDetails {
 
 impl ChargeDetails {
     fn check(&self, broken: &mut Broken<'_>) {
-        broken.unless(can_be_kept(self.units), "units", UNITS);
+        broken.unless_refused(can_be_kept(self.units), "units", UNITS);
     }
 }
 
 /// Whether the database has room for this many units: six digits, and three decimals to which it rounds.
-/// None at all is not reported here, because the description of the field does.
 pub(crate) fn can_be_kept(units: Option<f64>) -> bool {
-    units.is_none_or(|units| units <= 0.0 || (0.0005..999_999.999_5).contains(&units))
+    units.is_none_or(|units| (0.000_5..999_999.999_5).contains(&units))
 }
 
 /// What to say when it has not.
@@ -329,8 +328,7 @@ pub(crate) fn routes() -> Vec<Route> {
 
 /// The states of a claim that stands: all but VOID and REBILLED.
 ///
-/// They are named one by one, and so are those of a visit. From "none of these" Postgres expects next to no claims where a
-/// practice has them in few states, and then goes through all of them for every charge.
+/// They are named one by one for the reason that [`EncounterStatus::BILLABLE`] gives.
 const STANDING: [ClaimStatus; 8] = [
     ClaimStatus::Draft,
     ClaimStatus::Scrubbed,
@@ -340,15 +338,6 @@ const STANDING: [ClaimStatus; 8] = [
     ClaimStatus::Denied,
     ClaimStatus::Paid,
     ClaimStatus::Partial,
-];
-
-/// The states of a visit that can be billed: all but CANCELLED and ENTERED_IN_ERROR. The charges of such a visit stay open,
-/// and nobody owes anything for them.
-const BILLABLE: [EncounterStatus; 4] = [
-    EncounterStatus::Planned,
-    EncounterStatus::InProgress,
-    EncounterStatus::OnHold,
-    EncounterStatus::Completed,
 ];
 
 async fn list(
@@ -373,7 +362,7 @@ async fn list(
         paging.leave_out_closed = Some(Flag::True);
         let standing = Filter::default().is_one_of("status", STANDING);
         let billed = Filter::default().whose::<Claim>("claimId", standing);
-        let billable = Filter::default().is_one_of("status", BILLABLE);
+        let billable = Filter::default().is_one_of("status", EncounterStatus::BILLABLE);
         filter = filter
             .is("status", ChargeItemStatus::Open)
             .whose::<Encounter>("encounterId", billable)

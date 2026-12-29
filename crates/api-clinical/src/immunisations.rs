@@ -127,14 +127,13 @@ pub struct NewImmunisation {
 impl Rules for NewImmunisation {
     fn check(&self, broken: &mut Broken<'_>) {
         let kept = self.dose_quantity.is_none_or(can_be_kept);
-        broken.unless(kept, "doseQuantity", DOSE);
+        broken.unless_refused(kept, "doseQuantity", DOSE);
     }
 }
 
-/// Whether the database has room for this dose: five digits, and three decimals to which it rounds. None at
-/// all is not reported here, because the description of the field does.
+/// Whether the database has room for this dose: five digits, and three decimals to which it rounds.
 fn can_be_kept(dose: f64) -> bool {
-    dose <= 0.0 || (0.000_5..99_999.999_5).contains(&dose)
+    (0.000_5..99_999.999_5).contains(&dose)
 }
 
 /// What to say when it has not.

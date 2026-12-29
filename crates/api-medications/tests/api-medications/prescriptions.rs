@@ -324,6 +324,19 @@ async fn a_prescription_that_is_not_right_is_refused_and_says_where() {
         let answer = clinician.patch(&address, &change).await;
         assert_eq!(answer.status, 422, "{change}: {answer}");
     }
+    // Whichever limit it is that a quantity breaks, it is said once.
+    for quantity in [-1.5, 0.0, 0.0004, 1e9] {
+        let change = json!({ "quantity": quantity });
+        let sent = with(new.clone(), change.clone());
+        for answer in [
+            clinician.post(path::PRESCRIPTIONS, &sent).await,
+            clinician.patch(&address, &change).await,
+        ] {
+            let issues = answer.problem().unwrap().errors;
+            let places: Vec<_> = issues.iter().map(|issue| issue.path.as_str()).collect();
+            assert_eq!(places, ["quantity"], "{answer}");
+        }
+    }
     assert_eq!(
         demo.rows::<MedicationRequest>(&Default::default())
             .await

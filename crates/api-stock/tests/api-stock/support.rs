@@ -205,12 +205,14 @@ pub async fn seen<T: DeserializeOwned + Serialize>(person: &Person<'_>, address:
     answer.json().unwrap()
 }
 
-/// Why something was refused: the status, the sentence, and what is said about which field.
+/// Why something was refused: the status, the sentence, and what is said about which field. Nothing is said twice about one.
 pub fn told(answer: &Answered) -> Value {
     let problem: Value = serde_json::from_slice(&answer.body).unwrap();
     let mut fields = json!({});
     for issue in problem["errors"].as_array().into_iter().flatten() {
-        fields[issue["path"].as_str().unwrap()] = issue["message"].clone();
+        let path = issue["path"].as_str().unwrap();
+        assert!(fields[path].is_null(), "{path} is there twice: {problem}");
+        fields[path] = issue["message"].clone();
     }
     json!([answer.status, problem["detail"], fields])
 }

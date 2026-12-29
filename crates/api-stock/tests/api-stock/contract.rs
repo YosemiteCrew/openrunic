@@ -234,8 +234,8 @@ async fn a_text_that_is_only_space_is_refused() {
         &["note", "reference", "reason"],
         &["note", "reference", "reason"],
     ];
-    // What is invisible is no text either, whichever kind of it somebody has pasted.
-    for text in [" ", "\t\n", "\u{a0}\u{feff}"] {
+    // What is invisible is no text either, whichever kind of it somebody has pasted, and nothing at all is none.
+    for text in ["", " ", "\t\n", "\u{a0}\u{feff}"] {
         for ((address, body), fields) in bodies(text, 1.0).iter().zip(expected) {
             let answer = told(&keeper.post(address, body).await);
             let fields = refused(fields);

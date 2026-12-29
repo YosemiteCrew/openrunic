@@ -149,9 +149,9 @@ impl Rules for NewClaim {
             .iter()
             .filter_map(|line| line.diagnosis_pointers.as_ref());
         broken.unless(
-            pointers
-                .flatten()
-                .all(|&pointer| usize::try_from(pointer).unwrap_or(0) <= diagnoses),
+            pointers.flatten().all(|&pointer| {
+                usize::try_from(pointer).is_ok_and(|place| (1..=diagnoses).contains(&place))
+            }),
             "lines",
             "a diagnosis pointer references a diagnosis the claim does not carry",
         );
@@ -226,7 +226,7 @@ pub struct NewClaimLine {
 
 impl Rules for NewClaimLine {
     fn check(&self, broken: &mut Broken<'_>) {
-        broken.unless(can_be_kept(self.units), "units", UNITS);
+        broken.unless_refused(can_be_kept(self.units), "units", UNITS);
     }
 }
 

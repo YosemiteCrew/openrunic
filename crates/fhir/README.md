@@ -54,7 +54,8 @@ to the API, which declares each search parameter next to the code that answers i
 8. **What nobody knows is not made up.** A vaccine or a death of which only the day is known is kept as midnight in UTC,
    and goes out as that day, without a time. The record has a day for each of them, so a death that comes in with only its
    year or month is kept, and goes out, as the first day of it. A value of which is only known that it is below 20 has `<` as its
-   comparator, because nobody has measured 20.
+   comparator, because nobody has measured 20. When a sign contradicts the number or the code of the laboratory, such as "<2"
+   beside 5, there is no value. `dataAbsentReason` says `unknown`, and the note has everything that was recorded.
 9. **No terminology comes with it.** `src/system.rs` has the names of code systems and nothing that is
    in them.
 

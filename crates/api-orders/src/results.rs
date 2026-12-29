@@ -439,13 +439,9 @@ fn is_out(analyte: &ResultObservation) -> bool {
 
 /// Where a value is, compared with its limits, when that can be told.
 fn place(analyte: &ResultObservation) -> Option<Ordering> {
-    let words = analyte.value_text.as_ref().or(analyte.value_code.as_ref());
-    let measured = Measured {
-        number: analyte.value_number?,
-        words: words.map(String::as_str),
-        unit: analyte.unit.as_deref(),
-        code: analyte.interpretation_code.as_deref(),
-    };
+    let measured = analyte.measured()?;
+    let words = measured.words.or(analyte.value_code.as_deref());
+    let measured = Measured { words, ..measured };
     measured.place((analyte.reference_low, analyte.reference_high))
 }
 

@@ -63,7 +63,8 @@ report are listed in `openrunic-api-inbox`.
 - **A number and what stands beside it are one value.** A machine that counts no further than 500 sends 500 with `>500`
   beside it, or with nothing but the code `>`. That is above a limit of 500, and nobody can tell whether it is above one of
   600. Any other words, such as `haemolysed`, can take back what the number says, and so can `AC`, `QCF` and `TOX`, the
-  codes for a test that has failed. So it is not normal by its limits alone, and out of them it stays.
+  codes for a test that has failed, and a sign that contradicts the number or the code. So it is not normal by its limits
+  alone, and out of them it stays.
 - **That normal begins at zero does not say that nothing can be below it.** An osmolal gap can be, and no field says of
   what else that is true. So nobody can tell whether `<5` is within 0 and 10. It is normal when there is only a highest
   limit, or when the laboratory says so with the code `N`.

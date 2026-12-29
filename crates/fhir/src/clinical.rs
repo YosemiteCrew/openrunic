@@ -5,7 +5,7 @@ use openrunic_database::tables::clinical::{
     ConditionVerificationStatus, Encounter, Immunization, MedicationRequest, MedicationStatement,
     Observation, ObservationCategory, Procedure,
 };
-use openrunic_schema::Measured;
+use openrunic_schema::unit_in_words;
 use serde_json::{Value, json};
 
 use crate::{
@@ -284,7 +284,8 @@ pub fn immunization(row: &Immunization) -> Value {
 ///
 /// FHIR has room for one value. Of a number, a code and a yes or no the first is taken, and words that
 /// came with it go into the note. When they say on which side of the number the value is, as "<20" does, or the code of the
-/// laboratory says it, the number says so as well. A program reads the number, and nobody has measured 20.
+/// laboratory says it, the number says so as well. A program reads the number, and nobody has measured 20. When a sign does
+/// not go with the number or with the code, the value is not known, and everything that was recorded is in the note.
 ///
 /// Left out are the LOINC code that is kept a second time to search by, and the form that a value was
 /// filled in on.
@@ -303,17 +304,20 @@ pub fn observation(row: &Observation) -> Value {
         ObservationCategory::Activity => (system::OBSERVATION_CATEGORY, "activity"),
     };
     let words = json!(row.value_text);
-    let (kind, value, note) = match (row.value_number, said(&row.value_code), row.value_boolean) {
-        (Some(number), _, _) => {
-            let measured = Measured {
-                number,
-                words: row.value_text.as_deref(),
-                unit: row.unit.as_deref(),
-                code: row.interpretation_code.as_deref(),
-            };
-            // The four signs that there are here are the four that FHIR knows.
-            let value = compared(number, measured.sign(), &row.unit);
-            ("valueQuantity", value, json!(row.value_text))
+    let (kind, value, note) = match (row.measured(), said(&row.value_code), row.value_boolean) {
+        (Some(measured), _, _) => {
+            if measured.is_unsettled() {
+                // A program would take the number for what was measured. FHIR has a word for a value that there should be and
+                // that nobody knows. Its own profile for vital signs takes that in place of a number, and no text.
+                let reason = concept(system::DATA_ABSENT_REASON, "unknown");
+                let unit = row.unit.as_deref().map(unit_in_words);
+                let all = format!("{} {}", measured.as_text(), unit.unwrap_or_default());
+                ("dataAbsentReason", reason, json!(all.trim_end()))
+            } else {
+                // The four signs that there are here are the four that FHIR knows.
+                let value = compared(measured.number, measured.sign(), &row.unit);
+                ("valueQuantity", value, words)
+            }
         }
         (_, Some(code), _) => ("valueCodeableConcept", concept("", code), words),
         (_, _, Some(answer)) => ("valueBoolean", json!(answer), words),

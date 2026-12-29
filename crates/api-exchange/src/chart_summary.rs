@@ -526,12 +526,7 @@ fn value(
         unit,
         code: read_as,
     };
-    Some(match measured.beside() {
-        None => number.to_string(),
-        // Nobody has measured the number. A laboratory that can count no further writes "<20", and 20 beside it.
-        Some(words) if measured.sign().is_some() => words.into_owned(),
-        Some(words) => format!("{number} ({words})"),
-    })
+    Some(measured.as_text())
 }
 
 /// What is normal, in the words of the laboratory or else from its two limits.
@@ -669,16 +664,12 @@ async fn vitals(caller: &mut Caller, theirs: &Filter) -> Result<Vec<ccda::Panel>
     let mut measured = observed(caller, theirs, SectionName::Vitals).await?;
     for row in &mut measured {
         // In the standard it is a number with a unit. With words in its value it would only be in the table.
-        let Some(number) = row.value_number else {
+        let Some(measured) = row.measured() else {
             continue;
         };
-        let measured = Measured {
-            number,
-            words: row.value_text.as_deref(),
-            unit: row.unit.as_deref(),
-            code: row.interpretation_code.as_deref(),
-        };
+        // One that a sign takes back is no number, and stays in the table.
         if measured.sign().is_none()
+            && !measured.is_unsettled()
             && let Some(words) = measured.beside()
         {
             row.display = remarked(&row.display, &words);

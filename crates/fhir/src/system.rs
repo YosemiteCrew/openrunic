@@ -49,6 +49,8 @@ pub(crate) const CONFIDENTIALITY: &str = "http://terminology.hl7.org/CodeSystem/
 pub(crate) const COPAY_TYPE: &str = "http://terminology.hl7.org/CodeSystem/coverage-copay-type";
 pub(crate) const COVERAGE_CLASS: &str = "http://terminology.hl7.org/CodeSystem/coverage-class";
 pub(crate) const CPT: &str = "http://www.ama-assn.org/go/cpt";
+pub(crate) const DATA_ABSENT_REASON: &str =
+    "http://terminology.hl7.org/CodeSystem/data-absent-reason";
 pub(crate) const DIAGNOSTIC_SERVICE: &str = "http://terminology.hl7.org/CodeSystem/v2-0074";
 pub(crate) const DICOM_MODALITY: &str = "http://dicom.nema.org/resources/ontology/DCM";
 pub(crate) const DICOM_UID: &str = "urn:dicom:uid";

@@ -802,12 +802,9 @@ fn a_value_beyond_what_could_be_measured_says_on_which_side_it_is() {
         ("<20 mm[Hg]", Some("<")),
         ("> 20mm[Hg]", Some(">")),
         ("<20 mmHg", Some("<")),
-        // None of these is about the number that stands there.
+        // None of these says that it was another number.
         ("20", None),
-        ("<200", None),
-        ("<20 mg/dL", None),
         ("20 mm[Hg]", None),
-        ("<20 the week before", None),
         ("sitting", None),
     ] {
         let row = with(
@@ -839,6 +836,46 @@ fn a_value_beyond_what_could_be_measured_says_on_which_side_it_is() {
         assert_eq!(interpretation["code"], code);
         assert_eq!(sent.get("note"), None);
     }
+
+    // With other words both are said: the code by the number, and the words in the note.
+    let said = json!({ "valueNumber": 20, "valueText": "sitting", "interpretationCode": ">" });
+    let sent = sent(observation(&read(&with(&a_measurement(), said))));
+    assert_eq!(sent["valueQuantity"]["comparator"], ">");
+    assert_eq!(sent["note"], json!([{ "text": "sitting" }]));
+}
+
+/// Whoever reads the number alone would take it for what was measured. What was recorded says that it was not, and not what
+/// was.
+#[test]
+fn a_value_whose_sign_contradicts_the_rest_is_not_known() {
+    for (words, code, note) in [
+        // The laboratory says the opposite with its code.
+        ("<20", ">", "20 (>20, <20) mmHg"),
+        ("\u{2265}20", "<", "20 (<20, \u{2265}20) mmHg"),
+        // The sign is in front of another number, of one in another unit, or of none.
+        ("<200", "H", "20 (<200) mmHg"),
+        ("<20 mg/dL", "N", "20 (<20 mg/dL) mmHg"),
+        ("<LOD", "L", "20 (<LOD) mmHg"),
+        ("<20 the week before", "N", "20 (<20 the week before) mmHg"),
+    ] {
+        let said = json!({ "valueNumber": 20, "valueText": words, "interpretationCode": code });
+        let sent = sent(observation(&read(&with(&a_measurement(), said))));
+        let values = sent.as_object().unwrap().keys();
+        let values: Vec<&String> = values.filter(|key| key.starts_with("value")).collect();
+        assert!(values.is_empty(), "{words}: {values:?}");
+        let reason = json!({ "coding": [{
+            "system": "http://terminology.hl7.org/CodeSystem/data-absent-reason",
+            "code": "unknown",
+        }] });
+        assert_eq!(sent["dataAbsentReason"], reason, "{words}");
+        assert_eq!(sent["note"], json!([{ "text": note }]));
+        assert_eq!(sent["interpretation"][0]["coding"][0]["code"], code);
+    }
+
+    // Not everything that is counted has a unit.
+    let said = json!({ "valueNumber": 20, "valueText": "<2", "unit": null });
+    let sent = sent(observation(&read(&with(&a_measurement(), said))));
+    assert_eq!(sent["note"], json!([{ "text": "20 (<2)" }]));
 }
 
 #[test]

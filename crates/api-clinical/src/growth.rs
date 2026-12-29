@@ -262,9 +262,15 @@ fn place(
         ObservationStatus::Cancelled => return Err("The reading was cancelled.".to_owned()),
         _ => {}
     }
-    let value = reading
-        .value_number
+    let measured = reading
+        .measured()
         .ok_or("The reading has no numeric value to plot.")?;
+    // A point on a chart says that exactly this was measured.
+    if measured.sign().is_some() || measured.is_unsettled() {
+        let unknown = "There is a sign beside the number, so the exact value is not known.";
+        return Err(unknown.to_owned());
+    }
+    let value = measured.number;
     let standing = percentile_for(measure, sex, value, age_months);
     let standing = standing.map_err(|refusal| refusal.to_string())?;
     let unit = standing.chart.unit;

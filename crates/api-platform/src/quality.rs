@@ -35,7 +35,7 @@ use openrunic_quality::{
     CodedEvent, EvaluateOptions, MEASURES, MeasureDefinition, MeasureReport, MeasureSubject,
     MeasurementPeriod, NumericEvent, evaluate_measure, measure_by_id,
 };
-use openrunic_schema::{Day, Instant, Issue, read};
+use openrunic_schema::{Day, Instant, Issue, Measured, read};
 use openrunic_terminology::{Concept, Rule, ValueSet as Definition};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -478,6 +478,7 @@ impl Wanted<'_> {
     ) -> Result<HashMap<Uuid, Vec<NumericEvent>>, Problem> {
         let filter = self.has_code("codeSystem", "code");
         self.read(caller, self.measured(filter), |row: Observation| {
+            let value = row.measured().and_then(known)?;
             let event = CodedEvent {
                 system: row.code_system,
                 code: row.code,
@@ -485,7 +486,7 @@ impl Wanted<'_> {
             };
             let event = NumericEvent {
                 event,
-                value: row.value_number?,
+                value,
                 unit: row.unit,
             };
             Some((row.patient_id, event))
@@ -510,6 +511,7 @@ impl Wanted<'_> {
             ])
             .whose::<DiagnosticReport>("diagnosticReportId", standing);
         self.read(caller, self.measured(filter), |row: ResultObservation| {
+            let value = row.measured().and_then(known);
             let under = |system, code| CodedEvent {
                 system,
                 code,
@@ -520,7 +522,7 @@ impl Wanted<'_> {
             events.flatten().filter_map(move |event| {
                 let event = NumericEvent {
                     event,
-                    value: row.value_number?,
+                    value: value?,
                     unit: row.unit.clone(),
                 };
                 Some((row.patient_id, event))
@@ -590,6 +592,11 @@ impl Wanted<'_> {
         }
         Ok(charts)
     }
+}
+
+/// The number that was measured. When a sign beside it contradicts it, nobody knows what was measured, and nothing counts.
+fn known(measured: Measured<'_>) -> Option<f64> {
+    (!measured.is_unsettled()).then_some(measured.number)
 }
 
 /// The moment a day begins.

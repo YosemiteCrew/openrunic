@@ -166,13 +166,13 @@ fn a_code_can_say_that_a_number_is_where_the_scale_ends() {
         // Words that say nothing else do not hide it,
         (">", Some("0.50 ng/L"), Some(">0.5"), Some(">")),
         (">", Some(" "), Some(">0.5"), Some(">")),
-        // and those that do come first, because they say more.
+        // those that say the same are enough,
+        (">", Some(">0.5"), Some(">0.5"), Some(">")),
         (">", Some("≥0.5"), Some("≥0.5"), Some(">=")),
-        (">", Some("haemolysed"), Some("haemolysed"), None),
         ("<", Some("<=0.5"), Some("<=0.5"), Some("<=")),
-        // When they say the opposite, neither counts as a sign.
-        (">", Some("<0.5"), Some("<0.5"), None),
-        ("<", Some("≥0.5"), Some("≥0.5"), None),
+        // and beside any others both are said.
+        (">", Some("haemolysed"), Some(">0.5, haemolysed"), Some(">")),
+        ("<", Some("seated"), Some("<0.5, seated"), Some("<")),
         // What is about the patient says nothing about the number.
         ("N", None, None, None),
         ("H", None, None, None),
@@ -182,6 +182,8 @@ fn a_code_can_say_that_a_number_is_where_the_scale_ends() {
         ("U", None, None, None),
         ("QCF", None, None, None),
         ("", None, None, None),
+        ("H", Some("<0.5"), Some("<0.5"), Some("<")),
+        ("H", Some("haemolysed"), Some("haemolysed"), None),
     ] {
         let measured = Measured {
             number: 0.5,
@@ -189,8 +191,60 @@ fn a_code_can_say_that_a_number_is_where_the_scale_ends() {
             unit: Some("ng/L"),
             code: Some(code),
         };
-        let said = (measured.beside(), measured.sign());
-        assert_eq!((said.0.as_deref(), said.1), (beside, sign), "{measured:?}");
+        let said = (measured.beside(), measured.sign(), measured.is_unsettled());
+        assert_eq!(
+            (said.0.as_deref(), said.1, said.2),
+            (beside, sign, false),
+            "{measured:?}"
+        );
+    }
+}
+
+/// One of the two is a mistake, or it was never said of which number the sign is. Nobody here can find out.
+#[test]
+fn a_sign_that_does_not_go_with_the_rest_leaves_the_value_unsettled() {
+    for (code, words, beside) in [
+        // The opposite of what the laboratory says with its code.
+        (Some(">"), "<20", ">20, <20"),
+        (Some(">"), "≤20", ">20, ≤20"),
+        (Some("<"), ">20", "<20, >20"),
+        (Some("<"), ">=20 g/dL", "<20, >=20"),
+        // Another number, or none.
+        (None, "<2", "<2"),
+        (Some("N"), "≥ 21", "≥ 21"),
+        (Some("<"), "<2", "<20, <2"),
+        (None, "< detection limit", "< detection limit"),
+        (None, ">", ">"),
+        (None, "<20 mg/L", "<20 mg/L"),
+    ] {
+        let measured = Measured {
+            number: 20.0,
+            words: Some(words),
+            unit: Some("g/dL"),
+            code,
+        };
+        assert!(measured.is_unsettled(), "{measured:?}");
+        assert_eq!(measured.sign(), None, "{measured:?}");
+        assert_eq!(measured.beside().as_deref(), Some(beside), "{measured:?}");
+        // It is never normal by its limits, and where the number alone is out of them somebody has to look.
+        for (limits, expected) in [
+            ((None, Some(30.0)), None),
+            ((Some(10.0), None), None),
+            ((None, Some(10.0)), Some(Greater)),
+            ((Some(30.0), None), Some(Less)),
+        ] {
+            assert_eq!(measured.place(limits), expected, "{measured:?} {limits:?}");
+        }
+    }
+    // Without a sign nothing contradicts the number.
+    for (code, words) in [(None, None), (Some(">"), None), (None, Some("haemolysed"))] {
+        let measured = Measured {
+            number: 20.0,
+            words,
+            unit: Some("g/dL"),
+            code,
+        };
+        assert!(!measured.is_unsettled(), "{measured:?}");
     }
 }
 
@@ -204,11 +258,10 @@ fn a_code_for_the_end_of_the_scale_counts_like_the_sign_in_words() {
         ("<", None, (Some(400.0), None), None),
         ("<", None, (None, Some(600.0)), Some(Equal)),
         ("<", None, (Some(0.0), Some(600.0)), None),
-        (">", Some("haemolysed"), (None, Some(600.0)), None),
-        // The laboratory has said both that it is less and that it is more.
-        (">", Some("<500"), (None, Some(600.0)), None),
-        ("<", Some(">500"), (Some(400.0), None), None),
-        (">", Some("<500"), (None, Some(450.0)), Some(Greater)),
+        // Other words can take back that it is normal, and not that it is out of its limits.
+        (">", Some("haemolysed"), (Some(400.0), None), None),
+        ("<", Some("haemolysed"), (None, Some(600.0)), None),
+        (">", Some("haemolysed"), (None, Some(500.0)), Some(Greater)),
         ("N", None, (None, Some(600.0)), Some(Equal)),
         ("HU", None, (None, Some(600.0)), Some(Equal)),
     ] {
@@ -241,5 +294,29 @@ fn the_number_of_a_test_that_has_failed_is_never_within_its_limits() {
             };
             assert_eq!(measured.place(limits), expected, "{measured:?} {limits:?}");
         }
+    }
+}
+
+#[test]
+fn a_value_can_be_written_as_one_text() {
+    for (words, code, text) in [
+        (None, None, "20"),
+        (Some("20.0 g/dL"), Some("N"), "20"),
+        (Some("< 20"), None, "< 20"),
+        (Some("<20 g/dL"), Some("<"), "<20"),
+        (None, Some(">"), ">20"),
+        (Some("haemolysed"), None, "20 (haemolysed)"),
+        (Some("haemolysed"), Some(">"), "20 (>20, haemolysed)"),
+        // Whoever reads "<2" alone would not know that the number is another one.
+        (Some("<2"), None, "20 (<2)"),
+        (Some("<20"), Some(">"), "20 (>20, <20)"),
+    ] {
+        let measured = Measured {
+            number: 20.0,
+            words,
+            unit: Some("g/dL"),
+            code,
+        };
+        assert_eq!(measured.as_text(), text, "{measured:?}");
     }
 }

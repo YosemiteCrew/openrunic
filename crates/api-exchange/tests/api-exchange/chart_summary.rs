@@ -938,8 +938,17 @@ async fn words_beside_a_number_go_out_when_they_say_something_else() {
         (7.9, "7.90", "N", ("7.9", Some("mg/dL"))),
         (142.0, "142 mg/dL", "N", ("142", Some("mg/dL"))),
         (7.9, " ", "N", ("7.9", Some("mg/dL"))),
-        // unless the code has the sign that nobody has written down.
+        // unless the code has the sign that nobody has written down,
         (600.0, " ", ">", (">600 mg/dL", None)),
+        (
+            600.0,
+            "haemolysed",
+            ">",
+            ("600 (>600, haemolysed) mg/dL", None),
+        ),
+        // or the two contradict each other. Then nobody knows what was measured, and no program may read a number.
+        (600.0, "<600", ">", ("600 (>600, <600) mg/dL", None)),
+        (5.0, "<2", "N", ("5 (<2) mg/dL", None)),
     ];
     for (sequence, (number, words, code, _)) in cases.iter().enumerate() {
         let said = json!({

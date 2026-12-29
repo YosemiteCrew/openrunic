@@ -397,6 +397,19 @@ async fn a_reading_that_is_on_no_chart_is_there_with_the_reason() {
             json!({ "valueNumber": null, "valueText": "refused" }),
             "The reading has no numeric value to plot.",
         ),
+        // Nobody has measured nine kilograms in any of these.
+        (
+            json!({ "valueText": "<9" }),
+            "There is a sign beside the number, so the exact value is not known.",
+        ),
+        (
+            json!({ "interpretationCode": ">" }),
+            "There is a sign beside the number, so the exact value is not known.",
+        ),
+        (
+            json!({ "valueText": "<8" }),
+            "There is a sign beside the number, so the exact value is not known.",
+        ),
         (
             json!({ "valueNumber": 0 }),
             "A measurement must be a positive number.",
@@ -460,6 +473,13 @@ async fn everything_else_that_was_observed_stays_on_the_chart_whatever_its_state
         child.reading(json!({ "status": status })).await;
     }
     assert_eq!(child.chart("").await.points.len(), states.len());
+    // A remark says how it was measured, and the number is still what was measured.
+    child
+        .reading(json!({ "valueText": "with clothes on" }))
+        .await;
+    let chart = child.chart("").await;
+    assert_eq!(chart.points.len(), states.len() + 1);
+    assert_eq!(chart.uncharted, []);
 }
 
 /// An empty chart would say that nobody has ever measured this child.

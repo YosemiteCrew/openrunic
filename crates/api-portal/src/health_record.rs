@@ -366,14 +366,9 @@ impl From<Document> for DocumentAnswer {
 
 /// A measurement with its unit. Without either there is nothing to show.
 fn result(row: Observation) -> Option<ResultAnswer> {
-    let (value, unit) = row.value_number.zip(row.unit)?;
+    let measured = row.measured()?;
+    let (value, unit) = (measured.number, measured.unit?.to_owned());
     let expected = (row.reference_low, row.reference_high);
-    let measured = Measured {
-        number: value,
-        words: row.value_text.as_deref(),
-        unit: Some(&unit),
-        code: row.interpretation_code.as_deref(),
-    };
     let written = measured.beside().map(Cow::into_owned);
     let words = measured.words.or(row.value_code.as_deref());
     let place = Measured { words, ..measured }.place(expected);

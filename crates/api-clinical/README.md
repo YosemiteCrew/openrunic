@@ -86,7 +86,8 @@ Medicines and prescriptions are another group, and so is what is sent to an immu
 - **The code decides which growth chart a reading is on, and not the age.** A child is about a centimetre longer
   lying down than standing up, and the two have codes of their own. Nobody would notice the wrong chart.
 - **A reading that is on no chart is in the answer, with the reason.** Left out it would look as if nobody had
-  ever measured it. One in pounds is among them, because the chart is in kilograms and nothing is converted.
+  ever measured it. One in pounds is among them, because the chart is in kilograms and nothing is converted. So is one
+  with a sign beside its number, such as "<9", because a point says that exactly this was measured.
 - **The lines are those of the charts the points were held against.** A child who was weighed as a baby and
   later on has points on two, and gets the lines of both.
 

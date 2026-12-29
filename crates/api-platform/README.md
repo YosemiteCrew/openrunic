@@ -134,6 +134,9 @@ visits that were called off or that nobody came to, readings that were cancelled
 was, procedures that were not done, and whatever was entered by mistake. A visit that is only booked counts,
 because not every practice marks who has arrived.
 
+**A number that its own sign contradicts does not count.** With "<2" beside 5 nobody knows what was measured. A sign that
+goes with its number takes nothing away: ">14" is counted as 14.
+
 **A diagnosis without a first day counts from when it was written down,** and not from when the row was
 made. The rows of a practice that brought its charts along are all from one weekend.
 

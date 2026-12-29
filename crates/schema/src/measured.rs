@@ -4,7 +4,7 @@ use std::{borrow::Cow, cmp::Ordering};
 
 /// A number that somebody has measured, and all that was recorded beside it. Together they are one value: with ">500" beside
 /// it, 500 is not what came out.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Measured<'a> {
     /// The number.
     pub number: f64,
@@ -22,17 +22,38 @@ impl<'a> Measured<'a> {
     /// when the unit is that one, as a code or in words. The unit behind a number is not part of what comes back. "1500 mL"
     /// beside 1.5 L ends in an L as well, and stays whole.
     ///
-    /// Where there are no such words, the code can say it. `<` and `>` are for a value that is off the scale of the test, so
-    /// `>` beside 500 comes back as ">500".
+    /// The code can say something as well. `<` and `>` are for a value that is off the scale of the test, so `>` beside 500
+    /// comes back as ">500". With other words that is in front of them, as in ">500, haemolysed".
     #[must_use]
     pub fn beside(&self) -> Option<Cow<'a, str>> {
-        let words = self
-            .words
-            .and_then(|words| words_beside(self.number, words, self.unit));
-        words.map(Cow::from).or_else(|| {
-            let sign = self.code().filter(|code| matches!(*code, "<" | ">"))?;
-            Some(format!("{sign}{}", self.number).into())
-        })
+        let words = self.other_words();
+        let written = self.written_sign().unwrap_or_default();
+        let Some(sign) = self.coded_sign().filter(|sign| !written.starts_with(sign)) else {
+            return words.map(Cow::from);
+        };
+        let words = words.map(|words| format!(", {words}")).unwrap_or_default();
+        Some(format!("{sign}{}{words}", self.number).into())
+    }
+
+    /// The number and what stands beside it as one text, without the unit: "7.9", "142 (haemolysed)". When nobody has measured
+    /// the number itself and there is nothing else to say, the sign says all of it: "<20".
+    #[must_use]
+    pub fn as_text(&self) -> String {
+        match self.beside() {
+            None => self.number.to_string(),
+            Some(words) if sign_beside(self.number, &words).is_some() => words.into_owned(),
+            Some(words) => format!("{} ({words})", self.number),
+        }
+    }
+
+    /// The words, when they say something else than the number and its unit.
+    fn other_words(&self) -> Option<&'a str> {
+        words_beside(self.number, self.words?, self.unit)
+    }
+
+    /// The sign in front of the number, when the words are that and nothing else.
+    fn written_sign(&self) -> Option<&'static str> {
+        sign_beside(self.number, self.other_words()?)
     }
 
     /// The code without the blanks that another program can have sent around it.
@@ -40,17 +61,38 @@ impl<'a> Measured<'a> {
         self.code.map(str::trim)
     }
 
-    /// The sign in front of the number, when that and nothing else stands beside it: "<" for "<20" beside 20. It is one of
-    /// "<", "<=", ">=" and ">". A sign in front of another number is none, because the two do not agree. Nor is "<20" when
-    /// the code is `>`: one of the two is a mistake, and nobody here knows which.
+    /// The sign that the code stands for.
+    fn coded_sign(&self) -> Option<&'static str> {
+        match self.code()? {
+            "<" => Some("<"),
+            ">" => Some(">"),
+            _ => None,
+        }
+    }
+
+    /// On which side of the number the value is, when nobody has measured the number itself: "<" for "<20" beside 20, or for
+    /// the code `<`. It is one of "<", "<=", ">=" and ">".
     #[must_use]
     pub fn sign(&self) -> Option<&'static str> {
-        let sign = sign_beside(self.number, &self.beside()?)?;
-        let agrees = match self.code() {
-            Some(code @ ("<" | ">")) => sign.starts_with(code),
-            _ => true,
-        };
-        agrees.then_some(sign)
+        let coded = self.coded_sign();
+        if !self.has_a_written_sign() {
+            return coded;
+        }
+        self.written_sign()
+            .filter(|sign| coded.is_none_or(|coded| sign.starts_with(coded)))
+    }
+
+    /// Whether the words begin with a sign, in front of whatever that is.
+    fn has_a_written_sign(&self) -> bool {
+        self.other_words()
+            .is_some_and(|words| words.starts_with(['<', '>', '≤', '≥']))
+    }
+
+    /// Whether there is a sign that does not go with the rest: "<2" beside 5, "<5" beside 5 with the code `>`, or "< limit".
+    /// Then the number is not what was measured, and nobody here can say what was. Whoever hands on a number hands on none.
+    #[must_use]
+    pub fn is_unsettled(&self) -> bool {
+        self.has_a_written_sign() && self.sign().is_none()
     }
 
     /// Whether the value is below its limits, within them or above them. The limits are normal themselves. `None` when there
@@ -81,10 +123,11 @@ impl<'a> Measured<'a> {
             return Some(Ordering::Less);
         }
         let has_limits = low.is_some() || high.is_some();
-        let is_said = sign.is_some() || self.beside().is_none();
+        let is_all_said =
+            self.other_words().is_none() || sign.is_some() && self.written_sign() == sign;
         let has_failed = matches!(self.code(), Some("AC" | "QCF" | "TOX"));
         let is_within = from <= least && most <= to;
-        (has_limits && is_said && !has_failed && is_within).then_some(Ordering::Equal)
+        (has_limits && is_all_said && !has_failed && is_within).then_some(Ordering::Equal)
     }
 }
 

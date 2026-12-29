@@ -58,7 +58,8 @@ How a document is written and read is in [`openrunic-ccda`](../ccda/README.md), 
 - **Words beside a number go out as well.** A laboratory that can count no further writes "<20", and 20 beside it so that
   the value can be sorted, or it marks 20 with the code `<`. Nobody has measured 20, and as a number it would be on a graph
   at the receiver. So the document has "<20". A vital sign has to stay a number, so other words, such as "seated", stand
-  behind its name.
+  behind its name. When a sign contradicts the number or the code, as "<2" does beside 5, nobody knows what was measured,
+  and what was recorded goes out in words.
 - **What the practice has found out itself is in it as well.** The sugar in a drop of blood is with the results, and
   whether somebody has a home with the social history. The document has no place for what was found by examining
   somebody, with a questionnaire, in an image, by a procedure or in a therapy, or for how active they are.

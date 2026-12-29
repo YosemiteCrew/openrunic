@@ -587,6 +587,19 @@ fn what_the_code_says_about_a_number_stands_beside_it() {
             (range, sentence)
         );
     }
+    // When the words say the opposite, both are there for whoever has to find out which of them is wrong.
+    let contradicted = Reading {
+        value: Some(500.0),
+        text: Some("<500"),
+        code: Some(">"),
+        unit: "mg/dL",
+        high: Some(600.0),
+        ..Reading::default()
+    };
+    assert_eq!(
+        contradicted.sentence(En),
+        "500 (>500, <500) mg/dL, not known to be in range"
+    );
 }
 
 #[test]

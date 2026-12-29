@@ -422,6 +422,32 @@ async fn what_was_taken_back_does_not_count() {
     assert_eq!(measured.counted().await, [2, 0, 0, 2]);
 }
 
+/// With "<90" beside 100 nobody knows whether it was 100 or something below 90.
+#[tokio::test]
+async fn a_reading_that_its_own_sign_contradicts_does_not_count() {
+    let measured = Measured::new().await;
+    for (words, expected) in [
+        ("<90", [1, 0, 0, 1]),
+        // One that goes with the number, and any other words, leave it as it is.
+        ("<100", [2, 0, 1, 1]),
+        ("seated", [3, 0, 2, 1]),
+    ] {
+        let patient = measured.patient().await;
+        measured.diagnosis(patient, json!({})).await;
+        measured.visit(patient, json!({})).await;
+        for (code, value) in [("SBP", 100), ("DBP", 70)] {
+            let said = if code == "SBP" {
+                json!(words)
+            } else {
+                json!(null)
+            };
+            let said = json!({ "valueText": said });
+            measured.reading(patient, code, value, said).await;
+        }
+        assert_eq!(measured.counted().await, expected, "{words}");
+    }
+}
+
 /// Somebody in hospice care is not treated by numbers any more.
 #[tokio::test]
 async fn hospice_care_takes_a_patient_out_of_the_measure() {
@@ -508,6 +534,26 @@ async fn what_a_laboratory_has_found_counts_like_a_reading_of_the_practice() {
         (6.4, state("ENTERED_IN_ERROR"), nothing(), unknown),
         (6.4, nothing(), state("CANCELLED"), unknown),
         (6.4, nothing(), state("ENTERED_IN_ERROR"), unknown),
+        // A sign that contradicts the number leaves open what was measured. Any other words do not.
+        (6.4, nothing(), json!({ "valueText": "<4" }), unknown),
+        (
+            14.0,
+            nothing(),
+            json!({ "valueText": "<14", "interpretationCode": ">" }),
+            unknown,
+        ),
+        (
+            14.0,
+            nothing(),
+            json!({ "valueText": ">14" }),
+            out_of_control,
+        ),
+        (
+            6.4,
+            nothing(),
+            json!({ "valueText": "haemolysed" }),
+            under_control,
+        ),
         (
             6.4,
             nothing(),

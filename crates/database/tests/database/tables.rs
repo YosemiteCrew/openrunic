@@ -9,8 +9,10 @@ use openrunic_database::{
     },
     testing::OWNER,
 };
+use openrunic_schema::Measured;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use uuid::Uuid;
 
 use crate::support::{ask, connect};
 
@@ -272,5 +274,32 @@ fn the_code_of_a_laboratory_says_how_far_from_normal_a_value_is() {
         for code in codes {
             assert_eq!(AbnormalFlag::by_code(code), flag, "{code:?}");
         }
+    }
+}
+
+/// Whoever reads the number alone does not see that it was not measured.
+#[test]
+fn a_value_comes_with_everything_that_stands_beside_its_number() {
+    let (id, at) = (Uuid::nil(), "2026-06-01T09:00:00.000Z");
+    let mut row = json!({
+        "id": id, "tenantId": id, "patientId": id, "diagnosticReportId": id,
+        "createdAt": at, "updatedAt": at, "effectiveAt": at,
+        "category": "LABORATORY", "status": "FINAL", "abnormalFlag": "NORMAL", "sequence": 0,
+        "code": "EXAMPLE", "codeSystem": "http://loinc.org", "display": "Example",
+        "valueNumber": 20, "valueText": "<20", "unit": "mg/dL", "interpretationCode": "L",
+    });
+    let measured = Measured {
+        number: 20.0,
+        words: Some("<20"),
+        unit: Some("mg/dL"),
+        code: Some("L"),
+    };
+    // Words alone are no number.
+    for (number, expected) in [(json!(20), Some(measured)), (json!(null), None)] {
+        row["valueNumber"] = number;
+        let own: Observation = serde_json::from_value(row.clone()).unwrap();
+        let theirs: ResultObservation = serde_json::from_value(row.clone()).unwrap();
+        assert_eq!(own.measured(), expected);
+        assert_eq!(theirs.measured(), expected);
     }
 }

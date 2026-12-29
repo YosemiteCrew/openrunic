@@ -386,8 +386,11 @@ async fn what_was_written_beside_a_number_is_said_when_it_says_something_else() 
         (json!("20 g/dL"), "H", None),
         (json!(" "), "H", None),
         (Value::Null, "H", None),
-        // The laboratory can say it with its code alone.
+        // The laboratory can say it with its code alone,
         (Value::Null, ">", Some(">20")),
+        // and also beside words that say something else.
+        (json!("haemolysed"), ">", Some(">20, haemolysed")),
+        (json!("<20"), ">", Some(">20, <20")),
     ];
     for (hour, (text, code, _)) in (1..).zip(&cases) {
         let mut row = haemoglobin();
@@ -424,6 +427,11 @@ async fn whether_a_value_is_as_expected_depends_on_what_is_written_beside_it() {
         // That something is expected from zero on does not say that nothing can be below that.
         (json!({ "valueText": "<16", "referenceLow": 0 }), Unknown),
         (json!({ "valueText": "<16", "referenceLow": null }), InRange),
+        // Below 16 and above it at once is not known.
+        (
+            json!({ "valueText": "<16", "referenceLow": null, "interpretationCode": ">" }),
+            Unknown,
+        ),
         (
             json!({ "valueText": "<16", "referenceLow": 0, "interpretationCode": "N" }),
             InRange,

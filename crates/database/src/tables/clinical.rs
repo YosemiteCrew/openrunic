@@ -1,6 +1,6 @@
 //! What happened at a visit, and what is known about the patient because of it.
 
-use openrunic_schema::{Day, Instant};
+use openrunic_schema::{Day, Instant, Measured};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -525,4 +525,18 @@ pub struct Observation {
     pub interpretation_code: Option<String>,
     /// Set when the value was promoted out of a form submission.
     pub form_submission_id: Option<Uuid>,
+}
+
+impl Observation {
+    /// The number with everything that can say something else than it: the words, the unit and the code of the laboratory.
+    /// `None` when there is no number.
+    #[must_use]
+    pub fn measured(&self) -> Option<Measured<'_>> {
+        Some(Measured {
+            number: self.value_number?,
+            words: self.value_text.as_deref(),
+            unit: self.unit.as_deref(),
+            code: self.interpretation_code.as_deref(),
+        })
+    }
 }

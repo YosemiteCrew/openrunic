@@ -53,6 +53,30 @@ async fn every_order_says_whose_it_is_and_how_far_it_has_got() {
     assert!(of("LAB-URINE")[0].ends_with("No diagnosis linked"));
 }
 
+/// A cancelled order says why it was cancelled, and any other one what it is for, also when it has a note.
+#[tokio::test]
+async fn a_note_takes_the_place_of_the_diagnosis_only_when_the_order_was_cancelled() {
+    let practice = practice().await;
+    for (code, status) in [("LAB-ONE", "SIGNED"), ("LAB-TWO", "CANCELLED")] {
+        let order = json!({
+            "code": code,
+            "status": status,
+            "note": "Told to fast",
+            "reasonCodes": ["D50.9"],
+            "requestedAt": "2026-08-12T10:19:00.000Z",
+        });
+        practice.order(order).await;
+    }
+    let visitor = practice.clinician("/orders").await;
+    let rows = visitor.find(Role::Table.named(LIST)).rows();
+    let mut newest: Vec<_> = rows[..2].iter().map(|row| row[0].as_str()).collect();
+    newest.sort_unstable();
+    assert_eq!(
+        newest,
+        ["Ferritin LAB-ONE D50.9", "Ferritin LAB-TWO Told to fast"]
+    );
+}
+
 #[tokio::test]
 async fn an_order_without_a_destination_and_one_from_nobody_known_say_so() {
     let practice = practice().await;

@@ -1,8 +1,11 @@
 //! What a patient cannot tolerate: the section, and what can be written into it.
 
+use axum::http::Request;
 use openrunic_app_core::testing::{Role, Visitor};
 use openrunic_database::Filter;
-use openrunic_database::tables::clinical::{AllergyCategory, AllergyIntolerance};
+use openrunic_database::tables::clinical::{
+    AllergyCategory, AllergyCriticality, AllergyIntolerance, AllergyType,
+};
 use serde_json::json;
 
 use crate::support::{at, practice, region};
@@ -120,6 +123,39 @@ async fn an_allergy_is_recorded_and_stands_on_the_rail_at_once() {
         ("Latex", AllergyCategory::Environment)
     );
     assert_eq!(kept[0].reaction_text.as_deref(), Some("Wheals"));
+    assert_eq!(
+        (kept[0].r#type, kept[0].criticality),
+        (AllergyType::Allergy, AllergyCriticality::UnableToAssess)
+    );
+}
+
+/// On the rail there is one word for each, and it is about the last reaction. The colour is about the next one too.
+#[tokio::test]
+async fn an_allergy_is_red_when_the_last_reaction_was_severe_or_the_next_one_could_be() {
+    let practice = practice().await;
+    let patient = practice.newcomer(json!({})).await;
+    for (substance, severity, criticality) in [
+        ("Penicillin", "SEVERE", "LOW"),
+        ("Peanut", "MILD", "HIGH"),
+        ("Pollen", "MILD", "LOW"),
+        ("Latex", "MODERATE", "UNABLE_TO_ASSESS"),
+    ] {
+        let known = json!({ "severity": severity, "criticality": criticality });
+        practice.allergy(patient, substance, known).await;
+    }
+    let mut visitor = practice.clinician(&at(patient, "")).await;
+    let page = Request::get(at(patient, "")).body(String::new()).unwrap();
+    let page = String::from_utf8(visitor.send(page).await.into_body()).unwrap();
+    for (badge, tone) in [
+        ("Penicillin - Severe", "danger"),
+        ("Peanut - Mild", "danger"),
+        ("Pollen - Mild", "neutral"),
+        ("Latex - Moderate", "neutral"),
+    ] {
+        let (before, _) = page.split_once(badge).unwrap();
+        let (_, class) = before.rsplit_once("or-badge--").unwrap();
+        assert!(class.starts_with(tone), "{badge}: {class}");
+    }
 }
 
 #[tokio::test]
@@ -210,6 +246,34 @@ async fn without_the_list_nobody_knows_whether_it_is_there_so_it_is_not_recorded
         .await
         .unwrap();
     assert!(kept.is_empty(), "{kept:?}");
+}
+
+/// None of it stands first in its list, so none of it is there by itself.
+#[tokio::test]
+async fn the_form_of_a_known_allergy_says_what_is_recorded() {
+    let practice = practice().await;
+    let patient = practice.newcomer(json!({})).await;
+    let known = json!({
+        "category": "FOOD",
+        "clinicalStatus": "INACTIVE",
+        "severity": "SEVERE",
+        "criticality": "HIGH",
+        "reactionText": "Wheals",
+        "note": "Told by the school",
+    });
+    let peanut = practice.allergy(patient, "Peanut", known).await;
+    let form = at(patient, &format!("/allergies/{peanut}"));
+    let visitor = practice.clinician(&form).await;
+    for (list, chosen) in [
+        ("Category", "Food"),
+        ("Status", "Inactive"),
+        ("Severity of the last reaction", "Severe"),
+        ("Risk of the next reaction", "High risk"),
+    ] {
+        assert_eq!(visitor.find(Role::Combobox.named(list)).chosen(), chosen);
+    }
+    let typed = ["Reaction", "Note"].map(|field| visitor.find(Role::TextBox.named(field)).value());
+    assert_eq!(typed, ["Wheals", "Told by the school"]);
 }
 
 #[tokio::test]

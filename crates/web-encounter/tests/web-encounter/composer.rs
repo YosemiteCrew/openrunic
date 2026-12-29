@@ -2,7 +2,8 @@
 //! ordered for anybody but the patient whose name is on the page.
 
 use openrunic_api_orders::path;
-use openrunic_app_core::testing::{self, Named, Role, Server, StandIn, Visitor};
+use openrunic_app_core::testing::{self, Element, Named, Role, Server, StandIn, Visitor};
+use openrunic_database::tables::clinical::Condition;
 use openrunic_database::tables::orders::{
     OrderPriority, ServiceRequest, ServiceRequestStatus as Status,
 };
@@ -179,6 +180,43 @@ async fn the_catalogue_is_searched_by_the_words_that_people_use() {
 }
 
 #[tokio::test]
+async fn what_fits_best_stands_at_the_top_of_the_catalogue() {
+    let practice = practice().await;
+    let mut visitor = practice.composer(&[]).await;
+    let found = |visitor: &Visitor| -> Vec<String> {
+        let list = visitor.find(Role::Listbox.named("Matching orders"));
+        let options = list.all(Role::Option).into_iter();
+        let code = |option: Element| {
+            let name = option.name();
+            let is_code = |word: &&str| {
+                ["LAB-", "IMG-", "PRC-"]
+                    .iter()
+                    .any(|kind| word.starts_with(kind))
+            };
+            name.split(' ').find(is_code).map(str::to_owned)
+        };
+        options.filter_map(code).collect()
+    };
+    // What she is likely to need comes before what is asked for most often, and both together before either.
+    let first = [
+        "LAB-BMP",
+        "LAB-LIPID",
+        "LAB-CBC",
+        "PRC-ECG",
+        "LAB-TSH",
+        "LAB-FERRITIN",
+        "IMG-THYROID-US",
+        "LAB-HBA1C",
+        "IMG-CXR",
+    ];
+    assert_eq!(found(&visitor)[..first.len()], first);
+    // Nothing of that counts as much as a name that begins with the word.
+    visitor.fill("Search the order catalogue", "ch");
+    visitor.press(button("Search")).await;
+    assert_eq!(found(&visitor), ["IMG-CXR", "LAB-LIPID"]);
+}
+
+#[tokio::test]
 async fn a_kind_of_order_finds_all_orders_of_that_kind() {
     let practice = practice().await;
     let mut visitor = practice.composer(&[]).await;
@@ -286,6 +324,73 @@ async fn urgency_specimen_and_diagnosis_are_recorded_as_they_were_chosen() {
     );
 }
 
+/// What can be chosen as the reason of the only order on the list.
+fn reasons(visitor: &Visitor) -> Vec<String> {
+    let list = visitor.find(Role::Combobox.named("Diagnosis this order justifies"));
+    list.all(Role::Option)
+        .iter()
+        .map(|option| option.name())
+        .collect()
+}
+
+#[tokio::test]
+async fn every_problem_that_is_active_can_be_the_reason_and_stands_there_once() {
+    let practice = practice().await;
+    let again = json!({
+        "patientId": practice.tess, "category": "PROBLEM_LIST_ITEM", "clinicalStatus": "ACTIVE",
+        "verificationStatus": "CONFIRMED", "code": "I10", "codeSystem": "ICD10CM", "display": "Essential hypertension",
+    });
+    practice.demo.insert::<Condition>(&again).await.unwrap();
+    let visitor = practice.composer(&[ECG]).await;
+    let expected = [
+        "Not linked yet",
+        "Migraine without aura (G43.009)",
+        "Essential hypertension (I10)",
+        "Hypothyroidism (E03.9)",
+        "Iron deficiency anaemia (D50.9)",
+        "Unspecified asthma, uncomplicated (J45.909)",
+        "Hyperlipidaemia, unspecified (E78.5)",
+        "General adult medical examination (Z00.00)",
+    ];
+    assert_eq!(reasons(&visitor), expected);
+}
+
+/// Somebody has ordered it for a problem that is resolved by now, or that was never on the list.
+#[tokio::test]
+async fn a_reason_that_is_no_problem_of_the_patient_stays_with_its_order() {
+    let practice = practice().await;
+    let (_, mut visitor) = practice
+        .opened(json!({ "reasonCodes": ["Z01.818", "D50.9"] }))
+        .await;
+    visitor.press(button("Back to building")).await;
+    let list = visitor.find(Role::Combobox.named("Diagnosis this order justifies"));
+    assert_eq!(list.chosen(), "Z01.818");
+    assert!(reasons(&visitor).iter().all(|reason| !reason.is_empty()));
+    visitor.press(SIGN).await;
+    visitor.press(button("Sign and transmit")).await;
+    visitor.sees("1 order signed");
+    assert_eq!(practice.ferritin().await.reason_codes, ["Z01.818", "D50.9"]);
+}
+
+/// The page has room for one, and somebody has chosen the others as well.
+#[tokio::test]
+async fn another_first_reason_leaves_the_others_as_they_are() {
+    for (chosen, expected) in [
+        ("Hypothyroidism (E03.9)", vec!["E03.9", "I10"]),
+        ("Not linked yet", vec!["I10"]),
+    ] {
+        let practice = practice().await;
+        let reasons = json!({ "reasonCodes": ["D50.9", "I10"] });
+        let (pended, mut visitor) = practice.opened(reasons).await;
+        visitor.press(button("Back to building")).await;
+        visitor.choose("Diagnosis this order justifies", chosen);
+        visitor.press(PEND).await;
+        let changed = practice.api.took("PATCH", &path::order(pended)).json();
+        assert_eq!(changed, json!({ "reasonCodes": expected }));
+        assert_eq!(practice.ferritin().await.reason_codes, expected);
+    }
+}
+
 #[tokio::test]
 async fn an_order_can_be_taken_off_the_list() {
     let practice = practice().await;
@@ -331,6 +436,21 @@ async fn signing_is_asked_about_and_sends_the_orders() {
         "{numbers:?}"
     );
     assert_ne!(numbers[0], numbers[1]);
+}
+
+#[tokio::test]
+async fn the_page_says_which_of_the_two_steps_somebody_is_at() {
+    let practice = practice().await;
+    let mut visitor = practice.composer(&[ECG]).await;
+    let current = |visitor: &Visitor| {
+        let items = visitor.all(Role::ListItem).into_iter();
+        let is_current = |item: &Element| item.attribute("aria-current") == Some("step");
+        let current = items.filter(is_current).map(|item| item.text());
+        current.collect::<Vec<_>>()
+    };
+    assert_eq!(current(&visitor), ["1. Build the order"]);
+    visitor.press(button("Review and sign")).await;
+    assert_eq!(current(&visitor), ["2. Review and sign"]);
 }
 
 #[tokio::test]
@@ -734,7 +854,9 @@ async fn another_patient_means_another_list() {
     visitor.sees("Orders belong to one chart, so switching patients starts a new draft.");
     visitor.sees("Nothing drafted yet");
     visitor.press(button(ECG)).await;
+    // It is news once, and does not come back when the page is loaded again.
     visitor.does_not_see("Draft cleared");
+    assert_eq!(visitor.address(), format!("/orders/new?patient={quinta}"));
     visitor.press(PEND).await;
     assert!(practice.ordered(practice.tess, "PRC-ECG").await.is_empty());
     let after = practice.ordered(quinta, "PRC-ECG").await;
@@ -841,7 +963,10 @@ async fn a_patient_who_is_not_in_the_first_hundred_can_be_found() {
         .iter()
         .rfind(|asked| asked.address.starts_with("/bff/v0/patients?"))
         .unwrap();
-    assert!(last.address.contains("q=Exampla"), "{}", last.address);
+    assert_eq!(
+        last.address,
+        "/bff/v0/patients?page=1&pageSize=100&q=Exampla&active=true&sort=familyName&order=asc"
+    );
     // It is the name of somebody, so it is not in the address of the page.
     assert!(!visitor.address().contains("Exampla"));
     for (found, words) in [
@@ -854,6 +979,13 @@ async fn a_patient_who_is_not_in_the_first_hundred_can_be_found() {
         visitor.press_enter("Find a patient").await;
         visitor.sees(words);
     }
+    // That a list was cleared is news once, and does not come back when the page is loaded again.
+    practice.api.answers("GET", "/bff/v0/patients", &few);
+    let whole = format!("/orders/new?patient={}", practice.tess);
+    visitor.open(&format!("{whole}&cleared=true")).await;
+    visitor.sees("Draft cleared");
+    visitor.press_enter("Find a patient").await;
+    assert_eq!(visitor.address(), whole);
 }
 
 #[tokio::test]

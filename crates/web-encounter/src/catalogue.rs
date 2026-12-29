@@ -116,8 +116,9 @@ impl Entry {
     }
 
     fn rank(&self, typed: &str, problems: &[ProblemAnswer]) -> u8 {
+        // While nothing is typed every name begins with it, and the rest decides.
         let typed = typed.trim().to_lowercase();
-        let is_named = !typed.is_empty() && self.name.to_lowercase().starts_with(&typed);
+        let is_named = self.name.to_lowercase().starts_with(&typed);
         let is_likely = self.reason(problems).is_some();
         8 * u8::from(is_named) + 4 * u8::from(is_likely) + 2 * u8::from(self.is_favourite)
     }

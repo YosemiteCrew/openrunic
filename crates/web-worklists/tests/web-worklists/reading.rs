@@ -59,7 +59,7 @@ async fn every_value_stands_beside_what_is_normal_and_what_it_was() {
         [
             "eGFR 48642-3",
             "38 mL/min/1.73 m2",
-            "60 to - mL/min/1.73 m2",
+            "At least 60 mL/min/1.73 m2",
             "Below range",
             "No prior value",
         ],
@@ -149,6 +149,18 @@ async fn a_value_in_words_stands_beside_the_words_of_the_laboratory() {
             "Ferritin",
             json!({ "valueNumber": 40, "unit": "ng/mL", "interpretationCode": "N" }),
         ),
+        // Whoever reads "<5" beside a limit of 14 knows what it means, and nobody has said it.
+        words(
+            19,
+            "Troponin T",
+            json!({ "valueText": "<5", "unit": "ng/L", "referenceHigh": 14 }),
+        ),
+        // Here the laboratory has compared the two.
+        words(
+            20,
+            "Insulin",
+            json!({ "valueNumber": 6, "referenceRangeText": "Fasting below 25", "interpretationCode": "N" }),
+        ),
     ];
     waits_with(&api, &report, &values);
     visitor.open("/results").await;
@@ -172,7 +184,7 @@ async fn a_value_in_words_stands_beside_the_words_of_the_laboratory() {
             "Glucose 600-7",
             "5.2 mmol/L",
             "Fasting below 5.6",
-            "No range recorded",
+            "Not known to be in range",
             "No prior value",
         ],
         [
@@ -207,6 +219,20 @@ async fn a_value_in_words_stands_beside_the_words_of_the_laboratory() {
             "Ferritin 600-7",
             "40 ng/mL",
             "No range recorded",
+            "In range",
+            "No prior value",
+        ],
+        [
+            "Troponin T 600-7",
+            "<5 ng/L",
+            "Up to 14 ng/L",
+            "Not known to be in range",
+            "No prior value",
+        ],
+        [
+            "Insulin 600-7",
+            "6",
+            "Fasting below 25",
             "In range",
             "No prior value",
         ],

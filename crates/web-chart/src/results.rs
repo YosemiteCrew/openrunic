@@ -86,8 +86,10 @@ impl Found {
 }
 
 impl Line<'_> {
+    /// When the blood was drawn. One report can hold values of several hours, so each says its own.
     fn collected(&self) -> Option<Instant> {
-        self.report.effective_at
+        let at = self.analyte.map(|analyte| analyte.effective_at);
+        at.or(self.report.effective_at)
     }
 
     /// What has to be known about a value that is not final: that it can still change, or that it does not count.

@@ -20,7 +20,7 @@ pub(crate) struct Measured<'a> {
     unit: Option<String>,
     low: Option<f64>,
     high: Option<f64>,
-    /// What is normal in the words of the lab, where there are no two limits.
+    /// What is normal in the words of the lab.
     normal: Option<&'a str>,
     flag: AbnormalFlag,
     /// What is said of one that is marked and not out of its limits. It can be within them, because they do not know what
@@ -76,25 +76,27 @@ impl<'a> From<&'a ObservationAnswer> for Measured<'a> {
 }
 
 impl Measured<'_> {
-    fn reading(&self) -> Reading<'_> {
+    fn reading(&self, t: Language) -> Reading<'_> {
+        let is_number = self.number.is_some_and(f64::is_finite);
+        let answer = match self.answer.filter(|_| !is_number) {
+            Some(true) => Some(say!(t, "chart.reading.yes")),
+            Some(false) => Some(say!(t, "chart.reading.no")),
+            None => None,
+        };
         Reading {
             label: self.label,
             value: self.number,
-            text: self.text,
+            text: self.text.or(answer),
             unit: self.unit.as_deref().unwrap_or_default(),
             low: self.low,
             high: self.high,
+            said: self.normal,
         }
     }
 
     /// The value without its unit.
     pub fn value(&self, t: Language) -> String {
-        let is_said = self.number.is_some_and(f64::is_finite) || self.text.is_some();
-        match self.answer.filter(|_| !is_said) {
-            Some(true) => say!(t, "chart.reading.yes").to_owned(),
-            Some(false) => say!(t, "chart.reading.no").to_owned(),
-            None => self.reading().value(t),
-        }
+        self.reading(t).value(t)
     }
 
     /// The unit, or that nobody has written it down: a number without one could be anything. What is said in words needs
@@ -116,37 +118,25 @@ impl Measured<'_> {
 
     /// What is normal: "12 to 15.5 g/dL", or the words of the lab.
     pub fn normal(&self, t: Language) -> String {
-        let limits = Reading {
-            value: Some(0.0),
-            ..self.reading()
-        }
-        .normal(t);
-        let limits = limits.map(|limits| limits.trim_end().to_owned());
-        limits
-            .or_else(|| self.normal.map(str::to_owned))
-            .unwrap_or_else(|| say!(t, "common.notRecorded").to_owned())
+        let nobody_knows = || say!(t, "common.notRecorded").to_owned();
+        self.reading(t).normal(t).unwrap_or_else(nobody_knows)
     }
 
     /// Whether it is normal, in a word or two. What the lab has marked is said even when the limits do not show it, or
     /// when there are none: it knows more about its method than two numbers do.
     pub fn states(&self, t: Language) -> Vec<(BadgeTone, &'static str)> {
-        let reading = self.reading();
+        let reading = self.reading(t);
         let range = reading.range();
         let marked = match (self.flag, range) {
             (AbnormalFlag::Critical, _) => Some(say!(t, "results.flag.critical")),
-            (AbnormalFlag::Abnormal, Range::In | Range::Unknown | Range::Absent) => {
-                Some(t.text(self.marked))
-            }
             (AbnormalFlag::Abnormal, Range::Above | Range::Below) | (AbnormalFlag::Normal, _) => {
                 None
             }
+            (AbnormalFlag::Abnormal, _) => Some(t.text(self.marked)),
         };
         let marked = marked.map(|words| (BadgeTone::Danger, words));
         let compared = match range {
-            Range::Unknown | Range::Absent if marked.is_some() => None,
-            Range::Absent if self.text.is_some() || self.answer.is_some() => {
-                Some((BadgeTone::Neutral, say!(t, "clinical.range.none")))
-            }
+            Range::Unknown | Range::Unjudged | Range::Absent if marked.is_some() => None,
             range => Some((range.tone(), reading.word(t))),
         };
         compared.into_iter().chain(marked).collect()

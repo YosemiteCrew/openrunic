@@ -281,6 +281,7 @@ fn a_reading_says_in_words_where_it_stands() {
         unit: "mmol/L",
         low,
         high,
+        said: None,
     };
     for (reading, range, tone, word, sentence, normal) in [
         (
@@ -297,7 +298,7 @@ fn a_reading_says_in_words_where_it_stands() {
             BadgeTone::Danger,
             "Below range",
             "2.9 mmol/L, below range",
-            Some("3.5 to - mmol/L"),
+            Some("At least 3.5 mmol/L"),
         ),
         // The limits themselves are normal.
         (
@@ -314,7 +315,15 @@ fn a_reading_says_in_words_where_it_stands() {
             BadgeTone::Success,
             "In range",
             "3.9 mmol/L, in range",
-            Some("3.9 to - mmol/L"),
+            Some("At least 3.9 mmol/L"),
+        ),
+        (
+            reading(5.9, None, Some(5.8)),
+            Range::Above,
+            BadgeTone::Danger,
+            "Above range",
+            "5.9 mmol/L, above range",
+            Some("Up to 5.8 mmol/L"),
         ),
         (
             reading(71.0, None, None),
@@ -346,12 +355,101 @@ fn a_reading_says_in_words_where_it_stands() {
             (nothing.range(), nothing.range().tone()),
             (Range::Absent, BadgeTone::Neutral)
         );
-        assert_eq!(
-            (nothing.sentence(En).as_str(), nothing.normal(En)),
-            ("Glucose: Not recorded", None)
-        );
+        assert_eq!(nothing.sentence(En), "Glucose: Not recorded");
         assert_eq!(nothing.value(En), "Not recorded");
+        // What is normal is known all the same.
+        assert_eq!(nothing.normal(En).as_deref(), Some("3.9 to 5.8 mmol/L"));
     }
+}
+
+#[test]
+fn what_nobody_can_compare_is_not_said_to_be_without_a_range() {
+    let reading = Reading {
+        label: "Troponin T",
+        unit: "ng/L",
+        ..Reading::default()
+    };
+    for (reading, range, word, sentence, normal) in [
+        (
+            Reading {
+                text: Some("<5"),
+                high: Some(14.0),
+                ..reading
+            },
+            Range::Unjudged,
+            "Not known to be in range",
+            "<5 ng/L, not known to be in range",
+            Some("Up to 14 ng/L"),
+        ),
+        (
+            Reading {
+                value: Some(5.2),
+                said: Some("Fasting below 5.6"),
+                ..reading
+            },
+            Range::Unjudged,
+            "Not known to be in range",
+            "5.2 ng/L, not known to be in range",
+            Some("Fasting below 5.6"),
+        ),
+        // Beside words the words say more, and beside a number the limits do.
+        (
+            Reading {
+                text: Some("Trace"),
+                high: Some(14.0),
+                said: Some("None"),
+                ..reading
+            },
+            Range::Unjudged,
+            "Not known to be in range",
+            "Trace ng/L, not known to be in range",
+            Some("None"),
+        ),
+        (
+            Reading {
+                value: Some(9.0),
+                high: Some(14.0),
+                said: Some("None"),
+                ..reading
+            },
+            Range::In,
+            "In range",
+            "9 ng/L, in range",
+            Some("Up to 14 ng/L"),
+        ),
+        (
+            Reading {
+                text: Some("See comment"),
+                unit: "",
+                ..reading
+            },
+            Range::Unknown,
+            "No range recorded",
+            "See comment, no range recorded",
+            None,
+        ),
+        // A ratio has no unit.
+        (
+            Reading {
+                value: Some(1.1),
+                unit: "",
+                high: Some(1.2),
+                ..reading
+            },
+            Range::In,
+            "In range",
+            "1.1, in range",
+            Some("Up to 1.2"),
+        ),
+    ] {
+        assert_eq!(reading.range(), range, "{reading:?}");
+        assert_eq!(
+            (reading.word(En), reading.sentence(En).as_str()),
+            (word, sentence)
+        );
+        assert_eq!(reading.normal(En).as_deref(), normal);
+    }
+    assert_eq!(Range::Unjudged.tone(), BadgeTone::Neutral);
 }
 
 #[test]

@@ -536,6 +536,7 @@ fn measured<'a>(finding: &'a Finding, unit: &'a str) -> Reading<'a> {
         unit,
         low: finding.reference_low,
         high: finding.reference_high,
+        said: None,
     }
 }
 

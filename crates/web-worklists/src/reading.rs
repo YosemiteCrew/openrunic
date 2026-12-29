@@ -312,6 +312,7 @@ impl<'a> Row<'a> {
             unit: &self.unit,
             low: self.analyte.reference_low,
             high: self.analyte.reference_high,
+            said: self.analyte.reference_range_text.as_deref(),
         }
     }
 
@@ -326,10 +327,8 @@ impl<'a> Row<'a> {
 
     /// What is normal: the limits, or what the laboratory says in words.
     fn normal(&self, t: Language) -> String {
-        let limits = (!self.is_in_words()).then(|| self.measured().normal(t));
-        let said = || self.analyte.reference_range_text.clone();
         let nobody_knows = || say!(t, "results.reading.noRange").to_owned();
-        limits.flatten().or_else(said).unwrap_or_else(nobody_knows)
+        self.measured().normal(t).unwrap_or_else(nobody_knows)
     }
 
     /// The state of the value. A report can be in each of them as well, and has the same words for it.
@@ -364,7 +363,8 @@ impl<'a> Row<'a> {
         let range = measured.range();
         let is_normal = judged == Some(AbnormalFlag::Normal);
         // Without limits to compare with it is as far from normal as the laboratory says.
-        let is_said = self.is_in_words() || range == Range::Unknown && is_normal;
+        let is_open = matches!(range, Range::Unknown | Range::Unjudged);
+        let is_said = self.is_in_words() || is_open && is_normal;
         if let Some(flag) = judged.filter(|_| is_said) {
             return match flag {
                 AbnormalFlag::Abnormal => marked_badge(t),
@@ -372,13 +372,8 @@ impl<'a> Row<'a> {
             };
         }
         let is_out = matches!(range, Range::Above | Range::Below);
-        let word = if self.is_in_words() {
-            say!(t, "clinical.range.none")
-        } else {
-            measured.word(t)
-        };
         html! {
-            (Badge { label: word, tone: range.tone(), text_only: true, ..Badge::default() })
+            (Badge { label: measured.word(t), tone: range.tone(), text_only: true, ..Badge::default() })
             " "
             @if judged == Some(AbnormalFlag::Critical) {
                 (flag_badge(t, AbnormalFlag::Critical))

@@ -183,10 +183,14 @@ async fn a_result_never_claims_to_be_normal_when_nobody_knows_the_limits() {
     analyte(&practice, patient, blood, "Strep A", words).await;
     let beyond = json!({ "sequence": 5, "valueNumber": 500, "valueText": ">500", "unit": "mg/dL" });
     analyte(&practice, patient, blood, "Glucose", beyond).await;
-    let marked = json!({ "sequence": 6, "valueText": "Growth", "interpretationCode": "A" });
+    let marked = json!({ "sequence": 6, "valueText": "Growth", "referenceRangeText": "No growth", "interpretationCode": "A" });
     analyte(&practice, patient, blood, "Throat swab", marked).await;
     let within = json!({ "sequence": 7, "valueNumber": 142, "unit": "mmol/L", "referenceLow": 135, "referenceHigh": 145, "interpretationCode": "H" });
     analyte(&practice, patient, blood, "Sodium", within).await;
+    let below = json!({ "sequence": 8, "valueText": "<5", "unit": "ng/L", "referenceHigh": 14 });
+    analyte(&practice, patient, blood, "Troponin T", below).await;
+    let fasting = json!({ "sequence": 9, "valueNumber": 5.2, "unit": "mmol/L", "referenceRangeText": "Fasting below 5.6", "effectiveAt": "2026-07-31T07:00:00.000Z" });
+    analyte(&practice, patient, blood, "Fasting glucose", fasting).await;
     let visitor = practice.clinician(&at(patient, "?tab=results")).await;
     let rows = visitor
         .find(Role::Table.named("Results, most recent first"))
@@ -217,9 +221,27 @@ async fn a_result_never_claims_to_be_normal_when_nobody_knows_the_limits() {
     assert_eq!(of("Strep A")[2], "Negative");
     assert_eq!(of("Strep A")[4], "No range recorded");
     // The laboratory says it with a code, and has sent no flag. A word is neither above nor below anything.
-    assert_eq!(of("Throat swab")[4], "Flagged by the laboratory");
+    assert_eq!(
+        of("Throat swab")[2..5],
+        ["Growth", "No growth", "Flagged by the laboratory"]
+    );
     // It knows more than the two limits. That the value is out of them would contradict what stands beside it.
     assert_eq!(of("Sodium")[4], "In rangeFlagged by the laboratory");
+    // Nobody has compared the two, and there is something to compare it with.
+    assert_eq!(
+        of("Troponin T")[2..5],
+        ["<5 ng/L", "Up to 14 ng/L", "Not known to be in range"]
+    );
+    assert_eq!(
+        of("Fasting glucose")[2..6],
+        [
+            "5.2 mmol/L",
+            "Fasting below 5.6",
+            "Not known to be in range",
+            // It was taken on the day before the others.
+            "31 Jul 2026"
+        ]
+    );
     // The machine measures no further than that. It is not the value.
     assert_eq!(of("Glucose")[2], "500 (>500) mg/dL");
 }
@@ -240,7 +262,10 @@ async fn a_report_without_values_has_a_row_and_one_that_does_not_count_says_so()
         .rows();
     let of = |name: &str| rows.iter().find(|row| row[0].starts_with(name)).unwrap();
     assert!(of("Chest X-ray")[0].contains("Preliminary"), "{rows:?}");
-    assert_eq!(of("Chest X-ray")[2], "No acute finding.");
+    assert_eq!(
+        (of("Chest X-ray")[2].as_str(), of("Chest X-ray")[5].as_str()),
+        ("No acute finding.", "1 Aug 2026")
+    );
     assert!(
         of("Urine culture")[0].contains("Entered in error"),
         "{rows:?}"

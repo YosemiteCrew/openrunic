@@ -295,6 +295,7 @@ pub fn beside(amounts: &[Money<'_>]) -> String {
 ///     unit: "mmol/L",
 ///     low: Some(3.9),
 ///     high: Some(7.8),
+///     said: None,
 /// };
 /// assert_eq!(glucose.range(), Range::Above);
 /// assert_eq!(glucose.sentence(Language::En), "7.9 mmol/L, above range");
@@ -314,6 +315,8 @@ pub struct Reading<'a> {
     pub low: Option<f64>,
     /// Where normal ends.
     pub high: Option<f64>,
+    /// What is normal in the words of whoever measured it: "No growth".
+    pub said: Option<&'a str>,
 }
 
 /// Where a value is, compared with what is normal.
@@ -325,8 +328,11 @@ pub enum Range {
     Above,
     /// It is too low.
     Below,
-    /// Nobody knows, because there is no limit.
+    /// Nobody knows, because nobody has written down what is normal.
     Unknown,
+    /// What is normal is written down, and only somebody who reads both can compare them: "<5" with a limit of 14, or
+    /// 5.2 with "Fasting below 5.6".
+    Unjudged,
     /// There is no value.
     Absent,
 }
@@ -338,7 +344,7 @@ impl Range {
         match self {
             Self::In => BadgeTone::Success,
             Self::Above | Self::Below => BadgeTone::Danger,
-            Self::Unknown | Self::Absent => BadgeTone::Neutral,
+            Self::Unknown | Self::Unjudged | Self::Absent => BadgeTone::Neutral,
         }
     }
 }
@@ -352,12 +358,16 @@ impl Reading<'_> {
     /// Whether it is normal.
     #[must_use]
     pub fn range(&self) -> Range {
-        match (self.measured(), self.low, self.high) {
-            (None, ..) => Range::Absent,
-            (Some(_), None, None) => Range::Unknown,
-            (Some(value), _, Some(high)) if value > high => Range::Above,
-            (Some(value), Some(low), _) if value < low => Range::Below,
-            _ => Range::In,
+        let has_limits = self.low.is_some() || self.high.is_some();
+        match self.measured() {
+            None if self.text.is_none() => Range::Absent,
+            Some(value) if has_limits => match (self.low, self.high) {
+                (_, Some(high)) if value > high => Range::Above,
+                (Some(low), _) if value < low => Range::Below,
+                _ => Range::In,
+            },
+            _ if has_limits || self.said.is_some() => Range::Unjudged,
+            _ => Range::Unknown,
         }
     }
 
@@ -387,6 +397,7 @@ impl Reading<'_> {
             Range::Above => say!(t, "clinical.range.above"),
             Range::Below => say!(t, "clinical.range.below"),
             Range::Unknown => say!(t, "clinical.range.none"),
+            Range::Unjudged => say!(t, "clinical.range.unjudged"),
             Range::Absent => say!(t, "common.notRecorded"),
         }
     }
@@ -402,26 +413,39 @@ impl Reading<'_> {
             Range::Above => say!(t, "clinical.vital.reading.above", value = value),
             Range::Below => say!(t, "clinical.vital.reading.below", value = value),
             Range::Unknown => say!(t, "clinical.vital.reading.none", value = value),
+            Range::Unjudged => say!(t, "clinical.vital.reading.unjudged", value = value),
             Range::Absent => say!(t, "clinical.vital.absent", label = self.label),
         }
     }
 
-    /// What is normal: "3.9 to 7.8 mmol/L", with a dash for a limit that there is not. `None` without a value
-    /// or without any limit.
+    /// What is normal, also when there is no value: "3.9 to 7.8 mmol/L", "At least 60 mL/min", or the words of whoever
+    /// measured it, which come first beside a value in words. `None` when nobody has written it down.
     #[must_use]
     pub fn normal(&self, t: Language) -> Option<String> {
-        if matches!(self.range(), Range::Absent | Range::Unknown) {
-            return None;
+        let unit = self.unit;
+        let limits = match (
+            self.low.map(|it| it.to_string()),
+            self.high.map(|it| it.to_string()),
+        ) {
+            (Some(low), Some(high)) => Some(say!(
+                t,
+                "clinical.vital.range",
+                low = low,
+                high = high,
+                unit = unit
+            )),
+            (Some(low), None) => Some(say!(t, "clinical.vital.atLeast", low = low, unit = unit)),
+            (None, Some(high)) => Some(say!(t, "clinical.vital.upTo", high = high, unit = unit)),
+            (None, None) => None,
+        };
+        // A ratio, such as an INR, has no unit.
+        let limits = limits.map(|limits| limits.trim_end().to_owned());
+        let said = self.said.map(ToOwned::to_owned);
+        if self.measured().is_none() {
+            said.or(limits)
+        } else {
+            limits.or(said)
         }
-        let limit = |limit: Option<f64>| limit.map_or("-".to_owned(), |limit| limit.to_string());
-        let (low, high) = (limit(self.low), limit(self.high));
-        Some(say!(
-            t,
-            "clinical.vital.range",
-            low = low,
-            high = high,
-            unit = self.unit
-        ))
     }
 }
 

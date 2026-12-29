@@ -20,7 +20,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::{lines::Owed, path};
+use crate::{
+    lines::{Owed, counting},
+    path,
+};
 
 pub use openrunic_api_core::{AdjustmentGroup, PaymentAnswer};
 
@@ -255,7 +258,8 @@ pub struct PaymentMove {
     #[schemars(length(min = 1, max = 256))]
     pub note: Option<String>,
     /// Whether the statements about what it paid move by as much. They stay as they are unless this is said. When
-    /// a payment that had lowered none of them is taken back, only those move that were made after it.
+    /// a payment that had lowered none of them is taken back, only those move that were made after it. Taking back
+    /// what was paid for a visit that nobody owes any more raises none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub settles: Option<bool>,
 }
@@ -451,21 +455,24 @@ async fn record(
     Body(mut payment): Body<NewPayment>,
 ) -> Result<Created<PaymentAnswer>, Problem> {
     let allocations = payment.allocations.take().unwrap_or_default();
-    let patients = allocations.iter().map(|part| part.patient_id);
-    let owed = Owed::of(caller, payment.settles, None, patients).await?;
+    let settles = payment.settles;
     let is_posted = payment.status == Some(PaymentStatus::Posted);
     // One that has not come yet lowers nothing.
-    payment.settles = payment.settles.filter(|_| is_posted);
+    payment.settles = settles.filter(|_| is_posted);
     let recorded = Recorded {
         payment,
         posted_at: is_posted.then(|| caller.now()),
         posted_by_id: caller.staff().await?.filter(|_| is_posted),
     };
     let payment: Payment = caller.insert(&recorded).await?;
+    // Nothing is applied to anything yet, so this is what was open before it came.
+    let patients = allocations.iter().map(|part| part.patient_id);
+    let any = Filter::default();
+    let owed = Owed::of(caller, &payment.currency, settles, any, patients).await?;
     caller
         .insert_parts::<_, PaymentAllocation>(&payment, allocations)
         .await?;
-    owed.settle(caller, &payment.currency).await?;
+    owed.settle(caller).await?;
     Ok(Created::at(path::payment(payment.id), payment.into()))
 }
 
@@ -501,7 +508,7 @@ async fn post(
     MaybeBody(said): MaybeBody<PaymentMove>,
 ) -> Result<Json<PaymentAnswer>, Problem> {
     let payment = ready(caller, id, PaymentStatus::Posted).await?;
-    let (_, owed) = paid(caller, id, said.settles, None).await?;
+    let (_, owed) = paid(caller, &payment, said.settles, Filter::default()).await?;
     let posted = json!({
         "status": PaymentStatus::Posted,
         "settles": said.settles,
@@ -510,7 +517,7 @@ async fn post(
         "postedById": caller.user().await?,
     });
     let payment = caller.update(payment, &posted).await?;
-    owed.settle(caller, &payment.currency).await?;
+    owed.settle(caller).await?;
     Ok(Json(payment.into()))
 }
 
@@ -545,9 +552,7 @@ async fn undo(
     said: PaymentMove,
 ) -> Result<Json<PaymentAnswer>, Problem> {
     let payment = ready(caller, id, to).await?;
-    let posted_at = payment.posted_at.unwrap_or(payment.created_at);
-    let made_since = (!payment.settles).then_some(posted_at);
-    let (parts, owed) = paid(caller, id, said.settles, made_since).await?;
+    let (parts, owed) = paid(caller, &payment, said.settles, counting(&payment)).await?;
     let undone = json!({ "status": to, "note": said.note });
     let payment = caller.update(payment, &undone).await?;
     for part in parts {
@@ -567,20 +572,20 @@ async fn undo(
         });
         caller.insert::<PaymentAllocation>(&counterpart).await?;
     }
-    owed.settle(caller, &payment.currency).await?;
+    owed.settle(caller).await?;
     Ok(Json(payment.into()))
 }
 
-/// What a payment was applied to, and what the statements about that say before the payment moves.
+/// What a payment was applied to, and what those statements about that say for which this holds, before the payment moves.
 async fn paid(
     caller: &mut Caller,
-    id: Uuid,
+    payment: &Payment,
     settles: Option<bool>,
-    made_since: Option<Instant>,
+    which: Filter,
 ) -> Result<(Vec<PaymentAllocation>, Owed), Problem> {
-    let parts = applied(caller, id).await?;
+    let parts = applied(caller, payment.id).await?;
     let patients = parts.iter().map(|part| part.patient_id);
-    let owed = Owed::of(caller, settles, made_since, patients).await?;
+    let owed = Owed::of(caller, &payment.currency, settles, which, patients).await?;
     Ok((parts, owed))
 }
 

@@ -20,7 +20,7 @@ use openrunic_database::{
         },
     },
 };
-use openrunic_schema::{Day, Instant};
+use openrunic_schema::Day;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -81,9 +81,10 @@ pub(crate) fn route() -> Route {
             summary: "List what a statement is made of.",
             description: "One line for each visit in its period, oldest first, with what was charged, \
                 what insurers paid, and what the patient still owes. Computed on read, so what the \
-                patient paid counts as soon as the payment is posted. What an insurer decided counts \
-                once its claim says so. Visits at a site without a grant are not among the lines, \
-                and neither are visits that were CANCELLED or ENTERED_IN_ERROR.",
+                patient paid counts as soon as the payment is posted, if it is in the currency of the \
+                statement. What an insurer decided counts once its claim says so. Visits at a site \
+                without a grant are not among the lines, and neither are visits that were CANCELLED \
+                or ENTERED_IN_ERROR.",
             answers: &[(200, "The lines.")],
         },
     )
@@ -95,64 +96,86 @@ async fn lines(
     Id(id): Id,
 ) -> Result<Json<Page<StatementLineAnswer>>, Problem> {
     let statement: Statement = caller.read(id).await?;
-    let charges = caller.all(&charged_to(&statement), &BY_DAY).await?;
-    let ledger = Ledger::of(caller, &statement, charges).await?;
+    let charges = charged_to(&statement, billable());
+    let charges = caller.all(&charges, &BY_DAY).await?;
+    let ledger = Ledger::of(caller, &statement, charges, &statement.currency).await?;
     Ok(Json(Page::whole(ledger.lines(), 500)))
 }
 
-/// The charges of whoever a statement is for. Nobody owes anything for a visit that did not take place, whatever was
-/// charged for it before that was known.
-fn charged_to(statement: &Statement) -> Filter {
-    let billable = Filter::default().is_one_of("status", EncounterStatus::BILLABLE);
+/// The charges of whoever a statement is for, at visits for which this holds.
+fn charged_to(statement: &Statement, visits: Filter) -> Filter {
     Filter::default()
         .is("patientId", statement.patient_id)
-        .whose::<Encounter>("encounterId", billable)
+        .whose::<Encounter>("encounterId", visits)
+}
+
+/// Nobody owes anything for a visit that did not take place, whatever was charged for it before that was known.
+fn billable() -> Filter {
+    Filter::default().is_one_of("status", EncounterStatus::BILLABLE)
 }
 
 const BY_DAY: [Order; 2] = [Order::Rising("serviceDate"), Order::Rising("id")];
 
+/// What is open on each visit of a statement.
+type Open = BTreeMap<Uuid, i64>;
+
 /// Statements that somebody still has to pay, with what was open on their visits before a payment moved.
 /// Nobody else can change one of them until this request is over.
-pub(crate) struct Owed(Vec<(Held<Statement>, i64)>);
+pub(crate) struct Owed {
+    statements: Vec<(Held<Statement>, Open)>,
+    /// What the payment was made in.
+    currency: String,
+}
 
 impl Owed {
-    /// The statements of these patients, or none of them when they are to stay as they are.
-    ///
-    /// A payment that is taken back may have lowered none of them. It is counted all the same in those that were made
-    /// since it was posted, and only these are meant then.
+    /// Those of these patients' statements for which this holds, or none of them when they are to stay as they are.
     pub(crate) async fn of(
         caller: &mut Caller,
+        currency: &str,
         settles: Option<bool>,
-        made_since: Option<Instant>,
+        which: Filter,
         patients: impl Iterator<Item = Uuid>,
     ) -> Result<Self, Problem> {
         let patients = patients.filter(|_| settles == Some(true));
-        let theirs = Filter::default()
+        let theirs = which
             .is_one_of("patientId", patients)
-            .is_one_of("status", SCHEDULED)
-            .given(made_since, |theirs, posted| {
-                theirs.after("createdAt", posted)
-            });
+            .is_one_of("status", SCHEDULED);
         // Everybody takes them in the same order. So of two payments for one patient one waits, and never both.
         let found: Vec<Statement> = caller.all(&theirs, &[Order::Rising("id")]).await?;
-        let mut owed = Vec::new();
+        let mut statements = Vec::new();
         for statement in found {
             let statement = caller.hold::<Statement>(statement.id).await?;
             if SCHEDULED.contains(&statement.status) {
-                let open = outstanding(caller, &statement).await?;
-                owed.push((statement, open));
+                let open = outstanding(caller, &statement, currency).await?;
+                statements.push((statement, open));
             }
         }
-        Ok(Self(owed))
+        let currency = currency.to_owned();
+        Ok(Self {
+            statements,
+            currency,
+        })
     }
 
     /// Moves each balance by as much as its visits have moved.
     ///
     /// It is not set to what they come to, because a balance that another program brought along has no visits at all. A
     /// payment in another currency is refused: nobody here knows how much of the balance it would be.
-    pub(crate) async fn settle(self, caller: &mut Caller, currency: &str) -> Result<(), Problem> {
-        for (statement, before) in self.0 {
-            let moved = outstanding(caller, &statement).await? - before;
+    ///
+    /// What is paid for a visit that nobody owes any more lowers a balance that still asks for it. Giving that back does
+    /// not raise the balance again: the patient would be asked for money that nobody owes.
+    pub(crate) async fn settle(self, caller: &mut Caller) -> Result<(), Problem> {
+        let currency = &self.currency;
+        for (statement, before) in self.statements {
+            let after = outstanding(caller, &statement, currency).await?;
+            let owed = charged_to(&statement, billable());
+            let owed = within(&statement, caller.across_sites(&owed, &[]).await?);
+            let moved = before.into_iter().filter_map(|(visit, before)| {
+                let moved = after.get(&visit)? - before;
+                let is_owed = owed.keys().any(|(_, owed)| *owed == visit);
+                Some(if is_owed { moved } else { moved.min(0) })
+            });
+            let moved: i64 = moved.sum();
             if moved != 0 {
                 let asks_for = &statement.currency;
                 if !asks_for.eq_ignore_ascii_case(currency) {
@@ -169,13 +192,44 @@ impl Owed {
     }
 }
 
-/// What the visits of a statement come to, at whichever site they were. Somebody at another one can take a payment for
-/// them, and the patient owes that much less then.
-async fn outstanding(caller: &mut Caller, statement: &Statement) -> Result<i64, Problem> {
-    let charges = charged_to(statement);
-    let charges = caller.across_sites(&charges, &BY_DAY).await?;
-    let lines = Ledger::of(caller, statement, charges).await?.lines();
-    Ok(lines.iter().map(|line| line.outstanding_cents).sum())
+/// The statements that count a payment: those in its currency. When it has lowered none of them, only those count it that
+/// were made since it was posted.
+pub(crate) fn counting(payment: &Payment) -> Filter {
+    let alike = Filter::default().starts_with("currency", &payment.currency);
+    if payment.settles {
+        return alike;
+    }
+    let posted = payment.posted_at.unwrap_or(payment.created_at);
+    // A draft gets its balance when it is generated.
+    let made = ["createdAt", "generatedAt"];
+    alike.either(made.map(|made| Filter::default().after(made, posted)))
+}
+
+/// What is open on the visits that the balance of a statement asks for, after what was paid in this currency, at
+/// whichever site they were. Somebody at another one can take a payment for them, and the patient owes that much less
+/// then.
+///
+/// The balance stays what the patient was told. So it still asks for a visit that was cancelled since the statement was
+/// made, and for a charge that was voided since.
+async fn outstanding(
+    caller: &mut Caller,
+    statement: &Statement,
+    currency: &str,
+) -> Result<Open, Problem> {
+    // As above, a draft gets its balance later than it was created.
+    let made = statement.created_at.max(statement.generated_at);
+    let changed_since = Filter::default().after("updatedAt", made);
+    let asked_for = Filter::default().either([billable(), changed_since]);
+    let charges = charged_to(statement, asked_for);
+    let mut charges: Vec<ChargeItem> = caller.across_sites(&charges, &BY_DAY).await?;
+    for charge in charges.iter_mut().filter(|charge| charge.updated_at > made) {
+        charge.status = ChargeItemStatus::Billed;
+    }
+    let ledger = Ledger::of(caller, statement, charges, currency).await?;
+    let lines = ledger.lines().into_iter();
+    Ok(lines
+        .map(|line| (line.encounter_id, line.outstanding_cents))
+        .collect())
 }
 
 /// Whose money an allocation is about.
@@ -202,11 +256,12 @@ struct Ledger {
 }
 
 impl Ledger {
-    /// The ledger of a statement, from these charges of the patient.
+    /// The ledger of a statement, from these charges of the patient and what was paid for them in this currency.
     async fn of(
         caller: &mut Caller,
         statement: &Statement,
         charges: Vec<ChargeItem>,
+        currency: &str,
     ) -> Result<Self, Problem> {
         let theirs = Filter::default().is("patientId", statement.patient_id);
         let visits = within(statement, charges);
@@ -237,10 +292,12 @@ impl Ledger {
             (Payer::Practice, vec![PaymentSource::Adjustment]),
         ] {
             // A payment that was taken back has counterparts that come to nothing with it, and one that
-            // is pending may still fail. So only what is posted counts.
+            // is pending may still fail. So only what is posted counts. Five euros are not five dollars, and
+            // the three letters may be written in capitals or not.
             let posted = Filter::default()
                 .is("status", PaymentStatus::Posted)
-                .is_one_of("source", sources);
+                .is_one_of("source", sources)
+                .starts_with("currency", currency);
             let towards = towards.clone().whose::<Payment>("paymentId", posted);
             for allocation in caller.all(&towards, &[]).await? {
                 ledger.book(payer, allocation);

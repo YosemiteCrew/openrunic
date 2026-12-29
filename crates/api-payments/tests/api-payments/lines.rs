@@ -28,8 +28,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::support::{
-    alter, biller_at, days_ago, entries, fifty_dollars, in_the_portal, payment, row, statement,
-    stranger, with,
+    Step, alter, biller_at, days_ago, entries, fifty_dollars, in_the_portal, payment, row,
+    statement, stranger, with,
 };
 
 /// The demo practice in the middle of a clinic day. Its patients have had bills for a while then.
@@ -725,11 +725,18 @@ async fn a_payment_that_lowered_nothing_raises_only_what_was_made_after_it() {
     let demo = clinic_day().await;
     let (before, charge) = twenty_five_dollars(&demo).await;
     let biller = demo.signed_in_as("biller");
+    let another = async |except: Value| {
+        let own = json!({ "id": Uuid::now_v7(), "createdAt": Instant::now() });
+        let another = with(json!(before), &with(own, &except));
+        demo.insert::<Statement>(&another).await.unwrap().id
+    };
+    let draft = another(json!({ "status": "DRAFT" })).await;
     // It was said while the money was still to come, and not when it came.
     let payment = json!({ "status": "PENDING" });
     let payment = paid_towards(&before, charge, 500, &payment);
     let payment = biller.post(path::PAYMENTS, &payment).await;
     let payment = payment.json::<PaymentAnswer>().unwrap();
+    let meanwhile = another(json!({})).await;
     let posted = biller
         .post(&path::post_payment(payment.id), &json!({}))
         .await;
@@ -738,13 +745,14 @@ async fn a_payment_that_lowered_nothing_raises_only_what_was_made_after_it() {
     assert!(!posted.settles, "{posted:?}");
 
     let later = Instant::from(*posted.posted_at.unwrap() + SignedDuration::from_mins(1));
-    let after = json!({ "id": Uuid::now_v7(), "createdAt": later, "balanceCents": 2_000 });
-    let after = with(json!(before), &after);
-    let after = demo.insert::<Statement>(&after).await.unwrap();
+    let after = another(json!({ "createdAt": later, "balanceCents": 2_000 })).await;
+    let left = json!({ "balanceCents": 2_000 });
+    let generated = biller.post(&path::generate_statement(draft), &left).await;
+    assert_eq!(generated.status, 200, "{generated}");
     let back = json!({ "settles": true });
     let back = biller.post(&path::void_payment(payment.id), &back).await;
     assert_eq!(back.status, 200, "{back}");
-    for bill in [before.id, after.id] {
+    for bill in [before.id, meanwhile, after, draft] {
         assert_eq!(row::<Statement>(&demo, bill).await.balance_cents, 2_500);
     }
 }
@@ -777,6 +785,260 @@ async fn a_payment_settles_no_statement_in_another_currency() {
     // Whichever way the three letters are written, they are the same money.
     let answer = pays(json!({ "currency": "usd" })).await;
     assert_eq!((answer.status, says().await), (201, 2_000), "{answer}");
+}
+
+/// Five euros are five of something, and the bill is in dollars. So they neither pay for the visit nor leave less open on
+/// it, whoever they are from. The desk goes by what is open when it takes the next payment.
+#[tokio::test]
+async fn what_was_paid_in_another_currency_is_not_on_the_lines() {
+    let demo = clinic_day().await;
+    let (bill, charge) = twenty_five_dollars(&demo).await;
+    let before = line(&demo, &bill).await;
+    assert_eq!(sums(&before), [4_500, 0, 0, 4_500, 2_000, 2_500]);
+    let given_up = json!([{
+        "patientId": bill.patient_id, "chargeItemId": charge, "amountCents": 500,
+        "adjustmentGroupCode": "CO",
+    }]);
+    let euros = |except: Value| {
+        let euros = json!({ "currency": "EUR", "settles": false });
+        paid_towards(&bill, charge, 500, &with(euros, &except))
+    };
+    let biller = demo.signed_in_as("biller");
+    for paid in [
+        euros(json!({})),
+        euros(json!({ "currency": "eur" })),
+        euros(json!({ "source": "ADJUSTMENT", "allocations": given_up })),
+    ] {
+        let answer = biller.post(path::PAYMENTS, &paid).await;
+        assert_eq!(answer.status, 201, "{answer}");
+        assert_eq!(line(&demo, &bill).await, before, "{paid}");
+    }
+
+    // On a bill in euros it is the other way round: these count, and the twenty dollars from before do not.
+    let in_euros = json!({ "currency": "EUR" });
+    alter::<Statement>(&demo, &Filter::default().is("id", bill.id), in_euros).await;
+    let found = line(&demo, &bill).await;
+    assert_eq!(sums(&found), [4_500, 0, 500, 4_000, 1_000, 3_000]);
+    let paid = euros(json!({ "currency": "eur", "settles": true }));
+    let answer = biller.post(path::PAYMENTS, &paid).await;
+    assert_eq!(answer.status, 201, "{answer}");
+    assert_eq!(line(&demo, &bill).await.outstanding_cents, 2_500);
+    assert_eq!(row::<Statement>(&demo, bill.id).await.balance_cents, 2_000);
+    let payment = answer.json::<PaymentAnswer>().unwrap().id;
+    let settles = json!({ "settles": true });
+    let answer = biller.post(&path::refund_payment(payment), &settles).await;
+    assert_eq!(answer.status, 200, "{answer}");
+    assert_eq!(line(&demo, &bill).await, found);
+    assert_eq!(row::<Statement>(&demo, bill.id).await.balance_cents, 2_500);
+}
+
+/// A bill in dollars does not count what was paid in euros. So it stays as it is when that is given back, and it is no
+/// reason to keep the money, whether the payment had lowered a bill in euros or none at all.
+#[tokio::test]
+async fn a_payment_can_be_given_back_beside_a_statement_in_another_currency() {
+    for (lowers, other, before, after) in
+        [(false, "USD", 2_500, 2_500), (true, "EUR", 2_000, 2_500)]
+    {
+        let demo = clinic_day().await;
+        let (bill, charge) = twenty_five_dollars(&demo).await;
+        let id = Filter::default().is("id", bill.id);
+        alter::<Statement>(&demo, &id, json!({ "currency": other })).await;
+        let biller = demo.signed_in_as("biller");
+        let euros = json!({ "currency": "EUR", "settles": lowers });
+        let payment = paid_towards(&bill, charge, 500, &euros);
+        let answer = biller.post(path::PAYMENTS, &payment).await;
+        assert_eq!(answer.status, 201, "{answer}");
+        let payment = answer.json::<PaymentAnswer>().unwrap().id;
+        let next = json!({ "status": "GENERATED", "periodEnd": Instant::now().day() });
+        let next = statement(&demo, bill.patient_id, next).await;
+        let says = async || {
+            let balance = async |id| row::<Statement>(&demo, id).await.balance_cents;
+            (balance(bill.id).await, balance(next.id).await)
+        };
+        assert_eq!(says().await, (before, 2_500));
+        let settles = json!({ "settles": true });
+        let answer = biller.post(&path::void_payment(payment), &settles).await;
+        assert_eq!(answer.status, 200, "{answer}");
+        assert_eq!(says().await, (after, 2_500));
+    }
+}
+
+/// What makes a visit one that nobody owes anything for.
+async fn is_gone(demo: &Demo, visit: Uuid, how: &str) {
+    if how == "VOIDED" {
+        let charges = Filter::default().is("encounterId", visit);
+        alter::<ChargeItem>(demo, &charges, json!({ "status": how })).await;
+    } else {
+        let visit = Filter::default().is("id", visit);
+        alter::<Encounter>(demo, &visit, json!({ "status": how })).await;
+    }
+}
+
+const GONE: [&str; 3] = ["CANCELLED", "ENTERED_IN_ERROR", "VOIDED"];
+
+/// The bill has asked for that visit, so whatever is paid for it makes the bill smaller. Nobody owes the money any more, so
+/// the patient is not asked for it again when they get it back.
+#[tokio::test]
+async fn money_for_a_visit_that_is_gone_is_not_asked_for_twice() {
+    for how in GONE {
+        for take_back in [path::refund_payment as Step, path::void_payment] {
+            let demo = clinic_day().await;
+            let (bill, charge) = twenty_five_dollars(&demo).await;
+            let biller = demo.signed_in_as("biller");
+            let says = async || row::<Statement>(&demo, bill.id).await.balance_cents;
+            let pay = async |cents| {
+                let payment = paid_towards(&bill, charge, cents, &json!({}));
+                let answer = biller.post(path::PAYMENTS, &payment).await;
+                assert_eq!(answer.status, 201, "{how}: {answer}");
+                answer.json::<PaymentAnswer>().unwrap().id
+            };
+            let give_back = async |payment| {
+                let settles = json!({ "settles": true });
+                let answer = biller.post(&take_back(payment), &settles).await;
+                assert_eq!(answer.status, 200, "{how}: {answer}");
+            };
+
+            // As long as it is owed the bill goes down and up again.
+            let first = pay(700).await;
+            assert_eq!(says().await, 1_800);
+            give_back(first).await;
+            assert_eq!(says().await, 2_500);
+
+            let first = pay(1_000).await;
+            is_gone(&demo, line(&demo, &bill).await.encounter_id, how).await;
+            let now = async || (says().await, lines(&biller, bill.id).await);
+            assert_eq!(now().await, (1_500, vec![]), "{how}");
+            // They still have the letter that asks for the rest, and pay it.
+            let second = pay(1_500).await;
+            assert_eq!(now().await, (0, vec![]), "{how}");
+            for payment in [first, second] {
+                give_back(payment).await;
+                assert_eq!(now().await, (0, vec![]), "{how}");
+            }
+        }
+    }
+}
+
+/// A bill that was made afterwards never asked for that visit. So nothing about it moves the bill, neither what is paid
+/// for it nor what is given back.
+#[tokio::test]
+async fn a_visit_that_was_gone_before_does_not_move_a_bill() {
+    for how in GONE {
+        let demo = clinic_day().await;
+        let (bill, charge) = twenty_five_dollars(&demo).await;
+        let biller = demo.signed_in_as("biller");
+        let everything = json!({ "periodEnd": Instant::now().day() });
+        let drafted = statement(&demo, bill.patient_id, everything.clone())
+            .await
+            .id;
+        is_gone(&demo, line(&demo, &bill).await.encounter_id, how).await;
+        let generated = biller
+            .post(&path::generate_statement(drafted), &json!({}))
+            .await;
+        assert_eq!(generated.status, 200, "{generated}");
+        // One from another program keeps the day it had there.
+        let brought = json!({ "status": "SENT", "generatedAt": days_ago(30) });
+        let brought = with(everything, &brought);
+        let brought = statement(&demo, bill.patient_id, brought).await.id;
+        let says = async || {
+            let mut balances = Vec::new();
+            for bill in [bill.id, drafted, brought] {
+                balances.push(row::<Statement>(&demo, bill).await.balance_cents);
+            }
+            balances
+        };
+
+        let payment = paid_towards(&bill, charge, 1_000, &json!({}));
+        let answer = biller.post(path::PAYMENTS, &payment).await;
+        assert_eq!(answer.status, 201, "{answer}");
+        assert_eq!(says().await, [1_500, 2_500, 2_500], "{how}");
+        let payment = answer.json::<PaymentAnswer>().unwrap().id;
+        let settles = json!({ "settles": true });
+        let answer = biller.post(&path::refund_payment(payment), &settles).await;
+        assert_eq!(answer.status, 200, "{answer}");
+        assert_eq!(says().await, [1_500, 2_500, 2_500], "{how}");
+    }
+}
+
+/// The practice voids one of two charges and gives its price up on the bill as well. The other one is left on both.
+#[tokio::test]
+async fn a_bill_still_asks_for_a_charge_that_was_voided_since() {
+    let demo = clinic_day().await;
+    let (bill, charge) = twenty_five_dollars(&demo).await;
+    let other = json!({ "id": Uuid::now_v7(), "totalPriceCents": 600 });
+    let other = with(json!(row::<ChargeItem>(&demo, charge).await), &other);
+    let other = demo.insert::<ChargeItem>(&other).await.unwrap().id;
+    let id = Filter::default().is("id", bill.id);
+    alter::<Statement>(&demo, &id, json!({ "balanceCents": 3_100 })).await;
+    let voided = Filter::default().is("id", other);
+    alter::<ChargeItem>(&demo, &voided, json!({ "status": "VOIDED" })).await;
+
+    let biller = demo.signed_in_as("biller");
+    let says = async || {
+        let open = line(&demo, &bill).await.outstanding_cents;
+        (row::<Statement>(&demo, bill.id).await.balance_cents, open)
+    };
+    assert_eq!(says().await, (3_100, 2_500));
+    let part = json!([{
+        "patientId": bill.patient_id, "chargeItemId": other, "amountCents": 600,
+        "adjustmentGroupCode": "CO",
+    }]);
+    let given_up = json!({ "source": "ADJUSTMENT", "allocations": part });
+    let given_up = paid_towards(&bill, other, 600, &given_up);
+    let answer = biller.post(path::PAYMENTS, &given_up).await;
+    assert_eq!(
+        (answer.status, says().await),
+        (201, (2_500, 2_500)),
+        "{answer}"
+    );
+    // What the patient pays for it pays for the rest of the visit, and that is owed again when they get it back.
+    let answer = biller
+        .post(path::PAYMENTS, &paid_towards(&bill, other, 600, &json!({})))
+        .await;
+    assert_eq!(
+        (answer.status, says().await),
+        (201, (1_900, 1_900)),
+        "{answer}"
+    );
+    let payment = answer.json::<PaymentAnswer>().unwrap().id;
+    let back = json!({ "settles": true });
+    let answer = biller.post(&path::refund_payment(payment), &back).await;
+    assert_eq!(
+        (answer.status, says().await),
+        (200, (2_500, 2_500)),
+        "{answer}"
+    );
+}
+
+/// One payment for two visits. Only one of them took place, and only for that one the patient owes the money again.
+#[tokio::test]
+async fn a_visit_that_is_gone_does_not_hold_the_others_on_a_bill() {
+    for how in GONE {
+        let demo = clinic_day().await;
+        let bill = owed(&demo, 31_000).await;
+        let biller = demo.signed_in_as("biller");
+        let says = async || row::<Statement>(&demo, bill.id).await.balance_cents;
+        let visits = lines(&biller, bill.id).await;
+        let part = |visit: &StatementLineAnswer, cents: i32| {
+            let charge = visit.open[0].charge_item_id;
+            json!({ "patientId": bill.patient_id, "chargeItemId": charge, "amountCents": cents })
+        };
+        let parts = json!([part(&visits[0], 300), part(&visits[1], 400)]);
+        let payment = paid_towards(&bill, Uuid::nil(), 700, &json!({ "allocations": parts }));
+        let answer = biller.post(path::PAYMENTS, &payment).await;
+        assert_eq!((answer.status, says().await), (201, 30_300), "{answer}");
+        let payment = answer.json::<PaymentAnswer>().unwrap().id;
+
+        is_gone(&demo, visits[0].encounter_id, how).await;
+        let back = json!({ "settles": true });
+        let answer = biller.post(&path::refund_payment(payment), &back).await;
+        assert_eq!(
+            (answer.status, says().await),
+            (200, 30_700),
+            "{how}: {answer}"
+        );
+        assert_eq!(lines(&biller, bill.id).await, visits[1..], "{how}");
+    }
 }
 
 /// Somebody at the desk of one site gives back what was paid for a visit at another. Nobody shows them that visit, and

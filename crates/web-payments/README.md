@@ -22,7 +22,8 @@ each, because each is sent, put on hold and given up by itself.
 **A payment brings its statement along.** The API keeps the balance of a statement as it was written down. Asked with
 `settles`, it moves that balance in the same step as the payment, so there is never one without the other. It moves it by
 what has changed on the visits and never sets it to what they come to: a visit at a site that the reader has no access to
-is not in that sum, and a balance from another program has no visits at all. The payment remembers that it did. One from
+is not in that sum, and a balance from another program has no visits at all. Giving back what was paid for a visit that
+was cancelled since does not raise it, because nobody owes that. The payment remembers that it lowered the balance. One from
 before 0.6.0 lowered none, so taking it back raises only the statements that were made after it, because these count it
 already.
 

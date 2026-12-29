@@ -66,16 +66,22 @@ let found: Page<StatementAnswer> = /* what the server answers to GET address */;
   how much of it is for the patient, and what is on no claim is for the patient as a whole. A claim that
   waits for its insurer asks the patient for nothing, and so does one that is to be billed once more. It
   stops counting when it is void or another one has taken its place. A payment counts as long as it is
-  posted. The balance on the statement stays what the patient was told, until somebody
-  corrects it.
+  posted, and only in the currency of the statement: five euros are not five dollars. The balance on the
+  statement stays what the patient was told, until somebody corrects it.
 - **A payment can move the balance of its statements as well.** Whoever records, voids or refunds one with
   `settles` gets both in one step or neither. The balance moves by as much as the visits have moved. It is
   not set to what they come to, because a balance from another program has no visits. A payment remembers
   whether it lowered the balances. Taking back one that did not, as from before 0.6.0, raises only those of
   statements that were made after it, because these count it already. Visits at every site
   count, also at one that is closed to whoever takes the payment: the patient owes the same whoever is at the
-  desk, and nobody is shown those visits. A statement that was given up stays as it is, and one in another
-  currency than the payment is refused.
+  desk, and nobody is shown those visits. A statement that was given up stays as it is. One in another
+  currency than the payment is refused when the payment is taken. When it is given back that statement is left
+  alone, because it never counted the payment.
+- **Nobody is asked again for a visit that they got their money back for.** The balance of a statement goes on
+  asking for a visit that was cancelled, entered in error or voided after the statement was made. What is paid
+  for that visit lowers it, because the patient still has the letter. Giving it back does not raise it, because
+  nobody owes the money. What is left of the visit stays in the balance until the practice voids the statement
+  or writes it off, and the page says that the two differ.
 - **The caller can name a payment.** Under an `id` that is taken nothing is recorded, so a request that is sent
   twice pays once.
 - **Nobody is asked twice for the same money.** What a patient paid for a claim or a charge that is gone

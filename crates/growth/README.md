@@ -67,10 +67,10 @@ rule is the CDC's: the infant chart below 24 months, the child chart from 24.
 
 A percentile worked out past the end of a reference is not a cautious estimate; it is a number with
 nothing behind it, printed beside numbers that have. So an age outside a chart, a measure that is
-not charted at that age, and a measurement that is not a positive number each give a `Refusal`, which
-prints as a sentence. Where there is a right question to ask instead ("the standing measurement,
-stature-for-age, is the one to ask for") the sentence says so, because that is the only useful thing
-to tell somebody holding a tape measure.
+not charted at that age, and a measurement that is not a positive number, or so extreme that no score
+can be worked out, each give a `Refusal`, which prints as a sentence. Where there is a right question
+to ask instead ("the standing measurement, stature-for-age, is the one to ask for") the sentence says
+so, because that is the only useful thing to tell somebody holding a tape measure.
 
 An answer has a z-score as well as a percentile. Percentiles run together at the ends: a child at z
 -3.4 and one at z -5.1 both read as the 0th, and are in quite different situations.

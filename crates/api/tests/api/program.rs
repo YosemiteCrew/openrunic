@@ -366,30 +366,55 @@ async fn it_works_again_as_soon_as_its_database_is_back() {
 /// When a partner complains, or a room was opened that nobody knows of, the number in the line of the call leads to
 /// the request, and that one to the entry in the trail.
 #[tokio::test]
-async fn whoever_runs_it_sees_which_request_has_called_a_partner() {
+async fn whoever_runs_it_sees_which_request_has_called_a_partner_and_what_came_of_it() {
     let (owner, ours) = installed().await;
     let settings = [
         ("DATABASE_URL", ours.as_str()),
         ("OPENRUNIC_ENV", "development"),
     ];
     let (running, port) = server(&settings);
-    let (_, list) = answered(ask(port, "GET /bff/v0/appointments", &a_clinician(), ""));
-    let list: Value = serde_json::from_str(&list).unwrap();
-    let visit = list["data"][0]["id"].as_str().unwrap();
-    let line = format!("POST /bff/v0/appointments/{visit}/telehealth");
-    let (head, _) = answered(ask(port, &line, &a_clinician(), "{}"));
-    assert!(head.starts_with("http/1.1 201 "), "{head}");
+    let first = |of: &str| {
+        let (_, list) = answered(ask(port, &format!("GET /bff/v0{of}"), &a_clinician(), ""));
+        let list: Value = serde_json::from_str(&list).unwrap();
+        list["data"][0]["id"].as_str().unwrap().to_owned()
+    };
+    let (visit, prescription) = (first("/appointments"), first("/medications/prescriptions"));
+    // The demo network has everything in its memory, so it knows nothing of what was sent before it was started.
+    let (practice, connection) = tokio_postgres::connect(&owner, NoTls).await.unwrap();
+    tokio::spawn(connection);
+    let sent_before = format!(
+        "SET openrunic.tenant_id = '{PRACTICE}';
+         UPDATE \"MedicationRequest\" SET \"erxRef\" = 'sent-before' WHERE id = '{prescription}'"
+    );
+    practice.batch_execute(&sent_before).await.unwrap();
+
+    let asked = [
+        (
+            format!("POST /bff/v0/appointments/{visit}/telehealth"),
+            "201",
+            "video.createVisitRoom mock-video success ",
+        ),
+        (
+            format!("POST /bff/v0/medications/prescriptions/{prescription}/transmit"),
+            "502",
+            "erx.getTransmissionStatus mock-erx rejected ",
+        ),
+    ];
+    let heads = asked.each_ref().map(|(line, status, _)| {
+        let (head, _) = answered(ask(port, line, &a_clinician(), "{}"));
+        assert!(head.starts_with(&format!("http/1.1 {status} ")), "{head}");
+        head
+    });
     running.stop();
     let (_, said, _) = running.ended();
 
     let of = |start: &str| said.lines().find(|line| line.starts_with(start)).unwrap();
     let number = |line: &str| line.rsplit(' ').next().unwrap().to_owned();
-    let (request, call) = (of(&line), of("video.createVisitRoom mock-video success "));
-    assert!(
-        head.contains(&format!("x-request-id: {}", number(request))),
-        "{head}"
-    );
-    assert_eq!(number(request), number(call));
+    for ((line, _, call), head) in asked.iter().zip(heads) {
+        let request = number(of(line));
+        assert!(head.contains(&format!("x-request-id: {request}")), "{head}");
+        assert_eq!(request, number(of(call)));
+    }
     discard(&owner).await.unwrap();
 }
 

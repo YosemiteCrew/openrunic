@@ -203,7 +203,7 @@ pub struct AppointmentAnswer {
     pub created_via: AppointmentCreatedVia,
     /// Why it was cancelled.
     pub cancel_reason: Option<String>,
-    /// When the patient checked in, which is when the waiting began.
+    /// When the patient checked in, which is since when they have been there.
     pub checked_in_at: Option<Instant>,
     /// When it was booked.
     pub created_at: Instant,
@@ -349,7 +349,7 @@ async fn keep_state(
     let state = json!({
         "status": booked.status,
         "occurredAt": caller.now(),
-        "byUserId": caller.staff(),
+        "byUserId": caller.staff().await?,
         "room": booked.room,
     });
     caller.insert_parts(booked, [state]).await
@@ -381,7 +381,7 @@ async fn change(
     let moves = change.status.is_some_and(|status| status != booked.status);
     let changed = Changed {
         change,
-        // The time somebody waits is counted from here, so checking in again does not start it anew.
+        // How long somebody has been there is counted from here, so checking in again does not start it anew.
         checked_in_at: (arrives && booked.checked_in_at.is_none()).then(|| caller.now()),
     };
     let booked = caller.update(booked, &changed).await?;

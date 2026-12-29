@@ -5,8 +5,8 @@ use std::{error::Error as _, time::Duration};
 
 use openrunic_adapters::erx::PrescriptionTransmissionStatus as Status;
 use openrunic_api_core::{
-    About, Body, Caller, Change, Created, Direction, Id, Json, Kind, Method, Outside, Page, Paging,
-    Permission, Problem, Query, Resource, Route, needs, transition,
+    About, Body, Caller, Change, Created, Direction, Flag, Id, Json, Kind, Method, Outside, Page,
+    Paging, Permission, Problem, Query, Resource, Route, needs, screening, transition,
 };
 use openrunic_database::{
     Filter, Order,
@@ -40,6 +40,10 @@ pub struct PrescriptionQuery {
     pub prescriber_id: Option<Uuid>,
     /// In this state.
     pub status: Option<MedicationRequestStatus>,
+    /// Only what counts at the moment beside the list of their medicines, each medicine once and the latest first: it is
+    /// signed and was not cancelled, and the list does not have the medicine or says nothing newer about it. It needs
+    /// `patientId`, takes no notice of the other filters, and has everything on one page.
+    pub beside_the_list: Option<Flag>,
     /// What to sort by.
     #[serde(default)]
     pub sort: PrescriptionSort,
@@ -205,6 +209,7 @@ impl Rules for PrescriptionChange {
 #[serde(rename_all = "camelCase")]
 pub struct Seen {
     /// The `updatedAt` of the prescription as it was read. When somebody has changed it since then, nothing is done.
+    /// Without it nothing is compared.
     pub unchanged_since: Option<Instant>,
 }
 
@@ -319,6 +324,24 @@ impl From<MedicationRequest> for PrescriptionAnswer {
     }
 }
 
+impl screening::Prescribed for PrescriptionAnswer {
+    fn medicine(&self) -> (Option<&str>, &str) {
+        (self.rxnorm_code.as_deref(), &self.display)
+    }
+
+    fn status(&self) -> MedicationRequestStatus {
+        self.status
+    }
+
+    fn sent_at(&self) -> Option<Instant> {
+        self.transmitted_at
+    }
+
+    fn changed_at(&self) -> Instant {
+        self.updated_at
+    }
+}
+
 /// How often a prescription can still be repeated.
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -388,9 +411,11 @@ pub(crate) fn routes() -> Vec<Route> {
                 to `TRANSMITTED` and stamps `transmittedAt` with the instant the network reported, which \
                 is the record that it left. **Filled** means the pharmacy has dispensed it; the status \
                 and stamp are unchanged, since it left when it left. Call this again for a prescription \
-                already in flight and it asks the network what became of it rather than sending a second \
-                one, so it is both the retry and the status poll. A deployment with no prescribing \
-                network answers 501 and changes nothing.",
+                already in flight, which is one with an `erxRef`, and it asks the network what became of \
+                it rather than sending a second one. Without an `erxRef` it sends, and after a 500, a \
+                502 or no answer at all the network may have the prescription without one. So unless \
+                `detail` says that it has not been sent, ask the pharmacy before you call this again. A \
+                deployment with no prescribing network answers 501 and changes nothing.",
             ..STEP
         },
     );
@@ -402,15 +427,17 @@ pub(crate) fn routes() -> Vec<Route> {
             operation: "cancelPrescription",
             summary: "Cancel a prescription, recalling it from the network where possible.",
             description: "Allowed from any state that is not already terminal. A cancelled prescription \
-                stays on the chart: it is a fact about what was intended. A prescription that reached \
-                the network is recalled from it first, and the cancellation is not recorded if that \
-                recall fails - a chart saying cancelled while the pharmacy holds a live prescription is \
-                the outcome this refuses. Retrying an unconfirmed cancellation repeats the idempotent \
-                recall against the same transmission reference; the stored reference proves a \
-                transmission exists, but does not prove a recall was already requested. A prescription \
-                that never reached a network, or one on a network that does not offer recall, is \
-                cancelled here alone; nothing in the response says the pharmacy was told, because it was \
-                not, and somebody has to telephone.",
+                stays on the chart: it is a fact about what was intended. A prescription with an \
+                `erxRef` is recalled from the network first, and the cancellation is not recorded if \
+                that recall fails - a chart saying cancelled while the pharmacy holds a live \
+                prescription is the outcome this refuses. Retrying an unconfirmed cancellation repeats \
+                the idempotent recall against the same transmission reference; the stored reference \
+                proves a transmission exists, but does not prove a recall was already requested. A \
+                prescription without an `erxRef`, or one on a network that does not offer recall or that \
+                this deployment no longer has, is cancelled here alone; nothing in the response says the \
+                pharmacy was told, because it was not, and somebody has to telephone. When nobody knows \
+                whether the network has the prescription, there is nothing to recall it by, so ask the \
+                pharmacy before you cancel it.",
             ..STEP
         },
     );
@@ -447,14 +474,25 @@ pub(crate) fn routes() -> Vec<Route> {
             .id_is(id)
             .says(
                 409,
-                "The prescription is not signed, or it carries no coded drug or no pharmacy to send it to.",
+                "The prescription is not signed, it carries no coded drug or no pharmacy to send it to, it \
+                 is a controlled substance that the network does not carry or the practice is not enrolled \
+                 for, or somebody was just sending it and nobody knows yet whether the network has it. \
+                 `detail` says which.",
             )
             .says(501, "This deployment has no prescribing network.")
-            .says(502, "The network did not take the prescription, or did not say what became of it.")
+            .says(
+                502,
+                "The network did not take the prescription, nobody knows whether it has it, or it did not \
+                 say what became of one that was sent. `detail` says which.",
+            )
             .may_take(PATIENCE),
         cancel
             .id_is(id)
-            .says(409, "The prescription has already reached a terminal state.")
+            .says(
+                409,
+                "The prescription has already reached a terminal state, or the pharmacy may still hand it \
+                 out and nothing was changed. `detail` says which.",
+            )
             .says(502, "The network did not confirm the recall.")
             .may_take(PATIENCE),
         refills_remaining.id_is(id),
@@ -465,6 +503,17 @@ async fn list(
     caller: &mut Caller,
     Query(query): Query<PrescriptionQuery>,
 ) -> Result<Json<Page<PrescriptionAnswer>>, Problem> {
+    if query.beside_the_list == Some(Flag::True) {
+        let Some(patient) = query.patient_id else {
+            return Err(Problem::invalid(
+                "patientId",
+                "`besideTheList` is about the medicines of one patient",
+            ));
+        };
+        let rows = screening::beside_what_they_take(caller, patient).await?;
+        let page = Page::whole(rows, query.paging.page_size);
+        return Ok(Json(page.map(PrescriptionAnswer::from)));
+    }
     let filter = Filter::default()
         .maybe_is("patientId", query.patient_id)
         .maybe_is("encounterId", query.encounter_id)
@@ -540,8 +589,8 @@ async fn refills_remaining(
     let filter = Filter::default().is("prescriptionId", id);
     // Only how many there are is of interest, and that comes with every page.
     let one = Paging {
-        page: 1,
         page_size: 1,
+        ..Paging::default()
     };
     let fills = caller
         .list::<PrescriptionFill>(&filter, &[Order::Falling("filledOn")], one)
@@ -722,8 +771,8 @@ fn learned(prescription: &MedicationRequest, said: &Said) -> Learned {
     }
 }
 
-/// Cancels a prescription, and tells the pharmacy when it may have it already. A chart must not say that
-/// it is cancelled while somebody can still go and get the medicine.
+/// Cancels a prescription, and tells the pharmacy first when the network has given it a reference. A chart
+/// must not say that it is cancelled while somebody can still go and get the medicine.
 async fn cancel(
     caller: &mut Caller,
     Id(id): Id,

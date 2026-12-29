@@ -25,11 +25,11 @@ use openrunic_database::{
     tables::{Table, records::AuditEvent},
     testing,
 };
-use openrunic_schema::{Day, Issue, Reader, document, json};
+use openrunic_schema::{Day, Instant, Issue, Reader, document, json};
 use schemars::JsonSchema;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
-use tokio::net::TcpListener;
+use tokio::{net::TcpListener, task::yield_now};
 use tower_service::Service;
 use url::form_urlencoded;
 use uuid::Uuid;
@@ -208,14 +208,20 @@ impl Demo {
     /// This person, signed in: `demo.signed_in(Principal { facilities: vec![], ..demo.principal("biller") })`.
     #[must_use]
     pub fn signed_in(&self, principal: Principal) -> Person<'_> {
-        let token = Uuid::new_v4().to_string();
         let user = Uuid::try_parse(&principal.subject).unwrap_or_default();
-        self.tokens.add(token.clone(), principal);
         Person {
             demo: self,
-            token: Some(token),
+            token: Some(self.token(principal)),
             user,
         }
+    }
+
+    /// What this person shows when they ask, for an app that asks in their name.
+    #[must_use]
+    pub fn token(&self, principal: Principal) -> String {
+        let token = Uuid::new_v4().to_string();
+        self.tokens.add(token.clone(), principal);
+        token
     }
 
     /// The server itself, for something in this program that asks it without the network.
@@ -263,7 +269,8 @@ impl Demo {
         Ok(self.database.practice(self.practice).await?)
     }
 
-    /// Adds a row behind the back of the API.
+    /// Adds a row behind the back of the API. The next one is younger, so that a list can be sorted by when its rows
+    /// were made.
     ///
     /// # Errors
     ///
@@ -272,6 +279,11 @@ impl Demo {
         let practice = self.open().await?;
         let row = practice.insert(row).await?;
         practice.commit().await?;
+        // A moment is a thousandth of a second, and a row is written faster than that.
+        let made = Instant::now();
+        while Instant::now() == made {
+            yield_now().await;
+        }
         Ok(row)
     }
 

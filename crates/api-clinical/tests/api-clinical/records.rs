@@ -11,9 +11,8 @@ use openrunic_api_core::{
 use openrunic_database::{
     Filter,
     tables::{
-        clinical::{AllergyIntolerance, ClinicalNote, Condition},
+        clinical::{AllergyIntolerance, ClinicalNote, Condition, Immunization, Observation},
         forms::FormSubmission,
-        practice::User,
         scheduling::Appointment,
     },
 };
@@ -21,7 +20,9 @@ use openrunic_schema::Instant;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-use crate::support::{Chart, actions, days_ago, demo, entries_of, exampla, site, testina};
+use crate::support::{
+    Chart, actions, days_ago, demo, entries_of, exampla, nurseman, site, testina,
+};
 
 pub type Fields = Map<String, Value>;
 
@@ -73,10 +74,7 @@ fn without(fields: &Fields, names: &[&str]) -> Fields {
 pub async fn kinds(demo: &Demo) -> [Kind; 6] {
     let clinician = demo.principal("clinician");
     let clinician = Uuid::parse_str(&clinician.subject).unwrap();
-    let nurse = demo
-        .id_of::<User>("email", "p.nurseman@demo.invalid")
-        .await
-        .unwrap();
+    let nurse = nurseman(demo).await;
     let Chart {
         patient,
         site: springfield,
@@ -85,6 +83,7 @@ pub async fn kinds(demo: &Demo) -> [Kind; 6] {
         ..
     } = Chart::of(demo, testina(demo).await, clinician).await;
     let other = Chart::of(demo, exampla(demo).await, clinician).await;
+    let another_visit = Chart::of(demo, patient, clinician).await.visit;
     let booking = json!({
         "facilityId": springfield,
         "patientId": patient,
@@ -213,7 +212,7 @@ pub async fn kinds(demo: &Demo) -> [Kind; 6] {
             })),
             narrowings: vec![
                 about(other.patient),
-                at(other.visit),
+                at(another_visit),
                 ("authorId", json!(provider), "authorId", json!(nurse)),
                 same("state", "UNSIGNED", "DRAFT"),
             ],
@@ -265,7 +264,7 @@ pub async fn kinds(demo: &Demo) -> [Kind; 6] {
             })),
             narrowings: vec![
                 about(other.patient),
-                at(other.visit),
+                at(another_visit),
                 same("category", "ENCOUNTER_DIAGNOSIS", "PROBLEM_LIST_ITEM"),
                 same("clinicalStatus", "RECURRENCE", "ACTIVE"),
                 same("code", "J45.909", "J45.90"),
@@ -371,7 +370,7 @@ pub async fn kinds(demo: &Demo) -> [Kind; 6] {
             })),
             narrowings: vec![
                 about(other.patient),
-                at(other.visit),
+                at(another_visit),
                 same("cvxCode", "150", "15"),
                 from("administeredAt"),
                 to("administeredAt"),
@@ -435,7 +434,7 @@ pub async fn kinds(demo: &Demo) -> [Kind; 6] {
             })),
             narrowings: vec![
                 about(other.patient),
-                at(other.visit),
+                at(another_visit),
                 same("category", "LABORATORY", "VITAL_SIGNS"),
                 same("code", "72166-2", "72166"),
                 same("loincCode", "8867-4", "8867"),
@@ -518,6 +517,21 @@ async fn a_change_is_about_what_it_mentions_and_nothing_else() {
                 "{}: {name}",
                 kind.path
             );
+            // What was said about a value that was wrong is not true of the right one.
+            let was_wrong = kind.table == "Observation" && !record[name].is_null();
+            let lost: &[&str] = match name.as_str() {
+                "valueBoolean" | "valueCode" | "valueNumber" if was_wrong => &[
+                    "interpretationCode",
+                    "valueBoolean",
+                    "valueCode",
+                    "valueText",
+                ],
+                "unit" | "valueText" if was_wrong => &["interpretationCode"],
+                _ => &[],
+            };
+            for column in lost {
+                record = with(&record, json!({ *column: null }));
+            }
             record = with(&record, json!({ name: value, "updatedAt": at }));
             assert_eq!(changed, record, "{}: {name}", kind.path);
         }
@@ -752,6 +766,68 @@ async fn a_dose_is_kept_to_a_thousandth() {
     }
 }
 
+#[tokio::test]
+async fn a_vaccine_that_was_given_after_all_has_no_reason_why_it_was_not() {
+    let demo = demo().await;
+    let clinician = demo.signed_in_as("clinician");
+    let refused = json!({
+        "patientId": testina(&demo).await, "status": "NOT_DONE", "cvxCode": "115", "display": "Tetanus",
+        "administeredAt": "2026-08-12T09:10:00.000Z", "refusalReasonCode": "PATOBJ",
+    });
+    for (change, reason) in [
+        (
+            json!({ "status": "COMPLETED", "siteCode": "LD" }),
+            Value::Null,
+        ),
+        (
+            json!({ "status": "COMPLETED", "refusalReasonCode": "PATOBJ" }),
+            Value::Null,
+        ),
+        // It is still a vaccine that nobody has given.
+        (json!({ "status": "ENTERED_IN_ERROR" }), json!("PATOBJ")),
+        (json!({ "refusalReasonCode": "IMMUNE" }), json!("IMMUNE")),
+    ] {
+        let dose = clinician.post(path::IMMUNISATIONS, &refused).await;
+        let dose: Value = dose.json().unwrap();
+        let address = path::immunisation(text(&dose["id"]));
+        let answer = clinician.patch(&address, &change).await;
+        let changed: Value = answer.json().unwrap();
+        assert_eq!(changed["refusalReasonCode"], reason, "{change}");
+    }
+}
+
+/// An asthma that was over in January and is back in August is not over. Whoever reads the chart elsewhere takes a last day
+/// for its end.
+#[tokio::test]
+async fn a_problem_that_has_come_back_has_no_last_day() {
+    let demo = demo().await;
+    let clinician = demo.signed_in_as("clinician");
+    let [_, _, problems, ..] = kinds(&demo).await;
+    let over = json!({ "clinicalStatus": "RESOLVED", "abatementDate": "2026-01-15" });
+    for (change, last_day) in [
+        (json!({ "clinicalStatus": "ACTIVE" }), Value::Null),
+        (json!({ "clinicalStatus": "RECURRENCE" }), Value::Null),
+        (json!({ "clinicalStatus": "RELAPSE" }), Value::Null),
+        (
+            json!({ "clinicalStatus": "REMISSION" }),
+            json!("2026-01-15"),
+        ),
+        (json!({ "clinicalStatus": "INACTIVE" }), json!("2026-01-15")),
+        (json!({ "note": "Seen again." }), json!("2026-01-15")),
+        // Whoever names a day means it.
+        (
+            json!({ "clinicalStatus": "ACTIVE", "abatementDate": "2026-08-01" }),
+            json!("2026-08-01"),
+        ),
+    ] {
+        let (one, _) = record(&clinician, &problems, &with(&problems.least, over.clone())).await;
+        let answer = clinician.patch(&one, &change).await;
+        assert_eq!(answer.status, 200, "{answer}");
+        let kept = clinician.get(&one).await.json::<Fields>().unwrap();
+        assert_eq!(kept["abatementDate"], last_day, "{change}");
+    }
+}
+
 /// The day it began cannot be changed, so whatever says when it was over is held against what is there.
 #[tokio::test]
 async fn a_problem_is_not_over_before_it_began() {
@@ -952,8 +1028,15 @@ async fn every_filter_of_a_list_leaves_out_what_was_not_asked_for() {
             .iter()
             .map(|(.., column, other)| json!({ *column: other }));
         for step in [json!({})].into_iter().chain(others) {
-            let (_, record) = record(&clinician, &kind, &with(&alike, step)).await;
-            ids.push(text(&record["id"]).to_owned());
+            let new = with(&alike, step);
+            let id = if new["patientId"] == alike["patientId"] {
+                let (_, record) = record(&clinician, &kind, &new).await;
+                text(&record["id"]).to_owned()
+            } else {
+                // It names a visit of somebody else. Only one that was there before can do that.
+                add(&demo, kind.path, &new).await
+            };
+            ids.push(id);
         }
         let all: BTreeSet<&str> = ids.iter().map(String::as_str).collect();
         let (asked_for, others) = ids.split_first().unwrap();
@@ -984,7 +1067,7 @@ async fn every_filter_of_a_list_leaves_out_what_was_not_asked_for() {
             .as_array()
             .unwrap();
         let names = parameters.iter().map(|parameter| text(&parameter["name"]));
-        let others = ["page", "pageSize", "sort", "order"];
+        let others = ["page", "pageSize", "leaveOutClosed", "sort", "order"];
         let filters: BTreeSet<_> = names.filter(|name| !others.contains(name)).collect();
         let tried: BTreeSet<_> = kind.narrowings.iter().map(|(name, ..)| *name).collect();
         assert_eq!(filters, tried, "{}", kind.path);
@@ -997,6 +1080,8 @@ async fn add(demo: &Demo, path: &str, record: &Fields) -> String {
         path::NOTES => demo.insert::<ClinicalNote>(record).await.unwrap().id,
         path::PROBLEMS => demo.insert::<Condition>(record).await.unwrap().id,
         path::ALLERGIES => demo.insert::<AllergyIntolerance>(record).await.unwrap().id,
+        path::IMMUNISATIONS => demo.insert::<Immunization>(record).await.unwrap().id,
+        path::OBSERVATIONS => demo.insert::<Observation>(record).await.unwrap().id,
         path => {
             let answer = demo.signed_in_as("clinician").post(path, record).await;
             return text(&answer.json::<Value>().unwrap()["id"]).to_owned();

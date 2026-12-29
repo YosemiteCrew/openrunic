@@ -2,7 +2,7 @@
 //!
 //! Every test here asks every route that is published, so a new one is covered as soon as it is there.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use openrunic_api::testing;
 use openrunic_api_core::{Permission, Principal, permission::of_roles, testing::Demo};
@@ -11,8 +11,12 @@ use openrunic_database::{
     Filter,
     tables::{
         care::{CarePlan, Device, Goal},
-        clinical::Procedure,
-        registration::Patient,
+        clinical::{Encounter, Immunization, MedicationRequest, MedicationStatement, Procedure},
+        financial::ChargeItem,
+        forms::FormSubmission,
+        orders::{DiagnosticReport, ServiceRequest, Specimen},
+        registration::{Coverage, Document, Patient},
+        scheduling::Appointment,
     },
 };
 use openrunic_schema::Instant;
@@ -266,17 +270,6 @@ async fn nothing_of_a_practice_is_there_for_another_one() {
     assert!(books.read().await == before, "something was written down");
 }
 
-/// Columns that name a person and are not compared with who works here. Nothing of the person is shown through them.
-const NOT_COMPARED: [&str; 7] = [
-    "administeredById",
-    "collectedById",
-    "completedByUserId",
-    "cosignerId",
-    "participantId",
-    "performerId",
-    "supervisingProviderId",
-];
-
 #[tokio::test]
 async fn no_row_of_another_practice_can_be_named_in_a_body() {
     let api = testing::start().await.unwrap();
@@ -293,7 +286,8 @@ async fn no_row_of_another_practice_can_be_named_in_a_body() {
     let mut wrong = Vec::new();
     for ask in chart.asks() {
         for (field, id) in named_in(ask.body.as_ref().unwrap_or_default()) {
-            if NOT_COMPARED.contains(&field.as_str()) {
+            // Whom a video room lets in is looked up nowhere, and nothing of the person is shown through it.
+            if field == "participantId" {
                 continue;
             }
             let named = chart.rows.iter().find(|(_, row)| **row == id);
@@ -314,6 +308,68 @@ async fn no_row_of_another_practice_can_be_named_in_a_body() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     assert!(books.read().await == before, "something was written down");
+}
+
+/// What may name a row in the chart of another patient. A laboratory can give the wrong number of an order, and what it
+/// has found is kept all the same. And a message to the registry is about whoever was given the doses it names.
+const NAMES_ANY_CHART: [(&str, &str); 3] = [
+    (
+        "POST /immunisations/registry/acknowledge",
+        "immunisationIds",
+    ),
+    ("POST /immunisations/registry/message", "immunisationIds"),
+    ("POST /results", "serviceRequestId"),
+];
+
+/// Which row each of these lists has in the chart of any patient but this one.
+macro_rules! in_another_chart {
+    ($api:expr, $patient:expr, $($list:literal: $table:ty),+) => {{
+        let others = Filter::default().is_none_of("patientId", [$patient]);
+        BTreeMap::from([$(
+            ($list, $api.rows::<$table>(&others).await.unwrap()[0].id.to_string())
+        ),+])
+    }};
+}
+
+#[tokio::test]
+async fn no_row_in_the_chart_of_another_patient_can_be_named_in_a_body() {
+    let api = testing::start().await.unwrap();
+    let chart = Chart::new(&api, everything(&api, api.practice, OKAFOR).await).await;
+    let theirs = in_another_chart!(
+        api, &chart.rows["/patients"],
+        "/appointments": Appointment,
+        "/charges": ChargeItem,
+        "/coverage": Coverage,
+        "/documents": Document,
+        "/encounters": Encounter,
+        "/forms/submissions": FormSubmission,
+        "/immunisations": Immunization,
+        "/medications/prescriptions": MedicationRequest,
+        "/medications/statements": MedicationStatement,
+        "/orders": ServiceRequest,
+        "/results": DiagnosticReport,
+        "/specimens": Specimen
+    );
+    let doctor = api.signed_in(chart.doctor.clone());
+    let (mut taken, mut named) = (BTreeSet::new(), BTreeSet::new());
+    for ask in chart.asks() {
+        for (field, id) in named_in(ask.body.as_ref().unwrap_or_default()) {
+            let list = chart.rows.iter().find(|(_, row)| **row == id);
+            let Some((list, other)) = list.and_then(|(list, _)| theirs.get_key_value(&**list))
+            else {
+                continue;
+            };
+            named.insert(*list);
+            let answer = ask.naming(&field, &id, other).of(&doctor).await;
+            if !(400..500).contains(&answer.status) {
+                taken.insert((ask.name(), field));
+            }
+        }
+    }
+    let expected = NAMES_ANY_CHART.map(|(ask, field)| (ask.to_owned(), field.to_owned()));
+    assert_eq!(taken, expected.into());
+    // Each of them was tried somewhere.
+    assert_eq!(named, theirs.into_keys().collect());
 }
 
 #[tokio::test]

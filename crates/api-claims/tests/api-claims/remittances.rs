@@ -7,8 +7,8 @@ use openrunic_api_claims::{
 };
 use openrunic_api_core::{Actor, AdjustmentGroup, Page, Principal};
 use openrunic_database::tables::financial::{
-    ClaimStatus, Payment, PaymentAllocation, PaymentMethod, PaymentSource, PaymentStatus,
-    Remittance, RemittanceLine, RemittanceStatus,
+    ClaimLine, ClaimStatus, Payment, PaymentAllocation, PaymentMethod, PaymentSource,
+    PaymentStatus, Remittance, RemittanceLine, RemittanceStatus,
 };
 use openrunic_schema::Instant;
 use serde_json::{Value, json};
@@ -444,6 +444,71 @@ async fn parsing_counts_the_lines_that_still_need_a_claim() {
     assert_eq!(count(&office).await, (4, 8));
 }
 
+/// What the payer has refused or paid too little for would be settled by nobody if only the lines without a claim counted.
+#[tokio::test]
+async fn parsing_counts_what_was_refused_or_paid_in_another_way_than_expected() {
+    let office = Office::open().await;
+    let biller = office.biller();
+    let billed = |sequence: i32, code: &str, decided: Value| {
+        let code = json!({ "code": code });
+        with(with(office.new_line(sequence, 12_800), code), decided)
+    };
+    let decided = |allowed: i32, paid: i32| json!({ "allowedCents": allowed, "paidCents": paid });
+    let new = json!({
+        "lines": [
+            billed(1, "DEMO-VISIT-3", decided(11_600, 7_800)),
+            billed(2, "DEMO-LAB-1", decided(0, 0)),
+            billed(3, "DEMO-LAB-2", json!({})),
+        ],
+    });
+    let claim = biller
+        .post(path::CLAIMS, &with(office.new_claim(), new))
+        .await;
+    let claim: ClaimAnswer = told(&claim, 201);
+    let matched = |code: &str, [charged, allowed, paid, left]: [i32; 4]| {
+        json!({
+            "claimId": claim.id, "matched": true, "code": code, "chargedCents": charged, "allowedCents": allowed,
+            "paidCents": paid, "patientResponsibilityCents": left,
+        })
+    };
+    let (known, denied, undecided) = ("DEMO-VISIT-3", "DEMO-LAB-1", "DEMO-LAB-2");
+    for (line, is_exception) in [
+        // The claim says what to expect: 78.00 for one of them, and nothing for the other.
+        (matched(known, [12_800, 11_600, 7_800, 3_800]), false),
+        (matched(known, [12_800, 11_600, 7_700, 3_900]), true),
+        (matched(known, [12_800, 11_600, 7_900, 3_700]), true),
+        (matched(denied, [12_800, 0, 0, 0]), true),
+        (matched(denied, [12_800, 2_000, 2_000, 0]), true),
+        // It does not, so what the payer allows is compared with what it pays and with what it leaves to the patient.
+        (matched(undecided, [12_800, 9_000, 7_500, 1_500]), false),
+        (matched(undecided, [12_800, 9_000, 0, 9_000]), false),
+        (matched(undecided, [12_800, 9_000, 7_000, 1_500]), true),
+        (matched(undecided, [12_800, 0, 0, 0]), true),
+        // Nothing was asked for, so nothing was refused.
+        (matched(undecided, [0, 0, 0, 0]), false),
+        // It is right to the cent, and nobody knows for whom it is.
+        (
+            json!({ "chargedCents": 100, "allowedCents": 100, "paidCents": 100 }),
+            true,
+        ),
+    ] {
+        let line = with(line, json!({ "sequence": 1 }));
+        let received = RemittanceStatus::Received;
+        let remittance = office.remittance_in(received, vec![line.clone()]).await;
+        let answer = just(&biller, &path::parse_remittance(remittance.id)).await;
+        let parsed: ParsedRemittance = told(&answer, 200);
+        let expected = usize::from(is_exception);
+        assert_eq!(parsed.exception_count, expected, "{line}");
+        assert_eq!(parsed.remittance.exception_count, i32::from(is_exception));
+        let matched = usize::from(line["matched"] == true);
+        assert_eq!((parsed.line_count, parsed.matched_count), (1, matched));
+        // Whoever reads the lines comes to the same.
+        let lines = biller.get(&path::remittance_lines(remittance.id)).await;
+        let lines: Page<RemittanceLineAnswer> = told(&lines, 200);
+        assert_eq!(lines[0].is_exception(), is_exception, "{line}");
+    }
+}
+
 /// The payer takes back what it had paid for one claim and pays for another, both in one payment. Its file has the first one
 /// with everything below nothing, and used to be refused for it.
 #[tokio::test]
@@ -567,6 +632,32 @@ async fn posting_makes_one_payment_and_divides_it_over_the_claims() {
     // Whether the claim is paid is for whoever reads the answer of the payer to say.
     let row: openrunic_database::tables::financial::Claim = office.row(claim.id).await;
     assert_eq!(row, claim);
+}
+
+/// The claim says whose account it is. A line of another claim can be about somebody else.
+#[tokio::test]
+async fn what_a_payer_paid_goes_to_the_claim_when_the_line_is_of_another_one() {
+    let office = Office::open().await;
+    let claim = office.claim_in(ClaimStatus::Submitted).await;
+    let lines = office.every::<ClaimLine>().await;
+    let of_another = lines.iter().find(|line| line.claim_id != claim.id).unwrap();
+    let named = json!({ "claimLineId": of_another.id });
+    let lines = vec![
+        with(paying(claim.id, 1, 9_000), named.clone()),
+        with(paying(of_another.claim_id, 2, 1_000), named),
+    ];
+    let remittance = office.remittance_in(RemittanceStatus::Parsed, lines).await;
+    let answer = just(&office.biller(), &path::post_remittance(remittance.id)).await;
+    let posted: PostedRemittance = told(&answer, 200);
+    assert_eq!(posted.allocated_cents, 10_000);
+    let (_, mut parts) = made_of(&office, remittance.id).await;
+    parts.sort_by_key(|part| part.amount_cents);
+    let parts = parts.iter().map(|part| (part.claim_id, part.claim_line_id));
+    let expected = [
+        (Some(of_another.claim_id), Some(of_another.id)),
+        (Some(claim.id), None),
+    ];
+    assert_eq!(parts.collect::<Vec<_>>(), expected);
 }
 
 #[tokio::test]
@@ -783,7 +874,8 @@ async fn a_transfer_is_divided_to_the_cent() {
 
     let answer = just(&biller, &path::parse_remittance(remittance)).await;
     let parsed: ParsedRemittance = told(&answer, 200);
-    assert_eq!((parsed.matched_count, parsed.exception_count), (5, 1));
+    // Two have no claim, whatever one of them says. One was refused, and for one the payer paid less than it allows.
+    assert_eq!((parsed.matched_count, parsed.exception_count), (4, 4));
     let answer = just(&biller, &path::post_remittance(remittance)).await;
     let posted: PostedRemittance = told(&answer, 200);
     assert_eq!(posted.payment.amount_cents, 21_000);

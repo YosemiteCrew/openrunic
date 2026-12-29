@@ -11,7 +11,7 @@ use openrunic_database::{
     tables::{
         Table,
         clinical::Encounter,
-        financial::{ChargeItem, Claim, Payment, Statement},
+        financial::{ChargeItem, Claim, ClaimLine, Payment, Statement},
         practice::Facility,
         records::AuditEvent,
         registration::Patient,
@@ -189,6 +189,22 @@ pub async fn claim_about(demo: &Demo, patient: Uuid) -> Uuid {
 /// A charge of the demo practice, for something to be applied to.
 pub async fn charge(demo: &Demo) -> Uuid {
     demo.rows::<ChargeItem>(&Filter::default()).await.unwrap()[0].id
+}
+
+/// A line of a claim of the demo practice, for something to be applied to.
+pub async fn line(demo: &Demo) -> Uuid {
+    demo.rows::<ClaimLine>(&Filter::default()).await.unwrap()[0].id
+}
+
+/// A charge for a visit of this patient, and otherwise like the first one of the demo practice.
+pub async fn charge_about(demo: &Demo, patient: Uuid) -> Uuid {
+    let first: ChargeItem = row(demo, charge(demo).await).await;
+    let visit = row::<Claim>(demo, claim_about(demo, patient).await).await;
+    let theirs = json!({
+        "id": Uuid::now_v7(), "patientId": patient, "encounterId": visit.encounter_id,
+    });
+    let about: ChargeItem = demo.insert(&with(json!(first), &theirs)).await.unwrap();
+    about.id
 }
 
 /// Every entry in the audit trail with this action.

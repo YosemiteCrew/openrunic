@@ -19,7 +19,7 @@
 
 use std::cmp::Reverse;
 
-use crate::money::{Cents, as_float, to_cents};
+use crate::money::{Cents, times, to_cents};
 
 /// One priced service on a schedule.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -146,7 +146,8 @@ pub fn item_for<'a>(schedule: &'a FeeSchedule, line: &ChargeLine) -> Option<&'a 
 }
 
 /// Prices one charge line. `None` when the standard schedule does not price the code, or when the
-/// unit count does not produce an amount of money.
+/// unit count and what is on either schedule do not produce an amount of money: one of them is below
+/// zero or not a number, or the amount is too large to be multiplied to the cent.
 ///
 /// `standard` is what the practice bills. `contracted` is the payer's schedule when one applies,
 /// and is used only to work out what will be paid - never to set the billed amount. Billing a payer
@@ -158,7 +159,7 @@ pub fn price_for(
     standard: &FeeSchedule,
     contracted: Option<&FeeSchedule>,
 ) -> Option<Price> {
-    let amount = |item: &FeeScheduleItem| to_cents(as_float(item.amount_cents) * line.units);
+    let amount = |item: &FeeScheduleItem| times(item.amount_cents, line.units).map(to_cents);
 
     let billed_cents = amount(item_for(standard, line)?)?;
     let allowance =

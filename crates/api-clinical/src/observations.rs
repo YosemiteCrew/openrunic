@@ -179,7 +179,9 @@ fn within_reach(number: Option<f64>, name: &'static str, broken: &mut Broken<'_>
     broken.unless(fits, name, "this number has too many digits");
 }
 
-/// What to change about an observation. What is not mentioned stays as it is.
+/// What to change about an observation. What is not mentioned stays as it is. Only what was said about a wrong value goes with
+/// it, unless it is sent along. Another value or unit loses the interpretation. Another number, code, or yes or no also loses
+/// the code, the yes or no and the words that stood beside the old one.
 ///
 /// The patient, the visit, the code and the time cannot be changed. An observation that is wrong in one
 /// of these was entered in error, and the right one is recorded next to it.
@@ -351,7 +353,7 @@ async fn change(
     Id(id): Id,
     Change(change): Change<ObservationChange>,
 ) -> Result<Json<ObservationAnswer>, Problem> {
-    let observed = caller.hold::<Observation>(id).await?;
+    let mut observed = caller.hold::<Observation>(id).await?;
     if change.outcome.value_number.is_some()
         && change.outcome.unit.is_none()
         && observed.unit.is_none()
@@ -364,5 +366,37 @@ async fn change(
     if moves && !in_order(low, high) {
         return Err(Problem::invalid("referenceHigh", HIGH_IS_NOT_BELOW_LOW));
     }
+    // What was said about the wrong value is not true of the right one.
+    let new = &change.outcome;
+    let is_another_value = is_replaced(&observed.value_number, &new.value_number)
+        || is_replaced(&observed.value_code, &new.value_code)
+        || is_replaced(&observed.value_boolean, &new.value_boolean);
+    // Words can be a remark beside a value, so other words leave it as it is.
+    let is_another = is_another_value
+        || is_replaced(&observed.value_text, &new.value_text)
+        || is_replaced(&observed.unit, &new.unit);
+    for (column, is_wrong, is_sent) in [
+        (
+            "interpretationCode",
+            is_another,
+            new.interpretation_code.is_some(),
+        ),
+        ("valueCode", is_another_value, new.value_code.is_some()),
+        (
+            "valueBoolean",
+            is_another_value,
+            new.value_boolean.is_some(),
+        ),
+        ("valueText", is_another_value, new.value_text.is_some()),
+    ] {
+        if is_wrong && !is_sent {
+            observed = observed.emptying(column);
+        }
+    }
     Ok(Json(caller.update(observed, &change).await?.into()))
+}
+
+/// Whether something else is said in place of what was there.
+fn is_replaced<T: PartialEq>(was: &Option<T>, is: &Option<T>) -> bool {
+    matches!((was, is), (Some(was), Some(is)) if was != is)
 }

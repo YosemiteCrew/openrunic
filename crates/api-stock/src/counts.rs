@@ -150,7 +150,7 @@ async fn count(
     caller: &mut Caller,
     Body(new): Body<NewCount>,
 ) -> Result<Created<CountAnswer>, Problem> {
-    let actor = caller.user()?;
+    let actor = caller.user().await?;
     let lots: Vec<Uuid> = new.lines.iter().map(|line| line.lot_id).collect();
     let mut stock = Stock::held(caller, new.facility_id, &lots).await?;
 

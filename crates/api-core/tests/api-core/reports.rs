@@ -325,7 +325,7 @@ async fn release(
     transition("report", report.status, to, next(report.status))?;
     let released = json!({
         "status": to,
-        "reviewedById": caller.user()?,
+        "reviewedById": caller.user().await?,
         "reviewedAt": caller.now(),
     });
     let report = caller.update(report, &released).await?;

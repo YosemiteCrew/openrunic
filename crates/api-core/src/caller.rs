@@ -19,7 +19,10 @@ use openrunic_database::{
     Database, Error, Filter, Order, Practice,
     audit::{Entry, Outcome},
     tables::{
-        Table, practice::UserFacility, records::AuditEvent, registration::Patient,
+        Table,
+        practice::{User, UserFacility},
+        records::AuditEvent,
+        registration::Patient,
         scheduling::Appointment,
     },
 };
@@ -30,7 +33,7 @@ use tokio::time::{Instant as Tick, sleep};
 use uuid::Uuid;
 
 use crate::{
-    Actor, Page, Paging, Permission, Principal, Problem,
+    Actor, Flag, Page, Paging, Permission, Principal, Problem,
     limits::{Chart, Kept, Limits, NamedBy, PartOf, Site},
     relationship::Reason,
     server::reasons,
@@ -92,11 +95,16 @@ pub struct Caller {
     asked: Arc<Asked>,
     database: Database,
     open: Option<Practice>,
+    /// Whether the practice has a user with the number that the sign-in gave, once somebody has asked.
+    is_known: Option<bool>,
     /// How many transactions are over.
     over: u32,
     looked_after: HashSet<Uuid>,
     /// Those of whom only the account may be opened.
     accounts: HashSet<Uuid>,
+    /// Those who were asked for by number and are found wherever they are registered, see
+    /// [`finds_named`](Self::finds_named).
+    found_anywhere: Vec<Uuid>,
     written: Vec<Written>,
     shown: Vec<Shown>,
     /// They are over when the request is, after everything it did was kept.
@@ -196,9 +204,11 @@ impl Caller {
             asked: Arc::new(asked),
             database,
             open: None,
+            is_known: None,
             over: 0,
             looked_after: HashSet::new(),
             accounts: HashSet::new(),
+            found_anywhere: Vec::new(),
             written: Vec::new(),
             shown: Vec::new(),
             turns: Vec::new(),
@@ -229,13 +239,34 @@ impl Caller {
         &self.asked.id
     }
 
-    /// The member of staff who is asking, if it is one and not a patient or a program.
-    #[must_use]
-    pub fn staff(&self) -> Option<Uuid> {
+    /// The member of staff who is asking, if it is one whom the practice has, and not a patient or a program.
+    ///
+    /// A sign-in server can send a number that nobody here has. Whoever comes with it may see what their role allows, and
+    /// nothing says that this number has signed or written it.
+    ///
+    /// # Errors
+    ///
+    /// When the database does not answer.
+    pub async fn staff(&mut self) -> Result<Option<Uuid>, Problem> {
+        let id = Uuid::try_parse(&self.asked.principal.subject).ok();
+        let Some(id) = id.filter(|_| self.is_staff()) else {
+            return Ok(None);
+        };
+        let is_known = match self.is_known {
+            Some(is_known) => is_known,
+            None => {
+                let theirs = Filter::default().is("id", id);
+                let found: Vec<User> = self.practice().await?.list(&theirs, &[], 0..1).await?;
+                *self.is_known.insert(!found.is_empty())
+            }
+        };
+        Ok(is_known.then_some(id))
+    }
+
+    /// Whether they have signed in as somebody who works here.
+    fn is_staff(&self) -> bool {
         let principal = &self.asked.principal;
-        let is_staff = principal.actor == Actor::User && principal.own_chart.is_none();
-        let id = Uuid::try_parse(&principal.subject).ok();
-        id.filter(|_| is_staff)
+        principal.actor == Actor::User && principal.own_chart.is_none()
     }
 
     /// The member of staff who is asking, for a column that says who did something. It never comes from
@@ -243,12 +274,20 @@ impl Caller {
     ///
     /// # Errors
     ///
-    /// 403 when it is a patient or a program.
-    pub fn user(&mut self) -> Result<Uuid, Problem> {
-        self.staff().ok_or_else(|| {
-            let why = json!({ "reason": "not-staff" });
-            self.turn_away(why, "This has to be done by a member of staff.")
-        })
+    /// 403 when it is a patient or a program, or somebody whom the practice does not have.
+    pub async fn user(&mut self) -> Result<Uuid, Problem> {
+        if let Some(user) = self.staff().await? {
+            return Ok(user);
+        }
+        let (reason, detail) = if self.is_staff() {
+            let detail = "This practice has no member of staff with the number that you have signed in with, so nothing \
+                can be signed or written in your name.";
+            ("unknown-user", detail)
+        } else {
+            ("not-staff", "This has to be done by a member of staff.")
+        };
+        let problem = self.turn_away(json!({ "reason": reason }), detail);
+        Err(problem.for_reason(reason))
     }
 
     /// The site they mainly work at, as far as they are staff and somebody has said which it is.
@@ -260,7 +299,7 @@ impl Caller {
     ///
     /// When the database does not answer.
     pub async fn main_site(&mut self) -> Result<Option<Uuid>, Problem> {
-        let Some(user) = self.staff() else {
+        let Some(user) = self.staff().await? else {
             return Ok(None);
         };
         let main = Filter::default().is("userId", user).is("isPrimary", true);
@@ -389,6 +428,9 @@ impl Caller {
     /// whoever had to wait sees what the one before has done. A second program that serves the same
     /// practice would not know who is busy here.
     ///
+    /// It need not be a row. Requests that there may be only one of at a time take turns with an identifier that
+    /// stands for all of them. As long as nothing has been read, whoever waits has no connection to the database.
+    ///
     /// # Errors
     ///
     /// 409 when the other one takes too long.
@@ -486,17 +528,91 @@ impl Caller {
 
     /// One page of the rows that match.
     ///
+    /// One closed chart keeps the whole page back. Whoever looks after one patient would take what is left for all there
+    /// is. A practice works on some lists together, though, such as the results that nobody has signed, and nobody looks
+    /// after everybody in them. With `leave_out_closed` in the paging these come without what is in closed charts, and
+    /// say how many rows that is.
+    ///
+    /// Nothing else is said about what is left out, and nothing is written down about it either, because nobody has asked
+    /// for those charts. A question that names something in one chart, such as a visit, is refused as ever: the number
+    /// would be about one patient. What is at a site without a grant is left out of every list, and is not counted.
+    ///
     /// # Errors
     ///
-    /// 404 when a row on the page is about a patient whom whoever is asking has nothing to do with, and
-    /// 403 when the filter names a site without a grant.
+    /// 404 when a row on the page is about a patient whom whoever is asking has nothing to do with, or the filter names
+    /// one, and 403 when it names a site without a grant.
     pub async fn list<T: Kept>(
         &mut self,
         filter: &Filter,
         order: &[Order],
         paging: Paging,
     ) -> Result<Page<T>, Problem> {
-        self.page(filter, order, paging, Aim::Read).await
+        let leaves_out = paging.leave_out_closed == Some(Flag::True);
+        if !leaves_out || self.practice().await?.names_a_record::<T>(filter).await? {
+            return self.page(filter, order, paging, Aim::Read).await;
+        }
+        let (open, left_out) = self.without_closed::<T>(filter).await?;
+        let page = self.page(&open, order, paging, Aim::Read).await?;
+        Ok(Page { left_out, ..page })
+    }
+
+    /// Every row that matches, and when it is asked for without what is in closed charts, and with how many rows that is.
+    /// It is for what is put together out of the rows of many patients, such as the balances that a practice has to
+    /// collect, and for no question about one of them.
+    ///
+    /// # Errors
+    ///
+    /// Like [`list`](Self::list).
+    pub async fn all_open<T: Kept>(
+        &mut self,
+        filter: &Filter,
+        order: &[Order],
+        leave_out_closed: Option<Flag>,
+    ) -> Result<(Vec<T>, Option<u64>), Problem> {
+        if leave_out_closed != Some(Flag::True) {
+            return Ok((self.all(filter, order).await?, None));
+        }
+        let (open, left_out) = self.without_closed::<T>(filter).await?;
+        Ok((self.all(&open, order).await?, left_out))
+    }
+
+    /// How many of the rows that match are in closed charts. [`all_open`](Self::all_open) says it of everything that it was
+    /// asked for. This is for when only some of that is worth a word, such as the bills on which something is owed.
+    ///
+    /// # Errors
+    ///
+    /// Like [`list`](Self::list).
+    pub async fn closed<T: Kept>(&mut self, filter: &Filter) -> Result<Option<u64>, Problem> {
+        Ok(self.without_closed::<T>(filter).await?.1)
+    }
+
+    /// The same question without what is in closed charts, and how many rows that is. There is no number when the rows do
+    /// not say themselves whose chart they are in.
+    ///
+    /// The charts of everything that matches are looked at in one go. That is little as long as there are thousands of
+    /// patients in it. For a practice where there are millions, this would be a question for the database.
+    async fn without_closed<T: Kept>(
+        &mut self,
+        filter: &Filter,
+    ) -> Result<(Filter, Option<u64>), Problem> {
+        let Chart::Of(column) = T::LIMITS.chart else {
+            return Ok((filter.clone(), None));
+        };
+        let somebodys = self.narrowed::<T>(filter, Aim::Read)?.is_set(column, true);
+        let asked = Arc::clone(&self.asked);
+        let practice = self.practice().await?;
+        let charts: Vec<Uuid> = practice.values::<T, _>(column, &somebodys).await?;
+        let is_account = T::LIMITS.is_account;
+        let reasons = asked
+            .reader()
+            .reasons(practice, &charts, is_account)
+            .await?;
+        let open: Vec<Uuid> = reasons.into_keys().collect();
+        let closed = somebodys.is_none_of(column, &open);
+        let left_out = practice.count::<T>(&closed).await?;
+        let nobodys = Filter::default().is_set(column, false);
+        let open = Filter::default().is_one_of(column, open);
+        Ok((filter.clone().either([nobodys, open]), Some(left_out)))
     }
 
     /// Every row that matches. For rows that belong together and are few, not for a list on a screen.
@@ -555,6 +671,17 @@ impl Caller {
         Ok(practice.count::<T>(&within_reach).await? < all)
     }
 
+    /// Whether anything matches, also what a patient does not get to read yet. Like [`leaves_out`](Self::leaves_out) this is
+    /// for something that would look complete without it, and it says nothing about it but that it is there.
+    ///
+    /// # Errors
+    ///
+    /// 404 when the question names a patient whom whoever is asking has nothing to do with.
+    pub async fn knows_of<T: Kept>(&mut self, filter: &Filter) -> Result<bool, Problem> {
+        self.may_ask_about::<T>(filter).await?;
+        Ok(self.practice().await?.count::<T>(filter).await? > 0)
+    }
+
     /// The first row that matches, in this order.
     ///
     /// # Errors
@@ -592,11 +719,57 @@ impl Caller {
         for whole in of {
             wholes.push(identifier::<Whole>(&columns(whole)?, "id")?);
         }
-        let filter = Filter::default().is_one_of(T::COLUMN, wholes);
+        let filter = self.parts_of::<Whole, T>(wholes);
         let practice = self.practice().await?;
         let rows: Vec<T> = practice.list(&filter, order, 0..u32::MAX).await?;
         self.show_parts(&rows)?;
         Ok(rows)
+    }
+
+    /// What belongs to these, as far as whoever is asking may see it.
+    fn parts_of<Whole: Kept, T: PartOf<Whole>>(
+        &self,
+        wholes: impl IntoIterator<Item = Option<Uuid>>,
+    ) -> Filter {
+        let parts = Filter::default().is_one_of(T::COLUMN, wholes);
+        if self.asked.principal.is_patient() {
+            (T::FOR_PATIENTS)(parts)
+        } else {
+            parts
+        }
+    }
+
+    /// The rows that belong to this one, without those that name something in a closed chart in this column, and how many
+    /// rows that is: the lines of a remittance, which are about the claims of many patients.
+    ///
+    /// # Errors
+    ///
+    /// When the database does not answer.
+    pub async fn open_parts<Whole: Kept, T, Named>(
+        &mut self,
+        of: &Whole,
+        column: &'static str,
+        order: &[Order],
+    ) -> Result<(Vec<T>, u64), Problem>
+    where
+        T: PartOf<Whole>,
+        Named: Kept,
+    {
+        let all = self.parts_of::<Whole, T>([identifier::<Whole>(&columns(of)?, "id")?]);
+        let practice = self.practice().await?;
+        let somebodys = all.clone().is_set(column, true);
+        let named: Vec<Uuid> = practice.values::<T, _>(column, &somebodys).await?;
+        let named = Filter::default().is_one_of("id", named);
+        let (open, _) = self.without_closed::<Named>(&named).await?;
+        let about_nobody = Filter::default().is_set(column, false);
+        let about_open = Filter::default().whose::<Named>(column, open);
+        let open = all.clone().either([about_nobody, about_open]);
+        let practice = self.practice().await?;
+        let rows: Vec<T> = practice.list(&open, order, 0..u32::MAX).await?;
+        let total = practice.count::<T>(&all).await?;
+        let left_out = total.saturating_sub(rows.len() as u64);
+        self.show_parts(&rows)?;
+        Ok((rows, left_out))
     }
 
     /// The rows that these name and cannot be told without: the product and the lot of each line in the stock
@@ -632,7 +805,7 @@ impl Caller {
         paging: Paging,
     ) -> Result<Page<T>, Problem> {
         let whole = identifier::<Whole>(&columns(of)?, "id")?;
-        let filter = Filter::default().is(T::COLUMN, whole);
+        let filter = self.parts_of::<Whole, T>([whole]);
         let practice = self.practice().await?;
         let rows: Vec<T> = practice.list(&filter, order, paging.rows()).await?;
         let total = practice.count::<T>(&filter).await?;
@@ -648,9 +821,12 @@ impl Caller {
     /// # Errors
     ///
     /// 403 for a site without a grant, 404 for a patient the practice does not have, 409 when there is
-    /// one like it already, 422 when it points at something that is not there.
+    /// one like it already, 422 when it points at something that is not there, or that is in the chart of
+    /// somebody else, see [`Limits::elsewhere`].
     pub async fn insert<T: Kept>(&mut self, row: &impl Serialize) -> Result<T, Problem> {
-        let row: T = self.add(columns(row)?, T::LIMITS.taken).await?;
+        let limits = T::LIMITS;
+        let row = columns(row)?;
+        let row: T = self.add(row, None, limits.elsewhere, limits.taken).await?;
         let named = fields::<T>(columns(&row)?);
         self.changed(&row, None, named, false).await?;
         Ok(row)
@@ -691,7 +867,8 @@ impl Caller {
             let mut row = columns(&row)?;
             row.extend(common.iter().filter(|(_, value)| !value.is_null()).cloned());
             row.insert(T::COLUMN.to_owned(), json!(id));
-            let part: T = self.add(row, None).await?;
+            // The whole can be somebody else's: one payment can be for a whole family.
+            let part: T = self.add(row, told.patient_id, &[T::COLUMN], None).await?;
             if let Some(action) = own_action {
                 let part = columns(&part)?;
                 let event = Event {
@@ -797,8 +974,19 @@ impl Caller {
         let before = held.row;
         let mut whole = columns(&before)?;
         let filter = Filter::default().is("id", identifier::<T>(&whole, "id")?);
-        let rows = self.practice().await?.update::<T>(&filter, &change).await;
-        let rows = rows.map_err(|error| {
+        let own = named(&whole, "patientId");
+        let chart = named(&change, "patientId").or(own);
+        // A program sends back all that it has read. What an old row names already is no change of it, as long as
+        // the row stays in its chart.
+        let said_again = change
+            .iter()
+            .filter(|(name, value)| chart == own && whole.get(*name) == Some(*value))
+            .map(|(name, _)| name.as_str());
+        let known: Vec<&str> = said_again.collect();
+        let practice = self.practice().await?;
+        let elsewhere = T::LIMITS.elsewhere;
+        let rows = practice.update_in_chart::<T>(&filter, &change, chart, elsewhere, &known);
+        let rows = rows.await.map_err(|error| {
             // What there is one of already can be made of a field that stays as it is, too.
             whole.extend(change.clone());
             refused(error, &whole, T::LIMITS.taken)
@@ -836,7 +1024,7 @@ impl Caller {
     }
 
     /// A row that was just read for a change.
-    fn held<T>(&self, row: T) -> Held<T> {
+    pub(crate) fn held<T>(&self, row: T) -> Held<T> {
         Held {
             row,
             during: self.over,
@@ -846,7 +1034,7 @@ impl Caller {
     }
 
     /// The transaction, which the first question opens.
-    async fn practice(&mut self) -> Result<&Practice, Problem> {
+    pub(crate) async fn practice(&mut self) -> Result<&Practice, Problem> {
         let practice = match self.open.take() {
             Some(practice) => practice,
             None => {
@@ -890,7 +1078,11 @@ impl Caller {
         let granted = |filter: Filter, column| {
             let nowhere = Filter::default().is_set(column, false);
             let sites = &self.asked.principal.facilities;
-            filter.either([nowhere, Filter::default().is_one_of(column, sites)])
+            let mut within = vec![nowhere, Filter::default().is_one_of(column, sites)];
+            if matches!(limits.site, Site::RegisteredAt(_)) {
+                within.push(Filter::default().is_one_of("id", &self.found_anywhere));
+            }
+            filter.either(within)
         };
         match (limits.chart, limits.site.column()) {
             (Chart::OfAppointment(column), _) => {
@@ -899,6 +1091,26 @@ impl Caller {
             (_, Some(column)) => granted(filter, column),
             (_, None) => filter,
         }
+    }
+
+    /// Lets a question that names patients by number find those who are registered at a site without a grant, when there is
+    /// a reason to open their chart. Somebody who is booked here is in front of the desk, wherever they were registered.
+    ///
+    /// For a list of names a reason to open their account is enough, because a page that has a bill of theirs needs their
+    /// name. No chart is opened by that, so nothing is written down about one.
+    async fn finds_named<T: Kept>(&mut self, filter: &Filter, aim: Aim) -> Result<(), Problem> {
+        let is_registered = matches!(T::LIMITS.site, Site::RegisteredAt(_));
+        if !is_registered || self.asked.reaches_every_site(aim) {
+            return Ok(());
+        }
+        let named = filter.names("id").map(Uuid::try_parse);
+        let named: Vec<_> = named.filter_map(Result::ok).collect();
+        let asked = Arc::clone(&self.asked);
+        let practice = self.practice().await?;
+        let is_index = aim == Aim::Everybody;
+        let reasons = asked.reader().reasons(practice, &named, is_index).await?;
+        self.found_anywhere = reasons.into_keys().collect();
+        Ok(())
     }
 
     /// The same, and refuses a question that names a site without a grant.
@@ -1002,6 +1214,7 @@ impl Caller {
         paging: Paging,
         aim: Aim,
     ) -> Result<Page<T>, Problem> {
+        self.finds_named::<T>(filter, aim).await?;
         let rows = self.several(filter, order, paging.rows(), aim).await?;
         let total = self.count::<T>(filter, aim).await?;
         if rows.is_empty() && total > 0 {
@@ -1116,7 +1329,7 @@ impl Caller {
             metadata: json!({ "reason": "facility" }),
         };
         let problem = Problem::forbidden("This principal has no grant for that facility.");
-        self.refuse(event, problem)
+        self.refuse(event, problem.for_reason("facility"))
     }
 
     /// Whether they look after each of these patients, or may open the account of each when that is what the rows are
@@ -1154,12 +1367,15 @@ impl Caller {
                 return Ok(false);
             };
             let emergency = *reason == Reason::BreakGlass;
-            let action = if emergency {
-                "chart.access.breakGlass"
+            let relationship = reason.name();
+            let (action, metadata) = if emergency {
+                // Whoever goes through the emergencies reads here why, and need not look for where it was declared.
+                let said = asked.reader().said(self.practice().await?, chart).await?;
+                let metadata = json!({ "relationship": relationship, "reason": said });
+                ("chart.access.breakGlass", metadata)
             } else {
-                "chart.access"
+                ("chart.access", json!({ "relationship": relationship }))
             };
-            let metadata = json!({ "relationship": reason.name() });
             let mut entry = asked.entry(event(action, metadata), Outcome::Success);
             entry.breakglass = emergency;
             self.written.push(Written { entry, stays: true });
@@ -1197,16 +1413,21 @@ impl Caller {
         Ok(())
     }
 
+    /// Adds a row. One that does not say itself whose it is, such as the line of a claim, is in the chart of
+    /// what it belongs to.
     async fn add<T: Table>(
         &mut self,
         mut row: Map<String, Value>,
+        chart: Option<Uuid>,
+        elsewhere: &[&str],
         taken: Option<&str>,
     ) -> Result<T, Problem> {
         row.retain(|_, value| !value.is_null());
         self.allows(&row).await?;
+        let chart = named(&row, "patientId").or(chart);
         let practice = self.practice().await?;
         practice
-            .insert(&row)
+            .insert_in_chart(&row, chart, elsewhere)
             .await
             .map_err(|error| refused(error, &row, taken))
     }
@@ -1358,6 +1579,7 @@ impl EveryChart<'_> {
         filter: &Filter,
         order: &[Order],
     ) -> Result<Vec<T>, Problem> {
+        self.0.finds_named::<T>(filter, Aim::Everybody).await?;
         self.0
             .several(filter, order, 0..u32::MAX, Aim::Everybody)
             .await
@@ -1372,6 +1594,7 @@ impl EveryChart<'_> {
     ///
     /// Like [`list`](Self::list).
     pub async fn count<T: Kept>(&mut self, filter: &Filter) -> Result<u64, Problem> {
+        self.0.finds_named::<T>(filter, Aim::Everybody).await?;
         self.0.count::<T>(filter, Aim::Everybody).await
     }
 }
@@ -1472,7 +1695,7 @@ fn no_patient() -> Problem {
 
 /// Why the database did not take a row, as far as whoever sent it can do something about it.
 fn refused(error: Error, row: &Map<String, Value>, taken: Option<&str>) -> Problem {
-    if let Some(columns) = error.dangling() {
+    if let Some(columns) = error.dangling().filter(|_| !error.has_no_practice()) {
         let issue = |column: &String| Issue {
             path: column.clone(),
             message: "there is no such record".to_owned(),

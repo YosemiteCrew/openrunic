@@ -84,7 +84,7 @@ pub struct PatientDetails {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1, max = 128))]
     pub preferred_name: Option<String>,
-    /// When they died.
+    /// When they died. Midnight in UTC says that only the day is known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub deceased_at: Option<Instant>,
     /// The sex that was recorded at birth.

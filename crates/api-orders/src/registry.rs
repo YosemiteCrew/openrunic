@@ -265,8 +265,8 @@ async fn pending(
         .is_set("reportedToRegistryAt", false)
         .within("administeredAt", query.from, query.to);
     let first = Paging {
-        page: 1,
         page_size: query.limit.unwrap_or(USUAL),
+        ..Paging::default()
     };
     let doses = caller.list::<Immunization>(&filter, &[Order::Rising("administeredAt")], first);
     let items: Vec<_> = doses
@@ -393,15 +393,13 @@ async fn common_zone(caller: &mut Caller) -> Result<Option<String>, Problem> {
 /// vaccinated. A dose has no site of its own, and need not belong to a visit that has one. So the day is
 /// certain when all sites are in one time zone, and otherwise the moment is sent as it is.
 ///
-/// Of a dose that somebody had elsewhere often only the day is known. That is recorded as midnight in
-/// UTC. It is the evening before in California, but the day that was meant is the one that is written.
+/// Of a dose that somebody had elsewhere often only the day is known, and then that day is sent.
 fn given(dose: &Immunization, zone: Option<&str>) -> Result<Timestamp, Problem> {
     let moment = dose.administered_at;
-    let only_a_day = moment.as_millisecond() % (24 * 60 * 60 * 1000) == 0;
-    match zone {
-        _ if only_a_day => Ok(Timestamp::Date(*moment.day())),
-        Some(zone) => day_in(zone, moment).map(|day| Timestamp::Date(*day)),
-        None => Ok(Timestamp::Instant(*moment)),
+    match (moment.whole_day(), zone) {
+        (Some(day), _) => Ok(Timestamp::Date(*day)),
+        (None, Some(zone)) => day_in(zone, moment).map(|day| Timestamp::Date(*day)),
+        (None, None) => Ok(Timestamp::Instant(*moment)),
     }
 }
 
@@ -409,31 +407,62 @@ fn given(dose: &Immunization, zone: Option<&str>) -> Result<Timestamp, Problem> 
 /// are not a refusal.
 const OBJECTION: &str = "PATOBJ";
 
-fn immunisation(dose: &Immunization, given: Timestamp, giver: Option<&User>) -> Immunisation {
-    let reason = dose.refusal_reason_code.as_deref();
-    let refused = dose.status == ImmunizationStatus::NotDone && reason == Some(OBJECTION);
-    let coded = |code: &Option<String>, system: Option<&str>| {
-        code.as_ref().map(|code| CodedValue {
-            code: code.clone(),
-            display: None,
-            system: system.map(str::to_owned),
-        })
+/// A code from the list that a registry reads, or as it is, without the name of a list, when that one has none for it.
+fn listed(code: &str, known: Option<&str>, list: &str) -> CodedValue {
+    CodedValue {
+        code: known.unwrap_or(code).to_owned(),
+        display: None,
+        system: known.map(|_| list.to_owned()),
+    }
+}
+
+/// How a dose was given. The record has the codes that FHIR uses as well, and a registry reads an older list.
+fn route(code: &str) -> CodedValue {
+    let known = match code {
+        "IM" | "PO" => Some(code),
+        "SQ" => Some("SC"),
+        "IDINJ" => Some("ID"),
+        "NASINHL" | "NASINHLC" => Some("NS"),
+        _ => None,
     };
+    listed(code, known, "HL70162")
+}
+
+/// Where in the body a dose was given. Arm, shoulder and thigh have the same codes in both lists.
+fn site(code: &str) -> CodedValue {
+    let is_known = matches!(code, "LA" | "RA" | "LD" | "RD" | "LT" | "RT");
+    listed(code, is_known.then_some(code), "HL70163")
+}
+
+/// A dose as a registry is told of it. A code that somebody copied with a blank beside it goes out without that blank:
+/// no registry has it in its list otherwise.
+fn immunisation(dose: &Immunization, given: Timestamp, giver: Option<&User>) -> Immunisation {
+    let code = |code: &Option<String>| {
+        let code = code.as_deref().map(str::trim);
+        code.filter(|code| !code.is_empty()).map(str::to_owned)
+    };
+    let reason = code(&dose.refusal_reason_code);
+    let refused =
+        dose.status == ImmunizationStatus::NotDone && reason.as_deref() == Some(OBJECTION);
     Immunisation {
         id: Some(dose.id.to_string()),
         vaccine: CodedValue {
-            code: dose.cvx_code.clone(),
+            code: dose.cvx_code.trim().to_owned(),
             display: Some(dose.display.clone()),
             system: Some("CVX".to_owned()),
         },
         administered_at: Some(given),
         amount: dose.dose_quantity.map(|amount| amount.to_string()),
-        units: dose.dose_unit.clone(),
+        units: code(&dose.dose_unit),
         lot_number: dose.lot_number.clone(),
         lot_expires: dose.expiration_date.map(|day| *day),
-        manufacturer: coded(&dose.mvx_code, Some("MVX")),
-        route: coded(&dose.route_code, None),
-        site: coded(&dose.site_code, None),
+        manufacturer: code(&dose.mvx_code).map(|code| CodedValue {
+            code,
+            display: None,
+            system: Some("MVX".to_owned()),
+        }),
+        route: code(&dose.route_code).as_deref().map(route),
+        site: code(&dose.site_code).as_deref().map(site),
         // Somebody who refused was not vaccinated, and must not be on record there as if they were.
         completion: match dose.status {
             ImmunizationStatus::Completed => Completion::Complete,

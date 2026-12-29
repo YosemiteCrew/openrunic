@@ -332,7 +332,7 @@ async fn dispense(
     Body(new): Body<NewDispense>,
 ) -> Result<Created<StockPostingAnswer>, Problem> {
     let (new, wanted) = new.parts();
-    let actor = caller.user()?;
+    let actor = caller.user().await?;
     let mut stock = Stock::held_at(caller, new.facility_id, new.item_id).await?;
     belongs_to(caller, new.encounter_id, new.patient_id).await?;
     if let Some(id) = new.prescription_id {
@@ -379,7 +379,7 @@ async fn administer(
     Body(new): Body<NewAdministration>,
 ) -> Result<Created<AdministrationAnswer>, Problem> {
     let (new, wanted) = new.parts();
-    let actor = caller.user()?;
+    let actor = caller.user().await?;
     let mut stock = Stock::held_at(caller, new.facility_id, new.item_id).await?;
     belongs_to(caller, new.encounter_id, new.patient_id).await?;
     if let Some(id) = new.immunization_id {
@@ -497,7 +497,7 @@ async fn waste(
     caller: &mut Caller,
     Body(new): Body<NewWastage>,
 ) -> Result<Created<StockPostingAnswer>, Problem> {
-    let actor = caller.user()?;
+    let actor = caller.user().await?;
     let mut stock = Stock::held(caller, new.facility_id, &[new.lot_id]).await?;
     let act = Act {
         patient_id: new.patient_id,

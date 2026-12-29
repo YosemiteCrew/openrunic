@@ -320,7 +320,7 @@ pub fn screen_against_allergies(
 /// The second check that needs no licensed content: the patient is already on this drug, or on
 /// another from the same class, and the new order would stack them. It is a common and quiet source
 /// of harm - two prescribers, two names for the same molecule, twice the dose - and it is detectable
-/// from the practice's own medication list.
+/// from what the practice itself knows.
 ///
 /// Same evidence rules as the allergy screener: a code match is a duplicate, a name match is a
 /// duplicate, and a shared class is a possible one. The class groups are the same short published
@@ -347,7 +347,8 @@ pub fn screen_for_duplicates(
             existing_display: taking.clone(),
             action,
             message: format!(
-                "{ordered} {relation} {taking}, which this patient is already taking."
+                "{ordered} {relation} {taking}, which this patient is already taking or has been \
+                 prescribed."
             ),
         })
     });

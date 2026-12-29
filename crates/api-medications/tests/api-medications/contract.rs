@@ -75,7 +75,10 @@ fn what_an_app_writes_is_what_the_server_reads() {
     .unwrap();
     there_and_back::<MedicationToScreen>(&json!({ "patientId": id, "display": "Cefalexin" }))
         .unwrap();
-    let screened = json!({ "patientId": id, "rxnormCode": "2231", "display": "Cefalexin" });
+    let screened = json!({
+        "patientId": id, "rxnormCode": "2231", "display": "Cefalexin", "statementId": id,
+        "prescriptionId": id,
+    });
     there_and_back::<MedicationToScreen>(&screened).unwrap();
 
     let chart = format!("page=2&pageSize=5&patientId={id}");
@@ -159,6 +162,37 @@ async fn what_is_at_the_edge_is_kept_as_it_is_or_refused() {
         let read = clinician.get(answer.header("location")).await;
         let read: Value = read.json().unwrap();
         assert_eq!(with(read.clone(), kept), read, "{sent}");
+    }
+}
+
+/// Whoever writes a program goes by the document. One that sends again when nobody knows whether the network has the
+/// prescription sends a second one, and one that cancels then leaves the first at the pharmacy. One that takes every
+/// cancellation for a recall tells nobody to telephone.
+#[test]
+fn the_document_says_when_somebody_has_to_talk_to_the_pharmacy() {
+    let document = openapi::document(&routes()).unwrap();
+    let step = |path: String| &document["paths"][path]["post"];
+    let (transmit, cancel) = (step(path::transmit("{id}")), step(path::cancel("{id}")));
+    for (text, says) in [
+        (
+            &transmit["description"],
+            "ask the pharmacy before you call this again",
+        ),
+        (
+            &transmit["responses"]["409"]["description"],
+            "a controlled substance",
+        ),
+        (
+            &cancel["description"],
+            "ask the pharmacy before you cancel it",
+        ),
+        (
+            &cancel["description"],
+            "that this deployment no longer has, is cancelled here alone",
+        ),
+    ] {
+        let text = text.as_str().unwrap();
+        assert!(text.contains(says), "{says}: {text}");
     }
 }
 

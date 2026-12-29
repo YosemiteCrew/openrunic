@@ -139,6 +139,7 @@ async fn every_balance_says_what_is_to_be_done_about_it_and_when() {
             },
             last_payment_at: None,
             last_payment_cents: None,
+            last_payment_currency: None,
         };
         assert_eq!(list.items, [expected]);
     }
@@ -219,6 +220,7 @@ async fn every_balance_says_what_the_patient_paid_last() {
     let list = worklist(&demo.signed_in_as("biller"), "").await.items;
     let said = |entry: &WorklistEntry| {
         let last = entry.last_payment_at.zip(entry.last_payment_cents);
+        let last = last.zip(entry.last_payment_currency.clone());
         (entry.patient_id, entry.status, entry.currency.clone(), last)
     };
     let found: Vec<_> = list.iter().map(said).collect();
@@ -228,7 +230,7 @@ async fn every_balance_says_what_the_patient_paid_last() {
             paid,
             StatementStatus::Generated,
             "EUR".to_owned(),
-            Some((last, 900)),
+            Some(((last, 900), "USD".to_owned())),
         ),
     ];
     assert_eq!(found, expected);
@@ -275,8 +277,8 @@ async fn one_closed_chart_closes_the_whole_list() {
     let near = biller_at(&demo, "RIV").await;
     let theirs = stranger(&demo).await;
     book(&demo, theirs, "RIV").await;
-    sent(&demo, theirs, 90, json!({})).await;
-    assert_eq!(ids(&worklist(&near, "").await).len(), 1);
+    let bill = sent(&demo, theirs, 90, json!({})).await;
+    assert_eq!(ids(&worklist(&near, "").await), [bill.id]);
 
     let closed = patient(&demo).await;
     sent(&demo, closed, 1, json!({})).await;
@@ -287,12 +289,31 @@ async fn one_closed_chart_closes_the_whole_list() {
             (404, "No such patient.".to_owned(), vec![])
         );
     }
-    let denied = entries(&demo, "chart.access.denied").await;
-    assert_eq!(denied.len(), 2);
-    assert!(denied.iter().all(|entry| entry.patient_id == Some(closed)));
+    let denied = async || {
+        let denied = entries(&demo, "chart.access.denied").await;
+        assert!(denied.iter().all(|entry| entry.patient_id == Some(closed)));
+        denied.len()
+    };
+    assert_eq!(denied().await, 2);
+
+    // Whoever asks for what is open to them gets that, and hears how much there is besides, whatever is to be done about it.
+    let open = worklist(&near, "leaveOutClosed=true").await;
+    assert_eq!((ids(&open), open.left_out), (vec![bill.id], Some(1)));
+    let open = worklist(&near, "leaveOutClosed=true&action=wait").await;
+    assert_eq!((ids(&open), open.left_out), (vec![], Some(1)));
+    assert_eq!(denied().await, 2);
+
+    // One that was paid long ago keeps its state. Nobody has to look at it, so nobody is told that it is missing.
+    let theirs = Filter::default().is("patientId", closed);
+    alter::<Statement>(&demo, &theirs, json!({ "balanceCents": 0 })).await;
+    let open = worklist(&near, "leaveOutClosed=true").await;
+    assert_eq!((ids(&open), open.left_out), (vec![bill.id], Some(0)));
 
     book(&demo, closed, "RIV").await;
-    assert_eq!(ids(&worklist(&near, "").await).len(), 2);
+    let open = worklist(&near, "leaveOutClosed=true").await;
+    assert_eq!((ids(&open).len(), open.left_out), (2, Some(0)));
+    let all = worklist(&near, "").await;
+    assert_eq!((ids(&all).len(), all.left_out), (2, None));
 }
 
 /// Somebody who came once, years ago, and still owes something. One such bill used to close the list for everybody.

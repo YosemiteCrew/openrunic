@@ -5,7 +5,7 @@
 
 use openrunic_api_core::{
     About, Actor, Body, Caller, Change, Created, Direction, Flag, Id, Json, MaybeBody, Method,
-    Nothing, Page, Paging, Permission, Problem, Query, Resource, Route, needs,
+    Nothing, Page, Paging, Permission, Problem, Query, Resource, Route, inbox, needs,
 };
 use openrunic_database::{
     Filter,
@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::{WRONG_STATE, path};
+use crate::{WRONG_STATE, path, tasks};
 
 /// Which threads to list.
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema, PartialEq, Serialize)]
@@ -170,6 +170,10 @@ pub struct NewMessage {
     /// What it says.
     #[schemars(length(min = 1, max = 20_000))]
     pub body: String,
+    /// The task that it answers, when there is one. It has to be about this thread, and it is done with the message:
+    /// either both happen or neither does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<Uuid>,
 }
 
 impl Rules for NewMessage {}
@@ -230,6 +234,18 @@ const THREADS: Resource = Resource {
     write: Permission::MessageWrite,
 };
 
+/// Which state of a thread somebody has answered.
+///
+/// A patient can write while somebody answers them. The answer would then stand below something that whoever wrote it has
+/// not read, and with `taskId` it would end the task that says that somebody has to read it.
+#[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Seen {
+    /// The `updatedAt` of the thread as it was read. When somebody has written in it or changed it since then, nothing is
+    /// sent. Without it nothing is compared.
+    pub unchanged_since: Option<Instant>,
+}
+
 pub(crate) fn routes() -> Vec<Route> {
     let id = "The message thread's id (UUIDv7).";
     let mut routes = vec![
@@ -278,7 +294,10 @@ pub(crate) fn routes() -> Vec<Route> {
                 summary: "Post a message to a thread.",
                 description: "The sender is read off the verified principal, never off the body, and \
                     `lastMessageAt` on the thread advances with the message. A closed thread is \
-                    refused.",
+                    refused, and so is one in which something was written after `unchangedSince`. \
+                    With `taskId` the task that the message answers is completed in the same step, \
+                    which needs `task.write` as well. What a patient writes waits in the inbox of the \
+                    practice as a task.",
                 answers: &[(201, "The message.")],
             },
         )
@@ -388,6 +407,7 @@ async fn messages(
 async fn send(
     caller: &mut Caller,
     Id(id): Id,
+    Query(seen): Query<Seen>,
     MaybeBody(new): MaybeBody<NewMessage>,
 ) -> Result<Created<MessageAnswer>, Problem> {
     let thread = caller.hold::<MessageThread>(id).await?;
@@ -395,9 +415,19 @@ async fn send(
         let closed = "That thread is closed, so it cannot take another message.";
         return Err(Problem::conflict(closed));
     }
+    if seen
+        .unchanged_since
+        .is_some_and(|at| at != thread.updated_at)
+    {
+        let why = "Somebody has written in this thread or changed it since it was read. Read it again first.";
+        return Err(Problem::conflict(why));
+    }
+    if let Some(task) = new.task_id {
+        tasks::answered(caller, task, id).await?;
+    }
     let own_chart = caller.principal().own_chart;
     let (kind, user, patient) = match caller.principal().actor {
-        Actor::User => (MessageSenderType::User, Some(caller.user()?), None),
+        Actor::User => (MessageSenderType::User, Some(caller.user().await?), None),
         Actor::Patient => (MessageSenderType::Patient, None, own_chart),
         Actor::Service => (MessageSenderType::System, None, None),
     };
@@ -414,7 +444,10 @@ async fn send(
     // Of two that arrive at the same moment, the earlier one can be the last to be written down.
     let last = thread.last_message_at.max(Some(message.sent_at));
     let written = json!({ "lastMessageAt": last });
-    caller.update(thread, &written).await?;
+    let thread = caller.update(thread, &written).await?;
+    if kind == MessageSenderType::Patient {
+        inbox::patient_wrote(caller, &thread).await?;
+    }
     Ok(Created::at(path::messages(id), message.into()))
 }
 

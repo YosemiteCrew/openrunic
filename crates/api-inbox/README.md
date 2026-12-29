@@ -35,13 +35,18 @@ The results that a task asks somebody to look at are in [`openrunic-api-orders`]
 - **Some of it is in nobody's chart, and then there is no chart to ask about.** A fax that nobody has looked
   at, a task for the front desk and a thread among the staff are there for everybody with the permission.
   As soon as a patient is named, only whoever has to do with that patient gets at it.
-- **One closed chart keeps the whole page back.** Leaving out only what is in it would say that there is
-  nothing else to do. The total counts everything, whether it is open or not.
+- **One closed chart keeps the whole page back, unless somebody asks for what is open to them.** What a patient sends in is
+  in the inbox of everybody who works here, and nobody looks after every patient. Leaving something out without a word
+  would say that there is nothing else to do. With `leaveOutClosed=true` the page goes on without it, and `leftOut` says
+  how many tasks and referrals that are.
 - **Whoever sorts the inbox has to do with none of the patients in it.** So a document can be recorded for any
   patient of the practice and be filed into any chart, and a task or a thread can be started about anybody.
   Reading or changing it afterwards takes more, and moving a document to another chart by correcting it
   does as well.
 - **Filing a document needs a chart.** Without one it would leave the inbox and arrive nowhere.
+- **A document that goes into the chart of another patient leaves its visit behind.** A visit belongs to one
+  patient. Whoever moves the document can name a visit of the other one in the same step. One that came with a visit
+  and without a patient can only go to the patient of that visit, unless another visit is named.
 - **What replaces a document has to be open to whoever says so.** To point at it is to reach into the chart
   that it is in.
 - **The same bytes are kept once.** The second copy of a fax would look like a second result. What was
@@ -64,6 +69,16 @@ The results that a task asks somebody to look at are in [`openrunic-api-orders`]
 - **A thread with a patient names the chart it belongs to,** from the beginning, because the portal looks for
   it there. The chart cannot be changed afterwards: the messages name the same patient.
 - **Who sent a message is whoever is signed in.** The body has no place for a name.
+- **A message can end the task that it answers.** With `taskId` both happen or neither does. Of two requests
+  the second can fail, and a task that stays open after its answer was sent is answered once more.
+- **What a patient writes is a task for somebody.** It is for whoever of the staff wrote last in the thread, or for
+  the team when there is nobody who still works here and has a lasting reason to open the chart. It is the same task
+  that a reply in the portal makes. As long as it is open there is no second one for the thread, unless it waits with
+  somebody who has left or has no such reason. What the staff write makes none.
+- **Whoever answers can say how far they have read.** With `unchangedSince`, the `updatedAt` of the thread, an answer
+  is refused when somebody has written in it since then. It would stand below words that nobody has read, and with
+  `taskId` it would end the task that asks somebody to read them. A new message changes that task as well, so the step
+  that completes it can say the same with the `updatedAt` of the task.
 - **Reading a message twice is no mistake.** The moment is that of the first time, and the portal says so
   whenever it shows the thread.
 - **The worklist says what is not in it.** Without the permission to see referrals they are named under

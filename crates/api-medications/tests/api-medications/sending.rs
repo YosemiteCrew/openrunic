@@ -489,6 +489,25 @@ async fn whoever_sends_a_prescription_is_told_whether_the_network_can_have_it() 
     assert_eq!(entries(&demo, "medication.request.updated").await, []);
 }
 
+/// Whoever writes an adapter can forget to make a code of what the network says about somebody.
+#[tokio::test]
+async fn what_the_network_says_in_its_own_words_is_not_in_the_log() {
+    let network = Told::new(&[]);
+    let demo = connected(network.clone(), false).await;
+    let clinician = demo.signed_in_as("clinician");
+    let prescription = prescribed(&demo, testina(&demo).await, json!({})).await;
+    network.does(async { Err(Failure::rejected("Testina Patientsson is not covered")) });
+    let answer = clinician.post(&path::transmit(prescription.id), &()).await;
+    let refused = "The prescribing network refused the prescription. It has not been sent.";
+    assert_eq!((answer.status, detail(&answer).as_str()), (502, refused));
+    let log = demo.log().join("\n");
+    assert!(
+        log.contains(": erx.transmitPrescription: rejected (not_a_code)"),
+        "{log}"
+    );
+    assert!(!log.contains("Patientsson"), "{log}");
+}
+
 #[tokio::test]
 async fn a_prescription_that_the_network_rejects_can_be_corrected_and_sent() {
     let network = Told::new(&[]);
@@ -607,8 +626,15 @@ async fn whoever_sent_a_prescription_is_told_when_the_record_cannot_say_so() {
     let clinician = demo.signed_in_as("clinician");
     let prescription = prescribed(&demo, testina(&demo).await, json!({})).await;
     let address = path::transmit(prescription.id);
-    network.does(async {
-        // The clock runs ahead whenever somebody waits, so the database is too late with everything.
+    let colleague = demo.open().await.unwrap();
+    let this = Filter::default().is("id", prescription.id);
+    network.does(async move {
+        // A colleague holds the row and never lets go of it. The clock runs ahead while everybody waits.
+        colleague.hold::<MedicationRequest>(&this).await.unwrap();
+        tokio::spawn(async move {
+            std::future::pending::<()>().await;
+            drop(colleague);
+        });
         tokio::time::pause();
         Ok(taken("net-1", "queued"))
     });

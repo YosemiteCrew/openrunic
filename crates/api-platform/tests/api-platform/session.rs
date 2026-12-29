@@ -7,6 +7,7 @@ use openrunic_database::{
     tables::practice::{User, UserFacility},
 };
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use crate::support::{entries, practice, told};
 
@@ -75,6 +76,32 @@ async fn only_somebody_who_works_there_is_a_user() {
     };
     let me = as_told(&demo, program).await;
     assert_eq!((me.permissions.is_empty(), me.user_id), (false, None));
+    // A sign-in server can send a number that nobody in the practice has.
+    let stranger = Principal {
+        subject: Uuid::now_v7().to_string(),
+        ..demo.principal("clinician")
+    };
+    let me = as_told(&demo, stranger).await;
+    assert_eq!((me.permissions.is_empty(), me.user_id), (false, None));
+    assert_eq!(me.primary_facility_id, None);
+}
+
+/// A page offers the sites that somebody may use, and no other.
+#[tokio::test]
+async fn whoever_has_been_given_some_of_the_sites_is_told_which() {
+    let demo = practice().await;
+    let desk = demo.principal("front-desk");
+    assert_eq!(desk.facilities.len(), 2);
+    let me = as_told(&demo, desk.clone()).await;
+    assert_eq!(me.facility_ids, Some(desk.facilities.clone()));
+    let none = Principal {
+        facilities: Vec::new(),
+        ..desk
+    };
+    assert_eq!(as_told(&demo, none).await.facility_ids, Some(Vec::new()));
+    // Whoever runs the practice may use every one, whatever the sign-in names.
+    let admin = demo.principal("admin");
+    assert_eq!(as_told(&demo, admin).await.facility_ids, None);
 }
 
 /// A screen that shows one site at a time opens there.

@@ -290,7 +290,11 @@ pub(crate) fn routes() -> Vec<Route> {
             .create(record)
             .says(409, "The practice has these bytes already."),
         DOCUMENTS.read(read),
-        DOCUMENTS.update(correct),
+        DOCUMENTS.update(correct).describe(
+            "A document that is moved into the chart of another patient keeps no encounter but one \
+             that is named here. One that has an encounter and no patient yet can only go to the \
+             patient of that encounter, unless another encounter is named.",
+        ),
     ];
     let moved = &[(200, "The document after the move.")];
     let steps = [
@@ -305,7 +309,10 @@ pub(crate) fn routes() -> Vec<Route> {
                 description: "An inbox document becomes filed, stamping `filedAt` and `filedById`. A \
                     chart is required: name a `patientId`, or the document must already carry one, \
                     otherwise the filing is refused. Title, category, encounter and sensitivity may \
-                    be corrected in the same request, because triage is where they are usually wrong.",
+                    be corrected in the same request, because triage is where they are usually wrong. \
+                    A document that is moved into the chart of another patient keeps no encounter \
+                    but one that is named here. One that has an encounter and no patient yet can \
+                    only go to the patient of that encounter, unless another encounter is named.",
                 answers: moved,
             },
         ),
@@ -415,10 +422,31 @@ async fn refuse_a_copy(caller: &mut Caller, sha256: &str) -> Result<(), Problem>
 async fn correct(
     caller: &mut Caller,
     Id(id): Id,
-    Change(change): Change<DocumentChange>,
+    Change(mut change): Change<DocumentChange>,
 ) -> Result<Json<DocumentAnswer>, Problem> {
     let document = caller.hold::<Document>(id).await?;
+    let document = into_chart(document, change.patient_id, &mut change.encounter_id);
     Ok(Json(caller.update(document, &change).await?.into()))
+}
+
+/// Settles which visit a document is from when it goes into the chart of this patient and nobody names one.
+///
+/// A visit belongs to one patient, so it stays behind when the document leaves a chart. When it was in none, the
+/// visit it names has to be one of this patient, as if somebody named it now.
+fn into_chart(
+    document: Held<Document>,
+    patient: Option<Uuid>,
+    visit: &mut Option<Uuid>,
+) -> Held<Document> {
+    let moves = patient.is_some() && patient != document.patient_id;
+    if !moves || visit.is_some() || document.encounter_id.is_none() {
+        document
+    } else if document.patient_id.is_none() {
+        *visit = document.encounter_id;
+        document
+    } else {
+        document.emptying("encounterId")
+    }
 }
 
 /// What can become of a document. One that was filed is never filed again: it can be replaced, or it
@@ -462,9 +490,9 @@ struct Filed {
 async fn file(
     caller: &mut Caller,
     Id(id): Id,
-    MaybeBody(filing): MaybeBody<Filing>,
+    MaybeBody(mut filing): MaybeBody<Filing>,
 ) -> Result<Json<DocumentAnswer>, Problem> {
-    let by = caller.user()?;
+    let by = caller.user().await?;
     let to = DocumentStatus::Filed;
     let document = ready(caller, id, to).await?;
     let Some(patient) = filing.patient_id.or(document.patient_id) else {
@@ -472,6 +500,7 @@ async fn file(
             "Filing needs a chart: name a patient, or the document must already carry one.",
         ));
     };
+    let document = into_chart(document, Some(patient), &mut filing.encounter_id);
     let filed = Filed {
         status: to,
         filed_at: caller.now(),

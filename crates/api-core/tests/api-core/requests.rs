@@ -155,6 +155,7 @@ async fn a_query_is_read_from_its_text() {
         paging: Paging {
             page: 2,
             page_size: 100,
+            ..Paging::default()
         },
         family: Some("Ü & 1+1".to_owned()),
         active: Some(Flag::False),

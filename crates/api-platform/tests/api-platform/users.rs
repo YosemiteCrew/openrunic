@@ -212,6 +212,11 @@ async fn a_list_finds_who_was_asked_for_and_sorts_them() {
     assert_eq!(named("q=listed.&isProvider=true").await, "Aa Ab");
     assert_eq!(named("q=listed.&isProvider=false").await, "Bb");
     assert_eq!(named("q=zzz-first").await, "Bb");
+    // A list writes a name the other way round and with a comma, and somebody copies it from there.
+    for name in ["Zzz-First,%20Bb", "bb%20zzz-first", "%20Bb%20"] {
+        assert_eq!(named(&format!("q={name}")).await, "Bb", "{name}");
+    }
+    assert_eq!(named("q=Bb%20Zzz-Second").await, "");
     assert_eq!(named("q=Zzz&pageSize=1&page=2").await, "Aa");
     let everybody = listed::<UserAnswer>(&desk, path::USERS).await;
     let there = demo.rows::<User>(&Filter::default()).await.unwrap().len();

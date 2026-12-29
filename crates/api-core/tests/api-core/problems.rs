@@ -188,6 +188,23 @@ fn a_problem_names_the_fields_it_is_about() {
 }
 
 #[test]
+fn a_problem_says_which_reason_it_has_only_when_it_was_given_one() {
+    let plain = Problem::forbidden("Not here.");
+    let named = Problem::forbidden("Not here.").for_reason("facility");
+    let written = |problem: &Problem| serde_json::to_value(problem.document("/x", "1")).unwrap();
+    assert_eq!(written(&plain).get("reason"), None);
+    assert_eq!(written(&named)["reason"], "facility");
+    // Everything else stays as it is, so a client that knows nothing of reasons goes on as before.
+    let mut without = written(&named);
+    without.as_object_mut().unwrap().remove("reason");
+    assert_eq!(without, written(&plain));
+    assert_eq!(
+        named.operation_outcome("1").to_string(),
+        plain.operation_outcome("1").to_string()
+    );
+}
+
+#[test]
 fn a_fhir_client_can_be_told_more_exactly_what_it_is() {
     let unknown = Problem::malformed("Nobody can search by shoe size.").coded("not-supported");
     let outcome = unknown.operation_outcome("number-1");

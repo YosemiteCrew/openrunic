@@ -58,7 +58,7 @@ async fn grants(demo: &Demo) -> Vec<BreakGlassGrant> {
 }
 
 #[tokio::test]
-async fn an_emergency_opens_one_chart_and_everything_read_under_it_is_marked() {
+async fn an_emergency_opens_one_chart_and_that_is_marked() {
     let demo = Demo::new(routes()).await.unwrap();
     let [here, elsewhere] = sites(&demo).await;
     let clinician = clinician_at(&demo, here);
@@ -109,8 +109,12 @@ async fn an_emergency_opens_one_chart_and_everything_read_under_it_is_marked() {
         [entries[0].breakglass, entries[1].breakglass],
         [true, false]
     );
-    let request = |entry: &AuditEvent| entry.metadata.as_ref().unwrap()["requestId"].clone();
-    assert_eq!(request(&entries[0]), request(&entries[1]));
+    let noted = |entry: &AuditEvent, name| entry.metadata.as_ref().unwrap()[name].clone();
+    assert_eq!(noted(&entries[0], "reason"), "Unconscious at the door");
+    assert_eq!(
+        noted(&entries[0], "requestId"),
+        noted(&entries[1], "requestId")
+    );
     let change = json!({ "city": "Testville" });
     assert_eq!(
         clinician

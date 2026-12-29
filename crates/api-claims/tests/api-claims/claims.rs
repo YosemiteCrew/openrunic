@@ -375,6 +375,14 @@ async fn the_claim_that_has_waited_longest_comes_first() {
     assert_eq!(theirs("&status=DENIED").await, [denied]);
     let visit = found(format!("encounterId={}&status=DRAFT", office.visit)).await;
     assert_eq!(visit, [draft]);
+    let nobodys = Uuid::nil();
+    let visits = found(format!(
+        "encounterIds={nobodys},{}&status=DRAFT",
+        office.visit
+    ))
+    .await;
+    assert_eq!(visits, [draft]);
+    assert!(found(format!("encounterIds={nobodys}")).await.is_empty());
     let patient = found(format!("patientId={}&status=DENIED", office.patient)).await;
     assert_eq!(patient, [denied]);
 

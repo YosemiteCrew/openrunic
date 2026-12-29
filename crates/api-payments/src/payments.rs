@@ -4,7 +4,7 @@
 //! money knows those, and all that is kept is what it calls the payment.
 
 use openrunic_api_core::{
-    About, Body, Caller, Change, Created, Direction, Held, Id, Json, MaybeBody, Method, Page,
+    About, Body, Caller, Change, Created, Direction, Flag, Held, Id, Json, MaybeBody, Method, Page,
     Paging, Permission, Problem, Query, Resource, Route, needs, transition,
 };
 use openrunic_database::{
@@ -51,6 +51,15 @@ pub struct PaymentQuery {
     /// Which way.
     #[serde(default)]
     pub order: Direction,
+}
+
+/// Which parts of a payment to list.
+#[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AllocationQuery {
+    /// Whether parts in closed accounts are left out and counted in `leftOut`. Without it one of them keeps all of them
+    /// back, with a 404.
+    pub leave_out_closed: Option<Flag>,
 }
 
 /// What a list of payments can be sorted by.
@@ -125,7 +134,7 @@ pub struct NewPayment {
     #[schemars(length(max = 500))]
     pub allocations: Option<Vec<NewAllocation>>,
     /// Whether the statements about what it pays ask for that much less. They stay as they are unless this
-    /// is said.
+    /// is said. For a payment that is still pending it is said when it is posted.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub settles: Option<bool>,
 }
@@ -245,7 +254,8 @@ pub struct PaymentMove {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1, max = 256))]
     pub note: Option<String>,
-    /// Whether the statements about what it paid move by as much. They stay as they are unless this is said.
+    /// Whether the statements about what it paid move by as much. They stay as they are unless this is said. When
+    /// a payment that had lowered none of them is taken back, only those move that were made after it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub settles: Option<bool>,
 }
@@ -442,12 +452,14 @@ async fn record(
 ) -> Result<Created<PaymentAnswer>, Problem> {
     let allocations = payment.allocations.take().unwrap_or_default();
     let patients = allocations.iter().map(|part| part.patient_id);
-    let owed = Owed::of(caller, payment.settles.take(), patients).await?;
+    let owed = Owed::of(caller, payment.settles, None, patients).await?;
     let is_posted = payment.status == Some(PaymentStatus::Posted);
+    // One that has not come yet lowers nothing.
+    payment.settles = payment.settles.filter(|_| is_posted);
     let recorded = Recorded {
         payment,
         posted_at: is_posted.then(|| caller.now()),
-        posted_by_id: caller.staff().filter(|_| is_posted),
+        posted_by_id: caller.staff().await?.filter(|_| is_posted),
     };
     let payment: Payment = caller.insert(&recorded).await?;
     caller
@@ -489,12 +501,13 @@ async fn post(
     MaybeBody(said): MaybeBody<PaymentMove>,
 ) -> Result<Json<PaymentAnswer>, Problem> {
     let payment = ready(caller, id, PaymentStatus::Posted).await?;
-    let (_, owed) = paid(caller, id, &said).await?;
+    let (_, owed) = paid(caller, id, said.settles, None).await?;
     let posted = json!({
         "status": PaymentStatus::Posted,
+        "settles": said.settles,
         "note": said.note,
         "postedAt": caller.now(),
-        "postedById": caller.user()?,
+        "postedById": caller.user().await?,
     });
     let payment = caller.update(payment, &posted).await?;
     owed.settle(caller, &payment.currency).await?;
@@ -532,7 +545,9 @@ async fn undo(
     said: PaymentMove,
 ) -> Result<Json<PaymentAnswer>, Problem> {
     let payment = ready(caller, id, to).await?;
-    let (parts, owed) = paid(caller, id, &said).await?;
+    let posted_at = payment.posted_at.unwrap_or(payment.created_at);
+    let made_since = (!payment.settles).then_some(posted_at);
+    let (parts, owed) = paid(caller, id, said.settles, made_since).await?;
     let undone = json!({ "status": to, "note": said.note });
     let payment = caller.update(payment, &undone).await?;
     for part in parts {
@@ -560,32 +575,47 @@ async fn undo(
 async fn paid(
     caller: &mut Caller,
     id: Uuid,
-    said: &PaymentMove,
+    settles: Option<bool>,
+    made_since: Option<Instant>,
 ) -> Result<(Vec<PaymentAllocation>, Owed), Problem> {
     let parts = applied(caller, id).await?;
     let patients = parts.iter().map(|part| part.patient_id);
-    let owed = Owed::of(caller, said.settles, patients).await?;
+    let owed = Owed::of(caller, settles, made_since, patients).await?;
     Ok((parts, owed))
 }
 
 /// What a payment was applied to, from the oldest to the newest.
 ///
 /// The payment of a payer is in nobody's chart, and what it was applied to is in many. Whoever wants to
-/// see that, or to take it back, has to look after each of these patients.
+/// take it back has to look after each of these patients, and so does whoever wants to see all of it.
 async fn applied(caller: &mut Caller, payment: Uuid) -> Result<Vec<PaymentAllocation>, Problem> {
+    Ok(applied_without(caller, payment, None).await?.0)
+}
+
+/// The same, and when it is asked for without what is in closed accounts, and with how many parts that is.
+async fn applied_without(
+    caller: &mut Caller,
+    payment: Uuid,
+    leave_out_closed: Option<Flag>,
+) -> Result<(Vec<PaymentAllocation>, Option<u64>), Problem> {
     let filter = Filter::default().is("paymentId", payment);
-    caller.all(&filter, &[Order::Rising("appliedAt")]).await
+    let oldest = [Order::Rising("appliedAt")];
+    caller.all_open(&filter, &oldest, leave_out_closed).await
 }
 
 async fn allocations(
     caller: &mut Caller,
     Id(id): Id,
+    Query(query): Query<AllocationQuery>,
 ) -> Result<Json<Page<AllocationAnswer>>, Problem> {
     let payment: Payment = caller.read(id).await?;
-    let applied = applied(caller, payment.id).await?;
+    let (applied, left_out) = applied_without(caller, payment.id, query.leave_out_closed).await?;
     let visits = Visits::of(caller, &applied).await?;
-    let applied = Page::whole(applied, 500);
-    Ok(Json(applied.map(|part| visits.told(part.into()))))
+    let applied = Page::whole(applied, 500).map(|part| visits.told(part.into()));
+    Ok(Json(Page {
+        left_out,
+        ..applied
+    }))
 }
 
 /// What the parts of a payment were for. A receipt says so in words, and an allocation has only
@@ -597,8 +627,8 @@ struct Visits {
 
 impl Visits {
     async fn of(caller: &mut Caller, applied: &[PaymentAllocation]) -> Result<Self, Problem> {
-        // Nothing keeps an allocation from naming the claim of somebody else. That one is no business of
-        // whoever looks after this patient.
+        // An old allocation can name the claim of somebody else. That one is no business of whoever looks
+        // after this patient.
         let theirs =
             Filter::default().is_one_of("patientId", applied.iter().map(|part| part.patient_id));
         let named = applied.iter().filter_map(|part| part.claim_id);

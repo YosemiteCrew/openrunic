@@ -8,7 +8,7 @@ use openrunic_api_orders::{
 use openrunic_database::tables::{
     inbox::{Task, TaskStatus},
     orders::{
-        DiagnosticReport, DiagnosticReportStatus, ResultObservation, ServiceRequest,
+        AbnormalFlag, DiagnosticReport, DiagnosticReportStatus, ResultObservation, ServiceRequest,
         ServiceRequestStatus, Specimen,
     },
 };
@@ -53,6 +53,7 @@ async fn a_report_gets_the_usual_where_nothing_is_said() {
         "reviewedAt": null,
         "analyteCount": 0,
         "unsettledCount": 0,
+        "unjudgedCount": 0,
         "mostAbnormal": null,
         "createdAt": report.created_at,
         "updatedAt": report.updated_at,
@@ -547,6 +548,13 @@ fn potassium(sequence: i32, value: f64, more: Value) -> Value {
     with(analyte, more)
 }
 
+/// An analyte of which these fields are not sent.
+fn without(mut analyte: Value, fields: &[&str]) -> Value {
+    let all = analyte.as_object_mut().unwrap();
+    all.retain(|name, _| !fields.contains(&name.as_str()));
+    analyte
+}
+
 #[tokio::test]
 async fn a_report_says_which_of_its_values_is_furthest_from_normal() {
     let clinic = Clinic::open().await;
@@ -604,6 +612,31 @@ async fn a_report_says_which_of_its_values_is_furthest_from_normal() {
         // A flag stands also where the number says nothing.
         (
             json!([potassium(0, 4.2, said.clone())]),
+            found(4.2, "CRITICAL"),
+        ),
+        // One that is out of its limits says more than one that the laboratory has only marked, whichever was sent first.
+        (
+            json!([
+                sodium(0, "ABNORMAL"),
+                potassium(1, 4.2, json!({ "abnormalFlag": "ABNORMAL" })),
+                potassium(2, 5.6, json!({})),
+                potassium(3, 5.7, json!({})),
+            ]),
+            found(5.6, "ABNORMAL"),
+        ),
+        (
+            json!([
+                potassium(0, 4.2, said.clone()),
+                potassium(1, 3.4, said.clone())
+            ]),
+            found(3.4, "CRITICAL"),
+        ),
+        // It does not take the place of one that is further from normal.
+        (
+            json!([
+                potassium(0, 5.6, json!({})),
+                potassium(1, 4.2, said.clone())
+            ]),
             found(4.2, "CRITICAL"),
         ),
         // Whatever was not measured, or was somebody else's, is not a finding, however far it is from normal.
@@ -670,11 +703,8 @@ async fn a_report_says_how_many_of_its_values_are_not_final() {
     let clinic = Clinic::open().await;
     let doctor = clinic.doctor();
     let in_state = |sequence, status| potassium(sequence, 4.2, json!({ "status": status }));
-    let without_a_number = |sequence, more| {
-        let mut analyte = potassium(sequence, 4.2, more);
-        analyte.as_object_mut().unwrap().remove("valueNumber");
-        analyte
-    };
+    let without_a_number =
+        |sequence, more| without(potassium(sequence, 4.2, more), &["valueNumber"]);
     let results = json!([
         in_state(0, "FINAL"),
         in_state(1, "AMENDED"),
@@ -692,6 +722,109 @@ async fn a_report_says_how_many_of_its_values_are_not_final() {
     let answer = doctor.post(path::RESULTS, &new).await;
     says(&answer, 201, &expected);
     says(&doctor.get(answer.header("location")).await, 200, &expected);
+}
+
+/// A blood culture, which comes out in words, and what else there is to say about it.
+fn culture(sequence: i32, more: Value) -> Value {
+    let analyte = json!({
+        "sequence": sequence,
+        "code": "600-7",
+        "display": "Blood culture",
+        "valueText": "Staphylococcus aureus",
+        "referenceRangeText": "No growth",
+        "effectiveAt": "2026-08-12T08:00:00.000Z",
+    });
+    with(analyte, more)
+}
+
+/// Whoever only reads how far from normal a report is takes a value that nobody has judged for a normal one.
+#[tokio::test]
+async fn a_report_says_how_many_of_its_values_nobody_has_judged() {
+    let clinic = Clinic::open().await;
+    let doctor = clinic.doctor();
+    let limits = ["referenceLow", "referenceHigh"];
+    let normal = json!({ "interpretationCode": "N" });
+    let judged = json!([
+        potassium(0, 4.2, json!({})),
+        without(potassium(1, 4.2, json!({})), &["referenceLow"]),
+        without(potassium(2, 4.2, json!({})), &["referenceHigh"]),
+        without(potassium(3, 4.2, normal.clone()), &limits),
+        culture(4, normal),
+    ]);
+    let nobodys = json!([
+        culture(5, json!({})),
+        // The flag that stands there when nobody has sent one.
+        culture(6, json!({ "abnormalFlag": "NORMAL" })),
+        // It says what came out, and not whether that is normal.
+        culture(7, json!({ "interpretationCode": "POS" })),
+        without(potassium(8, 4.2, json!({})), &limits),
+    ]);
+    // It has no final value, and is counted there.
+    let unsettled = json!([culture(9, json!({ "status": "PRELIMINARY" }))]);
+    let all = [&judged, &nobodys, &unsettled];
+    let all: Vec<&Value> = all
+        .iter()
+        .flat_map(|some| some.as_array().unwrap())
+        .collect();
+    for (results, unsettled, unjudged) in [
+        (json!([]), 0, 0),
+        (judged.clone(), 0, 0),
+        (nobodys.clone(), 0, 4),
+        (unsettled.clone(), 1, 0),
+        (json!(all), 1, 4),
+    ] {
+        let expected = json!({
+            "analyteCount": results.as_array().map(Vec::len),
+            "unsettledCount": unsettled,
+            "unjudgedCount": unjudged,
+            "mostAbnormal": null,
+        });
+        let new = with(clinic.testina.new_report(), json!({ "results": results }));
+        let answer = doctor.post(path::RESULTS, &new).await;
+        says(&answer, 201, &expected);
+        says(&doctor.get(answer.header("location")).await, 200, &expected);
+    }
+}
+
+#[tokio::test]
+async fn the_code_of_the_laboratory_says_how_far_from_normal_a_value_is() {
+    let clinic = Clinic::open().await;
+    let doctor = clinic.doctor();
+    let said = |code: &str| json!({ "interpretationCode": code });
+    let flagged = |code: &str, flag: &str| with(said(code), json!({ "abnormalFlag": flag }));
+    for (analyte, flag) in [
+        (culture(0, said("H")), Some("ABNORMAL")),
+        (culture(0, said("L")), Some("ABNORMAL")),
+        (culture(0, said("A")), Some("ABNORMAL")),
+        (culture(0, said("HH")), Some("CRITICAL")),
+        (culture(0, said("LL")), Some("CRITICAL")),
+        (culture(0, said("AA")), Some("CRITICAL")),
+        (culture(0, said("N")), None),
+        // What says the most is what counts, whichever of them it is.
+        (culture(0, flagged("N", "ABNORMAL")), Some("ABNORMAL")),
+        (culture(0, flagged("A", "CRITICAL")), Some("CRITICAL")),
+        (culture(0, flagged("AA", "ABNORMAL")), Some("CRITICAL")),
+        (potassium(0, 5.2, said("N")), Some("ABNORMAL")),
+        (potassium(0, 5.2, said("HH")), Some("CRITICAL")),
+        (potassium(0, 4.2, said("A")), Some("ABNORMAL")),
+        // A code that says something else.
+        (culture(0, said("POS")), None),
+        (potassium(0, 4.2, said("POS")), None),
+    ] {
+        let results = json!({ "results": [analyte] });
+        let new = with(clinic.testina.new_report(), results.clone());
+        let answer = doctor.post(path::RESULTS, &new).await;
+        let report: Value = told(&answer, 201);
+        let found = &report["mostAbnormal"]["abnormalFlag"];
+        assert_eq!(found.as_str(), flag, "{results}");
+        // Whoever reads the values one by one is told the same.
+        let id: ReportAnswer = told(&answer, 201);
+        let values = doctor.get(&path::analytes(id.id)).await;
+        let values: Page<AnalyteAnswer> = told(&values, 200);
+        let judged = values.data[0].judged();
+        let judged = judged.filter(|judged| *judged != AbnormalFlag::Normal);
+        assert_eq!(json!(judged).as_str(), flag, "{results}");
+    }
 }
 
 #[tokio::test]
@@ -792,6 +925,35 @@ async fn whoever_signs_a_report_off_is_on_record_with_the_time() {
     }
     let step = path::review_result(report(&clinic, new.clone()).await.id);
     says(&just(&doctor, &step).await, 200, &new);
+}
+
+/// The app sends the text of the laboratory along with the note, because the note takes its place. What was signed can
+/// be corrected as a whole.
+#[tokio::test]
+async fn a_note_has_room_below_the_longest_text_of_a_laboratory() {
+    let clinic = Clinic::open().await;
+    let doctor = clinic.doctor();
+    // Characters count, and not the bytes that they take.
+    let longest = "\u{e4}".repeat(20_000);
+    let too_long = json!({ "narrative": format!("{longest}a") });
+    let too_long = with(clinic.testina.new_report(), too_long);
+    let problem = refused(&doctor.post(path::RESULTS, &too_long).await, 422);
+    let mistake = (&*problem.errors[0].path, &*problem.errors[0].message);
+    let limit = "Too big: expected string to have <=20000 characters";
+    assert_eq!(mistake, ("narrative", limit));
+    let longest = with(clinic.testina.new_report(), json!({ "narrative": longest }));
+    let answer = doctor.post(path::RESULTS, &longest).await;
+    let written: ReportAnswer = told(&answer, 201);
+    let whole = format!("{}\n\n{}", "a".repeat(20_000), "b".repeat(5_098));
+    assert_eq!(whole.len(), 25_100);
+    let step = path::review_result(written.id);
+    let answer = doctor.post(&step, &json!({ "note": whole })).await;
+    says(&answer, 200, &json!({ "narrative": whole }));
+    let address = path::result(written.id);
+    for (narrative, status) in [(whole.clone(), 200), (format!("{whole}c"), 422)] {
+        let sent = json!({ "narrative": narrative });
+        assert_eq!(doctor.patch(&address, &sent).await.status, status);
+    }
 }
 
 #[tokio::test]

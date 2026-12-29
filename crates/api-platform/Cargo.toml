@@ -25,4 +25,4 @@ uuid = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]
 openrunic-api-core = { workspace = true, features = ["testing"] }
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }

@@ -75,10 +75,10 @@ async fn a_row_of_a_site_without_a_grant_is_out_of_reach() {
     let before = demo.trail().await.unwrap().len();
     let change = json!({ "lotNumber": "MINE-NOW" });
     for refused in [person.get(&path).await, person.patch(&path, &change).await] {
-        assert_eq!(
-            (refused.status, &*refused.problem().unwrap().detail),
-            (403, NO_GRANT)
-        );
+        let problem = refused.problem().unwrap();
+        assert_eq!((refused.status, &*problem.detail), (403, NO_GRANT));
+        // No role helps here, so the pages have to know that it is about the site.
+        assert_eq!(problem.reason.as_deref(), Some("facility"));
     }
     // Another program is told that there is no such row. That it asked is written down all the same.
     assert_eq!(person.get(&format!("/fhir{path}")).await.status, 404);

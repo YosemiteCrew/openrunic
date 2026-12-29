@@ -30,7 +30,7 @@
 use std::error::Error;
 use std::fmt;
 
-use crate::money::{Cents, as_float, round_half_up, to_cents};
+use crate::money::{Cents, round_half_up, times, to_cents};
 
 /// One step of a scale: a range of household income, and what it pays.
 #[derive(Debug, Clone, PartialEq)]
@@ -133,8 +133,7 @@ fn refused(reason: impl Into<String>) -> DeterminationRefused {
 /// Meaningful only for a guideline above zero, which [`apply_scale`] checks first.
 #[must_use]
 pub fn percent_of_guideline(household: &HouseholdFinancials) -> f64 {
-    let ratio =
-        as_float(household.annual_income_cents) / as_float(household.guideline_amount_cents);
+    let ratio = household.annual_income_cents as f64 / household.guideline_amount_cents as f64;
     round_half_up(ratio * 1000.0) / 10.0
 }
 
@@ -167,7 +166,9 @@ pub fn band_for(scale: &SlidingScale, percent: f64) -> Option<&SlidingScaleBand>
 /// # Errors
 ///
 /// [`DeterminationRefused`] when there is no guideline to measure against, the income is negative,
-/// no band covers the household, or the band's discount does not produce an amount of money.
+/// no band covers the household, or the band does not produce an amount of money: it says neither a
+/// discount nor a fee, its discount is not a number, the patient would owe less than nothing or more
+/// than the charge, or the charge is too large to be multiplied to the cent.
 pub fn apply_scale(
     original_cents: Cents,
     scale: &SlidingScale,
@@ -190,18 +191,23 @@ pub fn apply_scale(
         ))
     })?;
 
-    let patient_owes_cents = if let Some(fee) = band.nominal_fee_cents {
-        fee.min(original_cents)
+    let owes = if let Some(fee) = band.nominal_fee_cents {
+        Some(fee.min(original_cents))
     } else {
-        let discount = as_float(original_cents) * band.discount_percent.unwrap_or(0.0) / 100.0;
-        let discount_cents = to_cents(discount).ok_or_else(|| {
+        band.discount_percent
+            .and_then(|percent| times(original_cents, percent))
+            .map(|hundredfold| original_cents - to_cents(hundredfold / 100.0))
+    };
+    // Below nothing the practice would pay the patient to attend, and above the charge it would bill
+    // more than the service costs.
+    let patient_owes_cents = owes
+        .filter(|owes| (0..=original_cents).contains(owes))
+        .ok_or_else(|| {
             refused(format!(
                 "The discount on band \"{}\" does not produce an amount of money.",
                 band.label
             ))
         })?;
-        original_cents - discount_cents
-    };
 
     Ok(DiscountedCharge {
         original_cents,
@@ -268,8 +274,7 @@ fn problems_within(band: &SlidingScaleBand) -> Vec<String> {
     {
         problems.push(format!("Band \"{label}\" has a discount outside 0-100%."));
     }
-    // A negative nominal fee becomes a negative balance owed: the practice paying the patient to
-    // attend.
+    // A nominal fee below zero would be the practice paying the patient to attend.
     if band.nominal_fee_cents.is_some_and(|fee| fee < 0) {
         problems.push(format!("Band \"{label}\" has a nominal fee below zero."));
     }

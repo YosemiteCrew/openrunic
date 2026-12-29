@@ -6,7 +6,7 @@ use openrunic_database::tables::clinical::{Condition, Encounter, Observation};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-use crate::support::{Chart, days_ago, demo, exampla, testina};
+use crate::support::{Chart, days_ago, demo, exampla, nurseman, testina};
 
 /// An observation about Exampla, with these fields.
 async fn observed(demo: &Demo, fields: Value) -> Uuid {
@@ -106,6 +106,75 @@ async fn a_number_still_has_a_unit_after_a_change() {
     );
 }
 
+/// A saturation of 84 % was critical, and the 97 % that it should have been are not.
+#[tokio::test]
+async fn what_was_said_about_a_wrong_value_goes_with_it() {
+    let demo = demo().await;
+    let clinician = demo.signed_in_as("clinician");
+    let first = json!({
+        "valueNumber": 84, "unit": "%", "valueText": "84", "valueCode": "low", "interpretationCode": "LL",
+    });
+    let words = |text: Option<&str>, code: Option<&str>, meaning: Option<&str>| {
+        [text, code, meaning].map(|word| word.map(ToOwned::to_owned))
+    };
+    let as_it_was = words(Some("84"), Some("low"), Some("LL"));
+    let nothing = words(None, None, None);
+    for (change, expected) in [
+        (json!({ "valueNumber": 97 }), nothing.clone()),
+        (
+            json!({ "valueCode": "fine" }),
+            words(None, Some("fine"), None),
+        ),
+        // 84 % was critical, and 84 mmHg may be what it should be.
+        (
+            json!({ "unit": "mm[Hg]" }),
+            words(Some("84"), Some("low"), None),
+        ),
+        (
+            json!({ "valueNumber": 97, "valueText": "97 after rest", "interpretationCode": "N" }),
+            words(Some("97 after rest"), None, Some("N")),
+        ),
+        (
+            json!({ "valueText": "84 at rest" }),
+            words(Some("84 at rest"), Some("low"), None),
+        ),
+        // The same number is no other value, and a state says nothing about it.
+        (json!({ "valueNumber": 84 }), as_it_was.clone()),
+        (
+            json!({ "valueNumber": 84, "valueCode": "low", "valueText": "84", "unit": "%" }),
+            as_it_was.clone(),
+        ),
+        (json!({ "status": "ENTERED_IN_ERROR" }), as_it_was),
+    ] {
+        let one = path::observation(observed(&demo, first.clone()).await);
+        let answer = clinician.patch(&one, &change).await;
+        assert_eq!(answer.status, 200, "{change}: {answer}");
+        let there: ObservationAnswer = answer.json().unwrap();
+        let there = [
+            there.value_text,
+            there.value_code,
+            there.interpretation_code,
+        ];
+        assert_eq!(there, expected, "{change}");
+    }
+    // Whoever smokes no longer smokes daily.
+    let smokes = json!({ "valueBoolean": true, "valueText": "Daily", "interpretationCode": "A" });
+    let one = path::observation(observed(&demo, smokes).await);
+    let answer = clinician
+        .patch(&one, &json!({ "valueBoolean": false }))
+        .await;
+    let there: ObservationAnswer = answer.json().unwrap();
+    assert_eq!(there.value_boolean, Some(false));
+    assert_eq!((there.value_text, there.interpretation_code), (None, None));
+
+    // What nobody had measured before is no wrong value.
+    let one = path::observation(observed(&demo, json!({ "valueText": "Regular" })).await);
+    let measured = json!({ "valueNumber": 72, "unit": "/min" });
+    let answer = clinician.patch(&one, &measured).await;
+    let there: ObservationAnswer = answer.json().unwrap();
+    assert_eq!(there.value_text.as_deref(), Some("Regular"));
+}
+
 #[tokio::test]
 async fn what_is_usual_still_begins_before_it_ends_after_a_change() {
     let demo = demo().await;
@@ -139,7 +208,8 @@ async fn what_is_usual_still_begins_before_it_ends_after_a_change() {
 async fn what_was_recorded_wrongly_can_still_be_marked_as_entered_in_error() {
     let demo = demo().await;
     let clinician = demo.signed_in_as("clinician");
-    let Chart { site, provider, .. } = Chart::of(&demo, testina(&demo).await, Uuid::now_v7()).await;
+    let Chart { site, provider, .. } =
+        Chart::of(&demo, testina(&demo).await, nurseman(&demo).await).await;
     let patient = exampla(&demo).await;
     let upside_down = json!({ "valueNumber": 72, "referenceLow": 100, "referenceHigh": 60 });
     let before_it_began = json!({

@@ -24,18 +24,19 @@ use openrunic_database::{
             Condition, ConditionVerificationStatus, Observation, ObservationStatus, Procedure,
             ProcedureStatus,
         },
+        orders::{DiagnosticReport, DiagnosticReportStatus, ResultObservation},
         records::{TerminologyCode, ValueSet},
         registration::Patient,
         scheduling::{Appointment, AppointmentStatus},
     },
 };
-use openrunic_fhir::system::APPOINTMENT_TYPE;
+use openrunic_fhir::system::{APPOINTMENT_TYPE, LOINC};
 use openrunic_quality::{
     CodedEvent, EvaluateOptions, MEASURES, MeasureDefinition, MeasureReport, MeasureSubject,
     MeasurementPeriod, NumericEvent, evaluate_measure, measure_by_id,
 };
 use openrunic_schema::{Day, Instant, Issue, read};
-use openrunic_terminology::{Concept, ValueSet as Definition};
+use openrunic_terminology::{Concept, Rule, ValueSet as Definition};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -141,7 +142,9 @@ pub(crate) fn routes() -> Vec<Route> {
                 summary: "The quality measures this build carries.",
                 description: "Each measure says whether this deployment can compute it, and names the \
                     value sets it is waiting on. The specifications are public; the code lists are \
-                    licensed and are supplied by the deployment.",
+                    licensed and are supplied by the deployment. A code that a value set lists counts \
+                    as it stands there. A set that names a family of codes or a whole system waits \
+                    until codes of it are loaded.",
                 answers: &[
                     (200, "The measures."),
                     (401, "No bearer token, or one that is not valid."),
@@ -169,8 +172,9 @@ pub(crate) fn routes() -> Vec<Route> {
                     (404, "No such quality measure."),
                     (
                         409,
-                        "Value sets are not loaded, or the population is larger than this endpoint \
-                         reports over.",
+                        "Value sets are not loaded, the population is larger than this endpoint \
+                         reports over, or another report or check of the audit trail of this \
+                         organisation is still being made.",
                     ),
                     (422, "The period failed validation."),
                 ],
@@ -186,12 +190,10 @@ pub(crate) fn routes() -> Vec<Route> {
 type Codes = HashMap<String, HashMap<String, HashSet<String>>>;
 
 async fn list(caller: &mut Caller) -> Result<Json<MeasuresAnswer>, Problem> {
-    let urls: Vec<_> = MEASURES
-        .iter()
-        .flat_map(|measure| measure.value_sets)
-        .collect();
-    let loaded = definitions(caller, &urls).await?;
-    let is_missing = |url: &&&str| !loaded.iter().any(|(loaded, _)| loaded == **url);
+    let urls = MEASURES.iter().flat_map(|measure| measure.value_sets);
+    let urls: Vec<_> = urls.copied().collect();
+    let loaded = codes(caller, &urls).await?;
+    let is_missing = |url: &&&str| !loaded.contains_key(**url);
     let answer = |measure: &MeasureDefinition| {
         let missing = measure.value_sets.iter().filter(is_missing);
         let missing: Vec<_> = missing.map(ToString::to_string).collect();
@@ -226,6 +228,8 @@ async fn report(
         let sentence = "The measurement period must end after it starts.";
         return Err(Problem::validation(sentence, vec![wrong]));
     }
+    // It takes turns with the check of the audit trail, which has a connection to the database for as long as this.
+    caller.take_turn(caller.principal().practice).await?;
     let patients = caller
         .every_chart(Purpose::WholePractice)?
         .count::<Patient>(&Filter::default())
@@ -236,7 +240,7 @@ async fn report(
             "This organisation has {patients} patients and this endpoint reports over at most {most}."
         )));
     }
-    let codes = codes(caller, measure).await?;
+    let codes = codes(caller, measure.value_sets).await?;
     // Once without anybody, because no chart is opened for a report that cannot be made.
     evaluate(measure, &codes, &period, &[])?;
     let subjects = subjects(caller, &codes, &period).await?;
@@ -285,29 +289,23 @@ fn evaluate(
     })
 }
 
-/// The rules of these value sets, as far as they are loaded.
+/// What these value sets mean, as far as that is known.
 ///
-/// One whose rules cannot be read counts as one that is not loaded, and is named as missing. Without it
-/// nobody would be found who has what it stands for, and the rate would look like any other.
-async fn definitions(
-    caller: &mut Caller,
-    urls: &[&&str],
-) -> Result<Vec<(String, Definition)>, Problem> {
-    let filter = Filter::default().is_one_of("url", urls);
-    let rows = caller.all::<ValueSet>(&filter, &[]).await?;
-    let definition = |row: ValueSet| Some((row.url, read(row.definition).ok()?));
-    Ok(rows.into_iter().filter_map(definition).collect())
-}
-
-/// What the value sets of a measure mean, out of the codes that are loaded.
+/// A code that a rule lists counts as it stands there: a chart has the same two things of it, the system and
+/// the code. Which codes a family or a whole system has is known from those that are loaded. All of them are
+/// read, because one that was left out would be a patient who is not counted. One that its publisher has
+/// withdrawn since counts as well, because the chart it stands in was written while it was in use.
 ///
-/// All of them, however many a code system has: a code that was left out would be a patient who is not
-/// counted. One that its publisher has withdrawn since counts as well, because the chart it stands in was
-/// written while it was in use.
-async fn codes(caller: &mut Caller, measure: &MeasureDefinition) -> Result<Codes, Problem> {
-    let urls: Vec<_> = measure.value_sets.iter().collect();
+/// A set with a rule that selects nothing is not in the answer, and neither is one whose rules cannot be read.
+/// It is named as missing. Nobody would be found who has what it stands for, and the rate would look like any
+/// other.
+async fn codes(caller: &mut Caller, urls: &[&str]) -> Result<Codes, Problem> {
     let mut codes = Codes::new();
-    for (url, definition) in definitions(caller, &urls).await? {
+    let filter = Filter::default().is_one_of("url", urls);
+    for row in caller.all::<ValueSet>(&filter, &[]).await? {
+        let Ok(definition) = read::<Definition>(row.definition) else {
+            continue;
+        };
         let rules = definition.include.iter().map(|rule| {
             Filter::default()
                 .is("system", &rule.system)
@@ -318,23 +316,56 @@ async fn codes(caller: &mut Caller, measure: &MeasureDefinition) -> Result<Codes
                 .maybe_is("version", rule.version.as_ref())
         });
         let filter = Filter::default().either(rules);
-        let selected = caller.all::<TerminologyCode>(&filter, &[]).await?;
-        let set = codes.entry(url).or_default();
-        for row in selected {
-            let concept = Concept {
-                system: row.system,
-                code: row.code,
-                version: row.version,
-                parent_code: row.parent_code,
-                ..Concept::default()
-            };
-            if definition.contains(&concept) {
+        let loaded = caller.all::<TerminologyCode>(&filter, &[]).await?;
+        let mut concepts: Vec<_> = loaded.into_iter().map(concept).collect();
+        // Only the row of a code says of which family and release it is. Where that decides whether a code is out, the
+        // list is not enough.
+        let needs_rows = |rule: &Rule| rule.parent_code.is_some() || rule.version.is_some();
+        if !definition.exclude.iter().any(needs_rows) {
+            concepts.extend(definition.include.iter().flat_map(listed));
+        }
+        let is_known = |rule: &Rule| {
+            let mut selected = concepts.iter().filter(|concept| rule.selects(concept));
+            match &rule.codes {
+                None => selected.next().is_some(),
+                Some(codes) => {
+                    let selected: HashSet<_> = selected.map(|concept| &concept.code).collect();
+                    codes.iter().all(|code| selected.contains(code))
+                }
+            }
+        };
+        if definition.include.iter().all(is_known) {
+            let set = codes.entry(row.url).or_default();
+            concepts.retain(|concept| definition.contains(concept));
+            for concept in concepts {
                 let of_system = set.entry(concept.system).or_default();
                 of_system.insert(concept.code);
             }
         }
     }
     Ok(codes)
+}
+
+/// A code that is loaded, with all that a rule can ask about it.
+fn concept(row: TerminologyCode) -> Concept {
+    Concept {
+        system: row.system,
+        code: row.code,
+        version: row.version,
+        parent_code: row.parent_code,
+        ..Concept::default()
+    }
+}
+
+/// The codes that a rule lists. The list does not say of which family they are, so a rule that asks for one as well
+/// selects none of them.
+fn listed(rule: &Rule) -> impl Iterator<Item = Concept> {
+    rule.codes.iter().flatten().map(|code| Concept {
+        system: rule.system.clone(),
+        code: code.clone(),
+        version: rule.version.clone().unwrap_or_default(),
+        ..Concept::default()
+    })
 }
 
 /// Every patient, with everything in their chart that has one of these codes and that happened.
@@ -428,17 +459,25 @@ impl Wanted<'_> {
         .await
     }
 
-    /// Measurements and results that are a number.
+    /// Whatever was measured and is a number, by the practice itself or by a laboratory.
     async fn observations(
         &self,
         caller: &mut Caller,
     ) -> Result<HashMap<Uuid, Vec<NumericEvent>>, Problem> {
-        use ObservationStatus::{Cancelled, EnteredInError};
-        let filter = self
-            .has_code("codeSystem", "code")
-            .is_none_of("status", [Cancelled, EnteredInError]);
-        let filter = self.during(filter, "effectiveAt");
-        self.read(caller, filter, |row: Observation| {
+        let mut measured = self.readings(caller).await?;
+        for (chart, results) in self.results(caller).await? {
+            measured.entry(chart).or_default().extend(results);
+        }
+        Ok(measured)
+    }
+
+    /// What the practice has measured itself.
+    async fn readings(
+        &self,
+        caller: &mut Caller,
+    ) -> Result<HashMap<Uuid, Vec<NumericEvent>>, Problem> {
+        let filter = self.has_code("codeSystem", "code");
+        self.read(caller, self.measured(filter), |row: Observation| {
             let event = CodedEvent {
                 system: row.code_system,
                 code: row.code,
@@ -450,6 +489,42 @@ impl Wanted<'_> {
                 unit: row.unit,
             };
             Some((row.patient_id, event))
+        })
+        .await
+    }
+
+    /// What a laboratory has measured, in the reports that it stands by. One that uses codes of its own may send the LOINC
+    /// code beside them, and the value counts under both.
+    async fn results(
+        &self,
+        caller: &mut Caller,
+    ) -> Result<HashMap<Uuid, Vec<NumericEvent>>, Problem> {
+        use DiagnosticReportStatus::{Cancelled, EnteredInError};
+        let standing = Filter::default().is_none_of("status", [Cancelled, EnteredInError]);
+        let sets = self.codes.values();
+        let loinc = sets.filter_map(|set| set.get(LOINC)).flatten();
+        let filter = Filter::default()
+            .either([
+                self.has_code("codeSystem", "code"),
+                Filter::default().is_one_of("loincCode", loinc),
+            ])
+            .whose::<DiagnosticReport>("diagnosticReportId", standing);
+        self.read(caller, self.measured(filter), |row: ResultObservation| {
+            let under = |system, code| CodedEvent {
+                system,
+                code,
+                at: *row.effective_at,
+            };
+            let loinc = row.loinc_code.map(|code| under(LOINC.to_owned(), code));
+            let events = [Some(under(row.code_system, row.code)), loinc].into_iter();
+            events.flatten().filter_map(move |event| {
+                let event = NumericEvent {
+                    event,
+                    value: row.value_number?,
+                    unit: row.unit.clone(),
+                };
+                Some((row.patient_id, event))
+            })
         })
         .await
     }
@@ -484,6 +559,13 @@ impl Wanted<'_> {
         Filter::default().either(self.codes.values().flatten().map(of_system))
     }
 
+    /// What was measured during the period, and is not taken back.
+    fn measured(&self, filter: Filter) -> Filter {
+        use ObservationStatus::{Cancelled, EnteredInError};
+        let filter = filter.is_none_of("status", [Cancelled, EnteredInError]);
+        self.during(filter, "effectiveAt")
+    }
+
     fn during(&self, filter: Filter, column: &'static str) -> Filter {
         let ReportQuery {
             period_start,
@@ -492,18 +574,18 @@ impl Wanted<'_> {
         filter.within(column, Some(period_start), Some(period_end))
     }
 
-    /// Every row that passes the filter, by the patient it is about.
-    async fn read<T: Kept, E>(
+    /// What every row that passes the filter says, by the patient it is about.
+    async fn read<T: Kept, E, Said: IntoIterator<Item = (Uuid, E)>>(
         &self,
         caller: &mut Caller,
         filter: Filter,
-        event: impl Fn(T) -> Option<(Uuid, E)>,
+        event: impl Fn(T) -> Said,
     ) -> Result<HashMap<Uuid, Vec<E>>, Problem> {
         let filter = filter.is_one_of("patientId", &self.charts);
         let mut every_chart = caller.every_chart(Purpose::WholePractice)?;
         let rows = every_chart.all::<T>(&filter, &[]).await?;
         let mut charts: HashMap<Uuid, Vec<E>> = HashMap::new();
-        for (chart, event) in rows.into_iter().filter_map(event) {
+        for (chart, event) in rows.into_iter().flat_map(event) {
             charts.entry(chart).or_default().push(event);
         }
         Ok(charts)

@@ -127,7 +127,7 @@ async fn change(
     if new.status == StockLotStatus::Available {
         caller.needs(Permission::InventoryAdjust)?;
     }
-    let actor = caller.user()?;
+    let actor = caller.user().await?;
     let these = Filter::default()
         .is("facilityId", new.facility_id)
         .is_one_of("id", &new.lot_ids);

@@ -377,9 +377,9 @@ async fn respond(
             return Err(Problem::not_found("No route matches this path."));
         };
         if is_limited {
-            let detail = "This token is limited to some kinds of records, and only the addresses under /fhir can keep \
-                          to that.";
-            return Err(caller.turn_away(json!({ "reason": "scope" }), detail));
+            let detail = "This token is for some of the records only, and no address outside /fhir can keep to that.";
+            let problem = caller.turn_away(json!({ "reason": "scope" }), detail);
+            return Err(problem.for_reason("scope"));
         }
         for permission in needed {
             caller.needs(*permission)?;

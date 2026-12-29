@@ -101,14 +101,49 @@ fn multiplies_by_the_units_and_rounds_a_fractional_result_to_the_cent() {
     assert_eq!(billed(&line("99490", &[], 0.333), &standard()), Some(2_165));
 }
 
-/// A charge of nothing looks like an answer, so a unit count that is not a quantity gives none.
+/// A charge of nothing looks like an answer, so a unit count that is not a quantity gives none. Below
+/// zero it would be a claim on which the practice owes the payer.
 #[test]
 fn does_not_price_a_unit_count_that_is_not_a_quantity() {
-    assert_eq!(billed(&line("99213", &[], f64::NAN), &standard()), None);
-    assert_eq!(
-        billed(&line("99213", &[], f64::INFINITY), &standard()),
-        None
-    );
+    for units in [f64::NAN, f64::INFINITY, -1.0, -0.000_01] {
+        let charge = line("99213", &[], units);
+        assert_eq!(
+            price_for(&charge, &standard(), Some(&contracted())),
+            None,
+            "{units}"
+        );
+    }
+}
+
+/// Above this amount two that are a cent apart can be the same number to a multiplication.
+const LARGEST: i64 = 9_007_199_254_740_991;
+
+/// Whichever of the two schedules it is on: a contract with such an entry is not one that says nothing.
+#[test]
+fn does_not_price_an_amount_it_cannot_multiply_to_the_cent() {
+    let at = |amount, schedule| FeeSchedule {
+        items: vec![item("99213", &[], amount)],
+        ..schedule
+    };
+    let exactly = line("99213", &[], 1.0);
+    assert_eq!(billed(&exactly, &at(LARGEST, standard())), Some(LARGEST));
+
+    for (amount, units) in [
+        (LARGEST + 2, 0.5),
+        (LARGEST, 2.0),
+        (-15_000, 1.0),
+        // What costs nothing has no price for a unit count below zero either.
+        (0, -1.0),
+    ] {
+        let charge = line("99213", &[], units);
+        assert_eq!(billed(&charge, &at(amount, standard())), None, "{amount}");
+        let contract = at(amount, contracted());
+        assert_eq!(
+            price_for(&charge, &standard(), Some(&contract)),
+            None,
+            "{amount} under a contract"
+        );
+    }
 }
 
 /// A payer does not pay more than it was billed. The contract still says what it says - the

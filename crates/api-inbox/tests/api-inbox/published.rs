@@ -12,7 +12,8 @@ use openrunic_api_inbox::{
         DocumentAnswer, DocumentChange, DocumentQuery, Filing, NewDocument, Rejection, Replacement,
     },
     messages::{
-        MessageAnswer, MessageQuery, NewMessage, NewThread, ThreadAnswer, ThreadChange, ThreadQuery,
+        self, MessageAnswer, MessageQuery, NewMessage, NewThread, ThreadAnswer, ThreadChange,
+        ThreadQuery,
     },
     path, routes,
     tasks::{Completion, NewTask, Seen, TaskAnswer, TaskChange, TaskQuery},
@@ -70,6 +71,7 @@ fn what_an_app_writes_is_what_the_server_reads() {
         .unwrap();
     there_and_back::<ThreadChange>(&json!({ "kind": "CARE_TEAM", "subject": "Rota" })).unwrap();
     there_and_back::<NewMessage>(&json!({ "body": "Good morning." })).unwrap();
+    there_and_back::<NewMessage>(&json!({ "body": "Good morning.", "taskId": id })).unwrap();
 
     let page = "page=2&pageSize=10&order=desc";
     let when = format!("from={at}&to={at}");
@@ -81,7 +83,7 @@ fn what_an_app_writes_is_what_the_server_reads() {
     query_there_and_back::<TaskQuery>(&format!(
         "{page}&{when}&type=REFILL&status=OPEN&priority=URGENT&patientId={id}&assigneeUserId={id}\
          &assigneeTeamKey=nursing&assigneeType=TEAM&inboxFor={id}&open=true&slaState=OK\
-         &subjectType=DiagnosticReport&subjectId={id}&sort=priority"
+         &subjectType=DiagnosticReport&subjectId={id}&leaveOutClosed=true&sort=priority"
     ))
     .unwrap();
     query_there_and_back::<ThreadQuery>(&format!(
@@ -91,6 +93,7 @@ fn what_an_app_writes_is_what_the_server_reads() {
     query_there_and_back::<MessageQuery>(&format!("{page}&sort=createdAt")).unwrap();
     query_there_and_back::<WorklistQuery>(&format!("page=2&pageSize=10&{when}")).unwrap();
     query_there_and_back::<Seen>(&format!("unchangedSince={at}")).unwrap();
+    query_there_and_back::<messages::Seen>(&format!("unchangedSince={at}")).unwrap();
 }
 
 #[tokio::test]

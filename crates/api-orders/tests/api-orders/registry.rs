@@ -146,18 +146,24 @@ async fn the_message_says_who_was_given_what() {
         .change::<Patient>(clinic.testina.patient, person)
         .await;
     // At both sites this is the first moment of a day, and the other one the last.
-    let least = json!({ "administeredAt": "2025-10-12T07:00:00.000Z" });
+    let least = json!({
+        "administeredAt": "2025-10-12T07:00:00.000Z",
+        // A code that is only a blank is none.
+        "mvxCode": " ",
+        "doseUnit": " ",
+    });
     let least = dose(&clinic, least).await.id;
     let most = json!({
-        "cvxCode": "140",
-        "mvxCode": "PMC",
+        // Another program sends codes with blanks around them, and no list has those.
+        "cvxCode": " 140",
+        "mvxCode": "PMC ",
         "display": "Influenza, split virus",
         "lotNumber": "LOT-000A",
         "expirationDate": "2026-06-30",
-        "siteCode": "LD",
-        "routeCode": "IM",
+        "siteCode": " LD",
+        "routeCode": "IM ",
         "doseQuantity": 0.5,
-        "doseUnit": "mL",
+        "doseUnit": " mL ",
         "administeredAt": "2025-10-14T06:59:59.000Z",
         "administeredById": doctor.user,
     });
@@ -212,8 +218,8 @@ async fn the_message_says_who_was_given_what() {
                 lot_number: Some("LOT-000A".to_owned()),
                 lot_expires: Some("2026-06-30".parse().unwrap()),
                 manufacturer: Some(code("PMC", None, Some("MVX"))),
-                route: Some(code("IM", None, None)),
-                site: Some(code("LD", None, None)),
+                route: Some(code("IM", None, Some("HL70162"))),
+                site: Some(code("LD", None, Some("HL70163"))),
                 completion: Completion::Complete,
                 refusal: None,
                 withdrawn: false,
@@ -343,7 +349,7 @@ async fn whoever_was_not_given_a_dose_is_not_reported_as_vaccinated() {
         ("COMPLETED", "PATOBJ", Completion::Complete, None, false),
         (
             "NOT_DONE",
-            "PATOBJ",
+            "PATOBJ ",
             Completion::Refused,
             Some(objection),
             false,
@@ -632,5 +638,42 @@ async fn an_answer_that_comes_twice_changes_nothing_but_the_time() {
         );
         let at: Instant = format!("{at}T10:00:00.000Z").parse().unwrap();
         assert_eq!(reported(&clinic, &[dose]).await, [Some(at)]);
+    }
+}
+
+/// A registry that does not know a code leaves it out, or turns the whole message away.
+#[tokio::test]
+async fn how_and_where_a_dose_was_given_is_said_in_the_codes_of_a_registry() {
+    let clinic = Clinic::open().await;
+    let doctor = clinic.doctor();
+    let (routes, sites) = (Some("HL70162"), Some("HL70163"));
+    // What is recorded, and what the registry is told. The last one came from another program.
+    let cases = [
+        ("IM", "LD", ("IM", routes), ("LD", sites)),
+        ("SQ", "RD", ("SC", routes), ("RD", sites)),
+        ("IDINJ", "LA", ("ID", routes), ("LA", sites)),
+        ("PO", "RA", ("PO", routes), ("RA", sites)),
+        ("NASINHL", "LT", ("NS", routes), ("LT", sites)),
+        ("NASINHLC", "RT", ("NS", routes), ("RT", sites)),
+        ("IVINJ", "BN", ("IVINJ", None), ("BN", None)),
+    ];
+    for (route, site, told_route, told_site) in cases {
+        let given = json!({ "routeCode": route, "siteCode": site });
+        let given = dose(&clinic, given).await.id;
+        let message = message(&doctor, &[given]).await;
+        let [said] = &message.immunisations[..] else {
+            panic!("{message:?}");
+        };
+        let code = |(code, system): (&str, Option<&str>)| {
+            Some(CodedValue {
+                code: code.to_owned(),
+                display: None,
+                system: system.map(str::to_owned),
+            })
+        };
+        assert_eq!(
+            (said.route.clone(), said.site.clone()),
+            (code(told_route), code(told_site))
+        );
     }
 }

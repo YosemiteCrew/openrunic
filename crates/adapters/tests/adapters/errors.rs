@@ -30,6 +30,11 @@ fn every_failure_has_a_sentence_and_says_whether_the_same_call_can_succeed_later
             "rejected (duplicate_submission)",
         ),
         (
+            Failure::rejected("Testina Patientsson is not known"),
+            false,
+            "rejected (not_a_code)",
+        ),
+        (
             Failure::Partial {
                 outcomes: vec![item("rx-1", None), item("rx-2", code), item("rx-3", code)],
             },
@@ -92,6 +97,17 @@ fn every_failure_has_a_sentence_and_says_whether_the_same_call_can_succeed_later
             },
             false,
             "misconfigured (schema: timeoutMs, baseUrl)",
+        ),
+        (
+            Failure::Misconfigured {
+                reason: MisconfiguredReason::Schema,
+                issue_paths: vec![
+                    "account of Testina Patientsson".to_owned(),
+                    "baseUrl".to_owned(),
+                ],
+            },
+            false,
+            "misconfigured (schema: $, baseUrl)",
         ),
     ] {
         assert_eq!(failure.is_retryable(), retryable, "{sentence}");

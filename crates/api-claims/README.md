@@ -11,7 +11,7 @@ it, and what the payer says it paid.
 | `GET /bff/v0/coverage/{id}`              | Reads one                                         | `coverage.read`  |
 | `PATCH /bff/v0/coverage/{id}`            | Corrects one                                      | `coverage.write` |
 | `POST /bff/v0/coverage/{id}/eligibility` | Whether it covers a day                           | `coverage.read`  |
-| `GET /bff/v0/charges`                    | The fee sheet                                     | `charge.read`    |
+| `GET /bff/v0/charges`                    | The fee sheet, and what nobody has billed         | `charge.read`    |
 | `POST /bff/v0/charges`                   | Records a charge                                  | `charge.write`   |
 | `GET /bff/v0/charges/{id}`               | Reads one                                         | `charge.read`    |
 | `PATCH /bff/v0/charges/{id}`             | Corrects one                                      | `charge.write`   |
@@ -29,7 +29,7 @@ it, and what the payer says it paid.
 | `POST /bff/v0/remittances`               | Records one with its lines                        | `payment.write`  |
 | `GET /bff/v0/remittances/{id}`           | Reads one                                         | `payment.read`   |
 | `PATCH /bff/v0/remittances/{id}`         | Corrects one                                      | `payment.write`  |
-| `POST /bff/v0/remittances/{id}/parse`    | Counts the lines that still need a claim          | `payment.write`  |
+| `POST /bff/v0/remittances/{id}/parse`    | Counts the lines that somebody has to look at     | `payment.write`  |
 | `POST /bff/v0/remittances/{id}/post`     | Makes a payment of it                             | `payment.write`  |
 | `GET /bff/v0/remittances/{id}/lines`     | Its lines                                         | `payment.read`   |
 
@@ -44,7 +44,8 @@ Payments that patients make, statements and collections are in
   be connected.
 - **A policy that was entered by mistake is not answered about.** To say that it does not cover the day would
   mean that somebody had looked at it.
-- **A claim is checked before it is submitted.** So SUBMITTED always means that somebody has looked at it.
+- **A claim that is a draft here is checked before it is submitted.** So SUBMITTED means that somebody has looked at it.
+  Whoever records a claim that began somewhere else says themselves how far it is.
 - **There is one way from one state of a claim to the next,** for a button and for a message from a payer. A
   message cannot take a claim to where a person could not have taken it, and each step is added to the
   history. The claim itself only knows the state it is in, and whoever asks why the money has not come has
@@ -53,11 +54,24 @@ Payments that patients make, statements and collections are in
   (`statusSince`, `serviceDate`). Both are in every answer about a claim, so a list of claims is one question and
   not one for each row. A claim can come to the same state twice, and then the entry that was written last counts.
 - **A rejected claim was not decided on.** The payer could not read it. That is why it has no `adjudicatedAt`.
+- **What nobody has billed is one question.** `unbilledOnly=true` lists the charges that are open and in no claim that
+  stands. A claim that was voided or replaced does not stand. The charges of a visit that was cancelled or entered in
+  error stay open, and are not among them: nobody owes anything for such a visit. It takes `claim.read` as well, because
+  the answer says something about claims. The whole practice works on this list, so one closed account does not keep it
+  back: what is in such accounts is left out, and `leftOut` says how much that is. A list that names a patient or a visit is
+  refused as a whole all the same, because a number would be about one patient there.
 - **A remittance is posted once.** It is held while that happens. Of two people who post it at the same time
   one makes the payment, and the other is told that it is posted. The payment, its parts and the new state
   are written together or not at all.
 - **A line that pays nobody is left out and counted.** Nobody has found its claim, or the payer paid nothing
-  for it. It is somebody's work and no reason to keep the rest of the money waiting.
+  for it. It is no reason to keep the rest of the money waiting.
+- **What is somebody's work is said by one function,** `RemittanceLineAnswer::is_exception`: a line that nobody has
+  matched to a claim, that the payer refused, or for which it paid something else than expected. Parsing counts them, and
+  the page lists them. Such a line can have its claim, and is posted then like any other. What the payer allows and leaves
+  to the patient altogether is no exception, because nobody has to ask the payer about it.
+- **A remittance is worked on by somebody who can open every account in it.** Counting its lines and posting it move the
+  balance of everybody whom it names. Whoever only looks at the lines gets those they can open with
+  `leaveOutClosed=true`, and `leftOut` says how many more there are.
 - **A payer can take back what it has paid.** The line for it has every amount below nothing. When a remittance takes
   back more than it pays, nothing arrives: it is recorded with a total of 0.
 - **A payment is never smaller than what is handed out of it.** It is as much as the remittance says, or as its

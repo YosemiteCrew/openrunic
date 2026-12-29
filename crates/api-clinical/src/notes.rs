@@ -122,6 +122,7 @@ impl Rules for NoteChange {}
 #[serde(rename_all = "camelCase")]
 pub struct Seen {
     /// The `updatedAt` of the note as it was read. When somebody has changed it since then, nothing is done.
+    /// Without it nothing is compared.
     pub unchanged_since: Option<Instant>,
 }
 
@@ -485,7 +486,7 @@ async fn sign(
     let signature = json!({
         "state": signed,
         "signedAt": caller.now(),
-        "signedById": caller.user()?,
+        "signedById": caller.user().await?,
         "lockedAt": caller.now(),
     });
     Ok(Json(caller.update(note, &signature).await?.into()))
@@ -501,7 +502,7 @@ async fn cosign(caller: &mut Caller, Id(id): Id) -> Result<Json<NoteAnswer>, Pro
         let why = "This clinical note does not require a cosignature.";
         return Err(Problem::conflict(why));
     };
-    if caller.staff() != Some(cosigner) {
+    if caller.staff().await? != Some(cosigner) {
         let refused = Event {
             action: "authorisation.denied",
             target: ClinicalNote::NAME,
@@ -511,7 +512,8 @@ async fn cosign(caller: &mut Caller, Id(id): Id) -> Result<Json<NoteAnswer>, Pro
             metadata: json!({ "reason": "cosigner" }),
         };
         let why = "Only the assigned cosigner may cosign this clinical note.";
-        return Err(caller.refuse(refused, Problem::forbidden(why)));
+        let problem = Problem::forbidden(why).for_reason("cosigner");
+        return Err(caller.refuse(refused, problem));
     }
     if note.cosigned_at.is_some() {
         // The same person again: they did not see the answer to the first time, or could not tick off the
@@ -566,7 +568,7 @@ async fn amend(
     transition("clinical note", note.state, amended, amendable)?;
     let addendum = Added {
         new,
-        author_id: caller.user()?,
+        author_id: caller.user().await?,
         signed_at: caller.now(),
     };
     let note = caller.update(note, &json!({ "state": amended })).await?;

@@ -3,7 +3,7 @@
 
 use openrunic_api_core::{
     About, Actor, Body, Caller, Change, Created, Direction, Id, Json, Kind, Method, Page, Paging,
-    Permission, Problem, Query, Resource, Route, needs, transition,
+    Permission, Problem, Query, Resource, Route, inbox, needs, transition,
 };
 use openrunic_database::{
     Filter,
@@ -297,7 +297,8 @@ pub(crate) fn routes() -> Vec<Route> {
                 summary: "Complete a form submission.",
                 description: "IN_PROGRESS becomes COMPLETED, stamping when it was completed, which \
                               a completed submission must record. When a patient does it, they have \
-                              filled it in, and it was now.",
+                              filled it in, and it was now, and the form waits in the inbox of the \
+                              practice until somebody has read it.",
                 answers: as_it_is,
             },
         )
@@ -360,20 +361,24 @@ async fn read(caller: &mut Caller, Id(id): Id) -> Result<Json<SubmissionAnswer>,
     Ok(Json(caller.read::<FormSubmission>(id).await?.into()))
 }
 
-/// Whether it is a patient who is asking, and then only as long as they keep to what is theirs: the answers to a form of
-/// the portal. `more` is whether they have said anything else about it.
+/// The form when it is a patient who is asking, and then only as long as they keep to what is theirs: the answers to a
+/// form of the portal. `more` is whether they have said anything else about it. For the staff it is nothing.
 ///
 /// Patients and staff have the same permission, because both write answers with it. Without this a patient could write
 /// into what a clinician has taken down, or say that a clinician did.
-async fn is_a_patient(caller: &mut Caller, form: Uuid, more: bool) -> Result<bool, Problem> {
+async fn of_a_patient(
+    caller: &mut Caller,
+    form: Uuid,
+    more: bool,
+) -> Result<Option<FormDefinition>, Problem> {
     if !caller.principal().is_patient() {
-        return Ok(false);
+        return Ok(None);
     }
     let form = caller.find::<FormDefinition>(form).await?;
-    if form.is_some_and(|form| form.bind_to == FormBinding::Portal) && !more {
-        return Ok(true);
+    match form.filter(|form| form.bind_to == FormBinding::Portal && !more) {
+        Some(form) => Ok(Some(form)),
+        None => Err(for_the_staff(caller)),
     }
-    Err(for_the_staff(caller))
 }
 
 fn for_the_staff(caller: &mut Caller) -> Problem {
@@ -412,7 +417,7 @@ async fn begin(
         || new.completed_at.is_some()
         || new.status.or(begun) != begun
         || is_by_others(new.completed_by_type, new.completed_by_user_id);
-    if is_a_patient(caller, form.id, more).await? {
+    if of_a_patient(caller, form.id, more).await?.is_some() {
         // It would say that the staff has filled it in otherwise.
         new.completed_by_type
             .get_or_insert(FormCompletedByType::Patient);
@@ -456,7 +461,7 @@ async fn edit(
     let more = change.status.is_some()
         || change.encounter_id.is_some()
         || is_by_others(change.completed_by_type, change.completed_by_user_id);
-    is_a_patient(caller, submission.form_definition_id, more).await?;
+    of_a_patient(caller, submission.form_definition_id, more).await?;
     if let Some(Withdrawn::EnteredInError) = change.status {
         step(&submission, FormSubmissionStatus::EnteredInError)?;
     }
@@ -485,7 +490,8 @@ async fn complete(
     let mut by = completion.completed_by_type;
     let more =
         completion.completed_at.is_some() || is_by_others(by, completion.completed_by_user_id);
-    if is_a_patient(caller, submission.form_definition_id, more).await? {
+    let form = of_a_patient(caller, submission.form_definition_id, more).await?;
+    if form.is_some() {
         by.get_or_insert(FormCompletedByType::Patient);
     }
     let completed = FormSubmissionStatus::Completed;
@@ -496,7 +502,11 @@ async fn complete(
         "completedByType": by,
         "completedByUserId": completion.completed_by_user_id,
     });
-    Ok(Json(caller.update(submission, &change).await?.into()))
+    let sent = caller.update(submission, &change).await?;
+    if let Some(form) = form {
+        inbox::patient_sent_in(caller, &sent, &form.title).await?;
+    }
+    Ok(Json(sent.into()))
 }
 
 /// A signature has a name, and it is that of whoever is asking, as in the audit trail. Patients sign in the
@@ -518,7 +528,7 @@ async fn sign(
     let patient = Uuid::try_parse(&who.subject).ok();
     let signer = match patient.filter(|_| who.actor == Actor::Patient) {
         Some(patient) => patient,
-        None => caller.user()?,
+        None => caller.user().await?,
     };
     let change = json!({
         "status": signed,

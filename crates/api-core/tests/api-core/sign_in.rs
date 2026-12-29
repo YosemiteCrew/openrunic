@@ -20,7 +20,7 @@ use aws_lc_rs::{
         RSA_PKCS1_SHA512, RSA_PSS_SHA256, RsaEncoding, RsaKeyPair,
     },
 };
-use axum::{Router, http::StatusCode, routing};
+use axum::{Router, http::StatusCode, response::Redirect, routing};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use openrunic_api_core::{
     Actor, Caller, Issuer, Json, Method, Principal, Problem, Route, Server, SignIn, listen,
@@ -524,6 +524,7 @@ async fn a_patient_is_confined_to_the_chart_the_token_names() {
     // Without a chart it could only mean everybody's.
     for differs in [
         json!({ "scope": "patient/Observation.rs" }),
+        json!({ "scope": "patient/Observation.rs?category=laboratory" }),
         json!({ "scope": "patient/Observation.rs", "patient": "testina" }),
         json!({ "scope": "user/Observation.rs", "patient": PATIENT, "actor_type": "patient" }),
         json!({ "scope": "user/Observation.rs", "patient": PATIENT, "roles": "patient-portal" }),
@@ -714,6 +715,35 @@ async fn a_provider_that_does_not_answer_is_not_the_fault_of_whoever_signs_in() 
         reason.to_lowercase().contains("connection refused"),
         "{reason}"
     );
+}
+
+#[tokio::test]
+async fn keys_that_have_moved_are_fetched_from_there_unless_that_is_outside_without_https() {
+    let (provider, signer, _) = provider().await;
+    let token = signer.token("RS256", "first", &claims(json!({})));
+    let moved_to = async |there: &str| {
+        let there = Redirect::temporary(there);
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let address = format!("http://{}/keys", listener.local_addr().unwrap());
+        let answer = routing::get(async move || there.clone());
+        let routes = Router::new().route("/keys", answer);
+        tokio::spawn(listen(routes, listener, pending()));
+        Provider {
+            address,
+            asked: Arc::default(),
+            says: Arc::default(),
+        }
+    };
+    let moved = moved_to(&provider.address).await;
+    assert!(who(&moved.sign_in(), &token).await.is_some());
+    assert_eq!(provider.asked(), 1);
+
+    let moved = moved_to("http://id.example.invalid/keys").await;
+    let problem = moved.sign_in().who(&token, now()).await.unwrap_err();
+    let why = problem.source().unwrap().to_string();
+    let begins = format!("JWKS request to {} failed: ", moved.address);
+    let ends = ": it leads outside without https";
+    assert!(why.starts_with(&begins) && why.ends_with(ends), "{why}");
 }
 
 /// A provider can take ten seconds to not answer. One after the other, the third of those who came

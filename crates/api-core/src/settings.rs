@@ -5,6 +5,7 @@
 
 use std::{collections::BTreeSet, error::Error, fmt, ops::RangeInclusive, str::FromStr};
 
+use openrunic_schema::{Place, is_https_or_within};
 use url::Url;
 
 /// Finds what is written under a name.
@@ -70,6 +71,17 @@ impl<'a> Variables<'a> {
         Some(text)
     }
 
+    /// An address of the provider.
+    fn provider_url(&mut self, name: &'static str) -> Option<String> {
+        let text = self.text(name)?;
+        if !is_for_a_provider(&text) {
+            let what = "must be a URL that starts with https://, or with http:// on your own network: \
+                        a name without a dot, .local, .internal, a private address or this computer";
+            self.wrong(name, what);
+        }
+        Some(text)
+    }
+
     /// What is written there, between commas.
     #[must_use]
     pub fn list(&self, name: &str) -> Vec<String> {
@@ -96,6 +108,12 @@ impl<'a> Variables<'a> {
             Err(Misconfigured(self.wrong))
         }
     }
+}
+
+/// Whether the provider may be at this address. What it says there decides who somebody is, so nobody outside may read or
+/// change it on the way. In a practice it is often another container, and has no https there.
+pub(crate) fn is_for_a_provider(address: &str) -> bool {
+    is_https_or_within(address, Place::OwnNetwork)
 }
 
 /// What is wrong with the settings.
@@ -222,16 +240,22 @@ impl Settings {
         }
     }
 
-    /// What the log says about who may sign in, when it starts. Nothing in development, where the demo
-    /// tokens are what everybody expects.
+    /// What the log says at the start: who may sign in, and that the keys for it come over http from another computer,
+    /// if they do. Nothing in development, where the demo tokens are what everybody expects.
     #[must_use]
     pub fn announcement(&self) -> Option<String> {
         if self.mode == Mode::Development {
             return None;
         }
         Some(match &self.authority {
-            Authority::Issuer(Oidc { issuer, .. }) => {
-                format!("  openrunic-api: bearer tokens are verified against {issuer}\n")
+            Authority::Issuer(Oidc { issuer, keys, .. }) => {
+                let how = if is_https_or_within(keys, Place::ThisComputer) {
+                    ""
+                } else {
+                    "  openrunic-api: its keys (OIDC_JWKS_URI) come over http from another computer in \
+                     your own network\n"
+                };
+                format!("  openrunic-api: bearer tokens are verified against {issuer}\n{how}")
             }
             Authority::DemoTokens => BANNER.to_owned(),
         })
@@ -256,7 +280,7 @@ const BANNER: &str = "
 fn authority(variables: &mut Variables<'_>, mode: Mode) -> Authority {
     let issuer = variables.url("OIDC_ISSUER");
     let audience = variables.list("OIDC_AUDIENCE");
-    let keys = variables.url("OIDC_JWKS_URI");
+    let keys = variables.provider_url("OIDC_JWKS_URI");
     let clock_skew = variables.number("OIDC_CLOCK_SKEW_SECONDS", 0..=600, 60);
     let set = [issuer.is_some(), !audience.is_empty(), keys.is_some()];
     let demo = match variables.text("OPENRUNIC_AUTH_MODE").as_deref() {
@@ -295,7 +319,7 @@ fn authority(variables: &mut Variables<'_>, mode: Mode) -> Authority {
 /// there otherwise.
 fn launch(variables: &mut Variables<'_>, provider: bool) -> Option<Launch> {
     let names = ["OIDC_AUTHORIZATION_ENDPOINT", "OIDC_TOKEN_ENDPOINT"];
-    let [authorization, token] = names.map(|name| variables.url(name));
+    let [authorization, token] = names.map(|name| variables.provider_url(name));
     if authorization.is_some() != token.is_some() {
         let missing = if token.is_none() { names[1] } else { names[0] };
         let what = format!(

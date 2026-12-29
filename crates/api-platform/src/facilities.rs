@@ -135,6 +135,7 @@ impl Rules for FacilityDetails {
 #[serde(rename_all = "camelCase")]
 pub struct Seen {
     /// The `updatedAt` of the facility as it was read. When somebody has changed it since then, nothing is done.
+    /// Without it nothing is compared.
     pub unchanged_since: Option<Instant>,
 }
 

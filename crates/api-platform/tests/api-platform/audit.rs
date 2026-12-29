@@ -153,6 +153,29 @@ async fn the_trail_is_searched_for_what_somebody_did() {
     assert_eq!((everything.len(), usual.paging.page_size), (25, 25));
 }
 
+/// Every page that somebody reads is written down in the trail as well, and moves everything one further. Up to a
+/// number the trail stays as it is, so each entry stands on one page.
+#[tokio::test]
+async fn the_trail_can_be_read_page_by_page_up_to_a_number() {
+    let demo = practice().await;
+    let auditor = demo.signed_in_as("auditor");
+    let trail = demo.trail().await.unwrap();
+    let expected: Vec<_> = trail.iter().rev().map(|it| it.seq.to_string()).collect();
+    let newest = &expected[0];
+    let mut read = Vec::new();
+    for page in 1..=expected.len().div_ceil(2) {
+        let address = format!(
+            "{}?sort=seq&pageSize=2&page={page}&upToSeq={newest}",
+            path::AUDIT
+        );
+        read.extend(column(&auditor, &address, "seq").await);
+    }
+    assert!(read.len() > 2, "it is more than one page");
+    assert_eq!(read, expected);
+    let wrong = auditor.get(&format!("{}?upToSeq=last", path::AUDIT)).await;
+    assert_eq!(wrong.status, 400);
+}
+
 /// Whoever looks after one facility sees what was done there, and what was done at none. An entry about
 /// the other one does not exist for them.
 #[tokio::test]
@@ -207,6 +230,7 @@ async fn a_trail_that_nobody_has_touched_is_in_order() {
     let demo = practice().await;
     let auditor = demo.signed_in_as("auditor");
     let checked = entries(&demo).await;
+    let last = demo.trail().await.unwrap().pop().unwrap();
     let answer = auditor.get(path::VERIFICATION).await;
     let found: Value = told(&answer, 200);
     let tail = checked.to_string();
@@ -217,6 +241,7 @@ async fn a_trail_that_nobody_has_touched_is_in_order() {
             "complete": true,
             "checked": checked,
             "tailSeq": tail,
+            "tailHash": last.hash,
             "brokenAtSeq": null,
             "reason": null,
             "recorded": true,
@@ -261,6 +286,7 @@ async fn a_trail_without_an_entry_is_in_order() {
         complete: true,
         checked: 0,
         tail_seq: None,
+        tail_hash: None,
         broken_at_seq: None,
         reason: None,
         recorded: true,
@@ -287,6 +313,7 @@ async fn an_entry_that_does_not_belong_there_is_found() {
             complete: false,
             checked,
             tail_seq: None,
+            tail_hash: None,
             broken_at_seq: Some(entry.seq.to_string()),
             reason: Some(reason.to_owned()),
             recorded: true,
@@ -349,6 +376,7 @@ async fn a_wrong_entry_is_found_in_every_part_of_a_trail() {
             complete: false,
             checked: there,
             tail_seq: None,
+            tail_hash: None,
             broken_at_seq: Some(entry.seq.to_string()),
             reason: Some("prev-hash-mismatch".to_owned()),
             recorded: true,
@@ -384,6 +412,91 @@ async fn a_check_that_does_not_reach_the_end_says_so() {
         assert_eq!(found.tail_seq, Some(checked.to_string()));
         let noted = only_entry_since(&demo, there).await.metadata.unwrap();
         assert_eq!(noted["complete"], json!(complete));
+    }
+}
+
+/// A practice has a million entries within a year, and those after them are the ones of these days.
+#[tokio::test]
+async fn a_check_goes_on_where_the_last_one_has_ended() {
+    let there = entries(&practice().await).await;
+    let demo = checking(3, there - 2).await;
+    let auditor = demo.signed_in_as("auditor");
+    let check = async |after: &VerificationAnswer| -> VerificationAnswer {
+        let (seq, hash) = (&after.tail_seq, &after.tail_hash);
+        let address = format!(
+            "{}?afterSeq={}&afterHash={}",
+            path::VERIFICATION,
+            seq.as_ref().unwrap(),
+            hash.as_ref().unwrap()
+        );
+        told(&auditor.get(&address).await, 200)
+    };
+    let first: VerificationAnswer = told(&auditor.get(path::VERIFICATION).await, 200);
+    assert_eq!((first.checked, first.complete), (there - 2, false));
+    let second = check(&first).await;
+    // The two that were left, and the one about the first check.
+    assert_eq!((second.valid, second.complete), (true, true));
+    assert_eq!(second.checked, 3);
+    assert_eq!(second.tail_seq, Some((there + 1).to_string()));
+    let noted = demo.trail().await.unwrap().pop().unwrap();
+    assert_eq!(noted.metadata.unwrap()["afterSeq"], json!(first.tail_seq));
+
+    // Another entry has its number, or none has.
+    let at = |found: &VerificationAnswer| (found.broken_at_seq.clone(), found.reason.clone());
+    let another = VerificationAnswer {
+        tail_hash: Some("0".repeat(64)),
+        ..first.clone()
+    };
+    let found = check(&another).await;
+    assert_eq!(
+        (found.valid, found.complete, found.checked),
+        (false, false, 0)
+    );
+    assert_eq!(
+        at(&found),
+        (first.tail_seq.clone(), Some("hash-mismatch".to_owned()))
+    );
+    let gone = VerificationAnswer {
+        tail_seq: Some("1000000".to_owned()),
+        ..first.clone()
+    };
+    let found = check(&gone).await;
+    assert_eq!((found.valid, found.checked), (false, 0));
+    assert_eq!(
+        at(&found),
+        (gone.tail_seq, Some("seq-not-contiguous".to_owned()))
+    );
+
+    // It has its number and its hash, and does not say what it said when that hash was made.
+    let changed = smuggle(&demo, json!({})).await;
+    let changed = VerificationAnswer {
+        tail_seq: Some(changed.seq.to_string()),
+        tail_hash: Some(changed.hash),
+        ..first
+    };
+    let found = check(&changed).await;
+    assert_eq!((found.valid, found.checked), (false, 0));
+    assert_eq!(
+        at(&found),
+        (changed.tail_seq, Some("hash-mismatch".to_owned()))
+    );
+}
+
+#[tokio::test]
+async fn where_a_check_goes_on_takes_a_number_and_its_hash() {
+    let demo = practice().await;
+    let auditor = demo.signed_in_as("auditor");
+    let hash = "0".repeat(64);
+    for (given, missing) in [
+        ("afterSeq=1".to_owned(), "afterHash"),
+        (format!("afterHash={hash}"), "afterSeq"),
+    ] {
+        let address = format!("{}?{given}", path::VERIFICATION);
+        let expected = [
+            "`afterSeq` and `afterHash` are given together or not at all.".to_owned(),
+            format!("{missing}: is missing"),
+        ];
+        assert_eq!(refused(&auditor.get(&address).await, 422), expected);
     }
 }
 

@@ -2,7 +2,9 @@
 
 use std::{cmp::Reverse, collections::BTreeMap};
 
-use openrunic_api_core::{About, Caller, Json, Method, Permission, Problem, Query, Route, needs};
+use openrunic_api_core::{
+    About, Caller, Flag, Json, Method, Permission, Problem, Query, Route, needs,
+};
 use openrunic_collections::{Action, AgingBucket, DunningPolicy, age_balance};
 use openrunic_database::{
     Filter, Order,
@@ -25,6 +27,9 @@ use crate::{
 pub struct WorklistQuery {
     /// Only those for which this is to be done.
     pub action: Option<NextAction>,
+    /// Whether balances in closed accounts are left out and counted in `leftOut`. Without it one of them keeps the whole
+    /// list back, with a 404.
+    pub leave_out_closed: Option<Flag>,
 }
 
 /// What to do next about a balance.
@@ -67,11 +72,16 @@ pub enum AgeingBucket {
 
 /// The worklist, with the oldest debt first.
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Worklist {
     /// The balances on it.
     pub items: Vec<WorklistEntry>,
     /// How many there are.
     pub total: usize,
+    /// How many more there are on which something is owed, in accounts that are closed to whoever asks, whatever is to be
+    /// done about them. It is there when they were to be left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_out: Option<u64>,
 }
 
 /// A balance on the worklist.
@@ -105,6 +115,8 @@ pub struct WorklistEntry {
     pub last_payment_at: Option<Instant>,
     /// How much that was.
     pub last_payment_cents: Option<i32>,
+    /// In which currency it was, which need not be the one of the balance.
+    pub last_payment_currency: Option<String>,
 }
 
 impl WorklistEntry {
@@ -143,6 +155,7 @@ impl WorklistEntry {
             actionable_at,
             last_payment_at: paid.map(|payment| payment.received_at),
             last_payment_cents: paid.map(|payment| payment.amount_cents),
+            last_payment_currency: paid.map(|payment| payment.currency.clone()),
         }
     }
 }
@@ -173,7 +186,17 @@ async fn worklist(
 ) -> Result<Json<Worklist>, Problem> {
     let filter = Filter::default().is_one_of("status", SCHEDULED);
     let order = [Order::Rising("status"), Order::Rising("generatedAt")];
-    let statements: Vec<Statement> = caller.all(&filter, &order).await?;
+    let (statements, left_out) = caller
+        .all_open::<Statement>(&filter, &order, query.leave_out_closed)
+        .await?;
+    // A bill that was paid can keep its state for years. Nobody misses it in the list, so it is not counted.
+    let left_out = match left_out {
+        Some(_) => {
+            let owing = filter.after("balanceCents", 0);
+            caller.closed::<Statement>(&owing).await?
+        }
+        None => None,
+    };
     let paid = last_payments(caller, &statements).await?;
     let (policy, now) = (policy(), caller.now());
     let entries = statements.iter().map(|statement| {
@@ -185,7 +208,11 @@ async fn worklist(
     // Whoever works down the list gets to what is hardest to collect before what has only just come due.
     items.sort_by_key(|entry| Reverse(entry.days_overdue));
     let total = items.len();
-    Ok(Json(Worklist { items, total }))
+    Ok(Json(Worklist {
+        items,
+        total,
+        left_out,
+    }))
 }
 
 /// The last payment of everybody who owes something.

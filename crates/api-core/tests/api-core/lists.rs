@@ -30,7 +30,11 @@ async fn a_list_comes_in_pages_that_can_be_counted() {
     let person = demo.signed_in_as("clinician");
     let mut found = Vec::new();
     for (page, length) in [(1, 5), (2, 5), (3, 5), (4, 3), (5, 0), (u64::MAX, 0)] {
-        let paging = Paging { page, page_size: 5 };
+        let paging = Paging {
+            page,
+            page_size: 5,
+            ..Paging::default()
+        };
         let path = with_query(&all::<TerminologyCode>(), &paging).unwrap();
         let answer = rows::<TerminologyCode>(&person.get(&path).await);
         assert_eq!(

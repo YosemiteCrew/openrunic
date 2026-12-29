@@ -195,10 +195,12 @@ pub struct AppointmentQuery {
 | This one, if there is one                 | `caller.find::<T>(id)`                                           |
 | One page of those that match              | `caller.list::<T>(&filter, &order, paging)`                      |
 | All of them, when they are few            | `caller.all::<T>(&filter, &order)`, `caller.first`               |
+| The same without those in closed charts   | `caller.all_open::<T>(&filter, &order, leave_out_closed)`        |
 | Whether a closed site has more of them    | `caller.leaves_out::<T>(&filter)`                                |
 | What somebody owes, at whichever site     | `caller.across_sites::<T>(&filter, &order)`                      |
 | What belongs to them: lines of a claim    | `caller.parts(&claims, &order)`                                  |
 | One page of that: the addenda of a note   | `caller.page_of_parts(&note, &order, paging)`                    |
+| Those whose own patient is not closed     | `caller.open_parts::<_, T, Claim>(&remittance, column, &order)`  |
 | What they name: the product of a movement | `caller.named_by(&movements)`                                    |
 | This one, to change it                    | `caller.hold::<T>(id)`                                           |
 | All of those that match, to change them   | `caller.hold_all::<T>(&filter)`                                  |
@@ -229,6 +231,15 @@ it. A table that is not in it cannot be read.
   down. A filter that names a patient is asked about in the same way, also when nothing matches it or the
   page is past the last one. A row that is in nobody's chart is not asked about. For what somebody owes and who pays it the
   year does not count, because a bill can be paid long after the last visit: `Limits::of_an_account`.
+  One closed chart keeps back the whole page that it is on, because a page with a gap looks like a complete one. What a practice works
+  on together would be out of reach for almost everybody that way, so whoever asks with `leaveOutClosed=true` gets the
+  rows in open charts, and `leftOut` says how many more there are. Every list with a `Paging` does it. A question that
+  names a patient, or one thing in a chart such as a visit, is refused all the same: a number would be about one patient
+  there. Nobody has asked for the closed charts, so nothing is written down about them.
+- **The reason.** A refusal has a `reason` when it is not the role: `facility` for a site without a grant, `not-staff` and
+  `unknown-user` for something that only a member of staff can do, `cosigner` for a note that waits for somebody else,
+  `closed-accounts` for a remittance with accounts that somebody cannot open, `scope` for a token that is for some kinds
+  of records only. A page tells people by it what they have to ask for.
 - **One's own chart.** A patient in the portal finds their own rows, at whichever site they were written,
   and what the practice shares, such as its sites. Of everything else there is none. Of what is in their
   chart they find what is meant for them, whichever program they use: notes that are signed, results that
@@ -283,13 +294,16 @@ async fn correct(
   function has decided is still right. Whoever has to wait for a row for more than four seconds is
   told so with a 409. `None` leaves a column as it is, and `.emptying("column")` on the held row
   empties it.
-- **Who did it is `caller.user()?`, and when is `caller.now()`.** Neither is ever a field of a body. An
+- **Who did it is `caller.user().await?`, and when is `caller.now()`.** The practice has to have a user with the
+  number that the sign-in gave, or nothing is signed or written in that name. Neither is ever a field of a body. An
   addendum once took its author from there, and a page sent the author of the note: a correction by one
   clinician then stood under the name of another, for good. Which
   day that is at a site is `day_in(&site.timezone, caller.now())?`, and the site where somebody mainly
   works is `caller.main_site().await?`.
 - **A site has to be granted, and a patient has to be there.** Any other identifier that points at
-  nothing in the practice is a 422 that names the field.
+  nothing in the practice is a 422 that names the field. So is one that points into the chart of another
+  patient: a claim is for a visit of the patient whom it is about. The few columns that may do that are in
+  `limits.rs`, each with its reason. What an old row names already can be sent back with a change.
 - **A second one of what there can only be one of is a 409.** The sentence for it is in `limits.rs`.
 - **A change that moves a row into another chart needs a relationship there too.** Filing a document is
   the exception, and says so with `.filing()` on the held row.
@@ -460,7 +474,7 @@ When the server starts, and in the test that makes the document:
 On every request, before the function runs:
 
 - the token, the practice and the permissions,
-- that a token for single kinds of records, such as `user/Observation.rs`, is used under `/fhir`. Nothing else
+- that a token for some of the records only, such as `user/Observation.rs`, is used under `/fhir`. Nothing else
   can tell what kind of record it is asked for,
 - the identifier, the query and the body, against what is published,
 - how large the body is.
@@ -468,7 +482,7 @@ On every request, before the function runs:
 While it runs and after it:
 
 - the practice, the site and the patient of every row that is read or written,
-- that every identifier that is written points at something in the practice,
+- that whatever a row names is there in the practice, colleagues included, and not in the chart of another patient,
 - the entries in the audit trail, in the transaction of the change they are about,
 - how long it takes: half a minute from the beginning, and then everything is undone that was not kept
   before a service outside was asked,

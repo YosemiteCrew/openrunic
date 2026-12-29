@@ -106,13 +106,15 @@ pub struct Problem {
     /// What kind of problem it is.
     pub kind: Kind,
     /// The heading, when the usual one of the kind does not say enough.
-    pub title: Option<String>,
+    pub title: Option<&'static str>,
     /// What happened, for a person.
     pub detail: String,
     /// What is wrong with which field.
     pub issues: Vec<Issue>,
     /// What FHIR calls it, when that is not what it calls the kind.
     code: Option<&'static str>,
+    /// Which reason it has, when the kind has several.
+    reason: Option<&'static str>,
     /// What went wrong inside. For the log, never for the answer.
     cause: Option<Box<dyn Error + Send + Sync>>,
 }
@@ -141,6 +143,7 @@ impl Problem {
             detail: detail.into(),
             issues: Vec::new(),
             code: None,
+            reason: None,
             cause: None,
         }
     }
@@ -200,8 +203,8 @@ impl Problem {
         Self::new(Kind::NotImplemented, detail)
     }
 
-    /// 502: a service of somebody else did not do its part. What it said is for the log: it can hold
-    /// anything, a patient's data included.
+    /// 502: a service of somebody else did not do its part. The cause goes to the log, so give it codes and
+    /// never the words of the service: those can hold anything, a patient's data included.
     pub fn upstream(
         detail: impl Into<String>,
         cause: impl Into<Box<dyn Error + Send + Sync>>,
@@ -233,8 +236,8 @@ impl Problem {
 
     /// The same under another heading.
     #[must_use]
-    pub fn titled(mut self, title: impl Into<String>) -> Self {
-        self.title = Some(title.into());
+    pub fn titled(mut self, title: &'static str) -> Self {
+        self.title = Some(title);
         self
     }
 
@@ -243,6 +246,14 @@ impl Problem {
     #[must_use]
     pub fn coded(mut self, code: &'static str) -> Self {
         self.code = Some(code);
+        self
+    }
+
+    /// The same with the name of its reason, for a client that says different things about different ones. Whoever may not
+    /// open something because of the site it is at needs another site, and not another role.
+    #[must_use]
+    pub fn for_reason(mut self, reason: &'static str) -> Self {
+        self.reason = Some(reason);
         self
     }
 
@@ -258,9 +269,10 @@ impl Problem {
         let (status, title, _) = self.kind.facts();
         Document {
             kind: self.kind,
-            title: self.title.clone().unwrap_or_else(|| title.to_owned()),
+            title: self.title.unwrap_or(title).to_owned(),
             status: status.as_u16(),
             detail: self.detail.clone(),
+            reason: self.reason.map(str::to_owned),
             instance: instance.to_owned(),
             request_id: request_id.to_owned(),
             errors: self.issues.clone(),
@@ -364,6 +376,9 @@ pub struct Document {
     pub status: u16,
     /// What happened, for a person.
     pub detail: String,
+    /// Why, where the kind can have several reasons: `facility` when it is at a site without a grant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
     /// The path that was asked for.
     pub instance: String,
     /// The number of the request, which is in the log and in the audit trail too.
@@ -390,7 +405,11 @@ impl Error for Problem {
 /// database said.
 impl From<openrunic_database::Error> for Problem {
     fn from(error: openrunic_database::Error) -> Self {
-        let problem = if error.taken().is_some() {
+        let problem = if error.has_no_practice() {
+            // The number of the practice comes from the token and nowhere else.
+            let detail = "This sign-in is for a practice that openrunic does not have.";
+            Self::forbidden(detail).for_reason("practice")
+        } else if error.taken().is_some() {
             Self::conflict("There is one like it already.")
         } else if error.busy() {
             Self::busy()

@@ -1,12 +1,17 @@
 //! The codes a practice has loaded, and which of them count as what.
 
+use std::{env, fs, process::Command};
+
 use openrunic_api_platform::{
     path,
     terminology::{LookupAnswer, TerminologyCodeAnswer},
     value_sets::ValueSetAnswer,
 };
 use openrunic_database::tables::records::TerminologyCode;
+use openrunic_schema::json;
+use openrunic_terminology::{Concept, ContentHash, Format, load};
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use crate::support::{column, entries, only_entry_since, practice, refused, told};
 
@@ -81,6 +86,101 @@ async fn a_code_is_loaded_with_all_that_is_known_about_it() {
     assert_eq!(told::<TerminologyCodeAnswer>(&read, 200), changed);
     let answer = admin.patch(&address, &json!({ "code": "BP" })).await;
     assert_eq!(refused(&answer, 422)[1..], [": Unrecognized key: \"code\""]);
+}
+
+/// `cargo ops terminology verify --emit` writes what it has checked, one code to a line.
+#[tokio::test]
+async fn every_row_that_was_checked_for_loading_is_taken_as_it_was_written() {
+    let content = r#"{"code":"CIRC","display":"Diseases of the circulation"}
+{"code":"HTN","display":"Raised blood pressure","parentCode":"CIRC","isActive":false,"properties":{"chapter":9}}
+"#;
+    let manifest = json!({
+        "systemUri": SYSTEM,
+        "systemVersion": "2026",
+        "sourceName": "An invented publisher",
+        "sourceReleaseDate": "2026-08-19",
+        "contentHash": ContentHash::of(content.as_bytes()),
+        "attestation": {
+            "attestedBy": "A Person",
+            "attestedAt": "2026-08-19T00:00:00+00:00",
+            "licenceHeld": true,
+            "licenceStatement": "This deployment holds a licence for the invented code system.",
+        },
+    });
+    let system = load(manifest, content.as_bytes(), Format::Ndjson).unwrap();
+    let demo = practice().await;
+    let admin = demo.signed_in_as("admin");
+    for concept in &system.concepts {
+        let row = json::write(concept).unwrap();
+        let row: Value = serde_json::from_slice(&row).unwrap();
+        let answer = admin.post(path::TERMINOLOGY, &row).await;
+        let code: TerminologyCodeAnswer = told(&answer, 201);
+        let taken = Concept {
+            system: code.system,
+            code: code.code,
+            display: code.display,
+            version: code.version,
+            parent_code: code.parent_code,
+            is_active: code.is_active,
+            properties: code.properties,
+        };
+        assert_eq!(&taken, concept);
+    }
+}
+
+/// The guide for whoever loads a code system.
+const GUIDE: &str = include_str!("../../../../docs/terminology-loading.md");
+
+/// Whoever loads a thousand codes is stopped in the middle now and then, and has to be able to go on.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_guide_sends_every_row_and_goes_on_where_it_was_stopped() {
+    let demo = practice().await;
+    let address = demo.serve().await.unwrap();
+    let (_, commands) = GUIDE.split_once("```bash\nwhile").unwrap();
+    let (commands, _) = commands.split_once("```").unwrap();
+    let commands = format!("while{commands}").replace("http://localhost:4000", &address);
+    let folder = env::temp_dir().join(Uuid::new_v4().to_string());
+    fs::create_dir(&folder).unwrap();
+    let send = |role: &str, rows: &[Value]| {
+        let rows: String = rows.iter().map(|row| format!("{row}\n")).collect();
+        fs::write(folder.join("rows.ndjson"), rows).unwrap();
+        let mut shell = Command::new("sh");
+        shell.args(["-c", &commands]).current_dir(&folder);
+        let ran = shell.env("TOKEN", format!("token-of-{role}")).output();
+        String::from_utf8(ran.unwrap().stdout).unwrap()
+    };
+    let admin = demo.signed_in_as("admin");
+    let there = format!("{}?system={SYSTEM}&sort=code", path::TERMINOLOGY);
+    let row =
+        |code: &str, display: &str| json!({ "system": SYSTEM, "code": code, "display": display });
+    let odd = "\"Quoted\", 5 µg \\ day\tor $HOME, `date` and %s";
+    let mut rows = [row("1", odd), row("2", &"x".repeat(257)), row("3", "Third")];
+
+    // Where it stops, it shows the row and why that was not taken. Those after it have to wait.
+    for (role, stopped, status) in [("clinician", 0, " 403\n"), ("admin", 1, " 422\n")] {
+        let said = send(role, &rows);
+        assert!(said.starts_with(&rows[stopped].to_string()), "{said}");
+        assert!(said.ends_with(status), "{said}");
+    }
+    assert_eq!(column(&admin, &there, "display").await, [odd]);
+
+    rows[1] = row("2", "Second");
+
+    // Somebody else is loading the same code and may still think better of it. So it is not there yet.
+    let other = demo.open().await.unwrap();
+    let theirs = json!({ "system": SYSTEM, "code": "2", "display": "Theirs", "version": "" });
+    other.insert::<TerminologyCode>(&theirs).await.unwrap();
+    let said = send("admin", &rows);
+    assert!(said.starts_with(&rows[1].to_string()), "{said}");
+    assert!(said.ends_with(" 409\n"), "{said}");
+    drop(other);
+
+    assert_eq!(send("admin", &rows), "");
+    assert_eq!(
+        column(&admin, &there, "display").await,
+        [odd, "Second", "Third"]
+    );
+    fs::remove_dir_all(folder).unwrap();
 }
 
 /// The column takes any JSON, and the answer promises an object.

@@ -55,6 +55,10 @@ API takes the tokens of the demo practice, and there are vendors for prescriptio
 Everything that is wrong with them is said at once, by name and without the value, and then it does not start. Only
 what is wrong with those of the assistant stops nothing but the assistant, and the log says what it is.
 
+`OIDC_JWKS_URI`, `OIDC_AUTHORIZATION_ENDPOINT` and `OIDC_TOKEN_ENDPOINT` begin with `https://`, or with `http://` in the
+practice's own network: a name without a dot, `.local`, `.internal`, a private address or this computer. Outside
+development the log says at the start when the keys come over `http://` from another computer.
+
 `openrunic-api health` asks the server on the same computer whether it is ready and ends with 0 or 1.
 
 ## Images
@@ -103,7 +107,8 @@ settings, such as those of an assistant. What `api` can do besides is in the doc
   practice: a room of theirs leads nowhere, and somebody would find out with a patient waiting.
 - **The demo network takes no controlled substances.** So whoever works on the software sees how one is refused.
 - **Every call to a partner is in the log**, with what was asked, how long it took, what came of it and the number
-  of the request that made it, and nothing by which a patient could be known.
+  of the request that made it, and nothing by which a patient could be known. A call that is `unfinished` never came
+  to an end, and somebody has to find out what the partner has done.
 - **Whoever is being served when the program is told to stop gets an answer.** It takes no new requests, finishes
   those it has begun for up to half a minute, and ends. A container has to be given longer than that:
   `stop_grace_period` in `docker-compose.yml`. The program listens for the signal before it does anything else,

@@ -1,7 +1,7 @@
 //! Statements: what a patient is told they owe, how often they are reminded, and when that ends.
 
 use openrunic_api_core::{
-    About, Body, Caller, Change, Created, Direction, Held, Id, Json, MaybeBody, Method, Page,
+    About, Body, Caller, Change, Created, Direction, Flag, Held, Id, Json, MaybeBody, Method, Page,
     Paging, Permission, Problem, Query, Resource, Route, needs, transition,
 };
 use openrunic_collections::{Action, BalanceState, DunningPolicy, next_action};
@@ -31,6 +31,9 @@ pub struct StatementQuery {
     /// After which so many notices have gone out.
     #[schemars(range(min = 1, max = 12))]
     pub dunning_cycle: Option<i32>,
+    /// Whether anything is left to pay on it. On one that is settled for good nothing is, whatever amount it still has: it
+    /// was paid, taken back or written off. One that was paid through its account keeps its state and has no amount.
+    pub is_owed: Option<Flag>,
     /// Generated at this moment or later.
     pub from: Option<Instant>,
     /// Generated before this moment. So a day is from its midnight to the next one.
@@ -444,6 +447,15 @@ async fn list(
         .maybe_is("patientId", query.patient_id)
         .maybe_is("status", query.status)
         .maybe_is("dunningCycle", query.dunning_cycle)
+        .given(query.is_owed, |filter, is_owed| match is_owed {
+            Flag::True => filter
+                .after("balanceCents", 0)
+                .is_none_of("status", SETTLED),
+            Flag::False => filter.either([
+                Filter::default().within("balanceCents", None::<i32>, Some(1)),
+                Filter::default().is_one_of("status", SETTLED),
+            ]),
+        })
         .within("generatedAt", query.from, query.to);
     let order = match query.sort {
         StatementSort::GeneratedAt => query.order.of("generatedAt"),
@@ -589,12 +601,7 @@ async fn hold(
     MaybeBody(said): MaybeBody<HoldStatement>,
 ) -> Result<Json<StatementAnswer>, Problem> {
     let statement = caller.hold::<Statement>(id).await?;
-    let over = [
-        StatementStatus::Paid,
-        StatementStatus::Void,
-        StatementStatus::WrittenOff,
-    ];
-    if over.contains(&statement.status) {
+    if SETTLED.contains(&statement.status) {
         return Err(refused(&statement, "is not being chased"));
     }
     let on_hold = json!({ "holdUntil": said.until, "holdReason": said.reason });
@@ -622,6 +629,13 @@ fn refused(statement: &Statement, why: &str) -> Problem {
 /// generated, and every later one about a statement that was sent. All others are outcomes.
 pub(crate) const SCHEDULED: [StatementStatus; 2] =
     [StatementStatus::Generated, StatementStatus::Sent];
+
+/// The states in which nothing is left to pay, whatever amount the statement still has.
+const SETTLED: [StatementStatus; 3] = [
+    StatementStatus::Paid,
+    StatementStatus::Void,
+    StatementStatus::WrittenOff,
+];
 
 /// How the practice chases what it is owed.
 ///

@@ -71,6 +71,13 @@ Medicines and prescriptions are another group, and so is what is sent to an immu
   began, and one that was recorded like that can still be marked as entered in error.
 - **Recording something does not take a reason to open the chart.** Whoever types in what came by post does not
   look after the patient, and it must not be lost. Reading or changing it afterwards takes one.
+- **A refusal that becomes a dose loses its reason.** When a change says that the vaccine was given, the reason why it
+  was not is taken away, and so is one that comes with the same change.
+- **A problem that comes back loses the day on which it was over,** unless the same change says a new one. A chart that
+  has both would say of a problem that it is there and that it is not.
+- **What was said about a wrong value goes with it.** When a reading gets another value or another unit, the code that
+  called the old one high goes. With another number, code, or yes or no the code, the yes or no and the words that stood
+  beside the old one go as well. All of it stays when the change brings it.
 - **What nobody has said is not made up.** An allergy has no severity until somebody gives it one, and how
   dangerous it is has not been assessed, which is not the same as harmless.
 - **A number is kept as 0 only when it is 0.** A dose has three decimals in the database and a result six, and

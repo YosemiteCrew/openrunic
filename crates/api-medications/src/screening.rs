@@ -9,7 +9,7 @@ use openrunic_clinical_safety::{
     SafetyCapability, SafetyFinding, ScreenRequest,
 };
 use openrunic_database::tables::{
-    clinical::{AllergyCriticality, MedicationStatement},
+    clinical::{AllergyCriticality, MedicationRequest, MedicationStatement},
     registration::Patient,
 };
 use openrunic_schema::Rules;
@@ -36,6 +36,10 @@ pub struct MedicationToScreen {
     /// duplicate of itself.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub statement_id: Option<Uuid>,
+    /// Which prescription for the patient this is, when it is one of them already. It is not reported as a duplicate of
+    /// itself either.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prescription_id: Option<Uuid>,
 }
 
 impl Rules for MedicationToScreen {}
@@ -126,11 +130,15 @@ pub(crate) fn route() -> Route {
             tag: "medications",
             summary: "Screen a proposed medication before prescribing it.",
             description: "Compares a proposed medication against the patient's `ACTIVE` medication \
-                allergies and against the medicines on their `ACTIVE` medication list. Returns findings \
-                rather than refusing: a prescriber may knowingly prescribe against a recorded allergy, \
-                and refusing outright would be clinically wrong. `checked` and `notChecked` name the \
-                screens this build performs and the ones it does not, so an empty finding list reads as \
-                \"nothing found in these checks\" rather than as a clean bill.",
+                allergies and against the medicines they have at the moment. Those are the ones on their \
+                `ACTIVE` medication list, and the ones this practice has prescribed. A prescription counts \
+                while it is `SIGNED`, `TRANSMITTED`, `ACTIVE` or `ON_HOLD`, unless the list has said since \
+                then that the medicine is `COMPLETED`, `STOPPED` or `NOT_TAKEN`. An entry that ended before \
+                the prescription is about an earlier time and does not say so. Returns findings rather than \
+                refusing: a prescriber may knowingly prescribe against a recorded allergy, and refusing \
+                outright would be clinically wrong. `checked` and `notChecked` name the screens this build \
+                performs and the ones it does not, so an empty finding list reads as \"nothing found in \
+                these checks\" rather than as a clean bill.",
             answers: &[(
                 200,
                 "The findings, and what was and was not checked to produce them.",
@@ -140,7 +148,7 @@ pub(crate) fn route() -> Route {
     .says(400, "The request body is not valid.")
     .says(
         404,
-        "No such patient, or medication statement, in this organisation.",
+        "No such patient, medication statement or prescription in this organisation.",
     )
 }
 
@@ -151,19 +159,29 @@ async fn screen(
     // That nothing was found says something about the patient as well. So whoever asks has to look after
     // them, also when there is nothing in the chart to show.
     let patient = caller.read::<Patient>(medicine.patient_id).await?;
+    let belongs = |field, whose: Uuid| {
+        if whose == patient.id {
+            Ok(())
+        } else {
+            Err(Problem::invalid(field, "belongs to another patient"))
+        }
+    };
     if let Some(entry) = medicine.statement_id {
         let entry = caller.read::<MedicationStatement>(entry).await?;
-        if entry.patient_id != patient.id {
-            return Err(Problem::invalid(
-                "statementId",
-                "belongs to another patient",
-            ));
-        }
+        belongs("statementId", entry.patient_id)?;
+    }
+    if let Some(prescription) = medicine.prescription_id {
+        let prescription = caller.read::<MedicationRequest>(prescription).await?;
+        belongs("prescriptionId", prescription.patient_id)?;
     }
     let allergies = medicine_allergies(caller, patient.id).await?;
     // The list is read here and not sent along. Otherwise the answer would say that this was checked,
     // whether or not there had been anything to check it against.
-    let taken = current_medicines(caller, patient.id, medicine.statement_id).await?;
+    let itself: Vec<_> = [medicine.statement_id, medicine.prescription_id]
+        .into_iter()
+        .flatten()
+        .collect();
+    let taken = current_medicines(caller, patient.id, &itself).await?;
 
     let medicine = ProposedMedication {
         rxnorm_code: medicine.rxnorm_code,

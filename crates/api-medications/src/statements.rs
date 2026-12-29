@@ -3,7 +3,7 @@
 
 use openrunic_api_core::{
     Body, Caller, Change, Created, Direction, Id, Json, Page, Paging, Permission, Problem, Query,
-    Resource, Route,
+    Resource, Route, screening::Listed,
 };
 use openrunic_database::{
     Filter,
@@ -95,7 +95,8 @@ impl Rules for NewMedicationStatement {}
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MedicationStatementChange {
-    /// Whether they take it.
+    /// Whether they take it. When they do, or are going to, a last day that is over is taken away, unless one comes with
+    /// the change.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<MedicationStatementStatus>,
     /// How it was learned.
@@ -175,6 +176,24 @@ impl From<MedicationStatement> for MedicationStatementAnswer {
     }
 }
 
+impl Listed for MedicationStatementAnswer {
+    fn medicine(&self) -> (Option<&str>, &str) {
+        (self.rxnorm_code.as_deref(), &self.display)
+    }
+
+    fn status(&self) -> MedicationStatementStatus {
+        self.status
+    }
+
+    fn last_day(&self) -> Option<Day> {
+        self.effective_end
+    }
+
+    fn changed_at(&self) -> Instant {
+        self.updated_at
+    }
+}
+
 const STATEMENTS: Resource = Resource {
     path: path::STATEMENTS,
     one: "medication statement",
@@ -237,13 +256,36 @@ async fn report(
     Ok(Created::at(path::statement(statement.id), statement.into()))
 }
 
+/// Whether somebody takes a medicine, or is about to.
+#[must_use]
+pub const fn is_taken(status: MedicationStatementStatus) -> bool {
+    matches!(
+        status,
+        MedicationStatementStatus::Active | MedicationStatementStatus::Intended
+    )
+}
+
+/// Whether the last day of a medicine is over. On the day itself they still take it, unless they have stopped already.
+///
+/// To whoever reads the chart elsewhere an end means that it is over. So one that they take again does not keep a day
+/// like that.
+#[must_use]
+pub fn is_over(status: MedicationStatementStatus, last_day: Option<Day>, today: Day) -> bool {
+    last_day.is_some_and(|last| last < today || (last == today && !is_taken(status)))
+}
+
 async fn amend(
     caller: &mut Caller,
     Id(id): Id,
     Change(change): Change<MedicationStatementChange>,
 ) -> Result<Json<MedicationStatementAnswer>, Problem> {
-    let statement = caller.hold::<MedicationStatement>(id).await?;
+    let mut statement = caller.hold::<MedicationStatement>(id).await?;
     let is_coded = statement.rxnorm_code.is_some();
     keeps_its_name(is_coded, &statement.display, change.display.as_deref())?;
+    let goes_on = change.status.is_some_and(is_taken) && change.effective_end.is_none();
+    let (status, last_day) = (statement.status, statement.effective_end);
+    if goes_on && is_over(status, last_day, caller.now().day()) {
+        statement = statement.emptying("effectiveEnd");
+    }
     Ok(Json(caller.update(statement, &change).await?.into()))
 }

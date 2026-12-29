@@ -119,7 +119,7 @@ fn the_server_reads_every_question_the_apps_ask() {
     query_there_and_back::<AuditQuery>(&format!(
         "page=2&pageSize=50&order=asc&patientId={id}&actorId=a&action=b&targetType=c&targetId=d\
          &outcome=failure&breakglass=true&purposeOfUse=TREAT&from=2026-01-01T00:00:00.000Z\
-         &to=2027-01-01T00:00:00.000Z&sort=seq"
+         &to=2027-01-01T00:00:00.000Z&upToSeq=9007199254740993&sort=seq"
     ))
     .unwrap();
     query_there_and_back::<ReportQuery>(

@@ -10,9 +10,9 @@ use crate::{Capability, Feature};
 /// A call to a partner that did not end in an answer.
 ///
 /// Nothing in it is text that somebody wrote for the occasion. It has codes, numbers, the names of
-/// fields and references to items, so it can be logged as it is. A code comes from the adapter,
-/// which has to see to it that it is one and not the partner's own sentence with somebody's name in
-/// it.
+/// fields and references to items, so it can be logged as it is. A code comes from the adapter. What
+/// is none is replaced at the end of a call, and wherever a failure is printed, because it may be the
+/// partner's own sentence with somebody's name in it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AdapterError {
     /// The seam it happened at.
@@ -38,7 +38,8 @@ pub enum Failure {
     },
     /// The partner answered, and refused. It would refuse the same request again.
     Rejected {
-        /// The partner's own code. The adapter writes it in lower case with underscores.
+        /// The partner's own code. The adapter writes it in lower case with underscores, 64
+        /// characters at most. What is not written like that arrives as `not_a_code`.
         reason_code: String,
     },
     /// The partner decided about each item and not about the call.
@@ -96,7 +97,7 @@ pub struct ItemOutcome {
     pub item_ref: String,
     /// Whether the partner took it.
     pub accepted: bool,
-    /// Why it did not, in the partner's own code.
+    /// Why it did not, in the partner's own code, which is written as in [`Failure::Rejected`].
     pub reason_code: Option<String>,
 }
 
@@ -154,13 +155,55 @@ impl Failure {
     pub const fn is_retryable(&self) -> bool {
         matches!(self, Self::Timeout { .. } | Self::Unavailable { .. })
     }
+
+    /// The same failure, with `not_a_code` in the place of what is no code and `$` in the place of what
+    /// cannot be the name of a field.
+    ///
+    /// An adapter that hands on what the partner wrote does not notice it, and the sentence would stand
+    /// in the log. The reference of an item stays as it is, because the caller finds its item by that.
+    pub(crate) fn in_codes(mut self) -> Self {
+        let code = |text: &mut String| {
+            let fits = |sign| matches!(sign, b'a'..=b'z' | b'0'..=b'9' | b'_');
+            replace_unless(text, 64, fits, "not_a_code");
+        };
+        let field = |text: &mut String| {
+            let fits = |sign: u8| sign.is_ascii_alphanumeric() || b"._$".contains(&sign);
+            replace_unless(text, 128, fits, "$");
+        };
+        match &mut self {
+            Self::Rejected { reason_code } => code(reason_code),
+            Self::Partial { outcomes } => {
+                let refused = outcomes
+                    .iter_mut()
+                    .filter_map(|item| item.reason_code.as_mut());
+                refused.for_each(code);
+            }
+            Self::InvalidRequest { issue_paths }
+            | Self::MalformedResponse { issue_paths }
+            | Self::Misconfigured { issue_paths, .. } => issue_paths.iter_mut().for_each(field),
+            Self::Timeout { .. }
+            | Self::Unauthorized { .. }
+            | Self::UnsupportedOperation { .. }
+            | Self::Unavailable { .. } => {}
+        }
+        self
+    }
+}
+
+/// Puts something else in the place of a text that is empty, longer than this, or has any other sign in it.
+fn replace_unless(text: &mut String, longest: usize, fits: fn(u8) -> bool, instead: &str) {
+    if !(1..=longest).contains(&text.len()) || !text.bytes().all(fits) {
+        instead.clone_into(text);
+    }
 }
 
 impl fmt::Display for Failure {
     /// The kind, and after it whatever codes, names and numbers there are.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.kind())?;
-        match self {
+        // The failure of an adapter that does not even start comes from no call, so nobody has looked at
+        // its codes yet.
+        match &self.clone().in_codes() {
             Self::Timeout { after_ms } => write!(f, " after {after_ms}ms"),
             Self::Rejected { reason_code } => write!(f, " ({reason_code})"),
             Self::Partial { outcomes } => {

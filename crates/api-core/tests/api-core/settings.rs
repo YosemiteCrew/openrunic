@@ -14,6 +14,10 @@ const PROVIDER: [(&str, &str); 3] = [
     ("OIDC_JWKS_URI", "https://id.example.org/practice/keys"),
 ];
 
+/// What is said about an address at which the provider cannot be asked.
+const NOT_A_PROVIDER: &str = "must be a URL that starts with https://, or with http:// on your own network: a name \
+                              without a dot, .local, .internal, a private address or this computer";
+
 /// The settings, or everything that is wrong with them.
 fn read(set: &[(&str, &str)]) -> Result<Settings, String> {
     let set: HashMap<_, _> = set.iter().copied().collect();
@@ -160,7 +164,7 @@ fn everything_that_is_wrong_is_said_at_once_and_never_the_value() {
             "must be a postgres:// or postgresql:// connection string",
         ),
         ("OIDC_ISSUER", url),
-        ("OIDC_JWKS_URI", url),
+        ("OIDC_JWKS_URI", NOT_A_PROVIDER),
         (
             "OIDC_CLOCK_SKEW_SECONDS",
             "must be a whole number from 0 to 600",
@@ -261,6 +265,37 @@ fn a_program_can_only_be_started_from_a_chart_with_both_addresses_and_a_provider
     );
 }
 
+/// Everybody's token is judged by what the provider says there, and other programs send people to the other two.
+#[test]
+fn a_provider_is_reached_over_https_or_in_the_own_network() {
+    let names = [
+        "OIDC_JWKS_URI",
+        "OIDC_AUTHORIZATION_ENDPOINT",
+        "OIDC_TOKEN_ENDPOINT",
+    ];
+    for (address, is_one) in [
+        ("https://id.example.org/there", true),
+        ("https://localhost:8443/there", true),
+        ("http://localhost:8080/there", true),
+        ("http://127.0.0.1:8080/there", true),
+        ("http://[::1]:8080/there", true),
+        // Another container, which is where it is most often when it has no https.
+        ("http://identity:8080/there", true),
+        ("http://id.internal/there", true),
+        ("http://10.0.0.5/there", true),
+        ("http://id.example.org/there", false),
+        ("http://localhost.example.org/there", false),
+        ("http://192.0.2.7/there", false),
+        ("ftp://localhost/there", false),
+        ("localhost:8080/there", false),
+        ("id.example.org/there", false),
+    ] {
+        let said = practice(&names.map(|name| (name, address))).err();
+        let expected = (!is_one).then(|| wrong(&names.map(|name| (name, NOT_A_PROVIDER))));
+        assert_eq!(said, expected, "{address}");
+    }
+}
+
 #[test]
 fn a_website_is_named_the_way_a_browser_names_it() {
     for (written, read) in [
@@ -311,6 +346,26 @@ fn the_log_says_who_may_sign_in_unless_everybody_expects_it() {
     );
     let development = [DATABASE, ("OPENRUNIC_ENV", "development")];
     assert_eq!(read(&development).ok().unwrap().announcement(), None);
+}
+
+#[test]
+fn the_log_says_when_the_keys_come_over_http_from_another_computer() {
+    let who =
+        "  openrunic-api: bearer tokens are verified against https://id.example.org/practice\n";
+    let how = "  openrunic-api: its keys (OIDC_JWKS_URI) come over http from another computer in your own \
+               network\n";
+    for (keys, is_said) in [
+        ("https://id.example.org/keys", false),
+        ("https://identity:8443/keys", false),
+        ("http://127.0.0.1:8080/keys", false),
+        ("http://localhost:8080/keys", false),
+        ("http://identity:8080/keys", true),
+        ("http://10.0.0.5/keys", true),
+    ] {
+        let settings = practice(&[("OIDC_JWKS_URI", keys)]).ok().unwrap();
+        let expected = [who, how][..=usize::from(is_said)].concat();
+        assert_eq!(settings.announcement(), Some(expected), "{keys}");
+    }
 }
 
 #[test]

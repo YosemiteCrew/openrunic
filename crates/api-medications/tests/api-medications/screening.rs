@@ -11,7 +11,7 @@ use openrunic_database::tables::clinical::{
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::support::{detail, entries, patient_of, stranger_to_all, with};
+use crate::support::{detail, entries, patient_of, prescribed, stranger_to_all, with};
 
 /// Somebody who must not have penicillin.
 async fn allergic(demo: &Demo, person: &Person<'_>) -> (Uuid, AllergyIntolerance) {
@@ -220,6 +220,35 @@ async fn an_entry_of_the_list_is_no_duplicate_of_itself() {
     // There is another one now, and that is worth a warning.
     takes(&demo, patient, known).await;
     assert_eq!(screened(&clinician, renamed).await.findings.len(), 1);
+}
+
+/// A medicine that was prescribed here is on its way to the patient, whether or not anybody has put it on the list.
+#[tokio::test]
+async fn what_the_practice_has_prescribed_is_found_as_well_and_is_no_duplicate_of_itself() {
+    let demo = Demo::new(routes()).await.unwrap();
+    let clinician = demo.signed_in_as("clinician");
+    let patient = patient_of(&demo, &clinician).await;
+    let sent = json!({ "status": "TRANSMITTED" });
+    let amoxicillin = prescribed(&demo, patient, sent.clone()).await;
+    let again =
+        json!({ "patientId": patient, "rxnormCode": "308189", "display": "Amoxicillin 500 mg" });
+    let answer = screened(&clinician, again.clone()).await;
+    assert!(answer.requires_acknowledgement);
+    let [finding] = answer.findings.try_into().unwrap();
+    assert_eq!(finding.kind, FindingKind::Code);
+    let message = "Amoxicillin 500 mg duplicates Amoxicillin 500 mg oral capsule, which this patient is already \
+        taking or has been prescribed.";
+    assert_eq!(finding.message, message);
+
+    let itself = with(again, json!({ "prescriptionId": amoxicillin.id }));
+    assert_eq!(screened(&clinician, itself.clone()).await.findings, []);
+    let somebody_else = patient_of(&demo, &clinician).await;
+    let theirs = prescribed(&demo, somebody_else, sent).await;
+    for (prescription, status) in [(theirs.id, 422), (Uuid::now_v7(), 404)] {
+        let mixed_up = with(itself.clone(), json!({ "prescriptionId": prescription }));
+        let answer = clinician.post(path::SCREEN, &mixed_up).await;
+        assert_eq!(answer.status, status, "{answer}");
+    }
 }
 
 #[tokio::test]

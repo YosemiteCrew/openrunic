@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use jiff::SignedDuration;
 use openrunic_database::{
-    Error, Filter, Practice,
+    Error, Filter, Order, Practice,
     tables::{
         care::{CareTeam, CareTeamParticipant, CareTeamStatus},
         clinical::{Encounter, EncounterStatus},
@@ -134,7 +134,7 @@ impl Reader<'_> {
         };
         match reason {
             Reason::BreakGlass => {
-                let grants = of_these.is("userId", user).after("expiresAt", self.now);
+                let grants = self.emergencies(user, of_these);
                 practice
                     .values::<BreakGlassGrant, _>("patientId", &grants)
                     .await
@@ -170,6 +170,22 @@ impl Reader<'_> {
             }
             Reason::OwnRecord | Reason::FacilityActivity | Reason::Account => Ok(Vec::new()),
         }
+    }
+
+    /// What they wrote when they declared the emergency that opens this chart.
+    pub async fn said(&self, practice: &Practice, chart: Uuid) -> Result<Option<String>, Error> {
+        let Some(user) = self.user else {
+            return Ok(None);
+        };
+        let grants = self.emergencies(user, Filter::default().is("patientId", chart));
+        let newest = [Order::Falling("grantedAt")];
+        let grants: Vec<BreakGlassGrant> = practice.list(&grants, &newest, 0..1).await?;
+        Ok(grants.into_iter().next().map(|grant| grant.reason))
+    }
+
+    /// The emergencies among these that this person has declared and that have not ended.
+    fn emergencies(&self, user: Uuid, of_these: Filter) -> Filter {
+        of_these.is("userId", user).after("expiresAt", self.now)
     }
 
     /// Those who have been to one of the reader's sites since then, or are booked there.

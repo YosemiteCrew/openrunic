@@ -18,6 +18,11 @@ pub struct Paging {
     #[serde(default = "usual")]
     #[schemars(range(min = 1, max = 100))]
     pub page_size: u32,
+    /// Whether rows in closed charts or accounts are left out and counted in `leftOut`. Without it one of them keeps the
+    /// whole page back, with a 404. A question that names a patient, or something in one chart such as a visit, is kept back all the
+    /// same. A list that nobody has to look after anybody for, such as the appointments, takes no notice of this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leave_out_closed: Option<Flag>,
 }
 
 const fn first() -> u64 {
@@ -33,6 +38,7 @@ impl Default for Paging {
         Self {
             page: first(),
             page_size: usual(),
+            leave_out_closed: None,
         }
     }
 }
@@ -98,11 +104,16 @@ impl From<bool> for Flag {
 
 /// One page of a list.
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Page<T> {
     /// The rows on it.
     pub data: Vec<T>,
     /// Which page it is, and of how many.
     pub page: Pages,
+    /// How many more rows there are in charts that are closed to whoever asks. It is there when they were to be left out,
+    /// and only for a list where one of them would have kept the others back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_out: Option<u64>,
 }
 
 /// Which page this is, and of how many.
@@ -125,7 +136,9 @@ pub struct Pages {
 impl<T> Page<T> {
     /// One page of a list that has this many rows altogether.
     pub(crate) fn new(data: Vec<T>, paging: Paging, total: u64) -> Self {
-        let Paging { page, page_size } = paging;
+        let Paging {
+            page, page_size, ..
+        } = paging;
         let total_pages = total.div_ceil(page_size.max(1).into()).max(1);
         Self {
             data,
@@ -135,6 +148,7 @@ impl<T> Page<T> {
                 total,
                 total_pages,
             },
+            left_out: None,
         }
     }
 
@@ -145,8 +159,8 @@ impl<T> Page<T> {
     pub fn whole(data: Vec<T>, room: u32) -> Self {
         let rows = u32::try_from(data.len()).unwrap_or(u32::MAX);
         let paging = Paging {
-            page: first(),
             page_size: rows.max(room),
+            ..Paging::default()
         };
         Self::new(data, paging, rows.into())
     }
@@ -156,6 +170,7 @@ impl<T> Page<T> {
         Page {
             data: self.data.into_iter().map(turn).collect(),
             page: self.page,
+            left_out: self.left_out,
         }
     }
 }

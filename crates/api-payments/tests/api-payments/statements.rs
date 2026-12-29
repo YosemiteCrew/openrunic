@@ -272,6 +272,55 @@ async fn statements_are_found_by_what_became_of_them_and_when_they_were_generate
     );
     let until = "from=2001-01-01T00:00:00Z&to=2001-01-12T09:00:00Z";
     assert_eq!(found(until).await, [first], "and the last one does not");
+
+    // One that was settled through its account keeps its state, and so does one on which the practice owes something. One
+    // that has come to an end keeps its amount.
+    for (balance, status, state) in [
+        (1, "DRAFT", "true"),
+        (1, "SENT", "true"),
+        (0, "SENT", "false"),
+        (-5, "SENT", "false"),
+        (1, "PAID", "false"),
+        (1, "VOID", "false"),
+        (1, "WRITTEN_OFF", "false"),
+    ] {
+        let change = json!({ "balanceCents": balance, "status": status });
+        alter::<Statement>(&demo, &Filter::default().is("id", first), change).await;
+        for asked in ["true", "false"] {
+            let mut expected = vec![first];
+            expected.retain(|_| asked == state);
+            if asked == "true" {
+                expected.push(second);
+            }
+            let query = format!("{that_month}&isOwed={asked}");
+            assert_eq!(found(&query).await, expected, "{balance} {status} {asked}");
+        }
+    }
+}
+
+/// A hold until the end of the year 9999 means for ever, and is later than the last moment there is.
+#[tokio::test]
+async fn a_balance_that_is_on_hold_for_ever_is_listed_with_the_others() {
+    let demo = practice().await;
+    let patient = patient(&demo).await;
+    let biller = demo.signed_in_as("biller");
+    let for_ever = json!({ "holdUntil": "9999-12-31T23:59:59.999", "holdReason": "Disputed." });
+    let held = sent(&demo, patient, 60, for_ever).await;
+    let other = sent(&demo, patient, 30, json!({})).await;
+
+    let list = format!("{}?patientId={patient}", path::STATEMENTS);
+    let answer = biller.get(&list).await;
+    assert_eq!(answer.status, 200, "{answer}");
+    let page: Page<StatementAnswer> = answer.json().unwrap();
+    let expected = [held.clone(), other].map(StatementAnswer::from);
+    assert_eq!(page.data, expected);
+    let last = "9999-12-30T22:00:00.999Z";
+    assert_eq!(json!(page)["data"][0]["holdUntil"], last);
+
+    let by_mail = json!({ "deliveredVia": "EMAIL" });
+    let answer = biller.post(&path::send_notice(held.id), &by_mail).await;
+    let sentence = format!("This balance is on hold until {last}.");
+    assert_eq!(refusal(&answer), (409, sentence, vec![]));
 }
 
 #[tokio::test]

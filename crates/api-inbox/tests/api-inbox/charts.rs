@@ -233,6 +233,10 @@ async fn what_another_practice_has_is_not_there() {
         .post(&path::supersede_document(own), &replaced)
         .await;
     assert_eq!(refused(&answer, 404), "No such document.");
+    let answered = json!({ "body": "Mine", "taskId": pile.tasks[0] });
+    let own = thread(&demo, json!({})).await.id;
+    let answer = clinician.post(&path::messages(own), &answered).await;
+    assert_eq!(refused(&answer, 404), "No such task.");
 
     let there: BTreeSet<_> = doors.iter().map(|door| door.id).collect();
     for list in [path::DOCUMENTS, path::TASKS, path::THREADS] {
@@ -317,6 +321,49 @@ async fn one_chart_that_is_not_open_keeps_a_whole_page_back() {
         .filter(|entry| entry.action == "phi.read")
         .count();
     assert_eq!(read, 6);
+}
+
+/// What a patient sends in is in the inbox of everybody, and nobody looks after every patient.
+#[tokio::test]
+async fn an_inbox_can_do_without_closed_charts_and_says_how_much_is_in_them() {
+    let demo = practice().await;
+    let newcomer = newcomer(&demo).await;
+    let clinician = demo.signed_in_as("clinician");
+    let inbox = format!("{}?inboxFor={}&pageSize=100", path::TASKS, clinician.user);
+    let without = format!("{inbox}&leaveOutClosed=true");
+    let open: Page<Value> = told(&clinician.get(&inbox).await, 200);
+    // Without any there is nothing to leave out, and that is said as well.
+    let found: Value = told(&clinician.get(&without).await, 200);
+    assert_eq!(
+        (&found["data"], &found["leftOut"]),
+        (&json!(open.data), &json!(0))
+    );
+
+    let hers = task(&demo, json!({ "patientId": newcomer })).await;
+    let refusal = clinician.get(&inbox).await;
+    assert_eq!(refused(&refusal, 404), "No such patient.");
+    let before = demo.trail().await.unwrap().len();
+    let found: Value = told(&clinician.get(&without).await, 200);
+    assert_eq!(
+        (&found["data"], &found["leftOut"]),
+        (&json!(open.data), &json!(1))
+    );
+    assert_eq!(found["page"]["total"], json!(open.page.total));
+    let trail = demo.trail().await.unwrap().split_off(before);
+    assert!(trail.iter().all(|entry| entry.patient_id != Some(newcomer)));
+
+    // Where the question is about one patient or one thing, a number would say something about them.
+    let about = format!("subjectId={}", hers.id);
+    let its: Task = task(
+        &demo,
+        json!({ "patientId": newcomer, "subjectId": hers.id }),
+    )
+    .await;
+    assert_eq!(its.patient_id, Some(newcomer));
+    for question in [format!("patientId={newcomer}"), about] {
+        let answer = clinician.get(&format!("{without}&{question}")).await;
+        assert_eq!(refused(&answer, 404), "No such patient.", "{question}");
+    }
 }
 
 #[tokio::test]

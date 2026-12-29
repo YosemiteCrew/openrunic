@@ -5,11 +5,16 @@
 
 use openrunic_api_core::{
     About, Body, Caller, Change, Created, Direction, Flag, Id, Json, MaybeBody, Method, Nothing,
-    Page, Paging, Permission, Problem, Query, Resource, Route, needs, transition,
+    Page, Paging, Permission, Problem, Query, Resource, Route, inbox::OPEN, needs, transition,
 };
 use openrunic_database::{
     Filter,
-    tables::inbox::{Task, TaskAssigneeType, TaskPriority, TaskSlaState, TaskStatus, TaskType},
+    tables::{
+        Table,
+        inbox::{
+            MessageThread, Task, TaskAssigneeType, TaskPriority, TaskSlaState, TaskStatus, TaskType,
+        },
+    },
 };
 use openrunic_schema::{Broken, Instant, Rules};
 use schemars::JsonSchema;
@@ -17,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::{WRONG_STATE, path};
+use crate::path;
 
 /// Which tasks to list.
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema, PartialEq, Serialize)]
@@ -207,11 +212,13 @@ impl Rules for TaskChange {
 /// Which version of a task somebody has seen before they change it.
 ///
 /// Two colleagues can take the same task from their team at the same moment. Without this the second of them would take
-/// it from the first, and nobody would tell either.
+/// it from the first, and nobody would tell either. A patient can write while somebody closes the task that asks for an
+/// answer. Every message changes that task, so whoever has not read the last one does not close it.
 #[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Seen {
     /// The `updatedAt` of the task as it was read. When it was changed since then, nothing is done.
+    /// Without it nothing is compared.
     pub unchanged_since: Option<Instant>,
 }
 
@@ -375,13 +382,11 @@ pub(crate) fn routes() -> Vec<Route> {
         ),
     ];
     let id = "The task's id (UUIDv7).";
-    routes.extend(steps.map(|step| step.id_is(id).says(409, WRONG_STATE)));
+    let too_late =
+        "The task is not in a state that allows this, or was changed after `unchangedSince`.";
+    routes.extend(steps.map(|step| step.id_is(id).says(409, too_late)));
     routes
 }
-
-/// The states in which there is still something to do.
-pub(crate) const OPEN: [TaskStatus; 3] =
-    [TaskStatus::Open, TaskStatus::InProgress, TaskStatus::OnHold];
 
 async fn list(
     caller: &mut Caller,
@@ -439,7 +444,7 @@ async fn give(
 ) -> Result<Created<TaskAnswer>, Problem> {
     let given = Given {
         said: new,
-        assigned_by_id: caller.staff(),
+        assigned_by_id: caller.staff().await?,
     };
     let task: Task = caller.insert(&given).await?;
     Ok(Created::at(path::task(task.id), task.into()))
@@ -471,7 +476,7 @@ async fn change(
         None => {}
     }
     // Whoever gives it to somebody else answers for that, and not whoever gave it the last time.
-    let by = change.details.assignee_user_id.and(caller.staff());
+    let by = change.details.assignee_user_id.and(caller.staff().await?);
     if change.details.assignee_user_id.is_some() && by.is_none() {
         task = task.emptying("assignedById");
     }
@@ -497,17 +502,36 @@ const fn next(status: TaskStatus) -> &'static [TaskStatus] {
 async fn complete(
     caller: &mut Caller,
     Id(id): Id,
+    Query(seen): Query<Seen>,
     MaybeBody(completion): MaybeBody<Completion>,
 ) -> Result<Json<TaskAnswer>, Problem> {
-    end(caller, id, TaskStatus::Done, completion).await
+    end(caller, id, seen, TaskStatus::Done, completion).await
 }
 
 async fn cancel(
     caller: &mut Caller,
     Id(id): Id,
+    Query(seen): Query<Seen>,
     MaybeBody(Nothing {}): MaybeBody<Nothing>,
 ) -> Result<Json<TaskAnswer>, Problem> {
-    end(caller, id, TaskStatus::Cancelled, Completion::default()).await
+    let nothing = Completion::default();
+    end(caller, id, seen, TaskStatus::Cancelled, nothing).await
+}
+
+/// Ends the task that a message in this thread answers, in the transaction of the message. One that stayed open after its
+/// answer was sent would be answered once more.
+pub(crate) async fn answered(caller: &mut Caller, id: Uuid, thread: Uuid) -> Result<(), Problem> {
+    caller.needs(Permission::TaskWrite)?;
+    let task = caller.hold::<Task>(id).await?;
+    let is_about_a_thread = task.subject_type.as_deref() == Some(MessageThread::NAME);
+    if !is_about_a_thread || task.subject_id != Some(thread) {
+        let problem = "A message can only end a task about its own thread.";
+        return Err(Problem::validation(problem, Vec::new())
+            .at("taskId", "this task is not about this thread"));
+    }
+    let nothing = Completion::default();
+    end(caller, id, Seen::default(), TaskStatus::Done, nothing).await?;
+    Ok(())
 }
 
 /// Ends a task, and says who did and when. That holds for one that is called off as well: it has left
@@ -517,11 +541,13 @@ async fn cancel(
 async fn end(
     caller: &mut Caller,
     id: Uuid,
+    seen: Seen,
     to: TaskStatus,
     completion: Completion,
 ) -> Result<Json<TaskAnswer>, Problem> {
-    let by = caller.user()?;
+    let by = caller.user().await?;
     let task = caller.hold::<Task>(id).await?;
+    seen.is_current(&task)?;
     transition("task", task.status, to, next(task.status))?;
     let ended = json!({
         "status": to,

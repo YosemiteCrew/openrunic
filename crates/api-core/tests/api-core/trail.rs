@@ -1,8 +1,8 @@
 //! What is written down about a request: who did what, to whose record, and whether they were let.
 
 use openrunic_api_core::{
-    Caller, Event, Id, Json, Method, Page, Permission, Principal, Problem, Purpose, Query, Route,
-    needs, signed_in, testing::Demo,
+    Actor, Caller, Event, Id, Json, Method, Page, Paging, Permission, Principal, Problem, Purpose,
+    Query, Route, needs, signed_in, testing::Demo,
 };
 use openrunic_database::{
     Filter, Order,
@@ -588,9 +588,9 @@ async fn export(caller: &mut Caller) -> Result<Json<Value>, Problem> {
 
 async fn of_everybody(caller: &mut Caller, purpose: Purpose) -> Result<Json<Value>, Problem> {
     let mut everybody = caller.every_chart(purpose)?;
-    let paging = openrunic_api_core::Paging {
-        page: 1,
+    let paging = Paging {
         page_size: 1,
+        ..Paging::default()
     };
     let page = everybody
         .list::<Encounter>(&Filter::default(), &[], paging)
@@ -735,7 +735,7 @@ async fn a_number_is_not_a_reading() {
 async fn ask_nicely(caller: &mut Caller) -> Result<Json<Value>, Problem> {
     let may = caller.may(Permission::ClaimRead);
     caller.needs(Permission::AppointmentWrite)?;
-    let user = caller.user()?;
+    let user = caller.user().await?;
     told((
         may,
         user,
@@ -769,7 +769,7 @@ async fn a_route_can_ask_what_somebody_may_do() {
     );
     // A patient and a program can hold a role as well, and are no members of staff.
     let program = Principal {
-        subject: "nightly".to_owned(),
+        actor: Actor::Service,
         ..demo.principal("front-desk")
     };
     let patient = Principal {
@@ -779,13 +779,33 @@ async fn a_route_can_ask_what_somebody_may_do() {
     for nobody in [program, patient] {
         let refused = demo.signed_in(nobody).get("/ask").await;
         let detail = "This has to be done by a member of staff.";
-        assert_eq!(
-            (refused.status, &*refused.problem().unwrap().detail),
-            (403, detail)
-        );
+        let problem = refused.problem().unwrap();
+        assert_eq!((refused.status, &*problem.detail), (403, detail));
+        assert_eq!(problem.reason.as_deref(), Some("not-staff"));
+    }
+    // A sign-in server can send a number that it made up itself, or a word. Nobody here has it, so nobody can be asked
+    // about what stands under it.
+    for made_up in [Uuid::now_v7().to_string(), "nightly".to_owned()] {
+        let stranger = Principal {
+            subject: made_up,
+            ..demo.principal("front-desk")
+        };
+        let refused = demo.signed_in(stranger).get("/ask").await;
+        let detail = "This practice has no member of staff with the number that you have signed in with, so nothing can \
+            be signed or written in your name.";
+        let problem = refused.problem().unwrap();
+        assert_eq!((refused.status, &*problem.detail), (403, detail));
+        assert_eq!(problem.reason.as_deref(), Some("unknown-user"));
     }
     let entries = trail_since(&demo, before).await;
-    assert_eq!(actions(&entries), ["authorisation.denied"; 3]);
+    assert_eq!(actions(&entries), ["authorisation.denied"; 5]);
     assert_eq!(noted(&entries[0], "permission"), "appointment.write");
-    assert_eq!(noted(&entries[1], "reason"), "not-staff");
+    let reasons: Vec<&Value> = entries[1..]
+        .iter()
+        .map(|entry| noted(entry, "reason"))
+        .collect();
+    assert_eq!(
+        reasons,
+        ["not-staff", "not-staff", "unknown-user", "unknown-user"]
+    );
 }

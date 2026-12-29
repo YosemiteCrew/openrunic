@@ -5,7 +5,7 @@ use std::{sync::Arc, time::Duration};
 use jiff::SignedDuration;
 use openrunic_api_core::limits::Kept;
 use openrunic_api_core::{
-    Actor, Caller, Id, Json, Method, Principal, Problem, Route, Shared, signed_in,
+    Actor, Caller, Id, Json, Method, Page, Principal, Problem, Route, Shared, signed_in,
     testing::{Answered, Demo},
 };
 use openrunic_database::{
@@ -26,7 +26,8 @@ use tokio::sync::{Mutex, mpsc};
 use uuid::Uuid;
 
 use crate::tables::{
-    Somewhere, actions, all, moment, newcomer, noted, one, over, rows, told, trail_since, with,
+    Somewhere, actions, all, moment, newcomer, noted, one, open, over, rows, told, trail_since,
+    with,
 };
 
 /// Something in the records that connects somebody with a patient, or looks as if it did. It says how
@@ -158,6 +159,9 @@ async fn opens(demo: &Demo, who: Principal, charts: &[(String, Option<&'static s
         };
         assert_eq!(actions, [opened, "phi.read", opened, "phi.read"], "{why}");
         assert_eq!(noted(theirs[0], "relationship"), reason, "{why}");
+        // Whoever goes through the emergencies reads why without looking for where it was declared.
+        let said = emergency.then_some("Collapsed in the waiting room");
+        assert_eq!(noted(theirs[0], "reason"), &json!(said), "{why}");
         assert_eq!(theirs[0].breakglass, emergency, "{why}");
         assert_eq!(theirs[0].target_type, "Patient", "{why}");
         assert_eq!(theirs[0].target_id, Some(patient.to_string()), "{why}");
@@ -367,6 +371,40 @@ async fn a_reason_is_one_for_the_patient_it_is_about_and_for_no_other() {
     opens(&demo, demo.principal("clinician"), &charts).await;
 }
 
+/// Somebody can have several emergencies open, and a colleague can have declared one about the same patient.
+#[tokio::test]
+async fn an_emergency_is_written_down_with_the_reason_of_whoever_opens_the_chart() {
+    let demo = Demo::new(over::<Patient>()).await.unwrap();
+    let there = Somewhere::of(&demo).await;
+    let practice = demo.open().await.unwrap();
+    let charts = [newcomer(&practice).await, newcomer(&practice).await];
+    for (chart, who, reason, minutes_ago) in [
+        (charts[0], there.me, "Fell on the stairs", 20),
+        (charts[1], there.me, "Cannot breathe", 10),
+        (charts[0], there.colleague, "Called from the ambulance", 5),
+    ] {
+        let granted = moment(-SignedDuration::from_mins(minutes_ago));
+        let theirs = json!({ "userId": who, "reason": reason, "grantedAt": granted });
+        Emergency(theirs).add(&practice, &there, chart).await;
+    }
+    practice.commit().await.unwrap();
+    let before = demo.trail().await.unwrap().len();
+    let reader = demo.signed_in_as("clinician");
+    for chart in &charts {
+        let answer = reader.get(&one::<Patient>(chart)).await;
+        assert_eq!(answer.status, 200, "{answer}");
+    }
+    let entries = trail_since(&demo, before).await;
+    for (chart, reason) in charts
+        .into_iter()
+        .zip(["Fell on the stairs", "Cannot breathe"])
+    {
+        let opened = about(&entries, chart)[0];
+        assert_eq!(opened.action, "chart.access.breakGlass");
+        assert_eq!(noted(opened, "reason"), reason);
+    }
+}
+
 #[tokio::test]
 async fn whoever_sees_every_site_still_needs_a_reason() {
     let demo = Demo::new(over::<Patient>()).await.unwrap();
@@ -435,9 +473,21 @@ async fn policy_and_chart(caller: &mut Caller, Id(policy): Id) -> Result<Json<[b
 #[tokio::test]
 async fn a_visit_opens_the_chart_for_a_year_and_the_account_for_good() {
     let both = Route::unlisted(Method::GET, "/both/{id}", signed_in(policy_and_chart));
-    let demo = Demo::new(vec![both]).await.unwrap();
+    let mut routes = over::<Coverage>();
+    routes.push(both);
+    let demo = Demo::new(routes).await.unwrap();
     let there = Somewhere::of(&demo).await;
     let payer = demo.id_of::<Payer>("x12PayerId", "PMH01").await.unwrap();
+    let biller = demo.signed_in(Principal {
+        facilities: vec![there.here],
+        ..demo.principal("biller")
+    });
+    let left_out = async || {
+        let answer = biller.get(&open::<Coverage>()).await;
+        let page: Page<Coverage> = answer.json().unwrap();
+        page.left_out.unwrap()
+    };
+    let closed = left_out().await;
     let years_ago = |hours: i64| json!(moment(SignedDuration::from_hours(hours - 24 * 4000)));
     let visit = json!({ "startedAt": years_ago(0) });
     let booking = json!({ "start": years_ago(0), "end": years_ago(1) });
@@ -480,14 +530,7 @@ async fn a_visit_opens_the_chart_for_a_year_and_the_account_for_good() {
         practice.commit().await.unwrap();
 
         let before = demo.trail().await.unwrap().len();
-        let biller = Principal {
-            facilities: vec![there.here],
-            ..demo.principal("biller")
-        };
-        let answer = demo
-            .signed_in(biller)
-            .get(&format!("/both/{}", policy.id))
-            .await;
+        let answer = biller.get(&format!("/both/{}", policy.id)).await;
         let has_chart = expected == Some("facility-activity");
         assert_eq!(
             answer.json::<Value>().unwrap(),
@@ -504,6 +547,8 @@ async fn a_visit_opens_the_chart_for_a_year_and_the_account_for_good() {
             .any(|entry| entry.action == "chart.access.denied");
         assert_eq!(denied, !has_chart, "{why}");
     }
+    // A list without closed charts goes by the same reasons.
+    assert_eq!(left_out().await, closed + 4);
 
     // This is all that an account is.
     const {
@@ -705,6 +750,155 @@ async fn a_page_ends_at_the_first_patient_out_of_reach() {
     assert_eq!(actions(&entries), ["chart.access", "phi.read"]);
     let refused = format!("{}?patientId={}", all::<CareTeam>(), patients[3]);
     assert_eq!(clinician.get(&refused).await.status, 404);
+}
+
+/// A practice works on some lists together, and nobody looks after everybody in them.
+#[tokio::test]
+async fn a_list_can_do_without_closed_charts_and_says_how_much_is_in_them() {
+    let demo = Demo::new(over::<CareTeam>()).await.unwrap();
+    let there = Somewhere::of(&demo).await;
+    let portal = demo.principal("patient-portal");
+    let themselves = portal.own_chart.unwrap();
+    let practice = demo.open().await.unwrap();
+    let (mut known, mut closed) = (Vec::new(), Vec::new());
+    for is_known in [false, true, false, true, false] {
+        let patient = newcomer(&practice).await;
+        let whose = if is_known { &mut known } else { &mut closed };
+        for _ in 0..2 {
+            whose.push((patient, plan(&practice, patient).await));
+        }
+        if is_known {
+            Visit(json!({})).add(&practice, &there, patient).await;
+        }
+    }
+    practice.commit().await.unwrap();
+    let ask = async |who: Principal, question: &str| {
+        let before = demo.trail().await.unwrap().len();
+        let (reader, path) = (demo.signed_in(who), open::<CareTeam>());
+        let answer = reader.get(&format!("{path}{question}")).await;
+        assert_eq!(answer.status, 200, "{question}: {answer}");
+        for (patient, plan) in &closed {
+            let said = answer.text();
+            assert!(!said.contains(&patient.to_string()), "{question}: {answer}");
+            assert!(!said.contains(&plan.to_string()), "{question}: {answer}");
+        }
+        let entries = trail_since(&demo, before).await;
+        let about: Vec<_> = entries.iter().map(|entry| entry.patient_id).collect();
+        let page: Page<CareTeam> = answer.json().unwrap();
+        (page, actions(&entries).join(" "), about)
+    };
+    let clinician = || demo.principal("clinician");
+    let (first, second) = (known[0].0, known[2].0);
+
+    let (page, trail, about) = ask(clinician(), "").await;
+    let found: Vec<_> = page.iter().map(|row| (row.patient_id, row.id)).collect();
+    assert_eq!(found, known);
+    assert_eq!((page.page.total, page.page.total_pages), (4, 1));
+    assert_eq!(page.left_out, Some(6));
+    // Nobody asked for the charts that were left out, so nothing says that somebody was turned away from them.
+    assert_eq!(trail, "chart.access chart.access phi.read");
+    assert_eq!(about, [Some(first), Some(second), None]);
+
+    // Every page says how many are left out of all of them, and opens the charts on it and no other.
+    let (page, trail, about) = ask(clinician(), "&pageSize=1&page=4").await;
+    let found: Vec<_> = page.iter().map(|row| row.id).collect();
+    assert_eq!(found, [known[3].1]);
+    assert_eq!((page.page.total, page.page.total_pages), (4, 4));
+    assert_eq!(page.left_out, Some(6));
+    assert_eq!(trail, "chart.access phi.read");
+    assert_eq!(about, [Some(second); 2]);
+    let (page, ..) = ask(clinician(), "&page=2").await;
+    assert_eq!((page.len(), page.page.total), (0, 4));
+    assert_eq!(page.left_out, Some(6));
+
+    // Whoever names a patient gets all there is or nothing, so nothing is left out and nothing is said about it. A question
+    // that names a closed chart is refused as ever.
+    let (page, ..) = ask(clinician(), &format!("&patientId={first}")).await;
+    assert_eq!((page.len(), page.left_out), (2, None));
+    let before = demo.trail().await.unwrap().len();
+    let named = format!("{}&patientId={}", open::<CareTeam>(), closed[0].0);
+    let refused = demo.signed_in(clinician()).get(&named).await;
+    assert_eq!(refused.status, 404);
+    assert_eq!(refused.problem().unwrap().detail, "No such patient.");
+    let entries = trail_since(&demo, before).await;
+    assert_eq!(actions(&entries), ["chart.access.denied"]);
+    assert_eq!(entries[0].patient_id, Some(closed[0].0));
+
+    // Somebody without a single site looks after nobody. A patient learns nothing about the others, not even how many.
+    let nowhere = Principal {
+        facilities: Vec::new(),
+        ..demo.principal("front-desk")
+    };
+    let (page, trail, _) = ask(nowhere, "").await;
+    assert_eq!((page.len(), page.page.total), (0, 0));
+    assert_eq!((page.left_out, trail.as_str()), (Some(10), ""));
+    demo.insert::<CareTeam>(&json!({ "patientId": themselves }))
+        .await
+        .unwrap();
+    let (page, ..) = ask(portal, "").await;
+    let found: Vec<_> = page.iter().map(|row| row.patient_id).collect();
+    assert_eq!((found, page.left_out), (vec![themselves], Some(0)));
+}
+
+/// What is left out of a list without closed charts is what is in one, and nothing else.
+#[tokio::test]
+async fn only_what_is_in_a_closed_chart_counts_as_left_out() {
+    let mut routes = over::<Appointment>();
+    routes.extend(over::<Payer>());
+    let demo = Demo::new(routes).await.unwrap();
+    let there = Somewhere::of(&demo).await;
+    let desk = demo.signed_in(Principal {
+        facilities: vec![there.here],
+        ..demo.principal("front-desk")
+    });
+    let numbers = async || {
+        let answer = desk
+            .get(&format!("{}&pageSize=1", open::<Appointment>()))
+            .await;
+        let page: Page<Appointment> = answer.json().unwrap();
+        (page.page.total, page.left_out.unwrap())
+    };
+    let (total, left_out) = numbers().await;
+    let long_ago = json!({
+        "start": "2024-03-01T09:00:00.000Z",
+        "end": "2024-03-01T10:00:00.000Z",
+    });
+    let elsewhere = json!({ "facilityId": there.elsewhere });
+    for (what, differs, is_somebodys, adds) in [
+        ("an hour that nobody has", json!({}), false, (1, 0)),
+        ("somebody who comes tomorrow", json!({}), true, (1, 0)),
+        ("somebody who was here long ago", long_ago, true, (0, 1)),
+        (
+            "somebody at a site without a grant",
+            elsewhere,
+            true,
+            (0, 0),
+        ),
+    ] {
+        let (total, left_out) = numbers().await;
+        let practice = demo.open().await.unwrap();
+        let patient = if is_somebodys {
+            Some(newcomer(&practice).await)
+        } else {
+            None
+        };
+        let row = with(there.booking(patient), differs);
+        practice.insert::<Appointment>(&row).await.unwrap();
+        practice.commit().await.unwrap();
+        assert_eq!(
+            numbers().await,
+            (total + adds.0, left_out + adds.1),
+            "{what}"
+        );
+    }
+    assert_eq!(numbers().await, (total + 2, left_out + 1));
+
+    // What is in no chart at all is listed as ever, and says nothing about closed ones.
+    let (usual, open) = (all::<Payer>(), open::<Payer>());
+    let (usual, open) = tokio::join!(desk.get(&usual), desk.get(&open));
+    let (usual, open): (Value, Value) = (usual.json().unwrap(), open.json().unwrap());
+    assert_eq!(usual, open);
+    assert_eq!(open.get("leftOut"), None);
 }
 
 /// That there is no such row, or how many there are, is something about the patient as well.

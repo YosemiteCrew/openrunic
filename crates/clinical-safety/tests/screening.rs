@@ -417,7 +417,8 @@ fn finds_a_medicine_the_patient_already_takes() {
     );
     assert_eq!(
         found[0].message,
-        "Metformin 500mg duplicates Glucophage, which this patient is already taking."
+        "Metformin 500mg duplicates Glucophage, which this patient is already taking or has been \
+         prescribed."
     );
 }
 
@@ -430,7 +431,7 @@ fn reports_a_shared_class_as_information_rather_than_an_interruption() {
     assert_eq!(
         found[0].message,
         "Azithromycin 250mg is in the same class as Erythromycin 500mg, \
-         which this patient is already taking."
+         which this patient is already taking or has been prescribed."
     );
 }
 
@@ -495,7 +496,7 @@ fn the_built_in_port_reports_allergies_and_duplicates_together() {
                 "criticality": "UNABLE_TO_ASSESS",
                 "action": "acknowledge",
                 "message": "Amoxicillin 500mg duplicates Amoxicillin, \
-                            which this patient is already taking."
+                            which this patient is already taking or has been prescribed."
             }
         ])
     );

@@ -9,7 +9,7 @@ use openrunic_database::{
     tables::forms::{FormBinding, FormDefinition, FormStatus},
 };
 use openrunic_fhir::FormError;
-use openrunic_forms_engine::{CompileError, Field, Form, Mistake};
+use openrunic_forms_engine::{Binding, CompileError, Definition, Field, Form, Mistake};
 use openrunic_schema::{Broken, Instant, Issue, Rules};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -101,7 +101,8 @@ impl Rules for NewDefinition {
     }
 }
 
-/// Which answers to a form are indexed, and as what.
+/// Which answers to a form are indexed, and as what. It is kept with the form. Nothing fills or reads
+/// such an index yet.
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PromotionManifest {
@@ -214,6 +215,7 @@ impl Rules for DefinitionChange {}
 #[serde(rename_all = "camelCase")]
 pub struct Seen {
     /// The `updatedAt` of the form as it was read. When somebody has changed it since then, nothing is done.
+    /// Without it nothing is compared.
     pub unchanged_since: Option<Instant>,
 }
 
@@ -287,7 +289,7 @@ pub struct DefinitionAnswer {
     pub definition: Map<String, Value>,
     /// What the program that published it made of it.
     pub compiled: Option<Map<String, Value>>,
-    /// Which answers are indexed, and as what.
+    /// Which answers are indexed, and as what. Nothing fills or reads such an index yet.
     pub promotion_manifest: Option<Map<String, Value>>,
     /// When it was published.
     pub published_at: Option<Instant>,
@@ -299,6 +301,29 @@ pub struct DefinitionAnswer {
     pub created_at: Instant,
     /// When anything about it was changed last.
     pub updated_at: Instant,
+}
+
+impl DefinitionAnswer {
+    /// The form that it describes, or nothing when nobody could fill that in: a draft can be wrong, and one that was
+    /// recorded in another way as well.
+    #[must_use]
+    pub fn form(&self) -> Option<Form> {
+        let fields = self.definition.get("fields").map(Vec::deserialize);
+        let definition = Definition {
+            key: self.key.clone(),
+            version: self.version,
+            title: self.title.clone(),
+            description: self.description.clone(),
+            bind_to: match self.bind_to {
+                FormBinding::Patient => Binding::Patient,
+                FormBinding::Encounter => Binding::Encounter,
+                FormBinding::Portal => Binding::Portal,
+                FormBinding::Referral => Binding::Referral,
+            },
+            fields: fields.transpose().ok()?.unwrap_or_default(),
+        };
+        Form::compile(definition).ok()
+    }
 }
 
 impl From<FormDefinition> for DefinitionAnswer {
@@ -427,7 +452,7 @@ async fn draw_up(
     caller: &mut Caller,
     Body(new): Body<NewDefinition>,
 ) -> Result<Created<DefinitionAnswer>, Problem> {
-    for_the_practice(caller)?;
+    for_the_practice(caller).await?;
     let form: FormDefinition = caller.insert(&new).await?;
     // It can be recorded as a published one at once, and then nothing else comes between it and
     // whoever fills it in.
@@ -456,7 +481,7 @@ async fn edit(
     Query(seen): Query<Seen>,
     Change(change): Change<DefinitionChange>,
 ) -> Result<Json<DefinitionAnswer>, Problem> {
-    for_the_practice(caller)?;
+    for_the_practice(caller).await?;
     let form = caller.hold::<FormDefinition>(id).await?;
     seen.is_current(&form)?;
     let meant = [
@@ -486,7 +511,7 @@ async fn publish(
     Query(seen): Query<Seen>,
     Body(publication): Body<Publication>,
 ) -> Result<Json<DefinitionAnswer>, Problem> {
-    let publisher = caller.user()?;
+    let publisher = caller.user().await?;
     if publication.form_definition_id != id {
         let why = "must be the definition named in the path";
         return Err(Problem::invalid("formDefinitionId", why));
@@ -515,7 +540,7 @@ async fn retire(
     Id(id): Id,
     Body(retirement): Body<Retirement>,
 ) -> Result<Json<DefinitionAnswer>, Problem> {
-    for_the_practice(caller)?;
+    for_the_practice(caller).await?;
     let form = caller.hold::<FormDefinition>(id).await?;
     let retired = FormStatus::Retired;
     transition("form definition", form.status, retired, next(form.status))?;
@@ -528,9 +553,9 @@ async fn retire(
 
 /// A patient may write what they fill in, and that is the same permission. The form itself belongs to the
 /// practice: everybody else fills it in as well.
-fn for_the_practice(caller: &mut Caller) -> Result<(), Problem> {
+async fn for_the_practice(caller: &mut Caller) -> Result<(), Problem> {
     if caller.principal().own_chart.is_some() {
-        caller.user()?;
+        caller.user().await?;
     }
     Ok(())
 }

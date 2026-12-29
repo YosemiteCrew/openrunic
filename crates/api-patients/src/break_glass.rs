@@ -1,8 +1,8 @@
 //! Declaring an emergency: opening the chart of a patient one has nothing to do with.
 //!
 //! It is for the patient in front of somebody whom no visit, no booking and no care team connects with
-//! them. The reason is kept with their name, everything they then read is marked in the audit trail, and
-//! it ends by itself.
+//! them. The reason is kept with their name, the audit trail marks that the chart was opened in an
+//! emergency, and it ends by itself.
 
 use jiff::SignedDuration;
 use openrunic_api_core::{
@@ -91,11 +91,10 @@ pub(crate) fn route() -> Route {
             tag: "patients",
             summary: "Take deliberate access to a chart you have no relationship with.",
             description: "For the patient in front of you when no encounter, appointment or care team \
-                names you. The reason is recorded against your name, the window expires, and every \
-                read taken under it is marked in the audit trail as break-glass rather than as \
-                ordinary access. Needs `patient.breakGlass`, which is deliberately not part of the \
-                read-only bundle: a route that grants a privilege must not be gated on the privilege \
-                it grants. Re-declaring for a chart already open returns the grant already held (200) \
+                names you. The reason is recorded against your name, the window expires, and the \
+                audit trail marks that the chart was opened in an emergency. Needs \
+                `patient.breakGlass`, which is deliberately not part of the read-only bundle: a \
+                route that grants a privilege must not be gated on the privilege it grants. Re-declaring for a chart already open returns the grant already held (200) \
                 rather than filing another.",
             answers: &[
                 (201, "The grant."),
@@ -116,7 +115,7 @@ async fn declare(
     Id(patient): Id,
     Body(asked): Body<NewBreakGlass>,
 ) -> Result<Either<Json<BreakGlassAnswer>, Created<BreakGlassAnswer>>, Problem> {
-    let (user, now) = (caller.user()?, caller.now());
+    let (user, now) = (caller.user().await?, caller.now());
     // Two declarations of one person take turns, or both would find room for one more.
     caller.hold::<User>(user).await?;
 

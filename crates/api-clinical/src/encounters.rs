@@ -303,6 +303,6 @@ async fn sign(caller: &mut Caller, Id(id): Id) -> Result<Json<EncounterAnswer>, 
         // name goes under the visit, and the name that stays there is the first.
         transition("visit's signature", "SIGNED", "SIGNED", &[])?;
     }
-    let signature = json!({ "signedAt": caller.now(), "signedById": caller.user()? });
+    let signature = json!({ "signedAt": caller.now(), "signedById": caller.user().await? });
     Ok(Json(caller.update(visit, &signature).await?.into()))
 }

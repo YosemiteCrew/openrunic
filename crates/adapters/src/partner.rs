@@ -34,8 +34,8 @@ pub struct Partners {
 ///
 /// What holds for every vendor is seen to here, because it would be forgotten in one of them: that
 /// the vendor offers what is asked, that request and answer are within the contract, that nobody
-/// waits longer than the configuration says, and that the call is recorded. The adapter itself
-/// cannot be reached from here, so nobody calls it past the record.
+/// waits longer than the configuration says, that a failure is told in codes, and that the call is
+/// recorded. The adapter itself cannot be reached from here, so nobody calls it past the record.
 ///
 /// Asking needs a Tokio runtime that keeps time, and panics without one.
 ///
@@ -123,7 +123,7 @@ impl<S: Seam + ?Sized> Partner<S> {
         call.end(health).unwrap_or_else(|error| Health {
             state: HealthState::Unavailable,
             checked_at,
-            detail: Some(error.failure.kind().to_owned()),
+            detail: Some(error.failure.kind()),
         })
     }
 
@@ -159,7 +159,7 @@ impl<S: Seam + ?Sized> Partner<S> {
                 started_at: recorder.now(),
                 duration_ms: 0,
                 outcome: Outcome::Error,
-                error_kind: None,
+                error_kind: Some("unfinished"),
                 correlation_id: recorder.correlation_id(),
             },
         }
@@ -218,8 +218,9 @@ pub struct CallRecord {
     pub duration_ms: i64,
     /// Whether there was one.
     pub outcome: Outcome,
-    /// The kind of failure. A call without an answer and without this never came to an end: the
-    /// adapter panicked, or whoever was waiting for it went away.
+    /// The kind of failure, and nothing when there was an answer. It is `unfinished` when the call
+    /// never came to an end, because the adapter panicked or whoever was waiting for it went away.
+    /// Nobody here knows then whether the partner has done the work.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error_kind: Option<&'static str>,
     /// What to find the call by.
@@ -248,6 +249,7 @@ impl Call<'_> {
         match result {
             Ok(answer) => {
                 self.record.outcome = Outcome::Success;
+                self.record.error_kind = None;
                 Ok(answer)
             }
             Err(failure) => {
@@ -255,7 +257,7 @@ impl Call<'_> {
                 Err(AdapterError {
                     capability: self.record.capability,
                     operation: self.record.operation,
-                    failure,
+                    failure: failure.in_codes(),
                 })
             }
         }

@@ -5,14 +5,17 @@ use openrunic_api_inbox::{
     messages::{MessageAnswer, ThreadAnswer},
     path,
 };
-use openrunic_database::tables::inbox::{Message, MessageThread};
+use openrunic_database::{
+    Filter,
+    tables::inbox::{Message, MessageThread, Task, TaskStatus},
+};
 use openrunic_schema::Instant;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::support::{
     confined_to, entries, filled, finds, in_the_portal, just, listed, message, noted, practice,
-    program, refused, row, rows, sorts, testina, text, thread, told, with, wrong,
+    program, refused, row, rows, sorts, task, testina, text, thread, told, with, wrong,
 };
 
 #[tokio::test]
@@ -359,6 +362,162 @@ async fn a_message_says_who_sent_it_whatever_they_say_themselves() {
         "This has to be done by a member of staff."
     );
     assert_eq!(rows::<Message>(&demo).await, before);
+}
+
+/// Whoever answers a message has done the task about it. A task that stayed open after its answer was sent would be answered
+/// once more.
+#[tokio::test]
+async fn a_message_ends_the_task_that_it_answers_or_is_not_sent() {
+    let demo = practice().await;
+    let testina = testina(&demo).await;
+    let hers = thread(&demo, json!({ "kind": "PATIENT", "patientId": testina })).await;
+    let staff = thread(&demo, json!({})).await;
+    let about =
+        |thread: &MessageThread| json!({ "subjectType": "MessageThread", "subjectId": thread.id });
+    let question = task(&demo, about(&hers)).await;
+    let clinician = demo.signed_in_as("clinician");
+    let answers = |task: Uuid| json!({ "body": "Finish the course, please.", "taskId": task });
+    let there = path::messages(hers.id);
+    let sent = clinician.post(&there, &answers(question.id)).await;
+    let sent: MessageAnswer = told(&sent, 201);
+    assert_eq!(
+        row::<Message>(&demo, sent.id).await.body,
+        "Finish the course, please."
+    );
+    let ended = row::<Task>(&demo, question.id).await;
+    assert_eq!(ended.status, TaskStatus::Done);
+    assert_eq!(ended.completed_by_id, Some(clinician.user));
+
+    let before = rows::<Message>(&demo).await;
+    // Somebody has answered it in the meantime.
+    let again = clinician.post(&there, &answers(question.id)).await;
+    assert_eq!(
+        refused(&again, 409),
+        "A task in DONE cannot move to DONE. It can move to: nothing."
+    );
+    let open = task(&demo, about(&hers)).await;
+    let other = task(&demo, about(&staff)).await;
+    let same_id = json!({ "subjectType": "Document", "subjectId": hers.id });
+    let other_kind = task(&demo, same_id).await;
+    for task in [&other, &other_kind] {
+        let answer = clinician.post(&there, &answers(task.id)).await;
+        assert_eq!(
+            wrong(&answer),
+            ["taskId: this task is not about this thread"]
+        );
+        assert_eq!(&row::<Task>(&demo, task.id).await, task);
+    }
+    let unknown = clinician.post(&there, &answers(Uuid::now_v7())).await;
+    assert_eq!(refused(&unknown, 404), "No such task.");
+    // The patient writes in the same thread, and has no say in what the staff still have to do.
+    let patient = in_the_portal(&demo, testina);
+    let answer = patient.post(&there, &answers(open.id)).await;
+    assert_eq!(
+        refused(&answer, 403),
+        "This role does not hold the task.write permission."
+    );
+    assert_eq!(row::<Task>(&demo, open.id).await, open);
+    assert_eq!(rows::<Message>(&demo).await, before);
+}
+
+/// A patient writes in the portal, and a program that they use can write here.
+#[tokio::test]
+async fn what_a_patient_writes_waits_in_the_inbox_and_what_the_staff_write_does_not() {
+    let demo = practice().await;
+    let testina = testina(&demo).await;
+    let hers = json!({ "kind": "PATIENT", "patientId": testina, "subject": "Your inhaler" });
+    let hers = thread(&demo, hers).await;
+    let before = rows::<Task>(&demo).await;
+    let clinician = demo.signed_in_as("clinician");
+    let (there, hello) = (path::messages(hers.id), json!({ "body": "Good morning." }));
+    told::<MessageAnswer>(&clinician.post(&there, &hello).await, 201);
+    assert_eq!(rows::<Task>(&demo).await, before);
+
+    let patient = in_the_portal(&demo, testina);
+    for _ in 0..2 {
+        told::<MessageAnswer>(&patient.post(&there, &hello).await, 201);
+    }
+    let about = Filter::default().is("subjectId", hers.id);
+    let [item] = &demo.rows::<Task>(&about).await.unwrap()[..] else {
+        panic!("there is not one item");
+    };
+    let what = (&*item.title, item.subject_type.as_deref(), item.patient_id);
+    assert_eq!(what, ("Your inhaler", Some("MessageThread"), Some(testina)));
+    assert_eq!(item.assignee_user_id, Some(clinician.user));
+    // It is one that an answer ends.
+    let answer = json!({ "body": "Twice a day.", "taskId": item.id });
+    told::<MessageAnswer>(&clinician.post(&there, &answer).await, 201);
+    assert_eq!(row::<Task>(&demo, item.id).await.status, TaskStatus::Done);
+}
+
+/// Whoever closes an item has read what was there when they looked at it, and nothing that came after that.
+#[tokio::test]
+async fn a_message_keeps_its_item_open_for_whoever_has_not_read_it() {
+    let demo = practice().await;
+    let testina = testina(&demo).await;
+    let hers = thread(&demo, json!({ "kind": "PATIENT", "patientId": testina })).await;
+    let (there, words) = (path::messages(hers.id), json!({ "body": "Good morning." }));
+    let (patient, clinician) = (
+        in_the_portal(&demo, testina),
+        demo.signed_in_as("clinician"),
+    );
+    let item = async || {
+        told::<MessageAnswer>(&patient.post(&there, &words).await, 201);
+        let about = Filter::default().is("subjectId", hers.id);
+        let mut items: Vec<Task> = demo.rows(&about).await.unwrap();
+        assert_eq!(items.len(), 1);
+        items.remove(0)
+    };
+    let (seen, waits) = (item().await, item().await);
+    assert_eq!((waits.id, waits.status), (seen.id, TaskStatus::Open));
+    // It is changed by the message, and the trail says so like that of every other change.
+    let entry = noted(&demo, "task.updated").await;
+    assert_eq!(entry["noted"], json!({ "type": "MESSAGE", "fields": [] }));
+    let done = |task: &Task| {
+        let step = path::complete_task(task.id);
+        format!("{step}?unchangedSince={}", task.updated_at)
+    };
+    let late = clinician.post(&done(&seen), &json!({})).await;
+    assert_eq!(late.status, 409, "{late}");
+    assert_eq!(row::<Task>(&demo, waits.id).await, waits);
+    let closed = clinician.post(&done(&waits), &json!({})).await;
+    assert_eq!(closed.status, 200, "{closed}");
+}
+
+/// With the task that asks for an answer, the only sign of what was written since would be gone.
+#[tokio::test]
+async fn an_answer_is_not_sent_past_something_that_was_written_since_the_thread_was_read() {
+    let demo = practice().await;
+    let testina = testina(&demo).await;
+    let hers = thread(&demo, json!({ "kind": "PATIENT", "patientId": testina })).await;
+    let about = json!({ "subjectType": "MessageThread", "subjectId": hers.id });
+    let question = task(&demo, about).await;
+    let clinician = demo.signed_in_as("clinician");
+    let there = path::messages(hers.id);
+    let unless = |read: &ThreadAnswer| format!("{there}?unchangedSince={}", read.updated_at);
+    let read = clinician.get(&path::thread(hers.id)).await;
+    let read: ThreadAnswer = told(&read, 200);
+
+    let more = json!({ "body": "Please wait, it has become worse." });
+    let patient = in_the_portal(&demo, testina);
+    told::<MessageAnswer>(&patient.post(&there, &more).await, 201);
+    let before = rows::<Message>(&demo).await;
+    let answer = json!({ "body": "That is nothing to worry about.", "taskId": question.id });
+    let late = clinician.post(&unless(&read), &answer).await;
+    assert_eq!(
+        refused(&late, 409),
+        "Somebody has written in this thread or changed it since it was read. Read it again first."
+    );
+    assert_eq!(rows::<Message>(&demo).await, before);
+    assert_eq!(row::<Task>(&demo, question.id).await, question);
+
+    let read = clinician.get(&path::thread(hers.id)).await;
+    let sent = clinician.post(&unless(&told(&read, 200)), &answer).await;
+    told::<MessageAnswer>(&sent, 201);
+    assert_eq!(
+        row::<Task>(&demo, question.id).await.status,
+        TaskStatus::Done
+    );
 }
 
 #[tokio::test]

@@ -1,6 +1,7 @@
 //! What a statement is made of: what counts for the patient and what does not, and that it comes to what
 //! the statement says.
 
+use jiff::SignedDuration;
 use openrunic_api_core::{
     Page, PaymentAnswer,
     testing::{Demo, Person},
@@ -661,6 +662,7 @@ async fn a_statement_moves_with_a_payment_when_that_is_said() {
     let becomes = async |address: String, said: Value| {
         let answer = biller.post(&address, &said).await;
         assert_eq!(answer.status, 200, "{answer}");
+        answer.json::<PaymentAnswer>().unwrap()
     };
     let settles = || json!({ "settles": true });
 
@@ -671,16 +673,54 @@ async fn a_statement_moves_with_a_payment_when_that_is_said() {
     assert_eq!(says().await, 2_000);
     let pending = record(json!({ "status": "PENDING" })).await;
     assert_eq!(says().await, 2_000);
-    becomes(path::post_payment(pending), settles()).await;
+    let posted = becomes(path::post_payment(pending), settles()).await;
+    assert!(posted.settles, "{posted:?}");
     assert_eq!(says().await, 1_500);
 
     becomes(path::void_payment(pending), settles()).await;
     assert_eq!(says().await, 2_000);
     becomes(path::refund_payment(first), settles()).await;
     assert_eq!(says().await, 2_500);
-    becomes(path::void_payment(apart), json!({})).await;
+    // It had lowered nothing, so there is nothing to raise again.
+    becomes(path::void_payment(apart), settles()).await;
     assert_eq!(says().await, 2_500);
     assert_eq!(line(&demo, &bill).await.outstanding_cents, 2_500);
+
+    // Whoever does not say it leaves the balance as it is, also after the payment had lowered it.
+    let last = record(json!({})).await;
+    becomes(path::void_payment(last), json!({})).await;
+    assert_eq!(says().await, 2_000);
+}
+
+/// No release before 0.6.0 lowered a balance, and other programs may not. The patient would be asked for more than they
+/// ever owed if such a payment raised it. A statement that was made afterwards is about what was left.
+#[tokio::test]
+async fn a_payment_that_lowered_nothing_raises_only_what_was_made_after_it() {
+    let demo = clinic_day().await;
+    let (before, charge) = twenty_five_dollars(&demo).await;
+    let biller = demo.signed_in_as("biller");
+    // It was said while the money was still to come, and not when it came.
+    let payment = json!({ "status": "PENDING" });
+    let payment = paid_towards(&before, charge, 500, &payment);
+    let payment = biller.post(path::PAYMENTS, &payment).await;
+    let payment = payment.json::<PaymentAnswer>().unwrap();
+    let posted = biller
+        .post(&path::post_payment(payment.id), &json!({}))
+        .await;
+    assert_eq!(posted.status, 200, "{posted}");
+    let posted: PaymentAnswer = posted.json().unwrap();
+    assert!(!posted.settles, "{posted:?}");
+
+    let later = Instant::from(*posted.posted_at.unwrap() + SignedDuration::from_mins(1));
+    let after = json!({ "id": Uuid::now_v7(), "createdAt": later, "balanceCents": 2_000 });
+    let after = with(json!(before), &after);
+    let after = demo.insert::<Statement>(&after).await.unwrap();
+    let back = json!({ "settles": true });
+    let back = biller.post(&path::void_payment(payment.id), &back).await;
+    assert_eq!(back.status, 200, "{back}");
+    for bill in [before.id, after.id] {
+        assert_eq!(row::<Statement>(&demo, bill).await.balance_cents, 2_500);
+    }
 }
 
 /// Nobody here knows what a euro is worth in dollars, so the balance cannot move by either of the two numbers.

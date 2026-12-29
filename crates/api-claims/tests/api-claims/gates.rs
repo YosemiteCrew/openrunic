@@ -15,6 +15,14 @@ use openrunic_api_core::{
     openapi,
     testing::{Demo, query_there_and_back, there_and_back},
 };
+use openrunic_database::{
+    Filter,
+    tables::{
+        clinical::Encounter,
+        financial::{ChargeItem, Claim, ClaimStatus},
+        registration::Coverage,
+    },
+};
 use serde_json::{Value, json};
 use uuid::{Uuid, uuid};
 
@@ -54,8 +62,8 @@ fn an_app_and_the_server_mean_the_same_by_everything_they_send() {
     let query = format!("{page}&patientId={id}&payerId={id}&rank=TERTIARY&status=DRAFT");
     query_there_and_back::<CoverageQuery>(&format!("{query}&sort=effectiveFrom")).unwrap();
     let query = format!("{page}&patientId={id}&encounterId={id}&facilityId={id}&status=VOIDED");
-    let query = format!("{query}&from=2026-08-01&to=2026-08-31&sort=totalPriceCents");
-    query_there_and_back::<ChargeQuery>(&query).unwrap();
+    let query = format!("{query}&from=2026-08-01&to=2026-08-31&unbilledOnly=true");
+    query_there_and_back::<ChargeQuery>(&format!("{query}&sort=totalPriceCents")).unwrap();
     let days = "from=2026-08-01T00:00:00.000Z&to=2026-08-31T00:00:00.000Z";
     let query =
         format!("{page}&{days}&patientId={id}&payerId={id}&encounterId={id}&status=REBILLED");
@@ -481,10 +489,7 @@ async fn whatever_a_record_names_has_to_be_there() {
         );
     }
 
-    let claim = office
-        .claim_in(openrunic_database::tables::financial::ClaimStatus::Draft)
-        .await
-        .id;
+    let claim = office.claim_in(ClaimStatus::Draft).await.id;
     for (address, field) in [
         (path::charge(office.charge), "renderingProviderId"),
         (path::claim(claim), "coverageId"),
@@ -496,4 +501,50 @@ async fn whatever_a_record_names_has_to_be_there() {
             [format!("{field}: there is no such record")]
         );
     }
+}
+
+/// The payer of one patient would be asked for what was done for another, and read what they were treated for.
+#[tokio::test]
+async fn whatever_a_record_names_is_about_the_same_patient() {
+    let office = Office::open().await;
+    let biller = office.biller();
+    let others = Filter::default().is_none_of("patientId", [office.patient]);
+    let visit = office.demo.rows::<Encounter>(&others).await.unwrap()[0].id;
+    let coverage = office.demo.rows::<Coverage>(&others).await.unwrap()[0].id;
+    let charge = office.demo.rows::<ChargeItem>(&others).await.unwrap()[0].id;
+    let claims = office.demo.rows::<Claim>(&others).await.unwrap();
+    let draft = office.claim_in(ClaimStatus::Draft).await;
+    let before = office.demo.rows::<Claim>(&Filter::default()).await.unwrap();
+    for (address, new, field, theirs) in [
+        (path::CHARGES, office.new_charge(), "encounterId", visit),
+        (path::CLAIMS, office.new_claim(), "encounterId", visit),
+        (path::CLAIMS, office.new_claim(), "coverageId", coverage),
+        (
+            path::CLAIMS,
+            office.new_claim(),
+            "secondaryOfId",
+            claims[0].id,
+        ),
+        (
+            path::CLAIMS,
+            office.new_claim(),
+            "priorClaimId",
+            claims[0].id,
+        ),
+    ] {
+        let answer = biller
+            .post(address, &with(new, json!({ field: theirs })))
+            .await;
+        let expected = [format!("{field}: there is no such record")];
+        assert_eq!(wrong(&answer), expected, "{address}");
+    }
+    let line = with(office.new_line(1, 100), json!({ "chargeItemId": charge }));
+    let new = with(office.new_claim(), json!({ "lines": [line] }));
+    let answer = biller.post(path::CLAIMS, &new).await;
+    assert_eq!(wrong(&answer), ["chargeItemId: there is no such record"]);
+    let change = json!({ "coverageId": coverage });
+    let answer = biller.patch(&path::claim(draft.id), &change).await;
+    assert_eq!(wrong(&answer), ["coverageId: there is no such record"]);
+    let after = office.demo.rows::<Claim>(&Filter::default()).await.unwrap();
+    assert_eq!(after, before);
 }

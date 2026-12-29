@@ -90,8 +90,8 @@ async fn a_report_is_filed_with_its_results_and_found_again() {
     let first = with_query(
         REPORTS,
         &Paging {
-            page: 1,
             page_size: 1,
+            ..Paging::default()
         },
     )
     .unwrap();
@@ -293,7 +293,8 @@ fn every_type_of_the_group_can_be_written_and_read_again() {
         paging,
         Paging {
             page: 3,
-            page_size: 10
+            page_size: 10,
+            ..Paging::default()
         }
     );
 }

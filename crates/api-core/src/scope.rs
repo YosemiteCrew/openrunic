@@ -1,6 +1,8 @@
 //! What a token lets a program do, as SMART on FHIR writes it: `patient/Observation.rs`.
 //!
-//! A scope this process cannot read grants nothing.
+//! A scope this process cannot read grants nothing. Neither does one with a condition, such as
+//! `patient/Observation.rs?category=laboratory`: nothing here can keep to the condition, and all of a kind is
+//! more than whoever gave the scope meant.
 
 /// Whose records a scope is about, the fewest first.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -41,17 +43,20 @@ impl Interaction {
     }
 }
 
-/// One scope: whose records, which kind of resource (`*` for every kind), and what may be done.
+/// One scope: whose records, which kind of resource (`*` for every kind), what may be done, and whether it is
+/// only for those that fulfil a condition.
 struct Scope<'a> {
     compartment: Compartment,
     resource: &'a str,
     may: &'a str,
+    is_conditional: bool,
 }
 
 impl<'a> Scope<'a> {
-    /// Reads one scope. What follows a `?` narrows it by a search, which is not looked at.
+    /// Reads one scope. What follows a `?` is a condition, and all that counts of it is that there is one.
     fn read(text: &'a str) -> Option<Self> {
-        let (grant, _) = text.split_once('?').unwrap_or((text, ""));
+        let conditional = text.split_once('?').map(|(grant, _)| (grant, true));
+        let (grant, is_conditional) = conditional.unwrap_or((text, false));
         let (compartment, rest) = grant.split_once('/')?;
         let (resource, may) = rest.split_once('.')?;
         let compartment = match compartment {
@@ -72,10 +77,16 @@ impl<'a> Scope<'a> {
             compartment,
             resource,
             may,
+            is_conditional,
         })
     }
 
     fn grants(&self, resource: &str, interaction: Interaction) -> bool {
+        !self.is_conditional && self.names(resource, interaction)
+    }
+
+    /// Whether it is about this, for all of the records or for some of them.
+    fn names(&self, resource: &str, interaction: Interaction) -> bool {
         let (letter, reads) = interaction.letter();
         (self.resource == "*" || self.resource == resource)
             && match self.may {
@@ -118,16 +129,32 @@ pub fn granted<S: AsRef<str>>(
     granting.map(|scope| scope.compartment).min()
 }
 
-/// Whether these are for single kinds of records, such as `user/Observation.rs`, and none is for every kind.
+/// Whether it is only a condition that keeps these from granting this, as in `user/Observation.rs?category=laboratory`.
+///
+/// Whoever gave such a scope meant that there is something to see. So a program that asks for all there is should hear
+/// that this is missing.
+#[must_use]
+pub fn grant_but_for_a_condition<S: AsRef<str>>(
+    scopes: &[S],
+    resource: &str,
+    interaction: Interaction,
+) -> bool {
+    granted(scopes, resource, interaction).is_none()
+        && each(scopes).any(|scope| scope.names(resource, interaction))
+}
+
+/// Whether these are for some records only, by their kind as in `user/Observation.rs` or by a condition, and none
+/// is for all of every kind.
 ///
 /// What kind of record a request is about is known only to the FHIR interface, so nothing else can keep to it.
 #[must_use]
 pub fn name_kinds<S: AsRef<str>>(scopes: &[S]) -> bool {
     let mut scopes = each(scopes).peekable();
-    scopes.peek().is_some() && scopes.all(|scope| scope.resource != "*")
+    scopes.peek().is_some() && scopes.all(|scope| scope.is_conditional || scope.resource != "*")
 }
 
-/// Whether any of these is about one patient. Whoever holds one is confined to that chart.
+/// Whether any of these is about one patient. Whoever holds one is confined to that chart, also when it has a
+/// condition and grants nothing: what was meant to be less than a chart is no token for all patients.
 #[must_use]
 pub fn confine<S: AsRef<str>>(scopes: &[S]) -> bool {
     each(scopes).any(|scope| scope.compartment == Compartment::Patient)

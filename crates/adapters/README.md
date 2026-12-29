@@ -25,10 +25,10 @@ Nothing stands in for a partner that is missing. `partner.perform(claim).await` 
 a failure, and the documentation of `Partner` shows what a caller makes of either. It needs a Tokio
 runtime that keeps time, because nobody waits longer than `timeoutMs` of the configuration.
 
-After a timeout nobody here knows whether the partner has done the work, and it is the same when
-whoever was waiting has gone away. What has an idempotency key can be asked for again, and so can
-what changes nothing. About a claim, an order or a prescription somebody has to find out first, or
-the partner has two of it.
+After a timeout nobody here knows whether the partner has done the work. It is the same when whoever
+was waiting has gone away, and the record calls that one `unfinished`. What has an idempotency key can
+be asked for again, and so can what changes nothing. About a claim, an order or a prescription
+somebody has to find out first, or the partner has two of it.
 
 A failure is a value from a closed list, and the sentence that it prints is made of codes, so it can
 be logged as it is. A card that is declined is not a failure. The call did what it should, and
@@ -48,13 +48,15 @@ whole one (`cargo doc -p openrunic-adapters --open`). In short:
 4. List what the vendor offers in `Descriptor::features`. The application asks for a feature and
    never for a vendor.
 5. Return a failure and do not panic. Store nothing, and log nothing that was sent or received. Why
-   a partner refuses is a code and never its own sentence, because failures are logged.
+   a partner refuses is a code in lower case and never its own sentence, because failures are logged.
+   What is no code arrives as `not_a_code`.
 6. Say `Unavailable` only when the partner has certainly not got the request, because whoever hears
    it sends it again. When the connection breaks on the way nobody knows, and that is a `Timeout`.
 
 What every adapter would have to remember is not left to it. A `Partner` is around each one, and
 there it is seen to, for every vendor, that the feature is there, that the question and the answer
-are within the contract, that the time is kept, and that the call is recorded.
+are within the contract, that the time is kept, that a failure is told in codes, and that the call is
+recorded.
 
 ## Partners in memory
 

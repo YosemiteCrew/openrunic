@@ -62,9 +62,9 @@ pub struct Health {
     pub state: HealthState,
     /// When it was asked.
     pub checked_at: Instant,
-    /// A short code that says more. It is never a sentence, and never something that the partner
+    /// A short code that says more. It is part of the program, and never something that the partner
     /// sent.
-    pub detail: Option<String>,
+    pub detail: Option<&'static str>,
 }
 
 /// Whether a partner works.

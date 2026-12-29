@@ -1,8 +1,8 @@
 //! The worklist of the practice: every open task and every referral that is not finished, in one list.
 
 use openrunic_api_core::{
-    About, Caller, Json, Method, Page, Pages, Paging, Permission, Problem, Query, Route, needs,
-    referral,
+    About, Caller, Json, Method, Page, Pages, Paging, Permission, Problem, Query, Route, inbox,
+    needs, referral,
 };
 use openrunic_database::{
     Filter, Order,
@@ -16,7 +16,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{path, tasks};
+use crate::path;
 
 /// Which part of the worklist.
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema, PartialEq, Serialize)]
@@ -173,10 +173,7 @@ pub(crate) fn route() -> Route {
 ///
 /// The two are sorted together, so neither of them can be read page by page, and something has to end
 /// it. What there is more of is named in the answer.
-const MOST: Paging = Paging {
-    page: 1,
-    page_size: 5000,
-};
+const MOST: u32 = 5000;
 
 async fn worklist(
     caller: &mut Caller,
@@ -188,11 +185,17 @@ async fn worklist(
     // All open states are one question. A task that goes from one to the other between two of them
     // would be in both answers, or in neither.
     let open = Filter::default()
-        .is_one_of("status", tasks::OPEN)
+        .is_one_of("status", inbox::OPEN)
         .within("dueAt", query.from, query.to);
+    let most = Paging {
+        page: 1,
+        page_size: MOST,
+        ..query.paging
+    };
     let tasks = caller
-        .list::<Task>(&open, &[Order::Rising("dueAt")], MOST)
+        .list::<Task>(&open, &[Order::Rising("dueAt")], most)
         .await?;
+    let mut left_out = tasks.left_out;
     if tasks.page.total_pages > 1 {
         truncated.sources.push(Source::Task);
     }
@@ -204,7 +207,10 @@ async fn worklist(
     if caller.may(Permission::OrderRead) {
         let open = Filter::default().is_one_of("status", referral::OPEN);
         let oldest = [Order::Rising("createdAt")];
-        let referrals = caller.list::<Referral>(&open, &oldest, MOST).await?;
+        let referrals = caller.list::<Referral>(&open, &oldest, most).await?;
+        left_out = left_out
+            .zip(referrals.left_out)
+            .map(|(one, other)| one + other);
         if referrals.page.total_pages > 1 {
             truncated.sources.push(Source::Referral);
         }
@@ -215,7 +221,10 @@ async fn worklist(
 
     sort(&mut entries);
     Ok(Json(Worklist {
-        entries: part(entries, query.paging),
+        entries: Page {
+            left_out,
+            ..part(entries, query.paging)
+        },
         withheld,
         truncated,
     }))
@@ -237,7 +246,9 @@ fn sort(entries: &mut [WorklistEntry]) {
 
 /// One page of a list that is put together here and not in the database.
 fn part(entries: Vec<WorklistEntry>, paging: Paging) -> Page<WorklistEntry> {
-    let Paging { page, page_size } = paging;
+    let Paging {
+        page, page_size, ..
+    } = paging;
     let total = entries.len() as u64;
     let before = page.saturating_sub(1).saturating_mul(page_size.into());
     let before = usize::try_from(before).unwrap_or(usize::MAX);
@@ -253,5 +264,6 @@ fn part(entries: Vec<WorklistEntry>, paging: Paging) -> Page<WorklistEntry> {
             total,
             total_pages: total.div_ceil(page_size.max(1).into()).max(1),
         },
+        left_out: None,
     }
 }

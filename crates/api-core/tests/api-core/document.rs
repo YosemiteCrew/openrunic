@@ -146,6 +146,7 @@ fn everything_a_route_reads_and_answers_is_published() {
                 false,
                 json!({ "type": "integer", "minimum": 1, "maximum": 100, "default": 25 }),
             ),
+            parameter("leaveOutClosed", false, json!({ "type": "string", "enum": ["true", "false"] })),
             parameter("printedOn", true, json!({ "type": "string", "format": "date" })),
             parameter("colour", false, json!({ "type": "string", "enum": ["BLACK", "DARK_RED"] })),
         ],

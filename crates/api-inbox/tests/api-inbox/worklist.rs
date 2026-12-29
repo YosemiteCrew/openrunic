@@ -275,6 +275,19 @@ async fn one_chart_that_is_not_open_keeps_the_whole_list_back() {
     // It is at the very end, and still the first page counts it.
     refusal("?pageSize=1").await;
 
+    // Whoever asks for what is open to them gets that on every page, and hears how much there is besides.
+    let open = async |question: &str| {
+        let list = worklist(&clinician, &format!("?leaveOutClosed=true{question}")).await;
+        (
+            list.entries.len(),
+            list.entries.page.total,
+            list.entries.left_out,
+        )
+    };
+    assert_eq!(open("").await, (3, 3, Some(1)));
+    assert_eq!(open("&pageSize=1").await, (1, 3, Some(1)));
+    assert_eq!(entries(&demo, "chart.access.denied").await.len(), 2);
+
     // As soon as it is done nobody has to know whose it was. A referral counts just as much.
     let rows = demo.open().await.unwrap();
     let (theirs, done) = (
@@ -285,10 +298,12 @@ async fn one_chart_that_is_not_open_keeps_the_whole_list_back() {
     rows.commit().await.unwrap();
     assert_eq!(worklist(&clinician, "").await.entries.len(), 3);
     referral(&demo, newcomer, json!({})).await;
+    assert_eq!(open("").await, (3, 3, Some(1)));
+    let before = entries(&demo, "phi.read").await.len();
     let answer = clinician.get(path::WORKLIST).await;
     assert_eq!(refused(&answer, 404), "No such patient.");
     // The tasks had been read by then, and that is written down. The referral had not.
-    assert_eq!(entries(&demo, "phi.read").await.len(), 2);
+    assert_eq!(entries(&demo, "phi.read").await.len(), before + 1);
     let read = noted(&demo, "phi.read").await;
     assert_eq!(read["noted"]["targetCount"], 3, "{read}");
 }

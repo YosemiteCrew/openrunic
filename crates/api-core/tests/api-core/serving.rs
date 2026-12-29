@@ -499,15 +499,18 @@ async fn a_token_for_single_kinds_of_records_is_good_for_nothing_else() {
         (&narrow, "/fhir/Observation", 204),
         (&["openid profile"], REPORTS, 204),
         (&["user/Observation.rs", "user/*.read"], REPORTS, 204),
+        // It is for every kind, and nobody here can keep to its condition.
+        (&["user/*.rs?category=laboratory"], REPORTS, 403),
     ] {
         let answer = asks(scopes, path).await;
         assert_eq!(answer.status, expected, "{scopes:?} {path}: {answer}");
     }
-    let answer = asks(&narrow, REPORTS).await;
+    let problem = asks(&narrow, REPORTS).await.problem().unwrap();
     assert_eq!(
-        answer.problem().unwrap().detail,
-        "This token is limited to some kinds of records, and only the addresses under /fhir can keep to that."
+        problem.detail,
+        "This token is for some of the records only, and no address outside /fhir can keep to that."
     );
+    assert_eq!(problem.reason.as_deref(), Some("scope"));
     let last = demo.trail().await.unwrap().pop().unwrap();
     assert_eq!(last.action, "authorisation.denied");
     assert_eq!(last.metadata.unwrap()["reason"], "scope");

@@ -349,6 +349,59 @@ async fn a_document_is_filed_into_a_chart_or_not_at_all() {
     assert_eq!(row::<Document>(&demo, waiting.id).await, waiting);
 }
 
+/// A visit belongs to one patient, so it does not go along into the chart of another.
+#[tokio::test]
+async fn a_document_that_goes_into_another_chart_leaves_the_visit_behind() {
+    let demo = practice().await;
+    let clinician = colleague(&demo).await;
+    let (testina, newcomer) = (testina(&demo).await, newcomer(&demo).await);
+    for patient in [testina, newcomer] {
+        has_to_do_with(&demo, &clinician, patient).await;
+    }
+    let visit = her_visit(&demo).await;
+    let hers = json!({ "patientId": testina, "encounterId": visit });
+    let into = json!({ "patientId": newcomer });
+    let place = |document: &DocumentAnswer| (document.patient_id, document.encounter_id);
+
+    let faxed = document(&demo, hers.clone()).await;
+    let address = path::file_document(faxed.id);
+    // That was her visit and nobody else's.
+    let wrong_visit = with(into.clone(), json!({ "encounterId": visit }));
+    let refused = clinician.post(&address, &wrong_visit).await;
+    assert_eq!(wrong(&refused), ["encounterId: there is no such record"]);
+    assert_eq!(row::<Document>(&demo, faxed.id).await, faxed);
+    let filed: DocumentAnswer = told(&clinician.post(&address, &into).await, 200);
+    assert_eq!(place(&filed), (Some(newcomer), None));
+    let fields = &noted(&demo, "document.updated").await["noted"]["fields"];
+    assert!(fields.as_array().unwrap().contains(&json!("encounterId")));
+
+    let filed = document(&demo, with(hers.clone(), json!({ "status": "FILED" }))).await;
+    let address = path::document(filed.id);
+    let same = json!({ "patientId": testina, "title": "Letter" });
+    let named: DocumentAnswer = told(&clinician.patch(&address, &same).await, 200);
+    assert_eq!(place(&named), (Some(testina), Some(visit)));
+    let moved: DocumentAnswer = told(&clinician.patch(&address, &into).await, 200);
+    assert_eq!(place(&moved), (Some(newcomer), None));
+
+    // Whoever names the visit of the patient whose it is now says so in the same breath.
+    let faxed = document(&demo, into.clone()).await;
+    let filed = clinician.post(&path::file_document(faxed.id), &hers).await;
+    let filed: DocumentAnswer = told(&filed, 200);
+    assert_eq!(place(&filed), (Some(testina), Some(visit)));
+
+    // One that came with a visit and without a patient is from that visit, or it is not from this patient.
+    let faxed = document(&demo, json!({ "encounterId": visit })).await;
+    let address = path::file_document(faxed.id);
+    let refused = clinician.post(&address, &into).await;
+    assert_eq!(wrong(&refused), ["encounterId: there is no such record"]);
+    let change = clinician.patch(&path::document(faxed.id), &into).await;
+    assert_eq!(wrong(&change), ["encounterId: there is no such record"]);
+    assert_eq!(row::<Document>(&demo, faxed.id).await, faxed);
+    let into = json!({ "patientId": testina });
+    let filed: DocumentAnswer = told(&clinician.post(&address, &into).await, 200);
+    assert_eq!(place(&filed), (Some(testina), Some(visit)));
+}
+
 #[tokio::test]
 async fn a_document_is_replaced_by_another_one_that_is_there() {
     let demo = practice().await;

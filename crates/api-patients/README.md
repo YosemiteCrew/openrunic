@@ -32,6 +32,9 @@ What the server answers there is a `Page<PatientAnswer>`.
 - **The index and the diary show people nobody has to look after.** Somebody has to be found before it can
   be decided whether to open their chart, and the diary of a day has everybody in it. Both are narrowed to
   the practice, and the diary to the sites that were granted. Opening one of them asks for a relationship.
+- **A search finds somebody by their name in any order.** A list writes "Lee, Anna" and people say "Anna Lee",
+  so every word of `q` is looked for by itself, in the name, the preferred name and the record number. All
+  of them have to be found.
 - **The record number never changes.** It is on paper in other places by the time somebody notices a
   mistake. It is no field of a change, so sending one is refused.
 - **The patient and the site of an appointment never change either.** That is a cancellation and a new
@@ -39,8 +42,8 @@ What the server answers there is a `Page<PatientAnswer>`.
 - **Every state an appointment was in is kept,** with the moment, the room and who said so. How long people
   wait is counted from there: `statusSince` in an answer is when the state it is in began. It is missing when
   nothing was written down about that, and is never guessed.
-- **The waiting begins when somebody checks in for the first time.** Whoever is sent back and checks in
-  again has been waiting since then.
+- **`checkedInAt` stays that of the first check-in,** also when somebody is sent back and checks in again. It
+  says since when they have been there.
 - **A cancellation says why.** So does an emergency, and there spaces are no reason.
 - **An emergency is limited.** One person can have ten charts open this way at once, and declare twenty in
   a day, because whoever declares one also says how long it lasts. Two declarations at the same moment

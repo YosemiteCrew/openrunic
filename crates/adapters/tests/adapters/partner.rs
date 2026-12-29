@@ -15,8 +15,8 @@ use std::{
 use jiff::SignedDuration;
 use openrunic_adapters::{
     Adapter, AdapterError, AddressVerify, BoxFuture, CallRecord, CallbackRequest, Capability,
-    Descriptor, Erx, Failure, Feature, Health, HealthState, Partner, Partners, Performs, Recorder,
-    SIGNATURE_HEADER, Seam, VerifiedCallback,
+    Descriptor, Erx, Failure, Feature, Health, HealthState, ItemOutcome, MisconfiguredReason,
+    Partner, Partners, Performs, Recorder, SIGNATURE_HEADER, Seam, VerifiedCallback,
     address_verify::{
         AddressSuggestions, AddressVerificationResult, AddressVerificationStatus,
         AddressVerifyConfig, PostalAddress, SuggestAddresses, VerifyAddress,
@@ -58,9 +58,12 @@ const NEEDS: [(&str, Feature); 15] = [
 struct Outside {
     descriptor: Descriptor,
     asked: AtomicUsize,
-    answer: fn() -> AddressVerificationResult,
+    answer: Box<dyn Fn() -> Verdict + Send + Sync>,
     takes_ms: AtomicU64,
 }
+
+/// What it says about an address.
+type Verdict = Result<AddressVerificationResult, Failure>;
 
 impl Adapter for Outside {
     fn descriptor(&self) -> &Descriptor {
@@ -84,12 +87,9 @@ impl Adapter for Outside {
 }
 
 impl Performs<VerifyAddress> for Outside {
-    fn perform(
-        &self,
-        _: VerifyAddress,
-    ) -> BoxFuture<'_, Result<AddressVerificationResult, Failure>> {
+    fn perform(&self, _: VerifyAddress) -> BoxFuture<'_, Verdict> {
         self.asked.fetch_add(1, Ordering::Relaxed);
-        Box::pin(async { Ok((self.answer)()) })
+        Box::pin(async { (self.answer)() })
     }
 }
 
@@ -112,7 +112,7 @@ fn behind(adapter: Arc<Outside>, recorder: Arc<dyn Recorder>) -> Partner<dyn Add
 
 /// The adapter behind a partner, what it was asked, and what was recorded.
 fn outside(
-    answer: fn() -> AddressVerificationResult,
+    answer: impl Fn() -> Verdict + Send + Sync + 'static,
 ) -> (Partner<dyn AddressVerify>, Arc<Outside>, Arc<Memory>) {
     let adapter = Arc::new(Outside {
         descriptor: Descriptor {
@@ -121,7 +121,7 @@ fn outside(
             features: vec![Feature::Suggestions],
         },
         asked: AtomicUsize::default(),
-        answer,
+        answer: Box::new(answer),
         takes_ms: AtomicU64::new(u64::MAX),
     });
     let memory = Arc::new(Memory::default());
@@ -137,6 +137,11 @@ fn verified() -> AddressVerificationResult {
         latitude: None,
         longitude: None,
     }
+}
+
+/// The partner knows the address.
+fn known() -> Verdict {
+    Ok(verified())
 }
 
 fn address() -> PostalAddress {
@@ -220,7 +225,7 @@ fn a_vendor_that_offers_nothing_extra_still_does_what_every_vendor_does() {
 
 #[test]
 fn a_request_outside_the_contract_does_not_reach_the_partner() {
-    let (partner, adapter, memory) = outside(verified);
+    let (partner, adapter, memory) = outside(known);
     let wrong = PostalAddress {
         line1: String::new(),
         country_code: "USA".to_owned(),
@@ -273,11 +278,66 @@ fn an_answer_outside_the_contract_does_not_reach_the_application() {
             "normalized.city",
         ),
     ] {
-        let (partner, _, memory) = outside(answer);
+        let (partner, _, memory) = outside(move || Ok(answer()));
         let error = now(partner.perform(VerifyAddress(address()))).unwrap_err();
         let issue_paths = vec![field.to_owned()];
         assert_eq!(error.failure, Failure::MalformedResponse { issue_paths });
         assert_eq!(memory.calls()[0]["errorKind"], "malformed_response");
+    }
+}
+
+/// Every failure that says something in words of the adapter, with this code and this path in it.
+fn worded(code: &str, path: &str) -> [Failure; 5] {
+    let item = |item_ref: &str, reason_code: Option<&str>| ItemOutcome {
+        item_ref: item_ref.to_owned(),
+        accepted: reason_code.is_none(),
+        reason_code: reason_code.map(str::to_owned),
+    };
+    let issue_paths = vec!["baseUrl".to_owned(), path.to_owned()];
+    [
+        Failure::rejected(code),
+        Failure::Partial {
+            outcomes: vec![item("rx-1", None), item("rx-2", Some(code))],
+        },
+        Failure::InvalidRequest {
+            issue_paths: issue_paths.clone(),
+        },
+        Failure::MalformedResponse {
+            issue_paths: issue_paths.clone(),
+        },
+        Failure::Misconfigured {
+            reason: MisconfiguredReason::Schema,
+            issue_paths,
+        },
+    ]
+}
+
+/// A failure is logged, and what a partner writes about somebody has their name in it.
+#[test]
+fn what_an_adapter_hands_on_as_a_code_and_is_none_does_not_reach_the_application() {
+    // In small letters, so that nothing but the blanks gives it away.
+    let sentence = "testina patientsson is not covered";
+    let [longest_code, longest_path] = [64, 128].map(|length| "a".repeat(length));
+    let [too_long_a_code, too_long_a_path] = [65, 129].map(|length| "a".repeat(length));
+    for (code, path, arrives) in [
+        ("declined_51", "$", true),
+        ("0", "items.0.amount_due", true),
+        (&longest_code, &longest_path, true),
+        (sentence, sentence, false),
+        ("", "", false),
+        ("Patientsson", "items[Patientsson]", false),
+        (&too_long_a_code, &too_long_a_path, false),
+    ] {
+        let expected = if arrives {
+            worded(code, path)
+        } else {
+            worded("not_a_code", "$")
+        };
+        for (failure, expected) in worded(code, path).into_iter().zip(expected) {
+            let (partner, _, _) = outside(move || Err(failure.clone()));
+            let error = now(partner.perform(VerifyAddress(address()))).unwrap_err();
+            assert_eq!(error.failure, expected);
+        }
     }
 }
 
@@ -346,16 +406,17 @@ fn a_call_that_never_comes_to_an_end_is_recorded_as_one_that_failed() {
     operations.sort_by_key(|call| call["correlationId"].as_str());
     let names = operations.iter().map(|call| &call["operation"]);
     assert!(names.eq(["verifyAddress", "suggestAddresses", "healthCheck"]));
+    // Nobody knows what the partner has done, so nothing about it may read as if it had gone well.
     for call in operations {
         assert_eq!(call["outcome"], "error");
-        assert_eq!(call.get("errorKind"), None);
+        assert_eq!(call["errorKind"], "unfinished");
     }
 }
 
 #[tokio::test(start_paused = true)]
 async fn nobody_waits_for_an_answer_longer_than_the_configuration_says() {
     for timeout_ms in [1000, 600_000] {
-        let (_, adapter, memory) = outside(verified);
+        let (_, adapter, memory) = outside(known);
         let config = AddressVerifyConfig {
             timeout_ms,
             ..config::<dyn AddressVerify>()
@@ -387,12 +448,12 @@ async fn nobody_waits_for_an_answer_longer_than_the_configuration_says() {
 
 #[tokio::test(start_paused = true)]
 async fn a_partner_that_does_not_say_how_it_is_is_unavailable() {
-    let (partner, _, memory) = outside(verified);
+    let (partner, _, memory) = outside(known);
     let begun = tokio::time::Instant::now();
     let expected = Health {
         state: HealthState::Unavailable,
         checked_at: EPOCH.parse().unwrap(),
-        detail: Some("timeout".to_owned()),
+        detail: Some("timeout"),
     };
     assert_eq!(partner.health().await, expected);
     assert_eq!(begun.elapsed(), Duration::from_secs(15));
@@ -503,7 +564,7 @@ impl Recorder for Plain {
 #[test]
 fn a_recorder_that_says_nothing_about_it_has_the_present_time_and_ids_of_its_own() {
     let recorder = Arc::new(Plain::default());
-    let (_, adapter, _) = outside(verified);
+    let (_, adapter, _) = outside(known);
     let partner = behind(adapter, recorder.clone());
     let before = Instant::now();
     for _ in 0..2 {
@@ -536,7 +597,7 @@ impl Recorder for Backwards {
 #[test]
 fn a_call_does_not_take_less_than_no_time_when_the_clock_is_put_back() {
     let recorder = Arc::new(Backwards::default());
-    let (_, adapter, _) = outside(verified);
+    let (_, adapter, _) = outside(known);
     let partner = behind(adapter, recorder.clone());
     now(partner.perform(VerifyAddress(address()))).unwrap();
     assert_eq!(recorder.0.0.lock().unwrap()[0].duration_ms, 0);

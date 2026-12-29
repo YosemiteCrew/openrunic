@@ -1,15 +1,23 @@
 //! What can become of a note, what is frozen once it is signed, who cosigns it, and what is added to it.
 
+use std::time::Duration;
+
 use openrunic_api_clinical::{
     notes::{AddendumAnswer, NoteAnswer},
     path,
 };
-use openrunic_api_core::{Kind, Page, testing::Demo};
+use openrunic_api_core::{
+    Kind, Page, Principal,
+    testing::{Answered, Demo},
+};
 use openrunic_database::{
     Filter,
-    tables::clinical::{
-        ClinicalNote, NoteAddendum,
-        NoteState::{self, AiDraftReview, Amended, Draft, EnteredInError, Signed, Unsigned},
+    tables::{
+        clinical::{
+            ClinicalNote, NoteAddendum,
+            NoteState::{self, AiDraftReview, Amended, Draft, EnteredInError, Signed, Unsigned},
+        },
+        records::AuditEvent,
     },
 };
 use openrunic_schema::Instant;
@@ -17,7 +25,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::support::{
-    Chart, actions, days_ago, demo, entries_of, exampla, noted, other_clinician, testberg,
+    Chart, actions, days_ago, demo, entries_of, exampla, noted, nurseman, other_clinician, testberg,
 };
 
 const EVERY_STATE: [NoteState; 6] = [
@@ -38,8 +46,8 @@ struct Desk {
 impl Desk {
     async fn new() -> Self {
         let demo = demo().await;
-        let nobody = Uuid::now_v7();
-        let chart = Chart::of(&demo, exampla(&demo).await, nobody).await;
+        let nurse = nurseman(&demo).await;
+        let chart = Chart::of(&demo, exampla(&demo).await, nurse).await;
         Self { demo, chart }
     }
 
@@ -78,6 +86,30 @@ impl Desk {
             .unwrap()
             .remove(0)
             .into()
+    }
+
+    /// What becomes of a request that begins while a colleague is changing the note, and is waiting for it
+    /// when the change is kept a second later. Where a request takes longer than that it only comes after
+    /// the change, and has the same answer.
+    async fn while_it_changes(
+        &self,
+        note: Uuid,
+        change: Value,
+        request: impl Future<Output = Answered>,
+    ) -> (Answered, Vec<AuditEvent>) {
+        let colleague = self.demo.open().await.unwrap();
+        let this = Filter::default().is("id", note);
+        colleague
+            .update::<ClinicalNote>(&this, &change)
+            .await
+            .unwrap();
+        let keep = async {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            colleague.commit().await.unwrap();
+        };
+        let both = async { tokio::join!(request, keep) };
+        let ((answer, ()), entries) = entries_of(&self.demo, both).await;
+        (answer, entries)
     }
 
     /// What was added to the note, as it is kept.
@@ -194,6 +226,25 @@ async fn a_note_is_signed_by_whoever_signs_it_and_locked_at_that_moment() {
         });
         assert_eq!(Value::from(noted(&entries, "note.updated")), said);
     }
+}
+
+/// A signature nobody can be asked about is worse than none.
+#[tokio::test]
+async fn nobody_signs_a_note_whom_the_practice_does_not_know() {
+    let desk = Desk::new().await;
+    let note = desk.note(Draft).await;
+    let before = desk.kept(note).await;
+    let stranger = Principal {
+        subject: Uuid::now_v7().to_string(),
+        ..desk.demo.principal("clinician")
+    };
+    let answer = desk
+        .demo
+        .signed_in(stranger)
+        .post(&path::sign_note(note), &json!({}))
+        .await;
+    assert_eq!(answer.status, 403, "{answer}");
+    assert_eq!(desk.kept(note).await, before);
 }
 
 #[tokio::test]
@@ -444,6 +495,39 @@ async fn of_two_cosignatures_at_the_same_moment_both_are_told_of_the_first() {
 }
 
 #[tokio::test]
+async fn nobody_cosigns_in_the_name_of_somebody_else_at_the_same_moment() {
+    let desk = Desk::new().await;
+    let cosigner = desk.demo.signed_in_as("clinician");
+    let colleague = desk.demo.signed_in(other_clinician(&desk.demo).await);
+    let waiting = json!({ "cosignerId": cosigner.user });
+    for _ in 0..5 {
+        let note = desk.note_with(Signed, true, waiting.clone()).await;
+        let (cosigns, changes) = (path::cosign_note(note), path::note(note));
+        let (nothing, change) = (json!({}), json!({ "cosignerId": colleague.user }));
+        let ((cosigned, changed), entries) = entries_of(&desk.demo, async {
+            tokio::join!(
+                cosigner.post(&cosigns, &nothing),
+                colleague.patch(&changes, &change)
+            )
+        })
+        .await;
+        let there = desk.kept(note).await;
+        let (whose, is_cosigned, field) = match (cosigned.status, changed.status) {
+            (200, 409) => (cosigner.user, true, "cosignedAt"),
+            (403, 200) => (colleague.user, false, "cosignerId"),
+            both => panic!("{both:?}: {:?}", desk.demo.log()),
+        };
+        assert_eq!(there.cosigner_id, Some(whose));
+        assert_eq!(there.cosigned_at.is_some(), is_cosigned);
+        let mut written = actions(&entries);
+        written.retain(|action| *action == "note.updated");
+        assert_eq!(written.len(), 1);
+        let said = Value::from(noted(&entries, "note.updated"));
+        assert_eq!(said, json!({ "fields": [field] }));
+    }
+}
+
+#[tokio::test]
 async fn nobody_but_the_assigned_cosigner_cosigns() {
     let desk = Desk::new().await;
     let clinician = desk.demo.signed_in_as("clinician");
@@ -460,11 +544,12 @@ async fn nobody_but_the_assigned_cosigner_cosigns() {
         )
         .await;
         assert_eq!(answer.status, 403, "{answer}");
-        let detail = answer.problem().unwrap().detail;
+        let problem = answer.problem().unwrap();
         assert_eq!(
-            detail,
+            problem.detail,
             "Only the assigned cosigner may cosign this clinical note."
         );
+        assert_eq!(problem.reason.as_deref(), Some("cosigner"));
         assert_eq!(desk.kept(note).await, before);
 
         // Whoever is told that it is not for them has found out that it is there.
@@ -558,6 +643,66 @@ async fn the_cosigner_can_be_another_one_until_they_have_signed() {
             }
         );
     }
+}
+
+/// Otherwise the note would say that somebody has cosigned it who never saw it.
+#[tokio::test]
+async fn nobody_cosigns_a_note_that_is_being_given_to_another_cosigner() {
+    let desk = Desk::new().await;
+    let named = desk.demo.signed_in_as("clinician");
+    let other = testberg(&desk.demo).await;
+    let waiting = json!({ "cosignerId": named.user });
+    let note = desk.note_with(Signed, true, waiting).await;
+    let (path, nothing) = (path::cosign_note(note), json!({}));
+    let (answer, entries) = desk
+        .while_it_changes(
+            note,
+            json!({ "cosignerId": other }),
+            named.post(&path, &nothing),
+        )
+        .await;
+    assert_eq!(answer.status, 403, "{answer}");
+    let detail = answer.problem().unwrap().detail;
+    assert_eq!(
+        detail,
+        "Only the assigned cosigner may cosign this clinical note."
+    );
+    let kept = desk.kept(note).await;
+    assert_eq!((kept.cosigner_id, kept.cosigned_at), (Some(other), None));
+    assert_eq!(
+        actions(&entries),
+        ["chart.access", "authorisation.denied", "phi.read"]
+    );
+}
+
+#[tokio::test]
+async fn nobody_becomes_the_cosigner_of_a_note_that_is_being_cosigned() {
+    let desk = Desk::new().await;
+    let clinician = desk.demo.signed_in_as("clinician");
+    let cosigner = testberg(&desk.demo).await;
+    let waiting = json!({ "cosignerId": cosigner });
+    let note = desk.note_with(Signed, true, waiting).await;
+    let (path, at) = (path::note(note), days_ago(0));
+    let myself = json!({ "cosignerId": clinician.user });
+    let (answer, entries) = desk
+        .while_it_changes(
+            note,
+            json!({ "cosignedAt": at }),
+            clinician.patch(&path, &myself),
+        )
+        .await;
+    assert_eq!(answer.status, 409, "{answer}");
+    let detail = answer.problem().unwrap().detail;
+    assert_eq!(
+        detail,
+        "A cosigned note cannot be assigned to a different cosigner."
+    );
+    let kept = desk.kept(note).await;
+    assert_eq!(
+        (kept.cosigner_id, kept.cosigned_at),
+        (Some(cosigner), Some(at))
+    );
+    assert_eq!(actions(&entries), ["chart.access", "phi.read"]);
 }
 
 #[tokio::test]

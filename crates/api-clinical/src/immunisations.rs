@@ -114,7 +114,7 @@ pub struct NewImmunisation {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1, max = 32))]
     pub dose_unit: Option<String>,
-    /// When it was given, or when they did not want it.
+    /// When it was given, or when they did not want it. Midnight in UTC says that only the day is known.
     pub administered_at: Instant,
     /// Who gave it.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -146,7 +146,7 @@ const DOSE: &str = "expected a number from 0.001 to 99999.999";
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImmunisationChange {
-    /// Whether they did get it.
+    /// Whether they did get it. When they did, the reason why they did not is taken away.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<ImmunizationStatus>,
     /// Whatever else there is to say about it.
@@ -193,7 +193,7 @@ pub struct ImmunisationAnswer {
     pub dose_quantity: Option<f64>,
     /// In which unit.
     pub dose_unit: Option<String>,
-    /// When it was given, or when they did not want it.
+    /// When it was given, or when they did not want it. Midnight in UTC says that only the day is known.
     pub administered_at: Instant,
     /// Who gave it.
     pub administered_by_id: Option<Uuid>,
@@ -295,6 +295,9 @@ async fn change(
     Id(id): Id,
     Change(change): Change<ImmunisationChange>,
 ) -> Result<Json<ImmunisationAnswer>, Problem> {
-    let dose = caller.hold::<Immunization>(id).await?;
+    let mut dose = caller.hold::<Immunization>(id).await?;
+    if change.status == Some(ImmunizationStatus::Completed) {
+        dose = dose.emptying("refusalReasonCode");
+    }
     Ok(Json(caller.update(dose, &change).await?.into()))
 }

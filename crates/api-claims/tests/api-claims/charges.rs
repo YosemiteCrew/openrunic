@@ -1,8 +1,10 @@
 //! The fee sheet: what was done, what it costs, and what was taken off again.
 
 use openrunic_api_claims::{charges::ChargeAnswer, path};
-use openrunic_database::tables::financial::{ChargeItem, ChargeItemStatus};
+use openrunic_database::tables::clinical::{Encounter, EncounterStatus};
+use openrunic_database::tables::financial::{ChargeItem, ChargeItemStatus, ClaimLine, ClaimStatus};
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use crate::support::{Office, changes_only, just, listed, refused, says, told, with, wrong};
 
@@ -120,6 +122,102 @@ async fn charges_are_found_by_patient_visit_site_state_and_day() {
         found("from=2025-03-03&to=2025-03-04".to_owned()).await,
         [annex]
     );
+}
+
+/// A claim that was voided asks nobody for money, and one that was replaced leaves that to the one in its place. What is in
+/// no other claim is still to be billed, whatever the charge says about itself.
+#[tokio::test]
+async fn what_nobody_has_billed_is_open_and_in_no_claim_that_stands() {
+    use ClaimStatus::{
+        Acknowledged, Denied, Draft, Paid, Partial, Rebilled, Rejected, Scrubbed, Submitted, Void,
+    };
+    let office = Office::open().await;
+    let biller = office.biller();
+    let charge = async |status: &str, claims: &[ClaimStatus]| {
+        let charge = with(office.new_charge(), json!({ "status": status }));
+        let charge = office.demo.insert::<ChargeItem>(&charge).await.unwrap().id;
+        for status in claims {
+            let claim = office.claim_in(*status).await.id;
+            let line = json!({ "claimId": claim, "chargeItemId": charge });
+            let line = with(office.new_line(1, 12_500), line);
+            office.demo.insert::<ClaimLine>(&line).await.unwrap();
+        }
+        charge
+    };
+    let hers = format!("{}?patientId={}", path::CHARGES, office.patient);
+    let found = async |more: &str| {
+        let mut found: Vec<Uuid> = listed(&biller.get(&format!("{hers}{more}")).await);
+        found.sort();
+        found
+    };
+    let mut waiting = Vec::new();
+    for claims in [&[][..], &[Void], &[Rebilled], &[Void, Rebilled, Void]] {
+        waiting.push(charge("OPEN", claims).await);
+    }
+    let mut others = vec![office.charge];
+    for status in [
+        Draft,
+        Scrubbed,
+        Submitted,
+        Acknowledged,
+        Rejected,
+        Denied,
+        Paid,
+        Partial,
+    ] {
+        others.push(charge("OPEN", &[status]).await);
+    }
+    others.push(charge("OPEN", &[Rebilled, Draft]).await);
+    others.push(charge("VOIDED", &[]).await);
+    others.push(charge("BILLED", &[]).await);
+    assert_eq!(found("&unbilledOnly=true").await, waiting);
+    // It is one condition among others, and `false` is as good as nothing.
+    for more in ["&to=2026-08-01", "&status=BILLED"] {
+        let found = found(&format!("&unbilledOnly=true{more}")).await;
+        assert!(found.is_empty(), "{more}");
+    }
+    let mut all = [waiting, others].concat();
+    all.sort();
+    assert_eq!(found("&unbilledOnly=false").await, all);
+}
+
+/// Its charges stay open. Nobody owes anything for them, and a claim would ask an insurance for a visit that never was.
+#[tokio::test]
+async fn a_visit_that_did_not_take_place_does_not_wait_to_be_billed() {
+    use EncounterStatus::{Cancelled, Completed, EnteredInError, InProgress, OnHold, Planned};
+    let office = Office::open().await;
+    let charge = async |status: EncounterStatus| {
+        let visit = json!({
+            "facilityId": office.site, "patientId": office.patient, "providerId": office.provider,
+            "class": "AMBULATORY", "status": status, "startedAt": "2026-08-01T09:00:00.000Z",
+        });
+        let visit = office.demo.insert::<Encounter>(&visit).await.unwrap().id;
+        let charge = with(office.new_charge(), json!({ "encounterId": visit }));
+        office.demo.insert::<ChargeItem>(&charge).await.unwrap().id
+    };
+    let mut waiting = Vec::new();
+    for status in [Planned, InProgress, OnHold, Completed] {
+        waiting.push(charge(status).await);
+    }
+    for status in [Cancelled, EnteredInError] {
+        charge(status).await;
+    }
+    let hers = format!("{}?patientId={}", path::CHARGES, office.patient);
+    let unbilled = format!("{hers}&unbilledOnly=true");
+    let mut found = listed(&office.biller().get(&unbilled).await);
+    found.sort();
+    assert_eq!(found, waiting);
+}
+
+/// Whether there is a claim for a charge is something about the claims.
+#[tokio::test]
+async fn whoever_may_not_read_claims_does_not_learn_what_nobody_has_billed() {
+    let office = Office::open().await;
+    let clinician = office.demo.signed_in_as("clinician");
+    let hers = format!("{}?patientId={}", path::CHARGES, office.patient);
+    assert_eq!(listed(&clinician.get(&hers).await), [office.charge]);
+    let unbilled = clinician.get(&format!("{hers}&unbilledOnly=true")).await;
+    refused(&unbilled, 403);
 }
 
 #[tokio::test]

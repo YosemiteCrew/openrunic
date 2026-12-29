@@ -1,12 +1,15 @@
 //! Charges: the fee sheet of a visit, line by line.
 
 use openrunic_api_core::{
-    About, Body, Caller, Change, Created, Direction, Id, Json, MaybeBody, Method, Page, Paging,
-    Permission, Problem, Query, Resource, Route, needs, transition,
+    About, Body, Caller, Change, Created, Direction, Flag, Id, Json, MaybeBody, Method, Page,
+    Paging, Permission, Problem, Query, Resource, Route, needs, transition,
 };
 use openrunic_database::{
     Filter,
-    tables::financial::{ChargeItem, ChargeItemStatus},
+    tables::{
+        clinical::{Encounter, EncounterStatus},
+        financial::{ChargeItem, ChargeItemStatus, Claim, ClaimLine, ClaimStatus},
+    },
 };
 use openrunic_schema::{Broken, Day, Instant, Rules};
 use schemars::JsonSchema;
@@ -35,6 +38,11 @@ pub struct ChargeQuery {
     pub from: Option<Day>,
     /// For a service before this day. So a single day is from that day to the next one.
     pub to: Option<Day>,
+    /// Only what nobody has billed: it is open, and in no claim that stands. One that was voided or replaced does not. A
+    /// visit that was cancelled or entered in error is not billed, so its charges are not among them. This says something
+    /// about claims, so it takes `claim.read` as well. Charges in closed accounts are left out and counted. Those of one
+    /// patient or visit are kept back all the same.
+    pub unbilled_only: Option<Flag>,
     /// What to sort by.
     #[serde(default)]
     pub sort: ChargeSort,
@@ -289,9 +297,13 @@ const CHARGES: Resource = Resource {
 pub(crate) fn routes() -> Vec<Route> {
     vec![
         CHARGES.list(list).describe(
-            "The fee sheet for a visit is `encounterId`; the unbilled work queue is `facilityId` plus \
-             `status=OPEN`. `from` is inclusive and `to` exclusive on the service date, so one day is \
-             `[day, next day)`.",
+            "The fee sheet for a visit is `encounterId`; what nobody has billed yet is \
+             `unbilledOnly=true`, which is OPEN, in no claim that stands, and of a visit that was \
+             neither CANCELLED nor ENTERED_IN_ERROR. That says something about \
+             claims, so it takes `claim.read` as well. It leaves out charges in accounts that are closed \
+             to whoever asks, and `leftOut` says how many there are; those of one patient or of one \
+             visit are kept back all the same. `from` is inclusive and `to` exclusive on the service \
+             date, so one day is `[day, next day)`.",
         ),
         CHARGES.create(record),
         CHARGES.read(read),
@@ -315,11 +327,35 @@ pub(crate) fn routes() -> Vec<Route> {
     ]
 }
 
+/// The states of a claim that stands: all but VOID and REBILLED.
+///
+/// They are named one by one, and so are those of a visit. From "none of these" Postgres expects next to no claims where a
+/// practice has them in few states, and then goes through all of them for every charge.
+const STANDING: [ClaimStatus; 8] = [
+    ClaimStatus::Draft,
+    ClaimStatus::Scrubbed,
+    ClaimStatus::Submitted,
+    ClaimStatus::Acknowledged,
+    ClaimStatus::Rejected,
+    ClaimStatus::Denied,
+    ClaimStatus::Paid,
+    ClaimStatus::Partial,
+];
+
+/// The states of a visit that can be billed: all but CANCELLED and ENTERED_IN_ERROR. The charges of such a visit stay open,
+/// and nobody owes anything for them.
+const BILLABLE: [EncounterStatus; 4] = [
+    EncounterStatus::Planned,
+    EncounterStatus::InProgress,
+    EncounterStatus::OnHold,
+    EncounterStatus::Completed,
+];
+
 async fn list(
     caller: &mut Caller,
     Query(query): Query<ChargeQuery>,
 ) -> Result<Json<Page<ChargeAnswer>>, Problem> {
-    let filter = Filter::default()
+    let mut filter = Filter::default()
         .maybe_is("patientId", query.patient_id)
         .maybe_is("encounterId", query.encounter_id)
         .maybe_is("facilityId", query.facility_id)
@@ -330,9 +366,20 @@ async fn list(
         ChargeSort::TotalPriceCents => query.order.of("totalPriceCents"),
         ChargeSort::CreatedAt => query.order.of("createdAt"),
     };
-    let page = caller
-        .list::<ChargeItem>(&filter, &[order], query.paging)
-        .await?;
+    let mut paging = query.paging;
+    if query.unbilled_only == Some(Flag::True) {
+        caller.needs(Permission::ClaimRead)?;
+        // Everybody who bills works off what is left, so one closed account does not keep all of it back.
+        paging.leave_out_closed = Some(Flag::True);
+        let standing = Filter::default().is_one_of("status", STANDING);
+        let billed = Filter::default().whose::<Claim>("claimId", standing);
+        let billable = Filter::default().is_one_of("status", BILLABLE);
+        filter = filter
+            .is("status", ChargeItemStatus::Open)
+            .whose::<Encounter>("encounterId", billable)
+            .unnamed_by::<ClaimLine>("chargeItemId", billed);
+    }
+    let page = caller.list::<ChargeItem>(&filter, &[order], paging).await?;
     Ok(Json(page.map(ChargeAnswer::from)))
 }
 
@@ -373,7 +420,7 @@ async fn void(
     let voided = json!({
         "status": to,
         "voidReason": void.void_reason,
-        "voidedById": caller.user()?,
+        "voidedById": caller.user().await?,
     });
     Ok(Json(caller.update(charge, &voided).await?.into()))
 }

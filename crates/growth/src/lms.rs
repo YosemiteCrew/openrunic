@@ -27,7 +27,8 @@ impl Lms {
     /// How far a measurement is from the median, in standard deviations.
     ///
     /// Nothing for a number that is no measurement. The formula would have a figure for a weight of
-    /// zero at birth, and it looks like the figure of a very small child.
+    /// zero at birth, and it looks like the figure of a very small child. And nothing for one so
+    /// extreme that the formula has no finite figure for it.
     #[must_use]
     pub fn z(self, value: f64) -> Option<f64> {
         if !is_measurement(value) {
@@ -35,11 +36,12 @@ impl Lms {
         }
         let ratio = value / self.m;
         // The formula divides by L, and at exactly zero what it approaches is the logarithm.
-        Some(if self.l == 0.0 {
+        let z = if self.l == 0.0 {
             ratio.ln() / self.s
         } else {
             (ratio.powf(self.l) - 1.0) / (self.l * self.s)
-        })
+        };
+        z.is_finite().then_some(z)
     }
 
     /// The measurement at a z-score: the other way round, for drawing a line.

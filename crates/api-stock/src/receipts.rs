@@ -79,7 +79,7 @@ pub struct Carton {
     /// What is in it.
     pub item_id: Uuid,
     /// The number printed on it. When there is a carton of this item with this number at the site
-    /// already, this is a second delivery into the same one.
+    /// already, this is a second delivery into the same one. What else is said about it then changes nothing.
     #[serde(deserialize_with = "trimmed")]
     #[schemars(length(min = 1, max = 64))]
     pub lot_number: String,
@@ -180,7 +180,7 @@ async fn receive(
     caller: &mut Caller,
     Body(new): Body<NewReceipt>,
 ) -> Result<Created<StockPostingAnswer>, Problem> {
-    let actor = caller.user()?;
+    let actor = caller.user().await?;
     let site = new.facility_id;
     // A carton that is new cannot be held, because it is not there yet. The item can. So when two
     // deliveries bring the same new carton at once, the second waits and finds what the first has added.

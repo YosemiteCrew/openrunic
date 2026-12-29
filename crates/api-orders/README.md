@@ -54,9 +54,12 @@ report are listed in `openrunic-api-inbox`.
 - **A report is recorded together with everything that was measured, or not at all.** Half a panel looks like a
   whole one. For the same reason there is no route that changes a single analyte.
 - **A report says how many things were measured, and which of them is furthest from normal.** Whoever has a list
-  of reports can see which one cannot wait. A number outside its limits counts as abnormal also when the
-  laboratory has sent no flag, and a value that was cancelled or entered by mistake does not count. It says as well
-  how many have no final value: a report can be final and have a gap, because a tube has clotted.
+  of reports can see which one cannot wait. The flag, the code of the laboratory and the limits all say how far from
+  normal a value is, and the furthest counts. A value that was cancelled or entered by mistake does not count. It says as
+  well how many have no final value: a report can be final and have a gap, because a tube has clotted.
+- **A value that nobody has judged is not a normal one.** The table has a flag for each value, and it is `NORMAL` also
+  when the laboratory has sent none. So that flag alone says nothing about a value in words or a number without
+  limits. The report says how many of those it has, and a laboratory that means normal sends the code `N` with the value.
 - **What was measured comes with what it was the last three times,** in whichever report that was. A value that
   was taken back is left out, and so is one from a report that was taken back.
 - **A number that the table cannot keep is refused.** It has room for so many digits and decimals, and a trace of
@@ -76,6 +79,10 @@ report are listed in `openrunic-api-inbox`.
   added when somebody has.
 - **An imaging study is always the same one.** Its DICOM identifier, its patient and its time never change,
   because an archive files the pictures under them.
+- **The results and the orders of a whole practice can be read without those in closed charts.** Nobody looks after
+  everybody, and one closed chart keeps back the whole page that it is on. That would hide a critical result from those
+  who could act on it. `leaveOutClosed=true` is for that, as in every list
+  ([`openrunic-api-core`](../api-core/README.md)).
 - **Whoever records something does not have to look after the patient.** A laboratory and an archive send what they
   have about anybody in the practice. Reading or changing it afterwards takes more.
 - **Building a message for the registry records nothing.** Nobody here can tell a message that was sent from one that
@@ -93,6 +100,9 @@ report are listed in `openrunic-api-inbox`.
   delete what it has.
 - **Whoever gave a dose is named by their NPI, or not at all.** The number that they have here means nothing to a
   registry.
+- **How and where a dose was given is said in the codes of a registry.** The record has the ones that FHIR uses as
+  well, and a registry reads an older list. One that has no counterpart there goes out as it is, without the name
+  of a list.
 - **The answer of the registry says which doses were recorded,** and not which ones somebody asked for. One that is
   not there is left out. One in a chart that whoever is asking may not open keeps all of them back. The number of
   the message that the answer quotes is compared with nothing, because a message that was built is not kept.

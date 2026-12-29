@@ -3,9 +3,10 @@
 use std::collections::BTreeSet;
 
 use openrunic_api_core::{
-    Actor, Caller, DEMO_PATIENT, DEMO_STAFF, DemoTokens, Json, Method, Permission, Problem, Route,
+    Actor, Caller, DEMO_PATIENT, DEMO_STAFF, DemoTokens, Json, Method, Permission, Principal,
+    Problem, Route,
     permission::{ROLES, ROLES_ARE_NOT_ENFORCED, of_roles},
-    scope::{Compartment, Interaction, confine, granted, name_kinds},
+    scope::{Compartment, Interaction, confine, grant_but_for_a_condition, granted, name_kinds},
     signed_in,
     testing::Demo,
 };
@@ -145,17 +146,47 @@ fn a_scope_says_what_may_be_done_with_which_kind_of_resource() {
         ("user/Observation.cruds", "cruds", ""),
         ("user/Observation.sr", "rs", ""),
         ("system/Observation.d", "d", ""),
-        // What narrows it by a search is left to the search. A slash in it is not the one that counts.
-        (
-            "patient/Observation.rs?category=http://example.org/c|lab",
-            "rs",
-            "",
-        ),
         // FHIR tells capitals apart.
         ("user/observation.read", "", ""),
     ] {
         assert_eq!(letters(scope, "Observation"), observation, "{scope}");
         assert_eq!(letters(scope, "Condition"), condition, "{scope}");
+    }
+}
+
+/// Nobody here looks at the condition, and all of a kind is more than whoever gave the scope meant.
+#[test]
+fn a_scope_with_a_condition_grants_nothing() {
+    for scope in [
+        "patient/Observation.rs?category=laboratory",
+        // A slash in the condition is not the one that counts.
+        "patient/Observation.rs?category=http://example.org/c|lab",
+        "patient/*.read?_tag=x",
+        "patient/*.*?a=b",
+        "patient/Observation.rs?",
+    ] {
+        assert_eq!(letters(scope, "Observation"), "", "{scope}");
+        // It is about one patient all the same, and whoever holds it stays in that chart.
+        assert!(confine(&[scope]), "{scope}");
+    }
+}
+
+/// Somebody who asks for everything is told what a condition keeps from them, and nothing else.
+#[test]
+fn it_is_known_when_only_a_condition_is_in_the_way() {
+    let laboratory = "user/Observation.rs?category=laboratory";
+    for (scopes, is_the_reason) in [
+        (&[laboratory][..], true),
+        // Reading one is not searching for them.
+        (&[laboratory, "user/Observation.r"], true),
+        (&[laboratory, "user/*.rs"], false),
+        (&["user/Observation.r?category=laboratory"], false),
+        (&["user/Condition.rs?category=encounter-diagnosis"], false),
+        (&["user/Observation.r"], false),
+        (&[], false),
+    ] {
+        let said = grant_but_for_a_condition(scopes, "Observation", Interaction::Search);
+        assert_eq!(said, is_the_reason, "{scopes:?}");
     }
 }
 
@@ -209,6 +240,14 @@ fn the_narrowest_scope_that_grants_something_is_the_one_that_counts() {
         Some(User)
     );
     assert_eq!(of(&["patient/Observation.rs"], Interaction::Delete), None);
+    // One with a condition grants nothing, and takes nothing away from what another one does.
+    assert_eq!(
+        of(
+            &["patient/Observation.rs?category=laboratory", "user/*.read"],
+            read
+        ),
+        Some(User)
+    );
     // A claim can hold them in one text, with any spaces between.
     assert_eq!(
         of(&["openid  user/*.read\t patient/*.r "], read),
@@ -226,6 +265,9 @@ fn a_token_can_be_for_single_kinds_of_records() {
         &["user/Observation.rs"][..],
         &["openid patient/Observation.rs", "launch/patient"],
         &["system/Patient.read", "user/Condition.write"],
+        // A condition is a limit too, whatever kind it is for.
+        &["user/*.rs?category=laboratory"],
+        &["user/Observation.rs", "user/*.read?_tag=x"],
     ] {
         assert!(name_kinds(scopes), "{scopes:?}");
     }
@@ -235,13 +277,14 @@ fn a_token_can_be_for_single_kinds_of_records() {
         &["patient/*.read", "launch/patient"],
         &["user/Observation.rs", "user/*.read"],
         &["user/*.read user/Observation.rs"],
+        &["user/*.rs?category=laboratory", "user/*.read"],
     ] {
         assert!(!name_kinds(scopes), "{scopes:?}");
     }
 }
 
 async fn me(caller: &mut Caller) -> Result<Json<Value>, Problem> {
-    let staff = caller.staff();
+    let staff = caller.staff().await?;
     let me = caller.principal();
     told(json!({
         "subject": me.subject,
@@ -292,6 +335,17 @@ async fn everybody_in_the_demo_practice_is_who_the_records_say() {
             known.name
         );
     }
+    // Whoever comes with a number that nobody here has may look, and is nobody of the staff.
+    let stranger = Principal {
+        subject: Uuid::now_v7().to_string(),
+        ..demo.principal("clinician")
+    };
+    let answer: Value = demo.signed_in(stranger).get("/me").await.json().unwrap();
+    assert_eq!(
+        (&answer["actor"], &answer["staff"]),
+        (&json!("user"), &Value::Null)
+    );
+
     let testina = demo.signed_in_as(DEMO_PATIENT.role);
     let patient = demo
         .rows::<Patient>(&Filter::default().is("id", testina.user))

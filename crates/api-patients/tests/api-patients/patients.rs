@@ -1,16 +1,20 @@
 //! The index of the patients, and one of them.
 
+use jiff::SignedDuration;
 use openrunic_api_core::{Direction, Flag, Ids, Page, Pages, Paging, testing::Demo, with_query};
 use openrunic_api_patients::{
     path,
     patients::{PatientAnswer, PatientChange, PatientDetails, PatientQuery, PatientSort},
     routes,
 };
-use openrunic_database::{Filter, tables::registration::Patient};
+use openrunic_database::{
+    Filter,
+    tables::{clinical::Encounter, practice::User, registration::Patient, scheduling::Appointment},
+};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::support::{actions, clinician_at, complaints, newcomer, sites, trail_since};
+use crate::support::{actions, clinician_at, complaints, moment, newcomer, sites, trail_since};
 
 /// Somebody with everything that can be said about a patient.
 fn testina(site: Uuid) -> Value {
@@ -325,6 +329,35 @@ async fn the_index_finds_people_by_what_is_known_about_them() {
             },
             vec!["X-4"],
         ),
+        // A name as a list writes it, as somebody says it, and with the number behind it. Every word has to be there.
+        (
+            PatientQuery {
+                q: text("Lee, Anna"),
+                ..all()
+            },
+            vec!["X-1"],
+        ),
+        (
+            PatientQuery {
+                q: text(" anna  lee "),
+                ..all()
+            },
+            vec!["X-1"],
+        ),
+        (
+            PatientQuery {
+                q: text("Bee Leeds X-2"),
+                ..all()
+            },
+            vec!["X-2"],
+        ),
+        (
+            PatientQuery {
+                q: text("Anna Leeds"),
+                ..all()
+            },
+            vec![],
+        ),
         (
             PatientQuery {
                 birth_date: day("1990-02-03"),
@@ -377,6 +410,7 @@ async fn the_index_comes_in_pages() {
         paging: Paging {
             page: 2,
             page_size: 15,
+            ..Paging::default()
         },
         ..PatientQuery::default()
     };
@@ -563,4 +597,70 @@ async fn whoever_is_in_the_list_can_still_have_a_closed_chart() {
         .await
         .unwrap();
     assert_eq!(rows, [far]);
+}
+
+/// A page that has a visit or a bill needs the name, wherever the patient was registered. A search stays with the patients of
+/// the site.
+#[tokio::test]
+async fn somebody_named_by_number_is_found_wherever_they_were_registered() {
+    let demo = Demo::new(routes()).await.unwrap();
+    let [here, elsewhere] = sites(&demo).await;
+    let clinician = clinician_at(&demo, here);
+    let near = newcomer(&demo, here).await;
+    let (stranger, booked, seen) = (
+        newcomer(&demo, elsewhere).await,
+        newcomer(&demo, elsewhere).await,
+        newcomer(&demo, elsewhere).await,
+    );
+    let colleague = demo.id_of::<User>("email", "b.testberg@demo.invalid").await;
+    let colleague = colleague.unwrap();
+    let days = |days: i64| moment(SignedDuration::from_hours(24 * days));
+    let booking = json!({
+        "patientId": booked.id,
+        "providerId": colleague,
+        "facilityId": here,
+        "typeCode": "check-up",
+        "typeDisplay": "Check-up",
+        "start": days(1),
+        "end": days(2),
+        "durationMinutes": 30,
+    });
+    demo.insert::<Appointment>(&booking).await.unwrap();
+    let visit = json!({
+        "patientId": seen.id,
+        "providerId": colleague,
+        "facilityId": here,
+        "class": "AMBULATORY",
+        "status": "COMPLETED",
+        "startedAt": days(-1_000),
+    });
+    demo.insert::<Encounter>(&visit).await.unwrap();
+
+    let found = async |query: PatientQuery| {
+        let page = clinician
+            .get(&with_query(path::PATIENTS, &query).unwrap())
+            .await;
+        let page: Page<PatientAnswer> = page.json().unwrap();
+        let mut found: Vec<_> = page.iter().map(|patient| patient.id).collect();
+        assert_eq!(page.page.total, found.len() as u64);
+        found.sort_unstable();
+        found
+    };
+    let everybody = vec![near.id, stranger.id, booked.id, seen.id];
+    let before = demo.trail().await.unwrap().len();
+    let named = found(PatientQuery {
+        ids: Some(Ids(everybody)),
+        ..PatientQuery::default()
+    });
+    let mut expected = vec![near.id, booked.id, seen.id];
+    expected.sort_unstable();
+    assert_eq!(named.await, expected);
+    // Nobody has opened a chart by that.
+    assert_eq!(actions(&trail_since(&demo, before).await), ["phi.read"]);
+
+    let searched = found(PatientQuery {
+        family: Some("Newcomer".to_owned()),
+        ..PatientQuery::default()
+    });
+    assert_eq!(searched.await, [near.id]);
 }

@@ -101,7 +101,7 @@ pub enum Refusal {
         /// What was asked.
         index: f64,
     },
-    /// The measurement is not a positive number.
+    /// The measurement is not a positive number, or so extreme that no score can be worked out.
     NotAMeasurement,
     /// There is no chart of this at that age. The sentence says what to measure instead.
     NotCharted(String),

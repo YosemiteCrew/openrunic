@@ -263,9 +263,8 @@ pub(crate) fn routes() -> Vec<Route> {
             needs(ORDERS.write, cancel),
             "cancelOrder",
             "Cancel an order.",
-            "Any order that has not finished becomes cancelled. A completed or already-cancelled \
-             order is refused; a mistaken one is corrected to `ENTERED_IN_ERROR` rather than \
-             deleted.",
+            "Any order that has no result yet becomes cancelled. One that has its result, is completed, \
+             is cancelled already or was entered in error is refused.",
         ),
     ]
 }

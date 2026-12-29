@@ -67,7 +67,9 @@ patient more than the service costs.
 
 "We could not determine a discount" and "this patient does not qualify for one" are different
 answers, and only one is something a front desk should act on without asking. A household with no
-guideline, a negative income, or a percentage no band covers comes back as a named refusal.
+guideline, a negative income, or a percentage no band covers comes back as a named refusal. So does a
+band that says neither a discount nor a fee, or that would leave the patient less than nothing to pay
+or more than the charge, and a charge too large to be multiplied to the cent.
 
 `validate_scale` runs when a practice saves a scale rather than when a patient is charged: a gap
 found at the desk is a patient waiting while somebody edits a policy, and the same gap found on save

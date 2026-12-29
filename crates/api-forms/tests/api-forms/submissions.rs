@@ -2,8 +2,12 @@
 
 use openrunic_api_core::testing::{Answered, Demo};
 use openrunic_api_forms::{path, submissions::SubmissionAnswer};
-use openrunic_database::tables::forms::{
-    FormCompletedByType, FormSubmission, FormSubmissionStatus,
+use openrunic_database::{
+    Filter,
+    tables::{
+        forms::{FormCompletedByType, FormSubmission, FormSubmissionStatus},
+        inbox::{Task, TaskAssigneeType, TaskType},
+    },
 };
 use openrunic_schema::Instant;
 use serde_json::{Value, json};
@@ -428,6 +432,55 @@ async fn patients_sign_what_they_filled_in_and_a_program_signs_nothing() {
     assert_eq!(refused(&answer, 403), why);
     let kept: FormSubmission = row(&demo, id).await;
     assert_eq!(kept.status, FormSubmissionStatus::Completed);
+}
+
+/// Nobody in the practice goes through every form to see whether somebody has sent one in.
+#[tokio::test]
+async fn what_a_patient_sends_in_waits_in_the_inbox_of_the_practice() {
+    let demo = practice().await;
+    let testina = testina(&demo).await;
+    let portal = in_the_portal(&demo, testina);
+    let clinician = demo.signed_in_as("clinician");
+    let before = rows::<Task>(&demo).await;
+    let sheet = form(&demo, json!({ "status": "PUBLISHED" })).await;
+    let new = json!({ "formDefinitionId": sheet.id });
+    let new = with(new_submission(&demo, testina).await, new);
+    let begun: SubmissionAnswer = told(&portal.post(path::SUBMISSIONS, &new).await, 201);
+    let answers = json!({ "values": { "hours": 6 } });
+    let address = path::submission(begun.id);
+    told::<SubmissionAnswer>(&portal.patch(&address, &answers).await, 200);
+    // They are still at it.
+    assert_eq!(rows::<Task>(&demo).await, before);
+
+    let finish = path::complete_submission(begun.id);
+    told::<SubmissionAnswer>(&portal.post(&finish, &json!({})).await, 200);
+    let about = Filter::default().is("subjectId", begun.id);
+    let [item] = &demo.rows::<Task>(&about).await.unwrap()[..] else {
+        panic!("there is not one item");
+    };
+    assert_eq!(item.r#type, TaskType::General);
+    assert_eq!(item.subject_type.as_deref(), Some("FormSubmission"));
+    assert_eq!(item.patient_id, Some(testina));
+    // It says which form it was. What is in it is there for whoever may read forms.
+    assert_eq!((&*item.title, &item.description), ("Sleep diary", &None));
+    let whose = (item.assignee_type, item.assignee_team_key.as_deref());
+    assert_eq!(whose, (TaskAssigneeType::Team, Some("nursing")));
+    assert_eq!((item.assigned_by_id, item.due_at), (None, None));
+    let entry = noted(&demo, "task.created").await;
+    let expected = json!({ "table": "Task", "id": item.id, "chart": testina });
+    says(&entry, &expected);
+
+    // It was sent once, whatever else happens to it.
+    let waiting = rows::<Task>(&demo).await;
+    refused(&portal.post(&finish, &json!({})).await, 409);
+    let sign = path::sign_submission(begun.id);
+    told::<SubmissionAnswer>(&portal.post(&sign, &json!({})).await, 200);
+    // What the staff finish they have in front of them, also when they do it for somebody.
+    let theirs = submission(&demo, testina, json!({})).await.id;
+    let by_the_patient = json!({ "completedByType": "PATIENT" });
+    let finish = path::complete_submission(theirs);
+    told::<SubmissionAnswer>(&clinician.post(&finish, &by_the_patient).await, 200);
+    assert_eq!(rows::<Task>(&demo).await, waiting);
 }
 
 /// Patients and staff write answers with the same permission. What else there is to say about a form is for the staff.

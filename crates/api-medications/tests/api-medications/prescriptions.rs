@@ -8,7 +8,10 @@ use openrunic_api_medications::{
     routes,
 };
 use openrunic_database::tables::{
-    clinical::{Encounter, MedicationRequest, MedicationRequestIntent, MedicationRequestStatus},
+    clinical::{
+        Encounter, MedicationRequest, MedicationRequestIntent, MedicationRequestStatus,
+        MedicationStatement,
+    },
     practice::{Facility, User},
 };
 use openrunic_schema::Instant;
@@ -16,7 +19,8 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use crate::support::{
-    as_kept, detail, entries, handed_out, listed, patient_of, prescribed, testina, with,
+    as_kept, detail, entries, handed_out, listed, patient_of, prescribed, stranger_to_all, testina,
+    with,
 };
 
 type Answer = PrescriptionAnswer;
@@ -433,6 +437,59 @@ async fn the_list_can_be_narrowed_sorted_and_turned_page_by_page() {
             .await;
         assert_eq!(answer.status, 400, "{query}: {answer}");
     }
+}
+
+/// Whoever wants to know what somebody has at the moment asks for the active entries of the list and for this.
+#[tokio::test]
+async fn what_counts_beside_the_list_comes_in_one_answer() {
+    let demo = Demo::new(routes()).await.unwrap();
+    let clinician = demo.signed_in_as("clinician");
+    let patient = patient_of(&demo, &clinician).await;
+    let written = async |name: &str, status: &str, day: u8| {
+        let at = format!("2026-03-0{day}T08:00:00.000Z");
+        let row = json!({
+            "rxnormCode": null, "display": name, "status": status, "writtenAt": at, "updatedAt": at,
+        });
+        Answer::from(prescribed(&demo, patient, row).await)
+    };
+    let says = async |name: &str, status: &str, last_day: Option<&str>| {
+        let row = json!({
+            "patientId": patient, "display": name, "status": status, "source": "REPORTED",
+            "effectiveEnd": last_day, "updatedAt": "2026-03-09T08:00:00.000Z",
+        });
+        demo.insert::<MedicationStatement>(&row).await.unwrap();
+    };
+    let earlier = written("Amoxicillin", "SIGNED", 1).await;
+    written("Ibuprofen", "DRAFT", 2).await;
+    written("Ibuprofen", "CANCELLED", 2).await;
+    let later = written("Lisinopril", "TRANSMITTED", 3).await;
+    written("Lisinopril", "SIGNED", 2).await;
+    written("Metformin", "ACTIVE", 4).await;
+    says("metformin", "ACTIVE", None).await;
+    // This one was to end before the prescription was written, and says all the same that they take it.
+    written("Warfarin", "SIGNED", 5).await;
+    says("Warfarin", "ACTIVE", Some("2026-03-04")).await;
+    written("Ramipril", "SIGNED", 6).await;
+    says("Ramipril", "STOPPED", None).await;
+    written("Digoxin", "SIGNED", 7).await;
+    says("Digoxin", "ON_HOLD", None).await;
+
+    let list = format!("{}?patientId={patient}&besideTheList=", path::PRESCRIPTIONS);
+    for more in ["", "&pageSize=1&page=2", "&status=DRAFT&order=asc"] {
+        let page = listed::<Answer>(&clinician, &format!("{list}true{more}")).await;
+        assert_eq!(page.data, [later.clone(), earlier.clone()], "{more}");
+        assert_eq!((page.page.page, page.page.total), (1, 2), "{more}");
+    }
+    let all = listed::<Answer>(&clinician, &format!("{list}false")).await;
+    assert_eq!(all.data.len(), 9);
+
+    let nobody = format!("{}?besideTheList=true", path::PRESCRIPTIONS);
+    let answer = clinician.get(&nobody).await;
+    assert_eq!(answer.status, 422, "{answer}");
+    assert_eq!(answer.problem().unwrap().errors[0].path, "patientId");
+    let somebody = stranger_to_all(&demo).await;
+    let theirs = format!("{nobody}&patientId={somebody}");
+    assert_eq!(clinician.get(&theirs).await.status, 404);
 }
 
 #[tokio::test]

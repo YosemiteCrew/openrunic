@@ -17,7 +17,7 @@ use openrunic_database::{
         PaymentSource, PaymentStatus, Statement,
     },
 };
-use openrunic_schema::Day;
+use openrunic_schema::{Day, Instant};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -109,15 +109,22 @@ pub(crate) struct Owed(Vec<(Held<Statement>, i64)>);
 
 impl Owed {
     /// The statements of these patients, or none of them when they are to stay as they are.
+    ///
+    /// A payment that is taken back may have lowered none of them. It is counted all the same in those that were made
+    /// since it was posted, and only these are meant then.
     pub(crate) async fn of(
         caller: &mut Caller,
         settles: Option<bool>,
+        made_since: Option<Instant>,
         patients: impl Iterator<Item = Uuid>,
     ) -> Result<Self, Problem> {
         let patients = patients.filter(|_| settles == Some(true));
         let theirs = Filter::default()
             .is_one_of("patientId", patients)
-            .is_one_of("status", SCHEDULED);
+            .is_one_of("status", SCHEDULED)
+            .given(made_since, |theirs, posted| {
+                theirs.after("createdAt", posted)
+            });
         // Everybody takes them in the same order. So of two payments for one patient one waits, and never both.
         let found: Vec<Statement> = caller.all(&theirs, &[Order::Rising("id")]).await?;
         let mut owed = Vec::new();

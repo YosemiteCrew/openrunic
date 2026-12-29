@@ -48,7 +48,7 @@ fn body<T: DeserializeOwned + JsonSchema + Serialize>(body: &Fields) {
 
 /// A query that has every parameter there is.
 fn query<T: DeserializeOwned + JsonSchema + Serialize>(kind: &Kind, sort: &str) {
-    let mut query = format!("page=2&pageSize=10&sort={sort}&order=desc");
+    let mut query = format!("page=2&pageSize=10&leaveOutClosed=true&sort={sort}&order=desc");
     for (name, asked, ..) in &kind.narrowings {
         query += &format!("&{name}={}", asked.as_str().unwrap());
     }

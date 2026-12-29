@@ -79,8 +79,8 @@ pub fn document<'a>(routes: impl IntoIterator<Item = &'a Route>) -> Result<Value
             "title": "openrunic internal API",
             "version": env!("CARGO_PKG_VERSION"),
             "description": "The internal REST surface behind openrunic web and portal. Unstable and \
-                first-party only: it changes with the screens it serves. The stable public contract \
-                is FHIR R4, described by the CapabilityStatement at /fhir/metadata.",
+                first-party only: it changes with the screens it serves. For a program of your own \
+                there is FHIR R4, described by the CapabilityStatement at /fhir/metadata.",
         },
         "paths": paths,
         "components": {

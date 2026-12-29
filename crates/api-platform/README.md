@@ -59,7 +59,9 @@ it the one who saves last wins, and would take back what the other has just corr
 
 **Asking who one is leaves no entry in the audit trail.** An app asks on every page, and an entry for each
 would bury the ones that somebody looks for. So the answer is made of what the request came with, and the
-main site comes from `Caller::main_site`, which tells people about nobody but themselves.
+main site comes from `Caller::main_site`, which tells people about nobody but themselves. `facilityIds` are the
+sites that their sign-in names, or nothing when they may use every one, so that an app offers no site that every
+question about it would be refused for.
 
 **What an app may show and what the server allows are two things.** The permissions are here so that a
 button can be left out instead of failing. Every route asks for its own all the same.
@@ -85,13 +87,22 @@ false`, the number of the first entry that is wrong, and what is wrong with it. 
 an entry too. When it cannot be written, the answer says so in `recorded`, and the finding is told all the
 same: a trail that was broken so far that nothing can be added is the one that most needs to be reported.
 
-**One request checks the whole trail, up to 1,000,000 entries.** It reads 10,000 at a time, and each part
-has to go on where the one before it ended. With more entries than that `complete` is false, and what was
-found is true for the first ones only. Something in the background could go on from there, because
-`openrunic_database::audit::verify` takes the end of the part before. There is no such thing yet.
+**One request checks 1,000,000 entries at most.** It reads 10,000 at a time, and each part has to go on
+where the one before it ended. With more entries than that `complete` is false, and what was found is true
+for these only. The next request goes on from there: `tailSeq` and `tailHash` of the answer are its
+`afterSeq` and `afterHash`.
 
-**What is missing at the end leaves no gap.** `tailSeq` is the number of the last entry. Whoever keeps it
-sees with the next check whether the trail has become shorter.
+**What is missing at the end leaves no gap.** So whoever keeps the two sees more than whoever checks from
+the first entry on. A check that goes on after an entry looks at that one first, and says when it is gone or
+is another one now.
+
+**It takes turns.** Such a check has a connection to the database for up to two minutes, and so has a report
+of a quality measure. There are ten for everybody, so of these a practice has one at a time. Whoever has waited for
+twenty seconds gets a 409.
+
+**Whoever reads the trail makes it longer.** Each page that is read is an entry as well, and moves the others
+one further. With `upToSeq`, the number of the newest entry on the first page, the pages after it stay as
+they were, and no entry is on two of them.
 
 **The number of an entry is text.** It is a 64-bit number, and a browser counts exactly up to 2^53 only.
 
@@ -104,16 +115,24 @@ the number, and so does one that has not loaded a value set, with its address. T
 and their charts are read to the end. A report about the first ones, or from half of the codes, would look
 like any other.
 
-**A value set whose rules cannot be read counts as one that is not loaded,** in the list of measures as
-well as in the report.
+**A value set is loaded when it is known which codes it means,** for the list of measures as well as for the
+report. A code that a rule lists counts as it stands there and needs no row, because a chart has the same two
+things of it: the system and the code. Which codes a family or a whole system has is known only from those that
+are loaded. So a set is missing when one of its rules selects none, when it leaves out codes by their family or
+their release and one that it lists is not loaded, and when its rules cannot be read. Whether all codes of a family
+are loaded cannot be seen here. Whoever loads them has to count.
 
 **A code that its publisher has withdrawn still counts.** The chart it stands in was written while it was
 in use.
 
+**What a laboratory has measured counts like what the practice has measured itself.** Which of several values decides
+is up to the measure, and never to who has measured it. A laboratory that uses codes of its own sends the LOINC code
+beside them, or nobody knows what it has measured.
+
 **What did not happen and what was taken back does not count.** Those are diagnoses that were refuted,
-visits that were called off or that nobody came to, readings that were cancelled, procedures that were not
-done, and whatever was entered by mistake. A visit that is only booked counts, because not every practice
-marks who has arrived.
+visits that were called off or that nobody came to, readings that were cancelled, everything in a report that
+was, procedures that were not done, and whatever was entered by mistake. A visit that is only booked counts,
+because not every practice marks who has arrived.
 
 **A diagnosis without a first day counts from when it was written down,** and not from when the row was
 made. The rows of a practice that brought its charts along are all from one weekend.

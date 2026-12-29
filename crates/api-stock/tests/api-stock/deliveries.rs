@@ -96,17 +96,19 @@ async fn a_known_carton_takes_a_second_delivery() {
     let first = stock
         .carton(item, "LOT-A", 40.0, json!({ "expiresOn": "2027-06-30" }))
         .await;
-    let line = json!({ "itemId": item, "lotNumber": " LOT-A ", "quantity": 25 });
+    let line = json!({
+        "itemId": item, "lotNumber": " LOT-A ", "quantity": 25, "expiresOn": "2028-01-31",
+    });
     let delivery = stock.delivery(json!([line]));
     let second: StockPostingAnswer = done(&stock.keeper(), path::RECEIPTS, &delivery).await;
     assert_eq!(
         (second.movements[0].lot_id, second.movements[0].lot_seq),
         (first, 2)
     );
-    assert_eq!(
-        cartons(&stock.stock(item, TODAY).await.lots),
-        [("LOT-A", 65.0)]
-    );
+    let lots = stock.stock(item, TODAY).await.lots;
+    assert_eq!(cartons(&lots), [("LOT-A", 65.0)]);
+    // What the second delivery says about the carton changes nothing.
+    assert_eq!(json!(lots[0])["expiresOn"], "2027-06-30");
 
     // The same number on something else, or at another site, is another carton.
     let other = stock.item(json!({ "sku": "OTHER" })).await;

@@ -59,6 +59,9 @@ let found: Page<StatementAnswer> = /* what the server answers to GET address */;
   runs twice from chasing a patient twice.
 - **A reminder does not make a debt younger.** Its age counts from the day the patient had the first
   letter, and `deliveredAt` stays that day.
+- **`isOwed=true` finds the statements on which something is left to pay.** That takes both the state and the amount. One
+  that was settled through its account keeps its state and has no amount, and one that is paid, void or written off keeps
+  its amount.
 - **The lines of a statement are worked out when they are read.** What an insurer has decided about says
   how much of it is for the patient, and what is on no claim is for the patient as a whole. A claim that
   waits for its insurer asks the patient for nothing, and so does one that is to be billed once more. It
@@ -67,7 +70,9 @@ let found: Page<StatementAnswer> = /* what the server answers to GET address */;
   corrects it.
 - **A payment can move the balance of its statements as well.** Whoever records, voids or refunds one with
   `settles` gets both in one step or neither. The balance moves by as much as the visits have moved. It is
-  not set to what they come to, because a balance from another program has no visits. Visits at every site
+  not set to what they come to, because a balance from another program has no visits. A payment remembers
+  whether it lowered the balances. Taking back one that did not, as from before 0.6.0, raises only those of
+  statements that were made after it, because these count it already. Visits at every site
   count, also at one that is closed to whoever takes the payment: the patient owes the same whoever is at the
   desk, and nobody is shown those visits. A statement that was given up stays as it is, and one in another
   currency than the payment is refused.
@@ -84,8 +89,11 @@ let found: Page<StatementAnswer> = /* what the server answers to GET address */;
 - **Written off is not void.** Void says that the statement should never have been sent. The difference
   is the one between a debt that was given up and a mistake in the billing.
 - **The worklist has no pages and is worked out when it is read.** It is refused as a whole when one
-  chart on it is closed to the reader, because a list with a gap looks like a complete one. A visit at one
-  of their sites opens the account of a patient for good, so an old debt does not close it.
+  account on it is closed to the reader, because a list with a gap looks like a complete one. A visit at one
+  of their sites opens the account of a patient for good, so an old debt does not close it. With
+  `leaveOutClosed=true` it goes on without the closed ones, and `leftOut` says on how many of them something is owed,
+  whatever is to be done about them. The parts of a payment can be read in the same way, because a payer pays for patients of every site
+  at once.
 
 ## Tests
 

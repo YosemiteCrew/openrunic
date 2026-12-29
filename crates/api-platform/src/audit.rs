@@ -11,10 +11,10 @@ use openrunic_api_core::{
 };
 use openrunic_database::{
     Filter,
-    audit::{Broken, Outcome, Tail, verify},
+    audit::{self, Broken, Outcome, Reason, Tail, verify},
     tables::records::AuditEvent,
 };
-use openrunic_schema::Instant;
+use openrunic_schema::{Instant, Issue};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -22,8 +22,8 @@ use uuid::Uuid;
 
 use crate::path;
 
-/// How many entries one request checks at most, from the first one on. The trail never stops growing, and
-/// somebody is waiting for the answer.
+/// How many entries one request checks at most. The trail never stops growing, and somebody is waiting for the
+/// answer.
 pub const CHECKED: u32 = 1_000_000;
 
 /// How far a check of the trail goes, for a server that can take more than the usual number or less. It
@@ -72,6 +72,9 @@ pub struct AuditQuery {
     pub from: Option<Instant>,
     /// Up to this moment, but not at it.
     pub to: Option<Instant>,
+    /// With this number in the trail or a smaller one. Reading the trail is written down in it as well, so whoever
+    /// reads it page by page gives the number of the newest entry here. Each entry is on one page then.
+    pub up_to_seq: Option<i64>,
     /// What to sort by.
     #[serde(default)]
     pub sort: AuditSort,
@@ -98,6 +101,7 @@ impl Default for AuditQuery {
             purpose_of_use: None,
             from: None,
             to: None,
+            up_to_seq: None,
             sort: AuditSort::default(),
             order: newest_first(),
         }
@@ -154,7 +158,8 @@ pub struct AuditEventAnswer {
     pub source_ip: Option<String>,
     /// The program it was made with.
     pub user_agent: Option<String>,
-    /// What else there is to say about it. It names things and never repeats what is in a chart.
+    /// What else there is to say about it, such as the fields that were changed, a record number, an amount or the reason
+    /// that somebody gave for an emergency.
     pub metadata: Option<Map<String, Value>>,
     /// The hash of the entry before it.
     pub prev_hash: String,
@@ -192,6 +197,18 @@ impl From<AuditEvent> for AuditEventAnswer {
     }
 }
 
+/// Where a check of the audit trail begins: after the last entry of an earlier check, or with the first one of all.
+#[derive(Clone, Debug, Default, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VerificationQuery {
+    /// The `tailSeq` of the earlier check.
+    #[schemars(range(min = 1))]
+    pub after_seq: Option<i64>,
+    /// Its `tailHash`, which belongs to that number.
+    #[schemars(length(min = 64, max = 64))]
+    pub after_hash: Option<String>,
+}
+
 /// What a check of the audit trail found.
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -207,6 +224,8 @@ pub struct VerificationAnswer {
     /// The number of the last one, when all of them were. A later check that ends at a lower number says
     /// that entries were taken away from the end.
     pub tail_seq: Option<String>,
+    /// The hash of that one. With the two of them another check goes on from there.
+    pub tail_hash: Option<String>,
     /// The number of the first one that is not.
     pub broken_at_seq: Option<String>,
     /// What is wrong with it, such as `hash-mismatch`.
@@ -228,7 +247,9 @@ pub(crate) fn routes() -> Vec<Route> {
                 summary: "Query the audit log.",
                 description: "Newest first by default. `from` is inclusive and `to` exclusive on \
                     `occurredAt`. `seq` is a decimal string, not a number. Reading this log is itself \
-                    an access to patient data and is itself audited.",
+                    an access to patient data and is itself audited, so the log grows between two \
+                    pages. To read on without meeting an event twice, sort by `seq` and give the `seq` \
+                    of the first event as `upToSeq`, which is inclusive.",
                 answers: &[(200, "One page of audit events.")],
             },
         ),
@@ -243,10 +264,12 @@ pub(crate) fn routes() -> Vec<Route> {
                 description: "Walks the chain from its genesis event and reports whether it is intact, \
                     how many events were checked, and where the first break is. Any edit or deletion of \
                     a past row invalidates every hash after it, so the reported sequence number is \
-                    where tampering began rather than where it was noticed. One request checks the \
-                    first 1,000,000 events at most, and `complete` says whether that was the whole \
-                    chain. Keep `tailSeq`: a later check that ends at a lower one means that events \
-                    are missing at the end.",
+                    where tampering began rather than where it was noticed. One request checks \
+                    1,000,000 events at most, and `complete` says whether it came to the end. The next \
+                    one goes on from there with `tailSeq` as `afterSeq` and `tailHash` as `afterHash`. \
+                    Keep the two: a later check from there says when that event or one after it is gone \
+                    or was changed. The checks and quality reports of an organisation are made one \
+                    after the other.",
                 answers: &[(200, "The verification report.")],
             },
         )
@@ -254,6 +277,7 @@ pub(crate) fn routes() -> Vec<Route> {
             at_once: 10_000,
             most: CHECKED,
         }))
+        .says(409, "Another check or quality report of this organisation is still being made.")
         .may_take(LONGEST),
         Route::new(
             Method::GET,
@@ -284,7 +308,13 @@ async fn list(
         .maybe_is("outcome", query.outcome)
         .maybe_is("breakglass", query.breakglass)
         .maybe_is("purposeOfUse", query.purpose_of_use)
-        .within("occurredAt", query.from, query.to);
+        .within("occurredAt", query.from, query.to)
+        // The range ends before its second number.
+        .within(
+            "seq",
+            None::<i64>,
+            query.up_to_seq.map(|seq| seq.saturating_add(1)),
+        );
     let order = query.order.of(match query.sort {
         AuditSort::OccurredAt => "occurredAt",
         AuditSort::Seq => "seq",
@@ -305,9 +335,29 @@ async fn read(caller: &mut Caller, Id(id): Id) -> Result<Json<AuditEventAnswer>,
 /// far that nothing can be added to it is the one that most needs to be reported.
 async fn check(
     caller: &mut Caller,
+    Query(query): Query<VerificationQuery>,
     reach: Shared<Reach>,
 ) -> Result<Json<VerificationAnswer>, Problem> {
-    let (checked, end) = walk(&mut caller.audit_log()?, &reach).await?;
+    let after = match (query.after_seq, query.after_hash) {
+        (None, None) => None,
+        (Some(seq), Some(hash)) => Some(Tail { seq, hash }),
+        (seq, _) => {
+            let missing = if seq.is_none() {
+                "afterSeq"
+            } else {
+                "afterHash"
+            };
+            let missing = Issue {
+                path: missing.to_owned(),
+                message: "is missing".to_owned(),
+            };
+            let sentence = "`afterSeq` and `afterHash` are given together or not at all.";
+            return Err(Problem::validation(sentence, vec![missing]));
+        }
+    };
+    // It has a connection to the database for as long as it takes, and there are only a few for everybody.
+    caller.take_turn(caller.principal().practice).await?;
+    let (checked, end) = walk(&mut caller.audit_log()?, &reach, after).await?;
     // With exactly as many entries as one request checks, nobody has looked whether there are more.
     let complete = end.is_ok() && checked < reach.most as usize;
     let mut found = VerificationAnswer {
@@ -315,13 +365,15 @@ async fn check(
         complete,
         checked,
         tail_seq: None,
+        tail_hash: None,
         broken_at_seq: None,
         reason: None,
         recorded: false,
     };
-    let metadata = match end {
+    let mut metadata = match end {
         Ok(tail) => {
-            found.tail_seq = tail.map(|tail| tail.seq.to_string());
+            let tail = tail.map(|tail| (tail.seq.to_string(), tail.hash));
+            (found.tail_seq, found.tail_hash) = tail.unzip();
             json!({
                 "valid": true,
                 "complete": complete,
@@ -341,6 +393,10 @@ async fn check(
             })
         }
     };
+    // What stands before that was not looked at.
+    if let (Some(seq), Some(metadata)) = (query.after_seq, metadata.as_object_mut()) {
+        metadata.insert("afterSeq".to_owned(), json!(seq.to_string()));
+    }
     let event = Event {
         action: "audit.verified",
         target: "AuditChain",
@@ -362,12 +418,35 @@ async fn check(
 
 /// Goes through the trail, one part after the other. It says how many entries are in order, and which is
 /// the last of them or what is wrong with the next one.
+///
+/// When it goes on after an entry, that one has to be there still and to say what it said.
 async fn walk(
     log: &mut AuditLog<'_>,
     reach: &Reach,
+    after: Option<Tail>,
 ) -> Result<(usize, Result<Option<Tail>, Broken>), Problem> {
     let Reach { at_once, most } = *reach;
-    let (mut checked, mut tail) = (0, None);
+    if let Some(Tail { seq, hash }) = &after {
+        let there = log.chain_after(seq.saturating_sub(1), 1).await?;
+        let there = there.first().filter(|entry| entry.seq == *seq);
+        let reason = match there {
+            None => Some(Reason::SeqNotContiguous),
+            // Whoever changes what it says may leave the hash that stands beside it as it was.
+            Some(entry) if [&entry.hash, &audit::hash(entry)] != [hash, hash] => {
+                Some(Reason::HashMismatch)
+            }
+            Some(_) => None,
+        };
+        if let Some(reason) = reason {
+            let broken = Broken {
+                checked: 0,
+                at_seq: *seq,
+                reason,
+            };
+            return Ok((0, Err(broken)));
+        }
+    }
+    let (mut checked, mut tail) = (0, after);
     for from in (0..most).step_by(at_once as usize) {
         let part = at_once.min(most - from);
         let entries = match &tail {

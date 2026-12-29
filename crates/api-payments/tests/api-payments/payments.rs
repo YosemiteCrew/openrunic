@@ -18,8 +18,9 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::support::{
-    Step, biller_at, book, charge, claim, claim_about, days_ago, entries, fifty_dollars,
-    in_the_portal, just_now, noted, patient, payment, practice, refusal, row, stranger, with,
+    Step, biller_at, book, charge, charge_about, claim, claim_about, days_ago, entries,
+    fifty_dollars, in_the_portal, just_now, line, noted, patient, payment, practice, refusal, row,
+    stranger, with,
 };
 
 /// What a payment was applied to, as the biller is told.
@@ -61,7 +62,8 @@ async fn from_a_payer(demo: &Demo, except: Value) -> Payment {
 async fn a_payment_is_recorded_with_what_it_is_applied_to() {
     let demo = practice().await;
     let patient = patient(&demo).await;
-    let (claim, charge) = (claim(&demo).await, charge(&demo).await);
+    let claim = claim_about(&demo, patient).await;
+    let charge = charge_about(&demo, patient).await;
     let allocations = json!({ "allocations": [
         { "patientId": patient, "claimId": claim, "amountCents": 3_000 },
         {
@@ -266,7 +268,7 @@ async fn nothing_has_room_for_the_number_of_a_card() {
 async fn no_more_can_be_applied_than_was_paid() {
     let demo = practice().await;
     let patient = patient(&demo).await;
-    let claim = claim(&demo).await;
+    let claim = claim_about(&demo, patient).await;
     let biller = demo.signed_in_as("biller");
     let much = 2_000_000_000;
     let ways = [
@@ -309,10 +311,10 @@ async fn no_more_can_be_applied_than_was_paid() {
 }
 
 #[tokio::test]
-async fn a_payment_cannot_point_at_what_the_practice_does_not_have() {
+async fn a_payment_cannot_point_at_what_is_not_there_or_is_somebody_elses() {
     let demo = practice().await;
     let patient = patient(&demo).await;
-    let claim = claim(&demo).await;
+    let (claim, charge, line) = (claim(&demo).await, charge(&demo).await, line(&demo).await);
     let biller = demo.signed_in_as("biller");
     let nobody = Uuid::now_v7();
     let applied = |to: Value| json!({ "allocations": [to] });
@@ -339,6 +341,22 @@ async fn a_payment_cannot_point_at_what_the_practice_does_not_have() {
             applied(json!({ "patientId": patient, "chargeItemId": nobody, "amountCents": 1 })),
             422,
             Some("chargeItemId"),
+        ),
+        // It would be on the statement of neither, and one of them would be asked for the money again.
+        (
+            applied(json!({ "patientId": patient, "claimId": claim, "amountCents": 1 })),
+            422,
+            Some("claimId"),
+        ),
+        (
+            applied(json!({ "patientId": patient, "chargeItemId": charge, "amountCents": 1 })),
+            422,
+            Some("chargeItemId"),
+        ),
+        (
+            applied(json!({ "patientId": patient, "claimLineId": line, "amountCents": 1 })),
+            422,
+            Some("claimLineId"),
         ),
     ];
     for (except, expected, field) in ways {
@@ -603,7 +621,9 @@ async fn a_payment_goes_only_where_it_can_go() {
 async fn whoever_gives_money_back_takes_back_everything_it_was_applied_to() {
     let demo = practice().await;
     let (patient, relative) = (patient(&demo).await, patient(&demo).await);
-    let (claim, charge) = (claim(&demo).await, charge(&demo).await);
+    let claim = claim_about(&demo, patient).await;
+    // One payment can be for a whole family.
+    let charge = charge_about(&demo, relative).await;
     let biller = demo.signed_in_as("biller");
     let allocations = json!({ "status": "POSTED", "allocations": [
         { "patientId": patient, "claimId": claim, "amountCents": 3_000 },
@@ -690,6 +710,34 @@ async fn whoever_gives_money_back_takes_back_everything_it_was_applied_to() {
     }
 }
 
+/// Whatever a part names was accepted when it was written down. So it is taken back as it is, or the money could
+/// never be given back.
+#[tokio::test]
+async fn a_payment_can_be_given_back_when_a_part_names_somebody_elses_claim() {
+    let demo = practice().await;
+    let patient = patient(&demo).await;
+    let payment = payment(&demo, patient, json!({ "status": "POSTED" }))
+        .await
+        .id;
+    let (claim, charge, line) = (claim(&demo).await, charge(&demo).await, line(&demo).await);
+    let part = json!({
+        "paymentId": payment, "patientId": patient, "claimId": claim, "chargeItemId": charge,
+        "claimLineId": line, "amountCents": 700,
+    });
+    demo.insert::<PaymentAllocation>(&part).await.unwrap();
+    let biller = demo.signed_in_as("biller");
+    let answer = biller
+        .post(&path::refund_payment(payment), &json!({}))
+        .await;
+    assert_eq!(answer.status, 200, "{answer}");
+    let [given, taken] = applied(&demo, payment).await.try_into().unwrap();
+    assert_eq!((given.amount_cents, taken.amount_cents), (700, -700));
+    assert_eq!(
+        (taken.claim_id, taken.charge_item_id, taken.claim_line_id),
+        (Some(claim), Some(charge), Some(line))
+    );
+}
+
 /// Whoever is second waits for the first, and then finds that there is nothing left to give back.
 #[tokio::test]
 async fn at_the_same_moment_a_payment_is_given_back_once() {
@@ -766,7 +814,7 @@ async fn a_payer_who_paid_for_a_stranger_does_not_open_their_chart() {
 }
 
 /// Whoever may see payments at all sees one that is in nobody's chart, and may deal with it. That ends
-/// where the practice ends. Nothing keeps a part from naming the claim of somebody else. Who that is,
+/// where the practice ends. An old part can name the claim of somebody else. Who that is,
 /// and what was done for them, is only for people who look after them, and nobody has to for a list of
 /// what this patient paid.
 #[tokio::test]
@@ -919,6 +967,29 @@ async fn what_a_payment_was_applied_to_comes_whole_and_oldest_first() {
     assert_eq!((full.page.total, full.page.total_pages), (501, 1));
 }
 
+/// A payer pays for patients of every site at once, and whoever looks at its payment works at one of them.
+#[tokio::test]
+async fn the_parts_of_a_payment_that_are_open_come_without_the_others() {
+    let demo = practice().await;
+    let (near, far) = (stranger(&demo).await, patient(&demo).await);
+    book(&demo, near, "RIV").await;
+    let payment = from_a_payer(&demo, json!({})).await;
+    let open = apply(&demo, payment.id, near, 3_000).await;
+    apply(&demo, payment.id, far, 2_000).await;
+
+    let biller = biller_at(&demo, "RIV").await;
+    let parts = path::allocations(payment.id);
+    let refused = (404, "No such patient.".to_owned(), vec![]);
+    assert_eq!(refusal(&biller.get(&parts).await), refused);
+    let page: Page<AllocationAnswer> = biller
+        .get(&format!("{parts}?leaveOutClosed=true"))
+        .await
+        .json()
+        .unwrap();
+    assert_eq!(page.data, [AllocationAnswer::from(open)]);
+    assert_eq!((page.page.total, page.left_out), (1, Some(1)));
+}
+
 /// A parent pays for the family. In the portal they see their own part of it, and the child sees a part
 /// of a payment only as far as somebody shows them the payment.
 #[tokio::test]
@@ -955,7 +1026,10 @@ async fn what_happens_to_a_payment_is_written_down() {
     let new = fifty_dollars(
         patient,
         &json!({ "allocations": [
-            { "patientId": patient, "claimId": claim(&demo).await, "amountCents": 1 },
+            {
+                "patientId": patient, "claimId": claim_about(&demo, patient).await,
+                "amountCents": 1,
+            },
         ] }),
     );
     let payment: PaymentAnswer = biller.post(path::PAYMENTS, &new).await.json().unwrap();

@@ -166,6 +166,26 @@ fn what_is_not_a_measurement_has_no_place_on_a_chart() {
     }
 }
 
+/// An infinite score cannot be sent either. JSON has no such number, and it would arrive as nothing.
+#[test]
+fn a_measurement_too_extreme_for_a_score_has_no_place_on_a_chart() {
+    let birth = WEIGHT_FOR_AGE_INFANT.at(Sex::Male, 0.0).unwrap();
+    let toddler = BMI_FOR_AGE.at(Sex::Male, 24.0).unwrap();
+    assert_eq!(birth.z(1e300), None);
+    assert_eq!(toddler.z(f64::MIN_POSITIVE), None);
+    // This one has a score, and no number is large enough for rounding it.
+    assert!(birth.z(1e168).is_some_and(f64::is_finite));
+
+    for (chart, value, age) in [
+        (&WEIGHT_FOR_AGE_INFANT, 1e300, 0.0),
+        (&WEIGHT_FOR_AGE_INFANT, 1e168, 0.0),
+        (&BMI_FOR_AGE, f64::MIN_POSITIVE, 24.0),
+    ] {
+        let refused = Err(Refusal::NotAMeasurement);
+        assert_eq!(chart.place(Sex::Male, value, age), refused, "{value}");
+    }
+}
+
 #[test]
 fn a_measurement_on_a_line_reads_back_as_the_percentile_of_the_line() {
     for percentile in [5.0, 50.0, 95.0] {

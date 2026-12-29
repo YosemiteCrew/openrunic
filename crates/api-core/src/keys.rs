@@ -11,11 +11,12 @@ use aws_lc_rs::signature::{
     RsaPublicKeyComponents, UnparsedPublicKey,
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use reqwest::redirect::Policy;
 use serde::Deserialize;
 use serde_json::Value;
 use tokio::time::Instant;
 
-use crate::Problem;
+use crate::{Problem, settings::is_for_a_provider};
 
 /// How long the keys count before they are fetched again. A provider changes them a few times a year,
 /// and publishes a new one before it uses it.
@@ -110,9 +111,18 @@ enum Known {
 impl Keys {
     /// The keys at an address.
     pub fn new(address: String) -> Result<Self, reqwest::Error> {
+        // A provider can have moved its keys. The new address is held to the same rule as the one in the settings.
+        let follows = Policy::custom(|moved| {
+            if is_for_a_provider(moved.url().as_str()) {
+                Policy::default().redirect(moved)
+            } else {
+                moved.error("it leads outside without https")
+            }
+        });
+        let client = reqwest::Client::builder().redirect(follows);
         Ok(Self {
             address,
-            client: reqwest::Client::builder().timeout(PATIENCE).build()?,
+            client: client.timeout(PATIENCE).build()?,
             held: Mutex::default(),
             fetching: tokio::sync::Mutex::default(),
         })

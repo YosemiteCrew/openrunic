@@ -63,14 +63,14 @@ fn an_app_and_the_server_mean_the_same_by_everything_they_send() {
     let days = "from=2026-08-01T00:00:00.000Z&to=2026-08-31T00:00:00.000Z";
     let query = format!("{page}&{days}&patientId={id}&encounterId={id}&orderedById={id}");
     let query = format!("{query}&status=PENDED&category=IMAGING&priority=STAT&sort=scheduledFor");
-    query_there_and_back::<OrderQuery>(&query).unwrap();
+    query_there_and_back::<OrderQuery>(&format!("{query}&leaveOutClosed=true")).unwrap();
     let query = format!("{page}&patientId={id}&serviceRequestId={id}&status=UNSATISFACTORY");
     let query = format!("{query}&accessionNumber=ACC-1&sort=createdAt");
     query_there_and_back::<SpecimenQuery>(&query).unwrap();
     let query = format!("{page}&{days}&ids={id},{id}&patientId={id}&encounterId={id}");
     let query = format!("{query}&serviceRequestId={id}&status=CORRECTED&category=IMAGING");
     let query = format!("{query}&abnormalFlag=CRITICAL&reviewed=false&sort=effectiveAt");
-    query_there_and_back::<ReportQuery>(&query).unwrap();
+    query_there_and_back::<ReportQuery>(&format!("{query}&leaveOutClosed=true")).unwrap();
     query_there_and_back::<Seen>("unchangedSince=2026-08-14T09:00:00.000Z").unwrap();
     query_there_and_back::<AnalyteQuery>(&format!("{page}&sort=effectiveAt")).unwrap();
     let query = format!("{page}&{days}&patientId={id}&encounterId={id}&serviceRequestId={id}");

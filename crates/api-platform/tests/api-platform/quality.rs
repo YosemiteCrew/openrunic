@@ -1,9 +1,9 @@
 //! The quality measures: who is counted, who is not, and when there is no rate at all.
 
-use std::sync::Arc;
+use std::{pin::pin, sync::Arc, time::Duration};
 
 use openrunic_api_core::{
-    Principal,
+    Caller, Json, Method, Permission, Principal, Problem, Route, Shared, needs,
     testing::{Demo, Person},
 };
 use openrunic_api_platform::{
@@ -15,18 +15,20 @@ use openrunic_database::{
     Filter,
     tables::{
         clinical::{Condition, Observation, Procedure},
+        orders::{DiagnosticReport, ResultObservation},
         records::{TerminologyCode, ValueSet},
         registration::Patient,
         scheduling::Appointment,
     },
 };
-use openrunic_fhir::system::APPOINTMENT_TYPE;
+use openrunic_fhir::system::{APPOINTMENT_TYPE, LOINC};
 use openrunic_quality::value_sets::{
     DIABETES, DIASTOLIC_BLOOD_PRESSURE, END_STAGE_RENAL_DISEASE, HBA1C_LABORATORY_TEST,
     HOSPICE_CARE, HYPERTENSION, OUTPATIENT_ENCOUNTER, PALLIATIVE_CARE, PREGNANCY,
     SYSTOLIC_BLOOD_PRESSURE,
 };
 use serde_json::{Value, json};
+use tokio::{sync::Notify, time::timeout};
 use uuid::Uuid;
 
 use crate::support::{entries, practice, refused, sites, told};
@@ -40,7 +42,7 @@ const MEANT: [(&str, &str, &str); 10] = [
     (DIABETES, SYSTEM, "DM"),
     (SYSTOLIC_BLOOD_PRESSURE, SYSTEM, "SBP"),
     (DIASTOLIC_BLOOD_PRESSURE, SYSTEM, "DBP"),
-    (HBA1C_LABORATORY_TEST, SYSTEM, "A1C"),
+    (HBA1C_LABORATORY_TEST, LOINC, "EXAMPLE-A1C"),
     (OUTPATIENT_ENCOUNTER, APPOINTMENT_TYPE, "EXAMPLE-VISIT"),
     (PREGNANCY, SYSTEM, "PREG"),
     (END_STAGE_RENAL_DISEASE, SYSTEM, "ESRD"),
@@ -59,11 +61,21 @@ struct Measured {
 
 impl Measured {
     async fn new() -> Self {
+        Self::where_one_means("", json!({})).await
+    }
+
+    /// The same practice, in which one of the value sets has these rules instead.
+    async fn where_one_means(set: &str, rules: Value) -> Self {
         let demo = practice().await;
         for (url, system, code) in MEANT {
             load(&demo, system, code, json!({})).await;
             let rule = json!({ "system": system, "codes": [code] });
-            define(&demo, url, json!({ "url": url, "include": [rule] })).await;
+            let rules = if url == set {
+                rules.clone()
+            } else {
+                json!({ "include": [rule] })
+            };
+            define(&demo, url, with(json!({ "url": url }), rules)).await;
         }
         let [site, _] = sites(&demo).await;
         let provider = demo.signed_in_as("clinician").user;
@@ -117,6 +129,31 @@ impl Measured {
     async fn reading(&self, patient: Uuid, code: &str, value: u16, different: Value) {
         let new = with(reading(patient, code, value), different);
         self.demo.insert::<Observation>(&new).await.unwrap();
+    }
+
+    /// A report of a laboratory with one value in it, which is an HbA1c unless something else is said.
+    async fn result(&self, patient: Uuid, value: f64, report: Value, analyte: Value) {
+        let new = json!({
+            "patientId": patient,
+            "code": "EXAMPLE-PANEL",
+            "display": "Glycated haemoglobin",
+            "issuedAt": "2026-06-02T09:00:00Z",
+        });
+        let new = with(new, report);
+        let report: DiagnosticReport = self.demo.insert(&new).await.unwrap();
+        let new = json!({
+            "diagnosticReportId": report.id,
+            "patientId": patient,
+            "sequence": 0,
+            "code": "EXAMPLE-A1C",
+            "codeSystem": LOINC,
+            "display": "HbA1c",
+            "valueNumber": value,
+            "unit": "%",
+            "effectiveAt": "2026-06-01T09:00:00Z",
+        });
+        let new = with(new, analyte);
+        self.demo.insert::<ResultObservation>(&new).await.unwrap();
     }
 
     async fn procedure(&self, patient: Uuid, code: &str, different: Value) {
@@ -232,7 +269,7 @@ async fn a_measure_says_what_it_is_waiting_for() {
         let definition = if url == HYPERTENSION {
             json!({ "include": "everything" })
         } else {
-            json!({ "url": url, "include": [{ "system": SYSTEM }] })
+            json!({ "url": url, "include": [{ "system": SYSTEM, "codes": ["EXAMPLE"] }] })
         };
         define(&demo, url, definition).await;
     }
@@ -268,6 +305,41 @@ async fn there_is_no_rate_from_an_incomplete_list_of_codes() {
     let sentence = "This deployment has not loaded the value sets CMS165 reads";
     assert_eq!(refused(&answer, 409), [format!("{sentence}: {missing}")]);
     assert_eq!(entries(&demo).await, before);
+}
+
+/// What belongs to a family of codes, or to a whole system, is known only from what is loaded. When that is nothing, nobody
+/// is found who has any of it.
+#[tokio::test]
+async fn a_value_set_with_a_rule_that_selects_nothing_is_missing() {
+    let listed = json!({ "system": SYSTEM, "codes": ["HOSP"] });
+    let family = json!({ "system": SYSTEM, "parentCode": "NOBODY" });
+    let unloaded = json!({ "system": SYSTEM, "codes": ["NOT-LOADED"] });
+    for rules in [
+        json!({ "include": [{ "system": "https://example.invalid/nothing" }] }),
+        json!({ "include": [{ "system": SYSTEM, "version": "1999" }] }),
+        json!({ "include": [family] }),
+        // One rule of two is half of the codes.
+        json!({ "include": [listed, family] }),
+        // Which family a code belongs to is not in the list.
+        json!({ "include": [with(unloaded.clone(), json!({ "parentCode": "NOBODY" }))] }),
+        json!({ "include": [unloaded], "exclude": [family] }),
+        json!({ "include": [unloaded], "exclude": [{ "system": SYSTEM, "version": "1999" }] }),
+    ] {
+        let measured = Measured::where_one_means(HOSPICE_CARE, rules.clone()).await;
+        for measure in measures(&measured.demo).await {
+            assert_eq!(
+                (measure.computable, measure.missing_value_sets),
+                (false, vec![HOSPICE_CARE.to_owned()]),
+                "{rules}"
+            );
+            let answer = measured.admin().get(&asked(&measure.id)).await;
+            let sentence = refused(&answer, 409).remove(0);
+            assert!(
+                sentence.ends_with(&format!("reads: {HOSPICE_CARE}")),
+                "{sentence}"
+            );
+        }
+    }
 }
 
 #[tokio::test]
@@ -416,33 +488,90 @@ async fn every_reading_is_looked_at() {
     assert_eq!(measured.counted().await, [1, 0, 0, 0]);
 }
 
+/// What a laboratory has found stands below its report, and not among the readings of the practice.
+#[tokio::test]
+async fn what_a_laboratory_has_found_counts_like_a_reading_of_the_practice() {
+    let measured = Measured::new().await;
+    let nothing = || json!({});
+    let own_code = json!({ "code": "GLY", "codeSystem": SYSTEM });
+    let with_loinc = with(own_code.clone(), json!({ "loincCode": "EXAMPLE-A1C" }));
+    let state = |status: &str| json!({ "status": status });
+    // How many more are out of control, and of how many of those nobody knows it.
+    let (under_control, out_of_control, unknown) = ([0, 0], [1, 0], [1, 1]);
+    for (value, report, analyte, expected) in [
+        (6.4, nothing(), nothing(), under_control),
+        (10.2, nothing(), nothing(), out_of_control),
+        (6.4, nothing(), with_loinc, under_control),
+        (6.4, nothing(), own_code, unknown),
+        (6.4, state("CORRECTED"), state("CORRECTED"), under_control),
+        (6.4, state("CANCELLED"), nothing(), unknown),
+        (6.4, state("ENTERED_IN_ERROR"), nothing(), unknown),
+        (6.4, nothing(), state("CANCELLED"), unknown),
+        (6.4, nothing(), state("ENTERED_IN_ERROR"), unknown),
+        (
+            6.4,
+            nothing(),
+            json!({ "effectiveAt": "2025-12-31T23:59:59Z" }),
+            unknown,
+        ),
+    ] {
+        let before = measured.report("CMS122").await;
+        let patient = measured.patient().await;
+        measured.diagnosis(patient, json!({ "code": "DM" })).await;
+        measured.visit(patient, json!({})).await;
+        let case = format!("{value} {report} {analyte}");
+        measured.result(patient, value, report, analyte).await;
+        let after = measured.report("CMS122").await;
+        assert_eq!(after.denominator - before.denominator, 1, "{case}");
+        let more = [
+            after.numerator - before.numerator,
+            after.numerator_unknown - before.numerator_unknown,
+        ];
+        assert_eq!(more, expected, "{case}");
+    }
+
+    // The most recent day decides, and on one day the lowest value, whoever has measured it.
+    for (own, laboratory, more) in [
+        ((11, "05-01T09"), (6.4, "06-01T09"), 0),
+        ((11, "06-01T09"), (6.4, "05-01T09"), 1),
+        ((11, "06-01T15"), (6.4, "06-01T09"), 0),
+        ((6, "06-01T09"), (10.2, "06-01T15"), 0),
+    ] {
+        let before = measured.report("CMS122").await.numerator;
+        let patient = measured.patient().await;
+        measured.diagnosis(patient, json!({ "code": "DM" })).await;
+        measured.visit(patient, json!({})).await;
+        let at = |hour: &str| json!({ "effectiveAt": format!("2026-{hour}:00:00Z") });
+        let (value, hour) = own;
+        let here = with(at(hour), json!({ "codeSystem": LOINC }));
+        measured.reading(patient, "EXAMPLE-A1C", value, here).await;
+        let (value, hour) = laboratory;
+        measured.result(patient, value, nothing(), at(hour)).await;
+        let after = measured.report("CMS122").await.numerator;
+        assert_eq!(
+            after - before,
+            more,
+            "{own:?} here and {laboratory:?} there"
+        );
+    }
+}
+
 /// A code that is left out is a patient who is not counted, and nobody would notice. So a rule is
 /// followed through every code it selects, in every system, and also through those that are not in use
-/// any more.
+/// any more. What it lists counts as it stands there.
 #[tokio::test]
 async fn a_value_set_means_every_code_that_its_rules_select() {
-    let demo = practice().await;
     let other = "https://example.invalid/other";
-    for (url, system, code) in MEANT {
-        if url != HYPERTENSION {
-            load(&demo, system, code, json!({})).await;
-            define(
-                &demo,
-                url,
-                json!({ "url": url, "include": [{ "system": system, "codes": [code] }] }),
-            )
-            .await;
-        }
-    }
-    let definition = json!({
-        "url": HYPERTENSION,
+    let rules = json!({
         "include": [
             { "system": SYSTEM, "parentCode": "CIRC", "version": "2026" },
-            { "system": other, "codes": ["B-1", "B-2"] },
+            { "system": other, "codes": ["B-1", "B-2", "B-3", "B-4"] },
+            { "system": other, "codes": ["B-5"], "version": "2026" },
         ],
-        "exclude": [{ "system": other, "codes": ["B-2"] }],
+        "exclude": [{ "system": other, "codes": ["B-2", "B-4"] }],
     });
-    define(&demo, HYPERTENSION, definition).await;
+    let measured = Measured::where_one_means(HYPERTENSION, rules).await;
+    let demo = &measured.demo;
     let practice = demo.open().await.unwrap();
     for number in 0..250 {
         let new = json!({
@@ -457,23 +586,21 @@ async fn a_value_set_means_every_code_that_its_rules_select() {
     }
     practice.commit().await.unwrap();
     let family = |parent: &str, version: &str| json!({ "parentCode": parent, "version": version });
-    load(&demo, SYSTEM, "OLD", family("CIRC", "2025")).await;
-    load(&demo, SYSTEM, "LUNG", family("RESP", "2026")).await;
-    load(&demo, other, "B-1", json!({})).await;
-    load(&demo, other, "B-2", json!({})).await;
-    load(&demo, other, "C-1", family("CIRC", "2026")).await;
-    let [site, _] = sites(&demo).await;
-    let provider = demo.signed_in_as("clinician").user;
-    let measured = Measured {
-        demo,
-        site,
-        provider,
-    };
+    load(demo, SYSTEM, "OLD", family("CIRC", "2025")).await;
+    load(demo, SYSTEM, "LUNG", family("RESP", "2026")).await;
+    load(demo, other, "B-1", json!({})).await;
+    load(demo, other, "B-2", json!({})).await;
+    load(demo, other, "B-5", json!({ "version": "2025" })).await;
+    load(demo, other, "C-1", family("CIRC", "2026")).await;
     for (system, code, is_meant) in [
         (SYSTEM, "C-0", true),
         (SYSTEM, "C-249", true),
         (other, "B-1", true),
         (other, "B-2", false),
+        // Nobody has loaded these two.
+        (other, "B-3", true),
+        (other, "B-4", false),
+        (other, "B-5", true),
         (other, "C-1", false),
         (SYSTEM, "OLD", false),
         (SYSTEM, "LUNG", false),
@@ -544,6 +671,46 @@ async fn a_report_needs_a_measure_and_a_time() {
     }
     let without = refused(&admin.get(&address).await, 400);
     assert_eq!(without.len(), 3, "{without:?}");
+}
+
+/// Says that somebody is busy, and is told when that is over.
+#[derive(Default)]
+struct Signals {
+    busy: Notify,
+    over: Notify,
+}
+
+/// Has the turn of the practice, as a check of the audit trail has it for minutes.
+async fn check(caller: &mut Caller, signals: Shared<Signals>) -> Result<Json<()>, Problem> {
+    caller.take_turn(caller.principal().practice).await?;
+    signals.busy.notify_one();
+    signals.over.notified().await;
+    Ok(Json(()))
+}
+
+/// Each of them has a connection to the database for as long as it takes, and that can be minutes.
+#[tokio::test]
+async fn whatever_reads_the_whole_practice_waits_for_its_turn() {
+    let signals = Arc::new(Signals::default());
+    let mut routes = routes();
+    let route = Route::unlisted(Method::GET, "/check", needs(Permission::AuditRead, check));
+    routes.push(route.with(Arc::clone(&signals)));
+    let demo = Demo::new(routes).await.unwrap();
+    let admin = demo.signed_in_as("admin");
+    // The value sets of the measure are not loaded here, so its report is a 409 when its turn has come.
+    for (address, status) in [(asked("CMS165"), 409), (path::VERIFICATION.to_owned(), 200)] {
+        let next = async {
+            signals.busy.notified().await;
+            let mut next = pin!(admin.get(&address));
+            let early = timeout(Duration::from_millis(500), &mut next).await;
+            signals.over.notify_one();
+            assert!(early.is_err(), "{address} did not wait");
+            next.await
+        };
+        let (_, answer) = tokio::join!(admin.get("/check"), next);
+        assert_eq!(answer.status, status, "{address}: {answer}");
+        assert!(!answer.text().contains("Somebody is busy"), "{answer}");
+    }
 }
 
 /// A report about the first ones would be about nobody in particular.

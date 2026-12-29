@@ -69,6 +69,31 @@ async fn everything<T: Table + Serialize>(practice: &Practice) -> Vec<Value> {
         .collect()
 }
 
+/// Whoever sets up a sign-in server copies the number of the practice by hand.
+#[tokio::test]
+async fn a_sign_in_for_a_practice_that_is_not_there_is_told_so() {
+    let demo = Demo::new(over::<Patient>()).await.unwrap();
+    let nowhere = demo.signed_in(Principal {
+        practice: Uuid::now_v7(),
+        ..demo.principal("admin")
+    });
+    let found = nowhere.get(&all::<Patient>()).await;
+    assert_eq!((found.status, rows::<Patient>(&found).data.len()), (200, 0));
+    // Whoever opens or registers somebody leaves an entry in the trail of the practice, and there is none.
+    for answer in [
+        nowhere.get(&one::<Patient>(Uuid::now_v7())).await,
+        nowhere.post(&all::<Patient>(), &patient("OR-7")).await,
+    ] {
+        assert_eq!(answer.status, 403, "{answer}");
+        let problem = answer.problem().unwrap();
+        assert_eq!(problem.reason.as_deref(), Some("practice"));
+        assert_eq!(
+            problem.detail,
+            "This sign-in is for a practice that openrunic does not have."
+        );
+    }
+}
+
 #[tokio::test]
 async fn nothing_of_another_practice_is_ever_seen_or_touched() {
     let mut routes = over::<Patient>();

@@ -33,6 +33,11 @@ pub fn one<T: Table>(id: impl Display) -> String {
     format!("/{}/{id}", T::NAME)
 }
 
+/// The same without what is in closed charts.
+pub fn open<T: Table>() -> String {
+    format!("{}?leaveOutClosed=true", all::<T>())
+}
+
 /// Every way to a table, for whoever has signed in. Nothing but the `Caller` says no here.
 pub fn over<T: Kept + 'static>() -> Vec<Route> {
     let (all, one) = (all::<T>(), one::<T>("{id}"));

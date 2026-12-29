@@ -176,6 +176,34 @@ fn finds_the_band_for_a_percentage_whatever_order_the_bands_are_in() {
     }
 }
 
+/// The percentage has one decimal, and where the next one rounds up is where the next band begins.
+#[test]
+fn a_cent_of_income_can_move_a_household_into_the_next_band() {
+    for (income, percent, label) in [
+        (1_520_306, 100.9, "Nominal fee"),
+        (1_520_307, 101.0, "Band A"),
+    ] {
+        let found = apply_scale(15_000, &policy(), &household(income))
+            .unwrap()
+            .determination;
+        assert_eq!(
+            (found.percent_of_guideline, found.band_label.as_str()),
+            (percent, label),
+            "{income}"
+        );
+    }
+}
+
+#[test]
+fn half_a_cent_of_discount_becomes_a_whole_one() {
+    let half = scale(vec![off(0.0, None, 50.0, "Half")]);
+
+    assert_eq!(
+        owed(apply_scale(1_001, &half, &household(0))),
+        answer(500, 501, "Half")
+    );
+}
+
 /// "We could not determine a discount" and "this patient does not qualify for one" are different
 /// answers, and only one of them is something the front desk should act on without asking.
 #[test]
@@ -212,13 +240,38 @@ fn refuses_when_no_band_covers_the_household_naming_the_gap() {
     );
 }
 
+/// The practice would owe the patient money, or bill more than the service costs. And above the largest
+/// amount that a multiplication keeps to the cent, what it gives looks like any other amount.
 #[test]
-fn refuses_a_discount_that_is_not_a_number() {
-    let unusable = scale(vec![off(0.0, None, f64::NAN, "Broken")]);
+fn refuses_a_band_that_does_not_leave_a_part_of_the_charge_to_pay() {
+    let largest = 9_007_199_254_740_991;
+    let fee = |cents| flat(0.0, None, cents, "Broken");
+    let discount = |percent| off(0.0, None, percent, "Broken");
 
+    for (charge, band) in [
+        (15_000, fee(-1)),
+        (i64::MAX, fee(-1)),
+        (15_000, discount(150.0)),
+        (15_000, discount(-1.0)),
+        (15_000, discount(f64::NAN)),
+        // The policy meant something by it, and full price is not what it says.
+        (15_000, band(0.0, None, "Broken")),
+        (-15_000, fee(2_000)),
+        (-15_000, discount(0.0)),
+        (largest + 2, discount(50.0)),
+        // The charge itself is exact here, and eighty times as much is not.
+        (4_896_594_142_098_614, discount(80.0)),
+    ] {
+        let case = format!("{charge} in {band:?}");
+        assert_eq!(
+            owed(apply_scale(charge, &scale(vec![band]), &household(0))),
+            Err("The discount on band \"Broken\" does not produce an amount of money.".into()),
+            "{case}"
+        );
+    }
     assert_eq!(
-        owed(apply_scale(15_000, &unusable, &household(0))),
-        Err("The discount on band \"Broken\" does not produce an amount of money.".into())
+        owed(apply_scale(largest, &policy(), &household(4_500_000))),
+        answer(largest, 0, "Full charge")
     );
 }
 
@@ -288,10 +341,21 @@ fn reports_each_way_a_scale_can_be_wrong() {
 
 /// A visit that costs nothing is a policy, not a mistake.
 #[test]
-fn accepts_a_nominal_fee_of_nothing() {
-    let free = scale(vec![flat(0.0, None, 0, "No charge")]);
+fn a_household_can_be_asked_for_nothing() {
+    for band in [
+        flat(0.0, None, 0, "No charge"),
+        off(0.0, None, 100.0, "No charge"),
+    ] {
+        let free = scale(vec![band]);
 
-    assert_eq!(validate_scale(&free), Vec::<String>::new());
+        assert_eq!(validate_scale(&free), Vec::<String>::new());
+        for charge in [15_000, 0] {
+            assert_eq!(
+                owed(apply_scale(charge, &free, &household(0))),
+                answer(0, charge, "No charge")
+            );
+        }
+    }
 }
 
 #[test]

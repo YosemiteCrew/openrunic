@@ -6,9 +6,9 @@ use std::{
 };
 
 use openrunic_api_core::{
-    About, AdjustmentGroup, Body, Caller, Change, Created, Direction, Id, Json, MaybeBody, Method,
-    Nothing, Page, Paging, PaymentAnswer, Permission, Problem, Query, Resource, Route, needs,
-    transition,
+    About, AdjustmentGroup, Body, Caller, Change, Created, Direction, Flag, Id, Json, MaybeBody,
+    Method, Nothing, Page, Paging, PaymentAnswer, Permission, Problem, Query, Resource, Route,
+    needs, transition,
 };
 use openrunic_database::{
     Filter, Order,
@@ -59,6 +59,15 @@ pub enum RemittanceSort {
     TotalPaidCents,
     /// By when it was recorded.
     CreatedAt,
+}
+
+/// Which lines of a remittance to list.
+#[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LineQuery {
+    /// Whether lines about closed accounts are left out and counted in `leftOut`. Without it one of them keeps all lines
+    /// back, with a 404.
+    pub leave_out_closed: Option<Flag>,
 }
 
 /// A remittance to record, with its lines.
@@ -245,7 +254,8 @@ pub struct RemittanceAnswer {
     pub raw_storage_key: Option<String>,
     /// What was read out of the message.
     pub parsed: Option<Map<String, Value>>,
-    /// How many of its lines nobody has matched to a claim, counted when it was parsed.
+    /// How many of its lines somebody has to look at, counted when it was parsed: nobody has matched them to a claim,
+    /// the payer has refused them, or it paid something else than expected.
     pub exception_count: i32,
     /// When it was posted.
     pub posted_at: Option<Instant>,
@@ -356,6 +366,45 @@ impl RemittanceLineAnswer {
             updated_at: row.updated_at,
         }
     }
+
+    /// Whether it is known which claim it is about. A line that is marked as matched and names no claim gets nothing of
+    /// the payment, so its claim is still to be found.
+    #[must_use]
+    pub const fn has_claim(&self) -> bool {
+        self.matched && self.claim_id.is_some()
+    }
+
+    /// Whether somebody has to look at it: nobody has matched it to a claim, the payer has refused it, or it paid
+    /// something else than expected.
+    #[must_use]
+    pub fn is_exception(&self) -> bool {
+        !self.has_claim() || self.is_refused() || self.variance().is_some_and(|cents| cents != 0)
+    }
+
+    /// Whether the payer has refused the service: something was asked for, and it allows nothing and pays nothing. What
+    /// it allows and leaves to the patient altogether is not refused.
+    #[must_use]
+    pub const fn is_refused(&self) -> bool {
+        self.charged_cents > 0 && self.allowed_cents == 0 && self.paid_cents == 0
+    }
+
+    /// How much more or less was paid than expected.
+    ///
+    /// The claim says what the payer pays for the service, once that is decided. Until then it is what the payer allows
+    /// without the patient's part of it. Where nothing is allowed there is nothing to compare with, and "matched" would
+    /// be wrong for a service that was refused.
+    #[must_use]
+    pub fn variance(&self) -> Option<i64> {
+        let allowed = i64::from(self.allowed_cents);
+        let expected = match self.expected_cents {
+            // The payer has refused it, and the claim says so as well. Calling that a match would hide it.
+            Some(0) if allowed == 0 && self.paid_cents == 0 => return None,
+            Some(expected) => i64::from(expected),
+            None if allowed != 0 => allowed - i64::from(self.patient_responsibility_cents),
+            None => return None,
+        };
+        Some(i64::from(self.paid_cents) - expected)
+    }
 }
 
 /// What the claim says that the payer pays for the service on a line.
@@ -383,7 +432,8 @@ pub struct ParsedRemittance {
     pub line_count: usize,
     /// How many of them have a claim.
     pub matched_count: usize,
-    /// How many have none, and wait for somebody to find it.
+    /// How many somebody has to look at: they have none, the payer has refused them, or it paid something else than
+    /// expected. So one that has a claim can be among them.
     pub exception_count: usize,
 }
 
@@ -438,9 +488,11 @@ pub(crate) fn routes() -> Vec<Route> {
                 operation: "parseRemittance",
                 tag: REMITTANCES.tag,
                 summary: "Parse a received remittance.",
-                description: "RECEIVED becomes PARSED and the count of unmatched lines is recorded in \
-                              `exceptionCount`, because an unmatched line becomes somebody's work \
-                              rather than being silently dropped.",
+                description: "RECEIVED becomes PARSED, and `exceptionCount` records how many lines \
+                              become somebody's work rather than being silently dropped: those that \
+                              match no claim, that the payer refused, or for which it paid something \
+                              else than expected. That is what the claim says once it is decided, and \
+                              until then what the payer allows without the patient's part of it.",
                 answers: &[(200, "What parsing found.")],
             },
         )
@@ -549,34 +601,59 @@ const fn next(status: RemittanceStatus) -> &'static [RemittanceStatus] {
     }
 }
 
-/// The lines of a remittance in the order the payer sent them, and whose each claim is that they name.
-///
-/// A remittance is in nobody's chart, but its lines say what was done for whom, on which day, and what
-/// they still owe. So whoever gets to the lines has to look after everybody whose claims they name.
-/// Whatever reads the lines does it here.
-async fn lines_of(
+/// All lines, for whoever does something with the remittance as a whole: it moves the balance of everybody in it.
+async fn every_line_of(
     caller: &mut Caller,
     remittance: &Remittance,
 ) -> Result<(Vec<RemittanceLine>, HashMap<Uuid, Claim>), Problem> {
-    let order = [Order::Rising("sequence")];
-    let lines: Vec<RemittanceLine> = caller.parts([remittance], &order).await?;
+    let (lines, closed) = open_lines(caller, remittance).await?;
+    if closed == 0 {
+        let claims = claims_of(caller, &lines).await?;
+        return Ok((lines, claims));
+    }
+    let detail = format!(
+        "This remittance has lines about accounts that you cannot open ({closed}). Somebody who works at the sites of \
+         these patients has to do this, or an administrator."
+    );
+    let problem = caller.turn_away(json!({ "reason": CLOSED, "lines": closed }), &detail);
+    Err(problem.for_reason(CLOSED))
+}
+
+/// The reason for keeping somebody from posting a remittance that others have to post.
+const CLOSED: &str = "closed-accounts";
+
+/// The order in which the payer sent the lines.
+const AS_SENT: [Order; 1] = [Order::Rising("sequence")];
+
+/// The lines about accounts that are open to whoever asks, and how many others there are.
+async fn open_lines(
+    caller: &mut Caller,
+    remittance: &Remittance,
+) -> Result<(Vec<RemittanceLine>, u64), Problem> {
+    let open = caller.open_parts::<_, RemittanceLine, Claim>(remittance, "claimId", &AS_SENT);
+    open.await
+}
+
+/// The claims that these lines name.
+///
+/// A remittance is in nobody's chart, but its lines say what was done for whom, on which day, and what they still owe. So
+/// whoever gets to the lines has to look after everybody whose claims they name, and that is found out here.
+async fn claims_of(
+    caller: &mut Caller,
+    lines: &[RemittanceLine],
+) -> Result<HashMap<Uuid, Claim>, Problem> {
     let named: HashSet<_> = lines.iter().filter_map(|line| line.claim_id).collect();
     let claims = Filter::default().is_one_of("id", named);
     let claims = caller.all::<Claim>(&claims, &[]).await?;
-    let claims = claims.into_iter().map(|claim| (claim.id, claim));
-    Ok((lines, claims.collect()))
+    Ok(claims.into_iter().map(|claim| (claim.id, claim)).collect())
 }
 
-async fn lines(
+/// The lines as they are answered, with what these claims say about them.
+async fn answers(
     caller: &mut Caller,
-    Id(id): Id,
-) -> Result<Json<Page<RemittanceLineAnswer>>, Problem> {
-    let remittance: Remittance = caller.read(id).await?;
-    let (lines, mut claims) = lines_of(caller, &remittance).await?;
-    // The front desk may read what was paid, and no claim. It is told nothing that is only on a claim.
-    if !caller.may(Permission::ClaimRead) {
-        claims.clear();
-    }
+    lines: Vec<RemittanceLine>,
+    claims: &HashMap<Uuid, Claim>,
+) -> Result<Vec<RemittanceLineAnswer>, Problem> {
     let on_claims: Vec<ClaimLine> = caller.parts(claims.values(), &[]).await?;
     let mut billed: HashMap<Uuid, Vec<ClaimLine>> = HashMap::new();
     for line in on_claims {
@@ -587,7 +664,31 @@ async fn lines(
         let billed = line.claim_id.and_then(|id| billed.get(&id));
         RemittanceLineAnswer::new(line, claim, billed.map_or(&[], Vec::as_slice))
     };
-    Ok(Json(Page::whole(lines, 5000).map(answer)))
+    Ok(lines.into_iter().map(answer).collect())
+}
+
+async fn lines(
+    caller: &mut Caller,
+    Id(id): Id,
+    Query(query): Query<LineQuery>,
+) -> Result<Json<Page<RemittanceLineAnswer>>, Problem> {
+    let remittance: Remittance = caller.read(id).await?;
+    let (lines, left_out) = if query.leave_out_closed == Some(Flag::True) {
+        let (lines, closed) = open_lines(caller, &remittance).await?;
+        (lines, Some(closed))
+    } else {
+        (caller.parts([&remittance], &AS_SENT).await?, None)
+    };
+    let mut claims = claims_of(caller, &lines).await?;
+    // The front desk may read what was paid, and no claim. It is told nothing that is only on a claim.
+    if !caller.may(Permission::ClaimRead) {
+        claims.clear();
+    }
+    let lines = answers(caller, lines, &claims).await?;
+    Ok(Json(Page {
+        left_out,
+        ..Page::whole(lines, 5000)
+    }))
 }
 
 async fn parse(
@@ -599,9 +700,11 @@ async fn parse(
     let to = RemittanceStatus::Parsed;
     transition("remittance", remittance.status, to, next(remittance.status))?;
 
-    let (lines, _) = lines_of(caller, &remittance).await?;
-    let matched = lines.iter().filter(|line| line.matched).count();
-    let exceptions = lines.len() - matched;
+    let (lines, claims) = every_line_of(caller, &remittance).await?;
+    // The number is also for those who may not read claims, and whom the lines do not tell what was expected.
+    let lines = answers(caller, lines, &claims).await?;
+    let matched = lines.iter().filter(|line| line.has_claim()).count();
+    let exceptions = lines.iter().filter(|line| line.is_exception()).count();
     let parsed = json!({ "status": to, "exceptionCount": exceptions });
     let remittance = caller.update(remittance, &parsed).await?;
     Ok(Json(ParsedRemittance {
@@ -625,10 +728,12 @@ struct Allocation<'a> {
 }
 
 /// What a line gets of the payment. It gets nothing when nobody has found its claim, or when the payer
-/// paid nothing for it. That is no mistake, and whoever posts is told how many there were.
+/// paid nothing for it. That is no mistake, and whoever posts is told how many there were. A line that
+/// is not one of that claim is not named, because it can be about somebody else.
 fn allocation<'a>(
     line: &'a RemittanceLine,
     claims: &HashMap<Uuid, Claim>,
+    billed: &HashSet<(Uuid, Uuid)>,
 ) -> Option<Allocation<'a>> {
     let claim_id = line
         .claim_id
@@ -636,7 +741,9 @@ fn allocation<'a>(
     Some(Allocation {
         patient_id: claims.get(&claim_id)?.patient_id,
         claim_id,
-        claim_line_id: line.claim_line_id,
+        claim_line_id: line
+            .claim_line_id
+            .filter(|id| billed.contains(&(claim_id, *id))),
         amount_cents: line.paid_cents,
         adjustment_group_code: AdjustmentGroup::named(line.adjustment_group_code.as_deref()),
         adjustment_reason_code: line.adjustment_reason_code.as_deref(),
@@ -656,10 +763,14 @@ async fn post(
     let remittance = caller.hold::<Remittance>(id).await?;
     let to = RemittanceStatus::Posted;
     transition("remittance", remittance.status, to, next(remittance.status))?;
-    let (at, by) = (caller.now(), caller.user()?);
+    let (at, by) = (caller.now(), caller.user().await?);
 
-    let (lines, claims) = lines_of(caller, &remittance).await?;
-    let allocations = lines.iter().filter_map(|line| allocation(line, &claims));
+    let (lines, claims) = every_line_of(caller, &remittance).await?;
+    let billed: Vec<ClaimLine> = caller.parts(claims.values(), &[]).await?;
+    let billed = billed.iter().map(|line| (line.claim_id, line.id)).collect();
+    let allocations = lines
+        .iter()
+        .filter_map(|line| allocation(line, &claims, &billed));
     let allocations: Vec<_> = allocations.collect();
     let allocated = total(allocations.iter().map(|allocation| allocation.amount_cents));
     let too_much = || Problem::conflict("The lines pay more than one payment can hold.");

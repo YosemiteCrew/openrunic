@@ -57,14 +57,16 @@ const ANOTHER_DOCUMENT: &str = "another document";
 const ANOTHER_PERSON: &str = "another person";
 
 /// Identifiers that are not asked with. Most name no row here: whoever sends one makes it up, or has it from another
-/// program. The others name an earlier claim, and there is only one.
-const LEFT_OUT: [&str; 6] = [
+/// program. Others name an earlier claim, and there is only one. A message ends the task that it answers, and the routes
+/// that are about a task need one that is open.
+const LEFT_OUT: [&str; 7] = [
     "participantId",
     "priorClaimId",
     "recurrenceGroupId",
     "secondaryOfId",
     "sourceEventId",
     "subjectId",
+    "taskId",
 ];
 
 /// Rows that are not made where they are listed, but by doing something else.

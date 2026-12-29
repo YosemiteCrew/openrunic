@@ -92,7 +92,7 @@ impl Chart {
     /// [`Refusal::OffTheChart`] outside what the chart describes. A percentile worked out past the
     /// end of a reference is not a cautious estimate; it is a number with nothing behind it, printed
     /// beside numbers that have. [`Refusal::NotAMeasurement`] for a value that is not a positive
-    /// number.
+    /// number, or so extreme that no score can be worked out.
     pub fn place(&'static self, sex: Sex, value: f64, index: f64) -> Result<Standing, Refusal> {
         let lms = self.at(sex, index).ok_or_else(|| Refusal::OffTheChart {
             chart: self.name,
@@ -100,7 +100,11 @@ impl Chart {
             to: self.rows(sex).last().map_or(0.0, |row| row.index),
             index,
         })?;
-        let z = lms.z(value).ok_or(Refusal::NotAMeasurement)?;
+        // Rounding multiplies first, and the largest scores have no room for that.
+        let z = lms
+            .z(value)
+            .filter(|z| round(*z, 4).is_finite())
+            .ok_or(Refusal::NotAMeasurement)?;
         Ok(Standing {
             z: round(z, 4),
             percentile: round(lms::percentile_of(z), 1),

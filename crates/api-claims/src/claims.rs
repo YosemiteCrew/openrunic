@@ -3,8 +3,8 @@
 use std::collections::HashSet;
 
 use openrunic_api_core::{
-    About, Body, Caller, Change, Created, Direction, Id, Json, MaybeBody, Method, Page, Paging,
-    Permission, Problem, Query, Resource, Route, needs, transition,
+    About, Body, Caller, Change, Created, Direction, Id, Ids, Json, MaybeBody, Method, Page,
+    Paging, Permission, Problem, Query, Resource, Route, needs, transition,
 };
 use openrunic_database::{
     Filter, Order,
@@ -35,6 +35,8 @@ pub struct ClaimQuery {
     pub payer_id: Option<Uuid>,
     /// For this visit.
     pub encounter_id: Option<Uuid>,
+    /// For one of these visits.
+    pub encounter_ids: Option<Ids>,
     /// In this state.
     pub status: Option<ClaimStatus>,
     /// Which of its moments `from` and `to` are about.
@@ -680,6 +682,9 @@ async fn list(
         .maybe_is("patientId", query.patient_id)
         .maybe_is("payerId", query.payer_id)
         .maybe_is("encounterId", query.encounter_id)
+        .given(query.encounter_ids, |filter, visits| {
+            filter.is_one_of("encounterId", visits)
+        })
         .maybe_is("status", query.status)
         .within(moment, query.from, query.to);
     let order = match query.sort {
@@ -810,7 +815,7 @@ async fn advance(
         "occurredAt": at,
         "source": outcome.source,
         "detail": outcome.detail,
-        "byUserId": caller.staff(),
+        "byUserId": caller.staff().await?,
     });
     caller
         .insert_parts::<_, ClaimStatusHistory>(&claim, [entry])

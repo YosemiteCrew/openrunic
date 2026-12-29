@@ -52,6 +52,13 @@ pub async fn testberg(demo: &Demo) -> Uuid {
         .unwrap()
 }
 
+/// Practika Nurseman, a nurse practitioner. She has written none of the notes here and signs none.
+pub async fn nurseman(demo: &Demo) -> Uuid {
+    demo.id_of::<User>("email", "p.nurseman@demo.invalid")
+        .await
+        .unwrap()
+}
+
 /// The same Boris Testberg, to sign in as.
 pub async fn other_clinician(demo: &Demo) -> Principal {
     Principal {

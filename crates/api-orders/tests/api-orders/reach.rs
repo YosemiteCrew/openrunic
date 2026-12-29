@@ -4,9 +4,14 @@ use openrunic_api_core::{
     Method, Page, Principal,
     testing::{Answered, Person},
 };
-use openrunic_api_orders::{path, registry::PendingDoses, results::AnalyteAnswer, routes};
+use openrunic_api_orders::{
+    path,
+    registry::PendingDoses,
+    results::{AnalyteAnswer, ReportAnswer},
+    routes,
+};
 use openrunic_database::{
-    Practice,
+    Filter, Practice,
     tables::{
         Table,
         clinical::Immunization,
@@ -310,6 +315,64 @@ async fn a_patient_sees_their_own_results_pictures_and_doses() {
     finds_nothing(&testina, &others).await;
 }
 
+/// The report is finished, and not everything in it is. Whichever program a patient uses, they get what the portal shows.
+#[tokio::test]
+async fn a_patient_reads_only_the_values_of_a_report_that_are_settled() {
+    let clinic = Clinic::open().await;
+    let states = [
+        "PRELIMINARY",
+        "FINAL",
+        "CANCELLED",
+        "AMENDED",
+        "ENTERED_IN_ERROR",
+        "CORRECTED",
+        "REGISTERED",
+    ];
+    let settled = ["FINAL", "AMENDED", "CORRECTED"];
+    let values = states.iter().enumerate().map(|(place, state)| {
+        let flag = if settled.contains(state) {
+            "ABNORMAL"
+        } else {
+            "CRITICAL"
+        };
+        json!({
+            "sequence": place,
+            "code": "2823-3",
+            "display": state,
+            "valueNumber": 5.5,
+            "unit": "mmol/L",
+            "abnormalFlag": flag,
+            "status": state,
+            "effectiveAt": "2026-08-12T08:00:00.000Z",
+        })
+    });
+    let more = json!({ "status": "FINAL", "results": values.collect::<Vec<_>>() });
+    let report = with(clinic.testina.new_report(), more);
+    let doctor = clinic.doctor();
+    let report: ReportAnswer = told(&doctor.post(path::RESULTS, &report).await, 201);
+    let list = path::analytes(report.id);
+
+    let testina = clinic.demo.signed_in_as("patient-portal");
+    for (person, expected, worst) in [
+        (&doctor, &states[..], "PRELIMINARY"),
+        (&testina, &settled[..], "FINAL"),
+    ] {
+        let page: Page<AnalyteAnswer> = told(&person.get(&list).await, 200);
+        let shown: Vec<_> = page.iter().map(|value| value.display.as_str()).collect();
+        assert_eq!(shown, expected);
+        assert_eq!(page.page.total, expected.len() as u64);
+
+        let named = format!("{}?ids={}", path::RESULTS, report.id);
+        let listed: Page<ReportAnswer> = told(&person.get(&named).await, 200);
+        let read: ReportAnswer = told(&person.get(&path::result(report.id)).await, 200);
+        for answer in [&listed.data[0], &read] {
+            assert_eq!(answer.analyte_count, expected.len());
+            let furthest = answer.most_abnormal.as_ref();
+            assert_eq!(furthest.map(|value| value.display.as_str()), Some(worst));
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_list_that_would_show_a_stranger_shows_nothing() {
     let clinic = Clinic::open().await;
@@ -335,6 +398,99 @@ async fn a_list_that_would_show_a_stranger_shows_nothing() {
             let answer = stranger.get(&format!("{list}?patientId={guest}")).await;
             assert_eq!(answer.status, 200, "{answer}");
         }
+    }
+}
+
+/// The results that nobody has signed are read for the whole practice, and one closed chart must not hide the others.
+#[tokio::test]
+async fn a_list_of_the_whole_practice_can_do_without_closed_charts_and_says_how_much_is_in_them() {
+    let clinic = Clinic::open().await;
+    let stranger = clinic.colleague_at("RIV").await;
+    let (guest, testina) = (guest(&clinic).await, clinic.testina);
+    let draft = json!({ "status": "DRAFT" });
+    let seen = json!({ "status": "DRAFT", "encounterId": testina.visit });
+    let hers: ServiceRequest = clinic.add(testina.new_order(), seen).await;
+    let critical = json!({ "abnormalFlag": "CRITICAL" });
+    let about = json!({ "encounterId": testina.visit, "serviceRequestId": hers.id });
+    let report: DiagnosticReport = clinic
+        .add(testina.new_report(), with(critical.clone(), about))
+        .await;
+    clinic
+        .add::<ServiceRequest>(guest.new_order(), draft.clone())
+        .await;
+    clinic
+        .add::<DiagnosticReport>(guest.new_report(), critical.clone())
+        .await;
+    let orders = async |filter: Filter| -> Vec<Uuid> {
+        let rows: Vec<ServiceRequest> = clinic.demo.rows(&filter).await.unwrap();
+        rows.iter().map(|order| order.patient_id).collect()
+    };
+    let reports = async |filter: Filter| -> Vec<Uuid> {
+        let rows: Vec<DiagnosticReport> = clinic.demo.rows(&filter).await.unwrap();
+        rows.iter().map(|report| report.patient_id).collect()
+    };
+    let all = Filter::default;
+    for (list, narrower, whose) in [
+        (path::ORDERS, "", orders(all()).await),
+        (
+            path::ORDERS,
+            "&status=DRAFT",
+            orders(all().is("status", "DRAFT")).await,
+        ),
+        (path::RESULTS, "", reports(all()).await),
+        (
+            path::RESULTS,
+            "&abnormalFlag=CRITICAL",
+            reports(all().is("abnormalFlag", "CRITICAL")).await,
+        ),
+    ] {
+        let question = format!("{list}?pageSize=100&leaveOutClosed=true{narrower}");
+        let before = clinic.demo.trail().await.unwrap().len();
+        let found: Value = told(&stranger.get(&question).await, 200);
+        let rows = found["data"].as_array().unwrap();
+        let theirs = whose.iter().filter(|patient| **patient == guest.patient);
+        assert_eq!((rows.len(), theirs.count()), (1, 1), "{question}");
+        assert_eq!(rows[0]["patientId"], json!(guest.patient), "{question}");
+        assert_eq!(found["page"]["total"], 1, "{question}");
+        assert_eq!(found["leftOut"], whose.len() - 1, "{question}");
+        // It says nothing about whoever was left out, and neither does the trail.
+        let entries = clinic.demo.trail().await.unwrap().split_off(before);
+        let about: Vec<_> = entries.iter().map(|entry| entry.patient_id).collect();
+        assert_eq!(about, [Some(guest.patient); 2], "{question}");
+        assert_eq!(entries[0].action, "chart.access", "{question}");
+
+        // Whoever looks after all of them gets all, and is told that nothing is missing.
+        let found: Value = told(&clinic.doctor().get(&question).await, 200);
+        assert_eq!(found["page"]["total"], whose.len(), "{question}");
+        assert_eq!(found["leftOut"], 0, "{question}");
+        // Without being asked for it a list leaves nothing out, and does not speak of it.
+        let question = question.replace("=true", "=false");
+        assert_eq!(
+            refused(&stranger.get(&question).await, 404).detail,
+            NO_PATIENT
+        );
+        let found: Value = told(&clinic.doctor().get(&question).await, 200);
+        assert_eq!(found.get("leftOut"), None, "{question}");
+    }
+
+    // A number would say something about her where the question is about one of her visits, orders or reports.
+    let (visit, order, report) = (testina.visit, hers.id, report.id);
+    for question in [
+        format!("{}?patientId={}", path::ORDERS, testina.patient),
+        format!("{}?encounterId={visit}", path::ORDERS),
+        format!("{}?patientId={}", path::RESULTS, testina.patient),
+        format!("{}?encounterId={visit}", path::RESULTS),
+        format!("{}?serviceRequestId={order}", path::RESULTS),
+        format!("{}?ids={report}", path::RESULTS),
+    ] {
+        let question = format!("{question}&leaveOutClosed=true");
+        let answer = stranger.get(&question).await;
+        assert_eq!(refused(&answer, 404).detail, NO_PATIENT, "{question}");
+        let entry = clinic.demo.trail().await.unwrap().pop().unwrap();
+        assert_eq!(entry.action, "chart.access.denied", "{question}");
+        assert_eq!(entry.patient_id, Some(testina.patient), "{question}");
+        let found: Value = told(&clinic.doctor().get(&question).await, 200);
+        assert_eq!(found.get("leftOut"), None, "{question}");
     }
 }
 

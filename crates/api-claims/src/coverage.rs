@@ -89,11 +89,8 @@ pub struct CoverageChange {
     pub details: CoverageDetails,
 }
 
-impl Rules for CoverageChange {
-    fn check(&self, broken: &mut Broken<'_>) {
-        self.details.check(broken);
-    }
-}
+// Its days are compared with those that stay as they are, so that is asked once the policy has been read.
+impl Rules for CoverageChange {}
 
 /// What there may be to say about a policy besides whose it is and its number.
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema, PartialEq, Serialize)]

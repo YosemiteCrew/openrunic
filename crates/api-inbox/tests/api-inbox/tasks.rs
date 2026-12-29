@@ -422,6 +422,10 @@ async fn a_change_can_ask_that_the_task_is_still_the_one_that_was_seen() {
     let sentence = "Somebody has changed this task since it was read. Read it again first.";
     let answer = colleague.patch(&seen(&read), &theirs).await;
     assert_eq!(refused(&answer, 409), sentence);
+    for step in [path::complete_task(read.id), path::cancel_task(read.id)] {
+        let step = format!("{step}?unchangedSince={}", read.updated_at);
+        assert_eq!(refused(&just(&colleague, &step).await, 409), sentence);
+    }
     assert_eq!(row::<Task>(&demo, read.id).await, taken);
 
     // Whoever has seen that it is taken can still give it to somebody else.

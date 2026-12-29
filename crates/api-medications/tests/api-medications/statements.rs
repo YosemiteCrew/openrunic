@@ -127,6 +127,59 @@ async fn what_is_said_about_a_medicine_is_corrected_field_by_field() {
     assert_eq!(renamed.json::<Answer>().unwrap().display, "Metformin");
 }
 
+/// Whoever reads the chart elsewhere takes a medicine with a last day that is over for one that nobody takes.
+#[tokio::test]
+async fn a_medicine_that_they_take_again_loses_a_last_day_that_is_over() {
+    let demo = Demo::new(routes()).await.unwrap();
+    let clinician = demo.signed_in_as("clinician");
+    let patient = testina(&demo).await;
+    let today = Instant::now().day().to_string();
+    let (over, today, to_come) = ("2026-03-01", today.as_str(), "2027-03-01");
+    let active = json!({ "status": "ACTIVE" });
+    for (status, last_day, change, left) in [
+        ("STOPPED", over, active.clone(), None),
+        ("ON_HOLD", over, active.clone(), None),
+        ("COMPLETED", over, json!({ "status": "INTENDED" }), None),
+        // It went on after its last day.
+        ("ACTIVE", over, active.clone(), None),
+        // They stopped today, and take it all the same.
+        ("STOPPED", today, active.clone(), None),
+        // Today is the last day on which they are to take it.
+        ("INTENDED", today, active.clone(), Some(today)),
+        ("ON_HOLD", to_come, active.clone(), Some(to_come)),
+        (
+            "STOPPED",
+            over,
+            with(active.clone(), json!({ "effectiveEnd": to_come })),
+            Some(to_come),
+        ),
+        // Whoever sends a day has said what it is to be.
+        (
+            "STOPPED",
+            over,
+            with(active, json!({ "effectiveEnd": over })),
+            Some(over),
+        ),
+        // Nobody has said that they take it.
+        (
+            "STOPPED",
+            over,
+            json!({ "note": "It made them unwell." }),
+            Some(over),
+        ),
+        ("ACTIVE", over, json!({ "status": "STOPPED" }), Some(over)),
+    ] {
+        let new = json!({
+            "patientId": patient, "display": "Warfarin 5 mg", "status": status, "effectiveEnd": last_day,
+        });
+        let new: Answer = clinician.post(path::STATEMENTS, &new).await.json().unwrap();
+        let answer = clinician.patch(&path::statement(new.id), &change).await;
+        let changed: Answer = answer.json().unwrap();
+        let last_day = changed.effective_end.map(|day| day.to_string());
+        assert_eq!(last_day.as_deref(), left, "{new:?} and {change}");
+    }
+}
+
 #[tokio::test]
 async fn a_statement_that_is_not_right_is_refused_and_says_where() {
     let demo = Demo::new(routes()).await.unwrap();

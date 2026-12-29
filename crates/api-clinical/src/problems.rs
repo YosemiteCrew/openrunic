@@ -139,7 +139,8 @@ pub struct ProblemChange {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1, max = 512))]
     pub display: Option<String>,
-    /// What state it is in now.
+    /// What state it is in now. A problem that is active again, or has come back, loses its `abatementDate` unless the
+    /// change brings one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clinical_status: Option<ConditionClinicalStatus>,
     /// How sure it is.
@@ -278,16 +279,31 @@ async fn record(
     Ok(Created::at(path::problem(problem.id), problem.into()))
 }
 
+/// Whether somebody has a problem in this state now.
+#[must_use]
+pub fn goes_on(status: ConditionClinicalStatus) -> bool {
+    matches!(
+        status,
+        ConditionClinicalStatus::Active
+            | ConditionClinicalStatus::Recurrence
+            | ConditionClinicalStatus::Relapse
+    )
+}
+
 async fn change(
     caller: &mut Caller,
     Id(id): Id,
     Change(change): Change<ProblemChange>,
 ) -> Result<Json<ProblemAnswer>, Problem> {
-    let problem = caller.hold::<Condition>(id).await?;
+    let mut problem = caller.hold::<Condition>(id).await?;
     // The day it began cannot be changed, so the day it was over has to fit the one that is there.
     let both = change.details.abatement_date.zip(problem.onset_date);
     if both.is_some_and(|(over, began)| over < began) {
         return Err(Problem::invalid("abatementDate", OVER_AFTER_IT_BEGAN));
+    }
+    // What has come back is not over, so it does not keep the day on which it was.
+    if change.clinical_status.is_some_and(goes_on) && change.details.abatement_date.is_none() {
+        problem = problem.emptying("abatementDate");
     }
     Ok(Json(caller.update(problem, &change).await?.into()))
 }

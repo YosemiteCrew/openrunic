@@ -27,7 +27,7 @@ pub struct PatientQuery {
     pub paging: Paging,
     /// Only these.
     pub ids: Option<Ids>,
-    /// This is somewhere in the name, the preferred name or the MRN.
+    /// Every word of this is somewhere in the name, the preferred name or the MRN. So "Lee, Anna" finds Anna Lee.
     #[schemars(length(min = 1, max = 128))]
     pub q: Option<String>,
     /// The MRN is exactly this.
@@ -100,7 +100,7 @@ pub struct PatientAnswer {
     pub name: PatientName,
     /// The date of birth.
     pub birth_date: Day,
-    /// When they died.
+    /// When they died. Midnight in UTC says that only the day is known.
     pub deceased_at: Option<Instant>,
     /// The sex that was recorded at birth.
     pub sex_at_birth: AdministrativeGender,
@@ -293,10 +293,12 @@ pub(crate) fn routes() -> Vec<Route> {
             .list(list)
             .titled("Search the patient index.")
             .describe(
-                "Offset-paginated. `q` is free text over name and MRN; `family` and `given` are \
-                 case-insensitive prefix matches, matching the FHIR `string` search semantic. `ids` \
-                 names a set of logical ids, comma-separated, for a caller holding a page of ids and \
-                 no names.",
+                "Offset-paginated. `q` is free text over name and MRN, and each of its words has to be \
+                 found, in any order; `family` and `given` are case-insensitive prefix matches, matching \
+                 the FHIR `string` search semantic. A search finds whoever is registered at a facility of \
+                 the caller, or at none. `ids` names a set of logical ids, comma-separated, for a caller \
+                 holding a page of ids and no names. It also finds whoever is registered elsewhere, when \
+                 their chart or their account is open to the caller.",
             )
             .says(403, forbidden),
         PATIENTS
@@ -320,7 +322,7 @@ async fn list(
     caller: &mut Caller,
     Query(query): Query<PatientQuery>,
 ) -> Result<Json<Page<PatientAnswer>>, Problem> {
-    let mut filter = Filter::default()
+    let filter = Filter::default()
         .maybe_is("mrn", query.mrn)
         .maybe_is("birthDate", query.birth_date)
         .maybe_is("active", query.active.map(bool::from))
@@ -330,11 +332,13 @@ async fn list(
         })
         .given(query.given, |filter, name| {
             filter.starts_with("givenName", &name)
+        })
+        .given(query.q, |filter, sought| {
+            filter.has_words(
+                &["familyName", "givenName", "preferredName", "mrn"],
+                &sought,
+            )
         });
-    if let Some(sought) = &query.q {
-        let columns = ["familyName", "givenName", "preferredName", "mrn"];
-        filter = filter.either(columns.map(|column| Filter::default().contains(column, sought)));
-    }
     let order = match query.sort {
         PatientSort::FamilyName => vec![query.order.of("familyName"), query.order.of("givenName")],
         PatientSort::BirthDate => vec![query.order.of("birthDate")],

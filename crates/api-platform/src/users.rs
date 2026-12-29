@@ -26,7 +26,7 @@ pub struct UserQuery {
     pub status: Option<UserStatus>,
     /// Whether they see patients.
     pub is_provider: Option<Flag>,
-    /// This is somewhere in the given name, the family name or the email address.
+    /// Each of these words is somewhere in the name, the credential or the email address.
     #[schemars(length(min = 1, max = 128))]
     pub q: Option<String>,
     /// What to sort by.
@@ -281,8 +281,7 @@ async fn list(
     Query(query): Query<UserQuery>,
 ) -> Result<Json<Page<UserAnswer>>, Problem> {
     let sought = |filter: Filter, sought: String| {
-        let columns = ["givenName", "familyName", "email"];
-        filter.either(columns.map(|column| Filter::default().contains(column, &sought)))
+        filter.has_words(&["givenName", "familyName", "credential", "email"], &sought)
     };
     let filter = Filter::default()
         .maybe_is("status", query.status)

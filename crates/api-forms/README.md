@@ -40,7 +40,8 @@ programs are told about one in [`openrunic-fhir`](../fhir/README.md).
 - **What is compiled here is what the practice drew up.** `compiled` comes from whoever published the form. It
   is kept for them as it was sent, and nothing in this repository reads it.
 - **A form that is published without a manifest says itself which answers are indexed.** The fields are marked
-  in it already, and two lists that have to agree would not do so for long.
+  in it already, and two lists that have to agree would not do so for long. The manifest is kept with the form.
+  Nothing fills or reads the index yet.
 - **Publishing names the form in the address and in the body.** It cannot be taken back, so an app that has
   mixed up two forms is told before it has frozen the wrong one.
 - **A form belongs to the whole practice and what was filled in to one chart.** So everybody with the permission
@@ -70,6 +71,8 @@ programs are told about one in [`openrunic-fhir`](../fhir/README.md).
   signed from the beginning. Nobody took that step here, so there is no name for it.
 - **The answers are kept as they were sent.** They are not held against the form, and finishing a form writes
   nothing else into the chart.
+- **What a patient sends in waits in the inbox of the practice.** Finishing a form makes a task for the team in
+  the same step, and it has the title of the form. What the staff fill in makes none, because one of them has read it.
 
 ## Tests
 

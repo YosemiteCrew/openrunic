@@ -67,9 +67,10 @@ pub enum Site {
     None,
     /// It happened at the site this column names, and nobody without a grant for that site sees it.
     At(&'static str),
-    /// This column names the site that registered it. Lists stay with the sites of whoever asks. But
-    /// somebody registered at one is often standing in front of another, so whoever knows which one
-    /// they want finds it anywhere.
+    /// This column names the site that registered it. Lists stay with the sites of whoever asks. But somebody registered
+    /// at one is often standing in front of another, so whoever names the ones they want by their `id` finds them
+    /// anywhere, as long as they have a reason to open the chart, or the account when it is about names only. A record
+    /// number is something to search for, like a name, and such a search stays with the sites.
     RegisteredAt(&'static str),
 }
 
@@ -97,6 +98,9 @@ pub struct Limits<T> {
     pub is_account: bool,
     /// Which site it belongs to.
     pub site: Site,
+    /// The columns that may name a row in the chart of another patient. In every other one that is a mistake, and
+    /// it is refused as if there was no such row.
+    pub elsewhere: &'static [&'static str],
     /// Which rows of their own chart a patient may see. The others are not finished yet, or are for the practice to
     /// talk about first. It holds for every way to them: the portal, its assistant, and a program the patient uses.
     pub for_patients: fn(Filter) -> Filter,
@@ -117,6 +121,7 @@ impl<T> Limits<T> {
             chart: Chart::Of("patientId"),
             is_account: false,
             site: Site::None,
+            elsewhere: &[],
             for_patients: |filter| filter,
             taken: None,
             noted: |_, _| json!({}),
@@ -184,6 +189,10 @@ pub trait PartOf<Whole: Kept>: Table + Serialize + Send + Sync {
     /// Only what is added later to something that is there already has one, such as the correction of a
     /// signed note. The entry about a new claim covers its lines.
     const ACTION: Option<&str> = None;
+
+    /// Which of them a patient may see, when they may see what these belong to. One that is [`Kept`] as well says the
+    /// same as it does there.
+    const FOR_PATIENTS: fn(Filter) -> Filter = |filter| filter;
 }
 
 /// A table with rows that rows of another one name, and that belong to what those say: the product and the
@@ -405,6 +414,9 @@ impl Kept for Specimen {
 
 impl Kept for DiagnosticReport {
     const LIMITS: Limits<Self> = Limits {
+        // A laboratory that gives the wrong number of an order still has the values of this patient, and without
+        // them nobody could see that there is a mistake. The order of somebody else is left alone.
+        elsewhere: &["serviceRequestId"],
         for_patients: |filter| {
             let settled = [
                 DiagnosticReportStatus::Final,
@@ -433,6 +445,7 @@ impl Kept for ResultObservation {
 impl PartOf<DiagnosticReport> for ResultObservation {
     const COLUMN: &str = "diagnosticReportId";
     const COMMON: &[&str] = &["patientId"];
+    const FOR_PATIENTS: fn(Filter) -> Filter = Self::LIMITS.for_patients;
 }
 
 impl Kept for ImagingStudy {
@@ -448,6 +461,8 @@ impl Kept for Referral {
 
 impl Kept for Document {
     const LIMITS: Limits<Self> = Limits {
+        // It can have been sent again because the first one went into the wrong chart.
+        elsewhere: &["supersededById"],
         // What is in the inbox was looked at by nobody, and it can belong to somebody else.
         for_patients: |filter| {
             filter
@@ -558,6 +573,9 @@ impl Kept for Payment {
 
 impl Kept for PaymentAllocation {
     const LIMITS: Limits<Self> = Limits {
+        // Written by itself, it takes back another one and names what that one names, or a payment from before
+        // could not be given back. A new part is written with its payment, and then only that is excepted.
+        elsewhere: &["paymentId", "claimId", "claimLineId", "chargeItemId"],
         noted: |row, _| json!({ "paymentId": row.payment_id, "amountCents": row.amount_cents }),
         ..Limits::of_an_account("payment allocation", "paymentAllocation")
     };

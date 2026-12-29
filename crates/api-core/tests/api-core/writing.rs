@@ -14,7 +14,9 @@ use openrunic_database::{
     tables::{
         care::{CarePlan, CareTeam},
         clinical::{ClinicalNote, Encounter, NoteAddendum},
+        financial::{ChargeItem, Claim, ClaimLine},
         forms::FormDefinition,
+        inbox::Task,
         orders::{DiagnosticReport, ResultObservation, ServiceRequest},
         registration::{Document, Patient, PatientIdentifier, Payer, RelatedPerson},
         scheduling::Appointment,
@@ -595,6 +597,205 @@ async fn what_points_at_nothing_is_named() {
     assert_eq!(demo.rows::<Appointment>(&this).await.unwrap(), [booking]);
 }
 
+/// A note about one patient and the visit of another would be two charts that disagree.
+#[tokio::test]
+async fn what_points_into_the_chart_of_somebody_else_is_named_as_if_it_was_not_there() {
+    let routes = [
+        over::<ClinicalNote>(),
+        over::<Encounter>(),
+        over::<Task>(),
+        over::<Document>(),
+    ];
+    let demo = Demo::new(routes.into_iter().flatten().collect())
+        .await
+        .unwrap();
+    let there = Somewhere::of(&demo).await;
+    let (patient, other) = (known(&demo, &there).await, known(&demo, &there).await);
+    let of = |patient: Uuid| Filter::default().is("patientId", patient);
+    let visit = async |patient| demo.rows::<Encounter>(&of(patient)).await.unwrap()[0].id;
+    let (visit, theirs) = (visit(patient).await, visit(other).await);
+    let clinician = demo.signed_in_as("clinician");
+    let is_refused = |answer: Answered| {
+        let detail = "The request refers to something that is not there.";
+        assert_eq!(answer.status, 422, "{answer}");
+        assert_eq!(answer.problem().unwrap().detail, detail);
+        let issue = ("encounterId", "there is no such record");
+        let issue = (issue.0.to_owned(), issue.1.to_owned());
+        assert_eq!(complaints(&answer), [issue]);
+    };
+
+    let before = demo.trail().await.unwrap().len();
+    let notes = all::<ClinicalNote>();
+    let note = json!({ "patientId": patient, "authorId": there.me, "title": "Progress" });
+    let new = with(note.clone(), json!({ "encounterId": theirs }));
+    is_refused(clinician.post(&notes, &new).await);
+    assert_eq!(demo.rows::<ClinicalNote>(&of(patient)).await.unwrap(), []);
+
+    let new = with(note, json!({ "encounterId": visit }));
+    let note: ClinicalNote = clinician.post(&notes, &new).await.json().unwrap();
+    let address = one::<ClinicalNote>(note.id);
+    let change = json!({ "title": "Another", "encounterId": theirs });
+    is_refused(clinician.patch(&address, &change).await);
+    let kept = demo.rows::<ClinicalNote>(&of(patient)).await.unwrap();
+    assert_eq!(kept, [note]);
+    let entries = trail_since(&demo, before).await;
+    let about_notes = |action: &&str| action.starts_with("note.");
+    let written: Vec<_> = actions(&entries).into_iter().filter(about_notes).collect();
+    assert_eq!(written, ["note.created"]);
+
+    // What counts is the chart that it is in afterwards.
+    let moved = json!({ "patientId": other, "encounterId": theirs });
+    let moved = clinician.patch(&address, &moved).await;
+    assert_eq!(moved.status, 200, "{moved}");
+
+    // A time that nobody has taken yet is in no chart, and neither is a task that names no patient.
+    let free: Appointment = demo.insert(&there.booking(None)).await.unwrap();
+    let seen = with(there.visit(patient), json!({ "appointmentId": free.id }));
+    let seen = clinician.post(&all::<Encounter>(), &seen).await;
+    assert_eq!(seen.status, 200, "{seen}");
+    let task = json!({
+        "title": "Look at this",
+        "assigneeType": "TEAM",
+        "assigneeTeamKey": "laboratory",
+        "encounterId": theirs,
+    });
+    let task = clinician.post(&all::<Task>(), &task).await;
+    assert_eq!(task.status, 200, "{task}");
+
+    // The newer version of a letter can have come to somebody else, which is why it was sent again.
+    let letter = async |patient: Uuid, digit: &str| {
+        let letter = json!({ "patientId": patient, "sha256": digit.repeat(64) });
+        demo.insert::<Document>(&with(fax("Letter"), letter)).await
+    };
+    let (old, new) = (letter(patient, "1").await, letter(other, "2").await);
+    let newer = json!({ "supersededById": new.unwrap().id });
+    let address = one::<Document>(old.unwrap().id);
+    let replaced = clinician.patch(&address, &newer).await;
+    assert_eq!(replaced.status, 200, "{replaced}");
+}
+
+/// A program sends back what it has read, with the one thing in it that it corrects. If that was refused, nothing
+/// about an old row could be corrected in this way.
+#[tokio::test]
+async fn an_old_row_that_names_the_visit_of_somebody_else_can_be_sent_back_as_it_was_read() {
+    let demo = Demo::new(over::<ClinicalNote>()).await.unwrap();
+    let there = Somewhere::of(&demo).await;
+    let (patient, other) = (known(&demo, &there).await, known(&demo, &there).await);
+    let visit = async |patient: Uuid| {
+        let theirs = Filter::default().is("patientId", patient);
+        demo.rows::<Encounter>(&theirs).await.unwrap()[0].id
+    };
+    let theirs = visit(other).await;
+    let read = json!({
+        "patientId": patient,
+        "encounterId": theirs,
+        "authorId": there.me,
+        "title": "Progress",
+    });
+    let note: ClinicalNote = demo.insert(&read).await.unwrap();
+    let address = one::<ClinicalNote>(note.id);
+    let clinician = demo.signed_in_as("clinician");
+    let corrected = with(read.clone(), json!({ "title": "Another" }));
+    let corrected = clinician.patch(&address, &corrected).await;
+    assert_eq!(corrected.status, 200, "{corrected}");
+    let corrected: ClinicalNote = corrected.json().unwrap();
+    assert_eq!(corrected.title, "Another");
+    assert_eq!(corrected.encounter_id, theirs);
+
+    // With another visit it says something new, and so it does in the chart of another patient.
+    let third = known(&demo, &there).await;
+    for new in [
+        json!({ "encounterId": visit(third).await }),
+        json!({ "patientId": third }),
+    ] {
+        let refused = clinician.patch(&address, &with(read.clone(), new)).await;
+        assert_eq!(refused.status, 422, "{refused}");
+        assert_eq!(complaints(&refused)[0].0, "encounterId");
+    }
+    let this = Filter::default().is("id", note.id);
+    assert_eq!(demo.rows::<ClinicalNote>(&this).await.unwrap(), [corrected]);
+}
+
+/// Nothing in the database holds these columns to a colleague, so a row from before can name somebody who is not there.
+#[tokio::test]
+async fn an_old_row_that_names_nobody_can_be_sent_back_as_it_was_read() {
+    let demo = Demo::new(over::<ClinicalNote>()).await.unwrap();
+    let there = Somewhere::of(&demo).await;
+    let patient = known(&demo, &there).await;
+    let visits = Filter::default().is("patientId", patient);
+    let visit = demo.rows::<Encounter>(&visits).await.unwrap()[0].id;
+    let read = json!({
+        "patientId": patient,
+        "encounterId": visit,
+        "authorId": there.me,
+        "title": "Progress",
+    });
+    let note: ClinicalNote = demo.insert(&read).await.unwrap();
+    let nobody = json!({ "cosignerId": Uuid::now_v7() });
+    let practice = demo.open().await.unwrap();
+    let this = Filter::default().is("id", note.id);
+    let old = practice.update_in_chart::<ClinicalNote>(&this, &nobody, None, &[], &["cosignerId"]);
+    let old = old.await.unwrap().remove(0);
+    practice.commit().await.unwrap();
+
+    let address = one::<ClinicalNote>(note.id);
+    let clinician = demo.signed_in_as("clinician");
+    let read = with(read, nobody);
+    let corrected = with(read.clone(), json!({ "title": "Another" }));
+    let corrected = clinician.patch(&address, &corrected).await;
+    assert_eq!(corrected.status, 200, "{corrected}");
+    let corrected: ClinicalNote = corrected.json().unwrap();
+    assert_eq!(corrected.title, "Another");
+    assert_eq!(corrected.cosigner_id, old.cosigner_id);
+
+    let other = with(read, json!({ "cosignerId": Uuid::now_v7() }));
+    let refused = clinician.patch(&address, &other).await;
+    assert_eq!(refused.status, 422, "{refused}");
+    assert_eq!(complaints(&refused)[0].0, "cosignerId");
+}
+
+/// Records a claim with its line, which does not say itself whose it is.
+async fn bill(caller: &mut Caller, AnyJson(mut claim): AnyJson) -> Result<Json<Value>, Problem> {
+    let line = claim["line"].take();
+    claim.as_object_mut().unwrap().remove("line");
+    let claim: Claim = caller.insert(&claim).await?;
+    told(caller.insert_parts::<_, ClaimLine>(&claim, [line]).await?)
+}
+
+#[tokio::test]
+async fn a_part_points_into_no_other_chart_than_the_whole() {
+    let route = Route::unlisted(Method::POST, "/bills", signed_in(bill));
+    let demo = Demo::new(vec![route]).await.unwrap();
+    let claim = async || demo.rows::<Claim>(&Filter::default()).await.unwrap();
+    let before = claim().await;
+    let claimed = &before[0];
+    let mine = Filter::default().is("patientId", claimed.patient_id);
+    let theirs = Filter::default().is_none_of("patientId", [claimed.patient_id]);
+    let charge = async |of| demo.rows::<ChargeItem>(&of).await.unwrap()[0].id;
+    let bill = |charge: Uuid| {
+        json!({
+            "patientId": claimed.patient_id,
+            "encounterId": claimed.encounter_id,
+            "coverageId": claimed.coverage_id,
+            "payerId": claimed.payer_id,
+            "line": {
+                "chargeItemId": charge,
+                "sequence": 1,
+                "code": "DEMO-VISIT-3",
+                "chargedCents": 12_500,
+                "serviceDateFrom": "2026-08-01",
+            },
+        })
+    };
+    let biller = demo.signed_in_as("biller");
+    let refused = biller.post("/bills", &bill(charge(theirs).await)).await;
+    assert_eq!(refused.status, 422, "{refused}");
+    assert_eq!(complaints(&refused)[0].0, "chargeItemId");
+    assert_eq!(claim().await, before, "the claim is not there either");
+    let billed = biller.post("/bills", &bill(charge(mine).await)).await;
+    assert_eq!(billed.status, 200, "{billed}");
+}
+
 /// Looks for a name in the address, which nobody has checked.
 async fn search(
     caller: &mut Caller,
@@ -602,8 +803,8 @@ async fn search(
 ) -> Result<Json<Page<Value>>, Problem> {
     let filter = Filter::default().contains("name", &sought);
     let paging = Paging {
-        page: 1,
         page_size: 25,
+        ..Paging::default()
     };
     let found = caller.list::<CareTeam>(&filter, &[], paging).await?;
     Ok(Json(found.map(|team| json!(team.name))))
@@ -668,7 +869,7 @@ async fn a_value_that_the_database_cannot_have_is_the_mistake_of_whoever_sent_it
 
 /// A note that somebody has added to while writing it.
 async fn write_note(caller: &mut Caller, AnyJson(note): AnyJson) -> Result<Json<Value>, Problem> {
-    let author = caller.user()?;
+    let author = caller.user().await?;
     let note: ClinicalNote = caller.insert(&note).await?;
     let addendum = json!({ "authorId": author, "noteId": Uuid::now_v7() });
     told(
@@ -680,7 +881,7 @@ async fn write_note(caller: &mut Caller, AnyJson(note): AnyJson) -> Result<Json<
 
 /// Adds to a note that is there already.
 async fn amend_note(caller: &mut Caller, Id(id): Id) -> Result<Json<Value>, Problem> {
-    let author = caller.user()?;
+    let author = caller.user().await?;
     let note = caller.hold::<ClinicalNote>(id).await?;
     let note = caller.update(note, &json!({ "title": "Amended" })).await?;
     let addenda = [json!({ "authorId": author }), json!({ "authorId": author })];
@@ -694,7 +895,7 @@ async fn amend_note(caller: &mut Caller, Id(id): Id) -> Result<Json<Value>, Prob
 /// The same without a word about the note.
 async fn scribble(caller: &mut Caller, Id(id): Id) -> Result<Json<Value>, Problem> {
     let note: ClinicalNote = caller.read(id).await?;
-    let addendum = json!({ "authorId": caller.user()? });
+    let addendum = json!({ "authorId": caller.user().await? });
     told(
         caller
             .insert_parts::<_, NoteAddendum>(&note, [addendum])

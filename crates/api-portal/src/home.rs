@@ -23,7 +23,7 @@ pub struct HomeAnswer {
     pub next_appointment: Option<AppointmentAnswer>,
     /// What they owe.
     pub balance: BalanceAnswer,
-    /// In how many conversations the practice has said something they have not read.
+    /// How many messages of the practice they have not read.
     pub unread_messages: usize,
     /// What the practice needs from them. Nothing is asked for this way yet.
     pub action_items: Vec<ActionItem>,

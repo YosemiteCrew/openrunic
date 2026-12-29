@@ -203,6 +203,10 @@ async fn every_digit_of_a_value_is_there() {
     patient.reload().await;
     patient.sees("0,0004 mIU/L");
 
+    let below = json!({ "value": 20, "written": "<20" });
+    let patient = with_record(&first("results", below)).await;
+    patient.sees("20 (<20) mIU/L");
+
     let strength = json!({ "strength": 0.0625, "unit": "milligrams" });
     let patient = with_record(&first("medications", strength)).await;
     patient.sees("0.0625 milligrams");
@@ -418,7 +422,7 @@ async fn a_part_without_anything_says_so() {
     patient.sees("No vaccinations are recorded.");
     patient.sees("No documents have been added.");
     let patient = with_record(&only("problems", record()["problems"].clone())).await;
-    patient.sees("No results have been added to your record.");
+    patient.sees("There are no results here.");
 }
 
 #[tokio::test]
@@ -476,7 +480,7 @@ async fn testina_reads_everything_that_is_written_down_about_her_and_nothing_els
             "Hypothyroidism, E03.9 Active Recorded on November 4, 2023",
         ),
         (
-            "What you have been prescribed",
+            "The medicines on your record",
             7,
             "Levothyroxine 75 microgram tablet Take one tablet each morning, before food. \
              Started November 8, 2023",

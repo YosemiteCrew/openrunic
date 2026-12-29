@@ -7,6 +7,7 @@ use openrunic_ui::Icon;
 pub(crate) const HOME: &str = "/";
 pub(crate) const MESSAGES: &str = "/messages";
 pub(crate) const APPOINTMENTS: &str = "/appointments";
+pub(crate) const FORMS: &str = "/forms";
 pub(crate) const BILLS: &str = "/bills";
 const ASSISTANT: &str = "/assistant";
 
@@ -95,7 +96,7 @@ static SECTIONS: [Section; 8] = [
         }),
     },
     Section {
-        address: "/forms",
+        address: FORMS,
         shown: Shown::Always,
         icon: Icon::ClipboardList,
         label: message!("portal.nav.forms"),

@@ -15,7 +15,7 @@ use openrunic_database::{
         registration::Document,
     },
 };
-use openrunic_schema::{Day, Instant};
+use openrunic_schema::{Day, Instant, words_beside};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -201,6 +201,9 @@ pub struct ResultAnswer {
     pub name: String,
     /// What came out.
     pub value: f64,
+    /// What was written beside that number, when it says something else: `<20` beside 20, where nobody could measure
+    /// less.
+    pub written: Option<String>,
     /// What that is measured in.
     pub unit: String,
     /// What the laboratory expects, such as `12 to 16`, and empty when it did not say.
@@ -362,11 +365,14 @@ impl From<Document> for DocumentAnswer {
 fn result(row: Observation) -> Option<ResultAnswer> {
     let (value, unit) = row.value_number.zip(row.unit)?;
     let expected = (row.reference_low, row.reference_high);
+    let words = row.value_text.as_deref();
+    let written = words.and_then(|words| words_beside(value, words, Some(&unit)));
     Some(ResultAnswer {
         id: row.id,
         plain: None,
         name: row.display,
         value,
+        written: written.map(ToOwned::to_owned),
         unit,
         reference_range: match expected {
             (Some(low), Some(high)) => format!("{low} to {high}"),

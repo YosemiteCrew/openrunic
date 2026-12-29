@@ -71,13 +71,14 @@ somebody else and has to see whose record is open.
 
 **Whoever works at the practice is not let in.** The page for signing in asks the API for the patient behind a token
 before there is a session. It says the same for a token that nobody has and for one of the staff, and it does not blame a
-token when it was the API that did not answer.
+token when it was the API that did not answer. A blank before or behind a token comes along when somebody copies it, and is
+taken away first.
 
 ## Decisions somebody would otherwise undo
 
 **What the practice does not take here is not offered.** There is no button for asking for an appointment, for moving or
-cancelling one, and for paying, because the API has no route for any of them. A button that has to fail costs somebody who
-is unwell more than its absence.
+cancelling one, and for paying: no page of the practice answers such a wish, and nothing takes the money. A button that
+has to fail costs somebody who is unwell more than its absence.
 
 **Below zero, the practice owes the patient.** An amount says so with the word credit, and never with a minus, which is
 easily overlooked. The first page calls nothing due that is not: a balance of zero or below says that there is

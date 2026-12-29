@@ -16,9 +16,7 @@ use openrunic_app_core::{
     Answer, Change, Failure, FailureKind, Form, Id, Message, Mistakes, Page, PostForm, Reply, Visit,
 };
 use openrunic_database::tables::forms::FormCompletedByType;
-use openrunic_forms_engine::{
-    self as engine, Answers, Binding, Definition, Fault, Field, Kind, is_blank,
-};
+use openrunic_forms_engine::{self as engine, Answers, Fault, Field, Kind, is_blank};
 use openrunic_i18n::{Language, say};
 use openrunic_ui::{Button, ButtonVariant, Card, Icon, Press};
 use serde::Deserialize;
@@ -97,7 +95,9 @@ impl Sheet {
     async fn read(visit: &Visit, id: Uuid) -> Answer<Self> {
         let kept: SubmissionAnswer = visit.get(&submission(id)).await?;
         let asked: DefinitionAnswer = visit.get(&definition(kept.form_definition_id)).await?;
-        let form = compiled(asked).ok_or_else(|| Failure::new(FailureKind::Unreadable))?;
+        let form = asked
+            .form()
+            .ok_or_else(|| Failure::new(FailureKind::Unreadable))?;
         Ok(Self { form, kept })
     }
 
@@ -253,20 +253,6 @@ impl Sheet {
         }
         mistakes
     }
-}
-
-/// The form that a definition describes, unless it is one that nobody could fill in.
-fn compiled(asked: DefinitionAnswer) -> Option<engine::Form> {
-    let fields = asked.definition.get("fields").map(Vec::deserialize);
-    let definition = Definition {
-        key: asked.key,
-        version: asked.version,
-        title: asked.title,
-        description: asked.description,
-        bind_to: Binding::Portal,
-        fields: fields.transpose().ok()?.unwrap_or_default(),
-    };
-    engine::Form::compile(definition).ok()
 }
 
 /// What the answer to a question is called in the form.

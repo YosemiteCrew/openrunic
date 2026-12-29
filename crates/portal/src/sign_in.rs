@@ -41,6 +41,8 @@ async fn show(guest: Guest, Asked(coming): Asked<Coming>) -> Answer {
 /// Asks the API whose token it is. This server knows no tokens itself, and lets nobody in whom the API does not.
 async fn enter(entry: Entry<WithToken>) -> Answer<Reply> {
     let WithToken { token, next } = &entry.values;
+    // Whoever copies it from a letter or a message often takes a blank along, and that is no part of it.
+    let token = token.trim();
     // No token has a sign in it that cannot stand in the head of a request, so there is nothing to ask about it.
     let can_be_one = !token.is_empty() && token.bytes().all(|sign| sign.is_ascii_graphic());
     let patient = if can_be_one {
@@ -54,7 +56,7 @@ async fn enter(entry: Entry<WithToken>) -> Answer<Reply> {
             subject: patient.id.to_string(),
             display_name: patient.name,
         };
-        let entered = entry.enter(token.clone(), person, next.as_deref());
+        let entered = entry.enter(token.to_owned(), person, next.as_deref());
         entered.map_err(|failure| failure.kind)
     });
     let mut mistakes = Mistakes::default();

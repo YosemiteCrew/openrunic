@@ -1,7 +1,7 @@
 //! The conversations of a patient with the practice.
 
 use openrunic_api_core::{
-    About, Body, Caller, Created, Id, Json, Method, Permission, Problem, Route, needs,
+    About, Body, Caller, Created, Id, Json, Method, Permission, Problem, Route, inbox, needs,
 };
 use openrunic_database::{
     Filter, Order,
@@ -111,7 +111,10 @@ pub(crate) fn reply_route() -> Route {
             operation: "replyToPortalMessageThread",
             tag: TAG,
             summary: "Reply to one of the signed-in patient's conversations.",
-            description: "",
+            description: "The reply waits in the inbox of the practice until somebody has answered it or \
+                          closed the item. It is for whoever of the staff wrote last in the conversation, \
+                          or for the team when there is nobody who still works there and has a lasting \
+                          reason to open the chart.",
             answers: &[(201, "The sent message.")],
         },
     )
@@ -195,6 +198,7 @@ async fn reply(
     // Of two that arrive at the same moment, the earlier one can be the last to be written down.
     let last = thread.last_message_at.max(Some(said.sent_at));
     let moved = json!({ "lastMessageAt": last });
-    caller.update(thread, &moved).await?;
+    let thread = caller.update(thread, &moved).await?;
+    inbox::patient_wrote(caller, &thread).await?;
     Ok(Created::without_address(answer(&said, &patient)))
 }

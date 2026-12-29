@@ -41,6 +41,29 @@ async fn a_token_that_the_api_knows_opens_the_record() {
     );
 }
 
+/// Somebody copies it from a letter or a message, and a blank often comes along.
+#[tokio::test]
+async fn a_blank_before_or_behind_a_token_is_no_part_of_it() {
+    for (case, typed) in [
+        ("on both sides", " a-token-of-hers "),
+        ("before it", " a-token-of-hers"),
+        ("behind it", "a-token-of-hers\t "),
+    ] {
+        let (server, api) = portal(&[]).await;
+        let mut visitor = server.visitor();
+        visitor.open("/sign-in").await;
+        visitor.fill(TOKEN, typed);
+        visitor.press("Sign in").await;
+        assert_eq!(visitor.address(), "/", "{case}");
+        assert!(has_a_session(&visitor), "{case}");
+        // The one that is asked about is the one that the session keeps.
+        for address in [path::PATIENT, path::HOME] {
+            let sent = api.took("GET", address).token;
+            assert!(sent.as_deref() == Some("a-token-of-hers"), "{case}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn whoever_was_on_the_way_somewhere_gets_there_and_never_to_another_site() {
     let (server, _api) = portal(&[]).await;
@@ -133,6 +156,7 @@ async fn what_cannot_be_a_token_is_refused_without_asking() {
     visitor.open("/sign-in").await;
     for (case, token) in [
         ("nothing", ""),
+        ("only blanks", "   "),
         ("a space", "two words"),
         ("a letter that no request has in its head", "señal"),
     ] {

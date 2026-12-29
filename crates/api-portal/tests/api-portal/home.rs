@@ -92,13 +92,20 @@ async fn what_was_paid_is_not_owed_and_a_credit_is_taken_off() {
     );
 }
 
+/// Another program may write the three letters small. It is the same money.
 #[tokio::test]
 async fn amounts_in_two_currencies_are_not_added_up() {
     let demo = Demo::new(routes()).await.unwrap();
     let (id, own) = patient(&demo).await;
     statement(&demo, id, "SENT", 2_500).await;
+    let small = json!({ "status": "SENT", "balanceCents": 1_000, "currency": "eur" });
+    add::<Statement>(&demo, id, small).await;
+    let owed = home(&own).await.balance.outstanding.unwrap();
+    assert_eq!(owed.amount_minor, 3_500);
+    assert!(owed.currency.eq_ignore_ascii_case("eur"), "{owed:?}");
+
     let dollars = json!({ "status": "SENT", "balanceCents": 2_500, "currency": "USD" });
     add::<Statement>(&demo, id, dollars).await;
     let balance = home(&own).await.balance;
-    assert_eq!((balance.outstanding, balance.statement_count), (None, 2));
+    assert_eq!((balance.outstanding, balance.statement_count), (None, 3));
 }

@@ -874,7 +874,7 @@ async fn a_form_that_the_practice_has_says_that_it_was_sent() {
         .find(|form| form.status == FormSubmissionStatus::Completed);
     let mut patient = portal.at(&format!("/forms/{}", sent.unwrap().id)).await;
     patient.find(Role::Heading.named("Your form has gone to the practice"));
-    patient.sees("Your answers are with your care team and will be read before your appointment.");
+    patient.sees("Your answers are with your care team. You do not need to do anything else.");
     patient.press("Back to your forms").await;
     assert_eq!(patient.address(), "/forms");
 }

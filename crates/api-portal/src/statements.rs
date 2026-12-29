@@ -111,10 +111,9 @@ pub(crate) async fn theirs(caller: &mut Caller) -> Result<Vec<StatementAnswer>, 
 pub(crate) fn outstanding(statements: &[StatementAnswer]) -> Option<Money> {
     let (first, others) = statements.split_first()?;
     let currency = &first.balance.currency;
-    if others
-        .iter()
-        .any(|other| other.balance.currency != *currency)
-    {
+    // Another program may write the three letters small. It is the same money.
+    let is_same = |other: &StatementAnswer| other.balance.currency.eq_ignore_ascii_case(currency);
+    if !others.iter().all(is_same) {
         return None;
     }
     let owed = statements.iter().filter(|one| one.status != Owed::Paid);

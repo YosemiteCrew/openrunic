@@ -49,6 +49,11 @@ An app uses the types and the addresses, and nothing else: what the server answe
 - **A reply holds its conversation.** Nobody can close it between the question whether it is open and the
   answer. Of two replies that arrive together, the later one says when somebody wrote last, whichever is
   written down first.
+- **A reply waits in the inbox of the practice.** Nobody goes through every conversation to see whether there is
+  something new in it. So the reply and a task are written in one step: for whoever of the staff wrote last in the
+  conversation, or for the team when there is nobody who still works here and has a lasting reason to open the chart.
+  An emergency is none. As long as one is open there is no second one for the same conversation, unless it waits with
+  somebody who has left or has no such reason.
 - **`requestsSupported` and its like are always `false`.** They say that this cannot be done here, so that an
   app does not offer it.
 - **`editable` says that a patient can go on with a form.** It was drawn up for the portal, somebody has begun

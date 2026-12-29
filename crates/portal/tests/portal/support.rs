@@ -19,6 +19,7 @@ pub async fn portal(settings: &[(&str, &str)]) -> (Server, StandIn) {
     api.answers("GET", path::PATIENT, &patient());
     api.says("GET", TOOLS, 404, &problem(404, "There is no assistant."));
     api.answers("GET", path::HOME, &home());
+    api.answers("GET", path::FORMS, &json!([]));
     api.answers("GET", path::MESSAGES, &json!([]));
     api.answers("GET", path::APPOINTMENTS, &appointments(vec![], vec![]));
     api.answers("GET", path::STATEMENTS, &json!([]));

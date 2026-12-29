@@ -1,10 +1,13 @@
 //! The first page.
 
+use std::collections::BTreeMap;
+
+use openrunic_api_portal::forms::{FormAnswer, FormProgress};
 use openrunic_api_portal::home::{ActionItem, BalanceAnswer, HomeAnswer};
 use openrunic_api_portal::path;
 use openrunic_app_core::testing::{Role, Visitor};
 
-use crate::support::{home, money, offers, signed_in, video_call, visit};
+use crate::support::{home, id, money, offers, signed_in, video_call, visit};
 
 /// The first page of somebody with this in their record.
 async fn opened(home: &HomeAnswer) -> Visitor {
@@ -199,6 +202,50 @@ async fn what_only_the_patient_can_do_has_a_way_there() {
     // There is something else on the page, and this has nothing.
     let visitor = opened(&owing(home().balance)).await;
     visitor.sees("There is nothing waiting on you.");
+}
+
+/// "There is nothing waiting on you" was on the page while a form was waiting for its last answers.
+#[tokio::test]
+async fn a_form_that_was_begun_and_not_sent_waits_for_the_patient() {
+    let form = |number, title: &str, status, editable| FormAnswer {
+        id: id(number),
+        title: title.to_owned(),
+        purpose: format!("What the {title} is for."),
+        due_on: None,
+        status,
+        questions: Vec::new(),
+        answers: BTreeMap::new(),
+        editable,
+    };
+    let (mut visitor, api) = signed_in().await;
+    let forms = [
+        form(7, "intake", FormProgress::InProgress, true),
+        form(8, "survey", FormProgress::Submitted, false),
+        // It has a question for which the portal has no field, so nobody can go on with it here.
+        form(9, "diary", FormProgress::InProgress, false),
+    ];
+    api.answers("GET", path::FORMS, &forms);
+    for (language, badge, go_on) in [
+        ("en", "To do", "Continue the form"),
+        ("es", "Pendiente", "Continuar el formulario"),
+    ] {
+        visitor.reads(language);
+        // Nothing else is in the record, and the page does not call it empty.
+        visitor.open("/").await;
+        let rows = visitor.find(Role::Main).all(Role::ListItem);
+        let rows: Vec<_> = rows.iter().map(|row| row.text()).collect();
+        let row = format!("intake {badge} What the intake is for. {go_on}");
+        assert_eq!(rows, [row], "{language}");
+        let way = visitor.find(Role::Link.named(go_on));
+        let form = format!("/forms/{}", id(7));
+        assert_eq!(way.attribute("href"), Some(form.as_str()), "{language}");
+    }
+
+    let [_, sent, unknown] = forms;
+    api.answers("GET", path::FORMS, &[sent, unknown]);
+    visitor.reads("en");
+    visitor.open("/").await;
+    visitor.sees("Nothing needs your attention.");
 }
 
 #[tokio::test]

@@ -283,6 +283,11 @@ async fn whoever_signs_out_leaves_nothing_behind() {
     api.answers("GET", path::MESSAGES, &[thread(7, "Your results")]);
     visitor.open("/messages").await;
     assert_eq!(visitor.header("cache-control"), Some("no-store"));
+    // The program in the browser knows this form by its address, which is also that of the form for an empty room, and
+    // empties the page before the browser itself sends it.
+    let page = html(&mut visitor, "/messages").await;
+    assert_eq!(page.matches(r#" action="/sign-out""#).count(), 2, "{page}");
+    assert!(page.contains(r#" action="/sign-out" data-plain"#), "{page}");
     visitor.press("Sign out").await;
     assert_eq!(visitor.address(), "/sign-in");
     visitor.does_not_see("Your results");

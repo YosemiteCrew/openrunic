@@ -4,18 +4,24 @@
 //! them learns to be afraid of their own record. Red is for a value outside of its range, where it means something.
 
 use maud::{Html, html};
+use openrunic_api_portal::forms::FormAnswer;
 use openrunic_api_portal::home::{ActionItem, BalanceAnswer, HomeAnswer};
 use openrunic_api_portal::path;
 use openrunic_app_core::{Answer, Page, Visit};
 use openrunic_i18n::{Language, counted, say};
 use openrunic_ui::{Badge, Button, ButtonVariant, Card, EmptyState, Icon, Press};
 
-use crate::sections::{APPOINTMENTS, BILLS, MESSAGES};
+use crate::sections::{APPOINTMENTS, BILLS, FORMS, MESSAGES};
 use crate::{appointments, words};
 
 pub(crate) async fn show(visit: Visit) -> Answer {
     let t = visit.t;
-    let home: HomeAnswer = visit.get(path::HOME).await?;
+    let mut home: HomeAnswer = visit.get(path::HOME).await?;
+    // The API does not count a form that somebody has begun and not sent, and nobody else can send it.
+    let forms: Vec<FormAnswer> = visit.get(path::FORMS).await?;
+    let begun = forms.into_iter().filter(|form| form.editable);
+    home.action_items
+        .extend(begun.map(|form| to_go_on_with(t, form)));
     let is_empty = home.next_appointment.is_none()
         && home.balance.statement_count == 0
         && home.unread_messages == 0
@@ -130,6 +136,16 @@ fn unread(t: Language, count: usize) -> Html {
             },
             ..Card::default()
         })
+    }
+}
+
+fn to_go_on_with(t: Language, form: FormAnswer) -> ActionItem {
+    ActionItem {
+        id: form.id.to_string(),
+        title: form.title,
+        detail: form.purpose,
+        href: format!("{FORMS}/{}", form.id),
+        action_label: say!(t, "portal.forms.continue").to_owned(),
     }
 }
 

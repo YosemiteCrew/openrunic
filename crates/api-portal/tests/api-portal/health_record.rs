@@ -114,6 +114,7 @@ async fn the_record_has_the_facts_and_no_explanation_that_nobody_has_written() {
                 plain: None,
                 name: text("Haemoglobin"),
                 value: 11.2,
+                written: None,
                 unit: text("g/dL"),
                 reference_range: text("12 to 16"),
                 range: RangeState::OutOfRange,
@@ -371,4 +372,32 @@ async fn the_latest_comes_first_and_a_day_that_is_not_known_is_when_it_was_told(
     for days in days {
         assert_eq!(days, latest_first);
     }
+}
+
+/// Whoever reads only the number takes "<20" for 20, which nobody has measured.
+#[tokio::test]
+async fn what_was_written_beside_a_number_is_said_when_it_says_something_else() {
+    let demo = Demo::new(routes()).await.unwrap();
+    let (id, own) = patient(&demo).await;
+    let cases = [
+        (json!("<20"), Some("<20")),
+        (json!("haemolysed"), Some("haemolysed")),
+        (json!(" 20.0 "), None),
+        (json!("20 g/dL"), None),
+        (json!(" "), None),
+        (Value::Null, None),
+    ];
+    for (hour, (text, _)) in (1..).zip(&cases) {
+        let mut row = haemoglobin();
+        row["valueNumber"] = json!(20);
+        row["valueText"] = text.clone();
+        row["effectiveAt"] = json!(moment(SignedDuration::from_hours(-hour)));
+        add::<Observation>(&demo, id, row).await;
+    }
+    let answer: HealthRecordAnswer = own.get(path::HEALTH_RECORD).await.json().unwrap();
+    let found = answer.results.iter();
+    let found: Vec<_> = found
+        .map(|one| (one.value, one.written.as_deref()))
+        .collect();
+    assert_eq!(found, cases.map(|(_, written)| (20.0, written)));
 }

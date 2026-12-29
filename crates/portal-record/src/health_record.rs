@@ -153,7 +153,7 @@ fn measured(t: Language, result: &ResultAnswer, open: &[Uuid]) -> Html {
             Some(Badge { label: range, tone, ..Badge::default() }.to_html()),
         ))
         p class="portal-record__reading" {
-            (reading(t, result.value, &result.unit))
+            (reading(t, result.value, result.written.as_deref(), &result.unit))
             " "
             span class="portal-record__meta" { (usual) }
         }
@@ -260,7 +260,7 @@ fn medicine(t: Language, medication: &MedicationAnswer) -> Html {
     html! {
         (head(
             term(&medication.name, None, medication.plain.as_deref()),
-            strength.map(|(strength, unit)| reading(t, strength, unit)),
+            strength.map(|(strength, unit)| reading(t, strength, None, unit)),
         ))
         @if let Some(instruction) = &medication.instruction {
             p class="or-body" { (instruction) }
@@ -393,11 +393,14 @@ fn term(clinical: &str, code: Option<&str>, plain: Option<&str>) -> Html {
 }
 
 /// A value with its unit. A line may break between the two and within the unit, which is as long as somebody has typed it,
-/// but never within the number: half of it on the next line is another one.
-fn reading(t: Language, value: f64, unit: &str) -> Html {
+/// but never within the number: half of it on the next line is another one. What was written beside the number stands there
+/// as well, because "<20" is not 20.
+fn reading(t: Language, value: f64, written: Option<&str>, unit: &str) -> Html {
     html! {
         span class="portal-record__value" {
-            span class="portal-record__number" { (exact(t, value)) } " " (format::unit(unit))
+            span class="portal-record__number" { (exact(t, value)) } " "
+            @if let Some(written) = written { "(" (written) ") " }
+            (format::unit(unit))
         }
     }
 }

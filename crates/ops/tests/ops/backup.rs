@@ -55,7 +55,23 @@ fn contents(database: &Database) -> String {
     )
 }
 
-const MIGRATE: &str = "compose up --build --exit-code-from migrate migrate";
+/// How the role of the API gets its rights in a restored database. Neither of these applies a migration.
+const GRANT: [&str; 2] = [
+    "compose build migrate",
+    "compose run --rm --no-deps -T migrate grant",
+];
+
+/// What a restore says while it does that.
+fn granted(database: &Database) -> String {
+    format!(
+        "
+Giving the API its rights in it
+image is built
+rights in {}
+",
+        database.0
+    )
+}
 
 /// What a restore says about the database that was live before it, when there was one.
 fn put_aside(database: &Database) -> String {
@@ -754,19 +770,17 @@ Restoring ~/backups/{name}.dump
 
   restored 9 rows in 0.0s
   manifest recorded 9 rows
-{aside}
-Preparing the database for the API
-containers are up
-
+{aside}{granted}
 Restart the stack so the API reconnects: `docker compose restart api`.
 ",
             database = database.0,
             aside = put_aside(&database),
+            granted = granted(&database),
         );
         assert_eq!(said, expected);
         assert_eq!(contents(&database), before);
         assert_eq!(database.ask("SELECT to_regclass('\"Later\"') IS NULL"), "t");
-        assert_eq!(installation.started(), [MIGRATE]);
+        assert_eq!(installation.started(), GRANT);
         // What was replaced can still be looked into. Two within a second would have the same name.
         for old in database.replaced() {
             asides.push(ask(&old, "SELECT to_regclass('\"Later\"') IS NOT NULL"));
@@ -788,8 +802,8 @@ fn a_database_that_is_gone_comes_back_under_its_name() {
     let said = installation.run(&["restore", "--yes"]).succeeded();
 
     // There is nothing to say about one that was replaced.
-    let expected = "\n  manifest recorded 9 rows\n\nPreparing the database for the API\n";
-    assert!(said.contains(expected), "{said}");
+    let expected = format!("\n  manifest recorded 9 rows\n{}", granted(&database));
+    assert!(said.contains(&expected), "{said}");
     assert_eq!(contents(&database), before);
     assert_eq!(database.replaced(), [""; 0]);
 }
@@ -863,7 +877,7 @@ fn a_restore_next_to_the_live_database_leaves_that_alone() {
     database.ask(r#"DELETE FROM "Encounter""#);
     let live = contents(&database);
     let other = Database(format!("{}_copy", database.0));
-    // The API does not use that one, so it does not matter which release this is.
+    // It does not take the place of the live one, so it does not matter which release this is.
     std::fs::remove_dir_all(installation.folder.path().join(MIGRATIONS)).unwrap();
     installation.calls();
 
@@ -881,13 +895,14 @@ Restoring ~/backups/{name}.dump
 
   restored 9 rows in 0.0s
   manifest recorded 9 rows
-",
-            other = other.0
+{granted}",
+            other = other.0,
+            granted = granted(&other),
         );
         assert_eq!(said, expected);
         assert_eq!(contents(&other), before);
         assert_eq!(contents(&database), live);
-        assert_eq!(installation.started(), [""; 0]);
+        assert_eq!(installation.started(), GRANT);
     }
 }
 
@@ -1003,22 +1018,16 @@ fn a_restore_that_lost_something_says_so() {
 
   WARNING: the row count does not match the manifest.
 ";
-    let ready = "
-Preparing the database for the API
-containers are up
-
-Restart the stack so the API reconnects: `docker compose restart api`.
-";
-    let aside = put_aside(&database);
-    assert!(
-        said.ends_with(&format!("{warning}{aside}{ready}")),
-        "{said}"
-    );
-    assert_eq!(installation.started(), [MIGRATE]);
+    let ready =
+        "\nRestart the stack so the API reconnects: `docker compose restart api`.\n".to_owned();
+    let ready = [put_aside(&database), granted(&database), ready].concat();
+    assert!(said.ends_with(&format!("{warning}{ready}")), "{said}");
+    assert_eq!(installation.started(), GRANT);
 
     let other = Database(format!("{}_copy", database.0));
     let said = installation.run(&["restore", "--into", &other.0]).refused();
-    assert!(said.ends_with(warning), "{said}");
+    let ready = granted(&other);
+    assert!(said.ends_with(&format!("{warning}{ready}")), "{said}");
 }
 
 #[test]
@@ -1052,6 +1061,14 @@ fn a_restore_that_breaks_off_leaves_the_live_database_as_it_was() {
     assert_eq!(database.beside("restored"), [""; 0]);
 }
 
+/// What a restore says when the backup is from an earlier release.
+const EARLIER: &str = "
+This release has 1 migration(s) that the backup does not have, and none was
+applied. To go back to the release that the backup is from, check that out and
+run `docker compose up --detach --build`. To go on with this one, run
+`cargo ops upgrade`.
+";
+
 #[test]
 fn a_restore_does_not_apply_what_somebody_goes_back_from() {
     let database = Database::new(PRACTICE);
@@ -1070,20 +1087,16 @@ fn a_restore_does_not_apply_what_somebody_goes_back_from() {
     take(&installation);
     database.ask(drops);
 
-    let said = installation.run(&["restore", "--yes"]).refused();
+    let said = installation.run(&["restore", "--yes"]).succeeded();
 
     assert_eq!(contents(&database), before);
-    assert_eq!(installation.started(), [""; 0]);
+    assert_eq!(installation.started(), GRANT);
     let expected = format!(
         "
   manifest recorded 9 rows
-{}
-The data is back, but the API cannot use it yet. This release has 1 migration(s)
-that the backup does not have, and none was applied. To go on with this release,
-run `cargo ops upgrade`. To go back to an earlier one, check that out and run
-`docker compose up --detach --build`.
-",
-        put_aside(&database)
+{aside}{granted}{EARLIER}",
+        aside = put_aside(&database),
+        granted = granted(&database),
     );
     assert!(said.ends_with(&expected), "{said}");
 }
@@ -1091,21 +1104,41 @@ run `cargo ops upgrade`. To go back to an earlier one, check that out and run
 #[test]
 fn a_restored_database_the_api_cannot_use_yet_is_no_success() {
     let database = Database::new(PRACTICE);
-    let fails = "echo migrate failed; echo why >&2; exit 1";
-    let installation = Installation::with(&database).docker("* up *", fails);
-    take(&installation);
+    let fails = |what: &str| format!("echo {what} failed; echo why >&2; exit 1");
+    // Whichever release somebody goes on with then, they have to know that the tables are of another one.
+    for (step, said, next) in [
+        ("* build migrate", "build failed", ""),
+        ("* run *", "image is built\ngrant failed", EARLIER),
+    ] {
+        let what = if step.contains("build") {
+            "build"
+        } else {
+            "grant"
+        };
+        let installation = Installation::with(&database).docker(step, &fails(what));
+        if !next.is_empty() {
+            let path = format!("{MIGRATIONS}/20260103000000_drop/migration.sql");
+            installation.folder.write(&path, "");
+        }
+        take(&installation);
 
-    let ran = installation.run(&["restore", "--yes"]);
+        let ran = installation.run(&["restore", "--yes"]);
 
-    assert_eq!((ran.code, ran.err.as_str()), (Some(1), "why\n"));
-    let expected = "
-Preparing the database for the API
-migrate failed
+        assert_eq!((ran.code, ran.err.as_str()), (Some(1), "why\n"));
+        let expected = format!(
+            "
+Giving the API its rights in it
+{said}
 
-The data is back, but the API cannot use it yet: preparing the database
-failed. The output above says why. Then run `docker compose up --build migrate`.
-";
-    assert!(ran.out.ends_with(expected), "{}", ran.out);
+The data is back, but the API cannot use it yet: giving it its rights failed.
+The output above says why. Then run `docker compose build migrate` and
+`POSTGRES_DB={} docker compose run --rm --no-deps migrate grant`.
+{next}",
+            database.0
+        );
+        assert!(ran.out.ends_with(&expected), "{}", ran.out);
+        forget(&database.replaced()[0]);
+    }
 }
 
 #[test]
@@ -1137,7 +1170,7 @@ fn rights(database: &Database, role: &str) -> String {
 #[test]
 fn the_api_can_use_a_restored_database_like_the_one_before() {
     // An archive says nothing of roles. So after a restore the one the API connects as may not read a
-    // single table, until the step that prepares a database has been there.
+    // single table, until it is given its rights in this one as well.
     let database = Database::new("");
     let role = format!("{}_role", database.0);
     ask("postgres", &format!("CREATE ROLE {role} LOGIN"));
@@ -1145,28 +1178,34 @@ fn the_api_can_use_a_restored_database_like_the_one_before() {
         .enable_all()
         .build()
         .unwrap();
-    let prepare = || {
-        let database = Openrunic::at(&address(&database.0)).unwrap();
-        runtime.block_on(async {
-            let migrated = database.migrate(&role).await.unwrap();
-            if !migrated.added.is_empty() {
-                database.seed().await.unwrap();
-            }
-        });
-    };
-    prepare();
-    let before = rights(&database, &role);
+    let practice = Openrunic::at(&address(&database.0)).unwrap();
+    runtime.block_on(async {
+        practice.migrate(&role).await.unwrap();
+        practice.seed().await.unwrap();
+    });
+    let record = || database.ask(r#"SELECT count(*) FROM "_prisma_migrations""#);
+    let (before, applied) = (rights(&database, &role), record());
     assert!(before.contains("Patient|"), "{before}");
     let installation = Installation::with(&database);
     take(&installation);
     verify(&installation, &[]).succeeded();
 
-    installation.run(&["restore", "--yes"]).succeeded();
+    // The backup can be from this release, or from before it had its last migration.
+    for later in [None, Some("20990101000000_later")] {
+        if let Some(name) = later {
+            let path = format!("{MIGRATIONS}/{name}/migration.sql");
+            installation.folder.write(&path, "SELECT 1;");
+        }
+        installation.run(&["restore", "--yes"]).succeeded();
 
-    assert_eq!(installation.started(), [MIGRATE]);
-    assert_eq!(rights(&database, &role), "");
-    prepare();
-    assert_eq!(rights(&database, &role), before);
+        assert_eq!(installation.started(), GRANT);
+        assert_eq!(rights(&database, &role), "");
+        let restored = Openrunic::at(&address(&database.0)).unwrap();
+        runtime.block_on(restored.grant(&role)).unwrap();
+        assert_eq!(rights(&database, &role), before);
+        assert_eq!(record(), applied);
+        forget(&database.replaced()[0]);
+    }
     drop(database);
     ask("postgres", &format!("DROP ROLE {role}"));
 }

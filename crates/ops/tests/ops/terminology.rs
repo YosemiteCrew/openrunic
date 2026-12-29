@@ -1,13 +1,18 @@
 //! Checking a code system before a row of it is written. Every code here is invented: a real one
 //! would put what is not allowed in this repository into it.
 
-use std::{fs, path::Path};
+use std::{
+    fs::{self, File},
+    path::Path,
+    process::Command,
+};
 
+use openrunic_database::Database as Openrunic;
 use openrunic_ops::{Error, run};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::support::Folder;
+use crate::support::{Database, Folder, address, in_container};
 
 const CONTENT: &str = r#"{"code":"1-1","display":"First invented concept"}
 {"code":"2-2","display":"Second invented concept","isActive":false}
@@ -116,7 +121,7 @@ fn a_reference_to_the_licence_is_shown_and_a_large_number_can_be_read() {
 }
 
 #[test]
-fn the_rows_are_written_as_the_database_takes_them() {
+fn the_rows_are_written_as_the_api_takes_them() {
     let folder = Folder::new();
     folder.write("manifest.json", manifest(CONTENT, &json!({})).to_string());
     folder.write("in/codes.ndjson", CONTENT);
@@ -132,8 +137,8 @@ fn the_rows_are_written_as_the_database_takes_them() {
         said.ends_with("\n  Wrote normalised rows to in/rows.ndjson\n"),
         "{said}"
     );
-    let expected = r#"{"system":"https://example.invalid/codes","code":"1-1","display":"First invented concept","version":"1.0","parentCode":null,"isActive":true,"properties":null}
-{"system":"https://example.invalid/codes","code":"2-2","display":"Second invented concept","version":"1.0","parentCode":null,"isActive":false,"properties":null}
+    let expected = r#"{"system":"https://example.invalid/codes","code":"1-1","display":"First invented concept","version":"1.0","isActive":true}
+{"system":"https://example.invalid/codes","code":"2-2","display":"Second invented concept","version":"1.0","isActive":false}
 "#;
     assert_eq!(folder.read("in/rows.ndjson"), expected);
 
@@ -150,6 +155,90 @@ fn the_rows_are_written_as_the_database_takes_them() {
         error,
         "~/out/rows.ndjson: No such file or directory (os error 2)\n"
     );
+}
+
+/// The guide for whoever loads a code system.
+const GUIDE: &str = include_str!("../../../../docs/terminology-loading.md");
+
+#[test]
+fn the_rows_go_into_the_table_as_the_guide_says() {
+    let content = r#"{"code":"1-1","display":"\"Quoted\", 5 µg \\ day\tor more","parentCode":"1","properties":{"of":["a \"b\"\n",{"c":null}]}}
+{"code":"2-2","display":"Second, invented concept","isActive":false}
+"#;
+    let folder = Folder::new();
+    folder.write("manifest.json", manifest(content, &json!({})).to_string());
+    folder.write("codes.ndjson", content);
+    let arguments =
+        "terminology verify --manifest manifest.json --content codes.ndjson --emit rows.ndjson";
+    let arguments: Vec<_> = arguments.split(' ').collect();
+    folder
+        .run_from("", "bin/openrunic-ops", &arguments)
+        .succeeded();
+
+    let database = Database::new("");
+    let openrunic = Openrunic::at(&address(&database.0)).unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(openrunic.migrate("nobody_yet")).unwrap();
+    let practice = "0198f000-0000-7000-8000-000000000001";
+    database.ask(&format!(
+        r#"INSERT INTO "Organisation" ("id", "slug", "name", "updatedAt")
+            VALUES ('{practice}', 'testville', 'Testville Clinic', now())"#
+    ));
+    // The tables have every moment in universal time, whatever the server counts in.
+    let elsewhere = format!("ALTER DATABASE {} SET timezone = 'Asia/Tokyo'", database.0);
+    database.ask(&elsewhere);
+
+    let (_, sql) = GUIDE.split_once("```sql\n").unwrap();
+    let (sql, _) = sql.split_once("```").unwrap();
+    let sql = sql.replace("<id of the practice>", practice);
+    let load = || {
+        let mut command = Command::new("sh");
+        let psql = in_container().replace("shift 6; ", "");
+        command.args(["-c", &psql, "sh", "psql", "-U", "postgres"]);
+        command.args(["-d", &database.0, "-v", "ON_ERROR_STOP=1", "-c", &sql]);
+        command.stdin(File::open(folder.path().join("rows.ndjson")).unwrap());
+        command.output().unwrap()
+    };
+    let loaded = load();
+    let complaint = String::from_utf8(loaded.stderr).unwrap();
+    assert!(loaded.status.success(), "{complaint}");
+    let said = String::from_utf8(loaded.stdout).unwrap();
+    assert!(said.ends_with("\nINSERT 0 2\nCOMMIT\n"), "{said}");
+
+    let there = || {
+        let rows = database.ask(
+            r#"SELECT jsonb_strip_nulls(jsonb_build_object('system', "system", 'code', "code", 'display', "display",
+                    'version', "version", 'parentCode', "parentCode", 'isActive', "isActive"))
+                    || CASE WHEN "properties" IS NULL THEN '{}' ELSE jsonb_build_object('properties', "properties") END
+                FROM "TerminologyCode" WHERE "tenantId" = '0198f000-0000-7000-8000-000000000001'
+                    AND "createdAt" = "updatedAt" AND now() AT TIME ZONE 'UTC' - "createdAt"
+                        BETWEEN interval '0' AND interval '1 hour'
+                ORDER BY "code""#,
+        );
+        let rows = rows.lines().map(|row| serde_json::from_str(row).unwrap());
+        rows.collect::<Vec<Value>>()
+    };
+    let rows = folder.read("rows.ndjson");
+    let rows: Vec<Value> = rows
+        .lines()
+        .map(|row| serde_json::from_str(row).unwrap())
+        .collect();
+    assert_eq!(there(), rows);
+
+    // A code that is there already ends it, and nothing is there twice.
+    assert!(!load().status.success());
+    assert_eq!(there(), rows);
+
+    // The API looks a code up in the release that was loaded first, and goes by the id for that.
+    let next = folder.read("rows.ndjson").replace(r#""1.0""#, r#""2.0""#);
+    folder.write("rows.ndjson", next);
+    assert!(load().status.success());
+    let ids =
+        r#"SELECT "version", uuid_extract_version("id") FROM "TerminologyCode" ORDER BY "id""#;
+    assert_eq!(database.ask(ids).trim_end(), "1.0|7\n1.0|7\n2.0|7\n2.0|7");
 }
 
 #[test]

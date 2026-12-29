@@ -72,7 +72,7 @@ Building images and starting the stack
 containers are up
 
 Verifying the install
-  ok    demo practice        2 patients, 1 appointments
+  ok    practice             2 patients, 1 appointments
 
   ------------------------------------------------------------
   openrunic is running.        install took 0.0s
@@ -92,6 +92,9 @@ Verifying the install
   These tokens are published in the source and are not secrets. This
   deployment has no authentication. Read docs/self-hosting.md before
   putting anything real into it.
+
+  They are for the API. The sign-in page has a button for each of these
+  people once OPENRUNIC_DEMO_MODE=true stands in .env.
 "
     );
     assert_eq!(said, expected);
@@ -295,9 +298,44 @@ fn a_practice_without_anybody_in_it_is_counted_too() {
     let database = Database::new("");
     let said = cloned(&database).run(&["setup"]).succeeded();
     assert!(
-        said.contains("\n  ok    demo practice        0 patients, 0 appointments\n"),
+        said.contains("\n  ok    practice             0 patients, 0 appointments\n"),
         "{said}"
     );
+}
+
+/// The tokens are published. A practice that has its own way in must not read that they are the one to use, nor that it
+/// has none.
+#[test]
+fn whoever_does_not_try_out_the_demo_is_told_nothing_about_it() {
+    let database = Database::new("");
+    let with = |settings: &str| {
+        let installation = cloned(&database);
+        let example = installation.folder.read(".env.example");
+        installation
+            .folder
+            .write(".env.example", format!("{example}{settings}"));
+        let said = installation.run(&["setup"]).succeeded();
+        let (_, said) = said
+            .split_once("  API      http://localhost:4100\n\n")
+            .unwrap();
+        said.to_owned()
+    };
+    let server = "OIDC_ISSUER=https://id.example.org\n";
+    let signs_in = "  Staff sign in at https://id.example.org.\n  What that server has to say about them is in \
+                    docs/self-hosting.md.\n";
+    assert_eq!(with(server), signs_in);
+    assert_eq!(with(&format!("{server}OPENRUNIC_SEED=never\n")), signs_in);
+    let begins = with("OPENRUNIC_SEED=never\n");
+    assert!(
+        begins.contains("OPENRUNIC_SEED=never stands in .env"),
+        "{begins}"
+    );
+    assert!(begins.contains("nobody can sign in"), "{begins}");
+    for said in [signs_in, &begins] {
+        assert!(!said.contains("dev-"), "{said}");
+    }
+    let demo = with("OPENRUNIC_SEED=if-empty\n");
+    assert!(demo.contains("dev-clinician-a"), "{demo}");
 }
 
 #[test]

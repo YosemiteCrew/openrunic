@@ -3,7 +3,7 @@
 //! What is worth having in front of a load are the refusals: a licence nobody signed for, a file
 //! that is not the one described, an export that was cut short. Writing the rows is an ordinary
 //! insert afterwards. So this answers whether they may be loaded, and hands them over in the form
-//! the database takes. It needs neither a database nor a practice for that.
+//! the API takes. It needs neither a database nor a practice for that.
 
 use std::{fs, io::ErrorKind};
 
@@ -109,8 +109,8 @@ fn details(refusal: &LoadError) -> Vec<String> {
     }
 }
 
-/// Writes the rows as the database takes them: the system and its release on every one, and what the
-/// file left out filled in.
+/// Writes the rows as the API takes them: the system and its release on every one, what the file left
+/// out filled in, and nothing for what nobody knows.
 fn write(system: &CodeSystem, path: &str) -> Result<(), Error> {
     let path = typed_path(path)?;
     let mut rows = Vec::new();

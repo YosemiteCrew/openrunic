@@ -31,12 +31,14 @@ connects to an address, is only used by the tests here.
 `.env` is read as Docker Compose reads it, because the same file sets up the containers. Only a `$` and
 a `\` mean nothing special here, so these settings cannot be made of others.
 
-| Setting                        | Without it  | What it is                                                                  |
-| ------------------------------ | ----------- | --------------------------------------------------------------------------- |
-| `POSTGRES_USER`, `POSTGRES_DB` | `openrunic` | The owner of the database, and its name                                     |
-| `OPENRUNIC_BACKUP_DIR`         | `./backups` | Where backups are kept, seen from the installation                          |
-| `OPENRUNIC_BACKUP_RETAIN_DAYS` | `30`        | For how long. With `0`, or anything that is no number, none is ever deleted |
-| `WEB_PORT`, `API_PORT`         | 3000, 4000  | What `setup` tells the operator to open                                     |
+| Setting                        | Without it  | What it is                                                                                |
+| ------------------------------ | ----------- | ----------------------------------------------------------------------------------------- |
+| `POSTGRES_USER`, `POSTGRES_DB` | `openrunic` | The owner of the database, and its name                                                   |
+| `OPENRUNIC_BACKUP_DIR`         | `./backups` | Where backups are kept, seen from the installation                                        |
+| `OPENRUNIC_BACKUP_RETAIN_DAYS` | `30`        | For how long. With `0`, or anything that is no number, none is ever deleted               |
+| `WEB_PORT`, `API_PORT`         | 3000, 4000  | What `setup` tells the operator to open                                                   |
+| `OIDC_ISSUER`                  | none        | Where `setup` says that staff sign in, in place of the tokens for the demo                |
+| `OPENRUNIC_SEED`               | `if-empty`  | With `never` and no `OIDC_ISSUER`, `setup` says how to begin with a practice of one's own |
 
 ## Secrets
 
@@ -85,10 +87,11 @@ migrations, the number of rows in each table, and a digest of all there is about
   known when it has been. Then the two change their names in one transaction, so there is always one
   live database and never half of one. The one that was replaced stays, because somebody may need what
   was written into it after the backup. It takes up room until they drop it.
-- **After a restore over the live database, the preparing step of the stack runs.** A restored
-  database gives no rights to the role the API connects as. When the release has migrations that the
-  backup does not have, the step does not run, because it would apply them. Somebody may be going back
-  because of one of them, so what comes next is for them to say.
+- **Every restore gives the role the API connects as its rights in the database it has made.** An
+  archive says nothing about any role. What gives them is what every migration ends with, in the same
+  container, so there is one place that knows which they are. Nothing is applied. When the release has
+  migrations that the backup does not have, somebody may be going back because of one of them, so what
+  comes next is for them to say.
 - **Old backups are deleted only after a new one has worked**, and only files with the names this
   gives them. The newest that was verified stays, however old it is, or the newest before the new one
   when none ever was. Nobody knows yet whether the new one is any good.

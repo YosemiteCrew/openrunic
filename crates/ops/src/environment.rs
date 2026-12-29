@@ -35,6 +35,10 @@ pub struct Settings {
     pub web_port: String,
     /// Where the API answers.
     pub api_port: String,
+    /// The sign-in server of the practice. Without one the API takes the tokens of the demo people.
+    pub sign_in_server: Option<String>,
+    /// Whether an empty database gets the demo practice.
+    pub has_demo: bool,
 }
 
 impl Settings {
@@ -66,6 +70,8 @@ impl Settings {
                 .unwrap_or_default(),
             web_port: read("WEB_PORT", "3000"),
             api_port: read("API_PORT", "4000"),
+            sign_in_server: Some(read("OIDC_ISSUER", "")).filter(|address| !address.is_empty()),
+            has_demo: read("OPENRUNIC_SEED", "if-empty") != "never",
         })
     }
 }

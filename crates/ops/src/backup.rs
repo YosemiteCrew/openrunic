@@ -349,9 +349,6 @@ pub(crate) fn restore(arguments: &Arguments, output: &mut Output) -> Result<bool
     if !is_complete {
         output.line("\n  WARNING: the row count does not match the manifest.");
     }
-    if !is_live {
-        return Ok(is_complete);
-    }
     if let Some(old) = replaced {
         let user = &settings.user;
         output.line(format_args!(
@@ -361,31 +358,38 @@ pub(crate) fn restore(arguments: &Arguments, output: &mut Output) -> Result<bool
         ));
     }
 
-    // A new database knows nothing of the role the API connects as. The step that gives it its
-    // rights also applies every migration the database does not have. Whoever goes back to a backup
-    // may be doing so because of one of them, so then what comes next is for them to say.
+    // A new database knows nothing of the role the API connects as, and an earlier release may not
+    // give it its rights again. So whoever goes back to one needs them from here.
+    output.line("\nGiving the API its rights in it");
+    let is_usable = installation.grant(into, output)?;
+    if !is_usable {
+        output.line(format_args!(
+            "\nThe data is back, but the API cannot use it yet: giving it its rights failed.\n\
+             The output above says why. Then run `docker compose build migrate` and\n\
+             `POSTGRES_DB={into} docker compose run --rm --no-deps migrate grant`."
+        ));
+    }
+    let is_done = is_complete && is_usable;
+    if !is_live {
+        return Ok(is_done);
+    }
+
+    // Whoever goes back to a backup may be doing so because of a migration. So none is applied here,
+    // and what comes next is for them to say.
     let applied = session.applied_migrations()?;
     let names = release.iter().map(|migration| &migration.name);
     let new = names.filter(|name| !applied.contains(name)).count();
     if new > 0 {
         output.line(format_args!(
-            "\nThe data is back, but the API cannot use it yet. This release has {new} migration(s)\n\
-             that the backup does not have, and none was applied. To go on with this release,\n\
-             run `cargo ops upgrade`. To go back to an earlier one, check that out and run\n\
-             `docker compose up --detach --build`."
+            "\nThis release has {new} migration(s) that the backup does not have, and none was\n\
+             applied. To go back to the release that the backup is from, check that out and\n\
+             run `docker compose up --detach --build`. To go on with this one, run\n\
+             `cargo ops upgrade`."
         ));
-        return Ok(false);
+    } else if is_usable {
+        output.line("\nRestart the stack so the API reconnects: `docker compose restart api`.");
     }
-    output.line("\nPreparing the database for the API");
-    if !installation.migrate(output)? {
-        output.line(
-            "\nThe data is back, but the API cannot use it yet: preparing the database\n\
-             failed. The output above says why. Then run `docker compose up --build migrate`.",
-        );
-        return Ok(false);
-    }
-    output.line("\nRestart the stack so the API reconnects: `docker compose restart api`.");
-    Ok(is_complete)
+    Ok(is_done)
 }
 
 /// Restores an archive beside the live database, and only then gives it the name of that one. Answers what

@@ -223,6 +223,8 @@ impl Installation {
             .docker("version --format {{.Server.Version}}", "echo 29.5.2")
             .docker("volume ls *", "")
             .docker("* up *", "echo containers are up")
+            .docker("* build migrate", "echo image is built")
+            .docker("* run *", "echo \"rights in $POSTGRES_DB\"")
     }
 
     /// An installation that uses this database, with docker compose's way to it.
@@ -262,9 +264,12 @@ impl Installation {
         calls.filter(|call| call != "compose version").collect()
     }
 
-    /// How containers were started since the last time this was asked.
+    /// How images were built and containers started since the last time this was asked.
     pub fn started(&self) -> Vec<String> {
-        let starts = |call: &String| call.starts_with("compose up");
+        let starts = |call: &String| {
+            let ways = ["compose up", "compose build", "compose run"];
+            ways.iter().any(|way| call.starts_with(way))
+        };
         self.calls().into_iter().filter(starts).collect()
     }
 }

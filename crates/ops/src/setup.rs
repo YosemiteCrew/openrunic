@@ -219,7 +219,7 @@ pub(crate) fn setup(arguments: &Arguments, output: &mut Output) -> Result<bool, 
     let count = |table| counts.get(table).copied().unwrap_or_default();
     let (patients, appointments) = (count("Patient"), count("Appointment"));
     let practice = Check {
-        name: "demo practice",
+        name: "practice",
         is_ok: true,
         detail: format!("{patients} patients, {appointments} appointments"),
         fix: None,
@@ -233,8 +233,27 @@ pub(crate) fn setup(arguments: &Arguments, output: &mut Output) -> Result<bool, 
 
   Web      http://localhost:{web}
   API      http://localhost:{api}
+",
+        took = seconds(started.elapsed()),
+        web = settings.web_port,
+        api = settings.api_port,
+    ));
+    let next = if let Some(server) = &settings.sign_in_server {
+        format!(
+            "  Staff sign in at {server}.
+  What that server has to say about them is in docs/self-hosting.md."
+        )
+    } else if settings.has_demo {
+        DEMO.to_owned()
+    } else {
+        BEGIN.to_owned()
+    };
+    output.line(next);
+    Ok(true)
+}
 
-  Demo access tokens (send as: Authorization: Bearer <token>)
+/// How to look around in the demo practice.
+const DEMO: &str = "  Demo access tokens (send as: Authorization: Bearer <token>)
     dev-clinician-a    Dr. Adaeze Okafor, clinician
     dev-frontdesk-a    Front desk
     dev-biller-a       Billing
@@ -244,10 +263,12 @@ pub(crate) fn setup(arguments: &Arguments, output: &mut Output) -> Result<bool, 
 
   These tokens are published in the source and are not secrets. This
   deployment has no authentication. Read docs/self-hosting.md before
-  putting anything real into it.",
-        took = seconds(started.elapsed()),
-        web = settings.web_port,
-        api = settings.api_port,
-    ));
-    Ok(true)
-}
+  putting anything real into it.
+
+  They are for the API. The sign-in page has a button for each of these
+  people once OPENRUNIC_DEMO_MODE=true stands in .env.";
+
+/// How to go on with an empty database. Nobody can sign in to it, and the tokens of the demo people lead nowhere there.
+const BEGIN: &str = "  No demo practice was added, because OPENRUNIC_SEED=never stands in .env.
+  How to begin with a practice of your own is in docs/self-hosting.md. Until
+  .env names its sign-in server, nobody can sign in.";

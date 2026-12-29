@@ -47,9 +47,9 @@ pub struct Manifest {
     pub sample_patient_id: Option<Uuid>,
     /// A digest of what each table had about that patient.
     pub sample_chart_digests: BTreeMap<String, String>,
-    /// The stores of files that are in the backup as well. There are none: every document is in the
-    /// database. Once there is one, a backup without it would bring back charts with their
-    /// attachments gone.
+    /// The stores of files that are in the backup as well. There are none: the database has where the file
+    /// of a document is and its checksum, and whoever runs it backs up the files. Without them a restore
+    /// brings back charts with their attachments gone.
     pub object_stores: Vec<String>,
 }
 

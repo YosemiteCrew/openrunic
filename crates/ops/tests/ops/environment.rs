@@ -339,12 +339,14 @@ fn an_installation_without_the_file_has_the_defaults() {
         keep_days: 30,
         web_port: "3000".to_owned(),
         api_port: "4000".to_owned(),
+        sign_in_server: None,
+        has_demo: true,
     };
     assert_eq!(Settings::read(folder.path()).unwrap(), defaults);
     // So has one that sets them to nothing.
     folder.write(
         ".env",
-        "POSTGRES_USER=\nPOSTGRES_DB=\"\"\nOPENRUNIC_BACKUP_DIR=''\nWEB_PORT= \n",
+        "POSTGRES_USER=\nPOSTGRES_DB=\"\"\nOPENRUNIC_BACKUP_DIR=''\nWEB_PORT= \nOIDC_ISSUER=\nOPENRUNIC_SEED=\n",
     );
     assert_eq!(Settings::read(folder.path()).unwrap(), defaults);
 }
@@ -353,7 +355,8 @@ fn an_installation_without_the_file_has_the_defaults() {
 fn every_setting_is_read() {
     let settings = settings(
         "POSTGRES_USER=owner\nPOSTGRES_DB=practice\nOPENRUNIC_BACKUP_DIR=/mnt/other-disk\n\
-         OPENRUNIC_BACKUP_RETAIN_DAYS=7\nWEB_PORT=80\nAPI_PORT=8080\n",
+         OPENRUNIC_BACKUP_RETAIN_DAYS=7\nWEB_PORT=80\nAPI_PORT=8080\n\
+         OIDC_ISSUER=https://id.example.org\nOPENRUNIC_SEED=never\n",
     );
     let expected = Settings {
         user: "owner".to_owned(),
@@ -362,6 +365,8 @@ fn every_setting_is_read() {
         keep_days: 7,
         web_port: "80".to_owned(),
         api_port: "8080".to_owned(),
+        sign_in_server: Some("https://id.example.org".to_owned()),
+        has_demo: false,
     };
     assert_eq!(settings, expected);
 }

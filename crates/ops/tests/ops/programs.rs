@@ -232,11 +232,11 @@ fn a_program_that_is_not_there_is_named() {
     is_named("df failed: df: no such disk");
 }
 
-/// Starts to restore, with a `docker` that does this when it is asked to start containers, and
+/// Starts to restore, with a `docker` that does this when it is asked to start a container, and
 /// answers with the program and with what it has said until then.
-fn restoring(up: &str) -> (Installation, Database, std::process::Child) {
+fn restoring(container: &str) -> (Installation, Database, std::process::Child) {
     let database = Database::new(PRACTICE);
-    let installation = Installation::with(&database).docker("* up *", up);
+    let installation = Installation::with(&database).docker("* run *", container);
     installation.run(&["backup"]).succeeded();
     let folder = installation.folder.path();
     let mut command = Command::new(folder.join("bin/openrunic-ops"));
@@ -268,9 +268,9 @@ fn end(child: &mut std::process::Child) -> ExitStatus {
 #[test]
 fn what_containers_say_is_shown_while_they_say_it() {
     // It does not go on before somebody has read the first line, or gives up after ten seconds.
-    let up = "echo first; for i in $(seq 200); do [ -e \"${0%/*}/../read\" ] && echo last && exit; \
-              sleep 0.05; done; exit 1";
-    let (installation, _database, mut child) = restoring(up);
+    let container = "echo first; for i in $(seq 200); do [ -e \"${0%/*}/../read\" ] && echo last \
+                     && exit; sleep 0.05; done; exit 1";
+    let (installation, _database, mut child) = restoring(container);
     let mut lines = BufReader::new(child.stdout.take().unwrap())
         .lines()
         .map(Result::unwrap);
@@ -294,7 +294,7 @@ fn a_command_that_had_to_stop_ends_with_1_when_nobody_reads_why() {
 fn a_command_goes_on_when_nobody_reads_what_containers_complain_about() {
     // More than fits into a pipe, so whoever writes it waits until it is read or cannot be.
     let (_installation, _database, mut child) =
-        restoring("head -c 1000000 /dev/zero >&2; echo containers are up");
+        restoring("head -c 1000000 /dev/zero >&2; echo done");
     drop(child.stderr.take());
     let ended = end(&mut child);
     assert!(ended.success(), "{ended}");
@@ -304,15 +304,15 @@ fn a_command_goes_on_when_nobody_reads_what_containers_complain_about() {
 fn a_restore_is_finished_when_nobody_reads_about_it_any_more() {
     // Stopped in the middle, it would leave a database behind that the API cannot use. What the
     // container says is more than fits into a pipe, so it only ends when somebody takes it away.
-    let up = "head -c 1000000 /dev/zero; echo yes > \"${0%/*}/../prepared\"";
-    let (installation, _database, mut child) = restoring(up);
+    let container = "head -c 1000000 /dev/zero; echo yes > \"${0%/*}/../granted\"";
+    let (installation, _database, mut child) = restoring(container);
     let mut output = child.stdout.take().unwrap();
     output.read_exact(&mut [0; "Restoring".len()]).unwrap();
     drop(output);
 
     let ended = end(&mut child);
 
-    assert_eq!(installation.folder.read("prepared"), "yes\n");
+    assert_eq!(installation.folder.read("granted"), "yes\n");
     // Something of what it said was lost, and whoever started it has to know.
     assert_eq!(ended.code(), Some(1));
     let mut error = String::new();

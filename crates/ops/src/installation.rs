@@ -97,12 +97,31 @@ impl Installation {
         self.up(&arguments, output)
     }
 
+    /// Gives the role the API connects as its rights in this database, and answers whether that worked.
+    /// Nothing else in it changes, whichever release its tables are from.
+    ///
+    /// It is what every migration ends with, and is built from what is checked out as well: the image of
+    /// another release may not know how to do this alone.
+    pub(crate) fn grant(&self, database: &str, output: &mut Output) -> Result<bool, Error> {
+        let build = self.compose(&["build", "migrate"]);
+        let mut grant = self.compose(&["run", "--rm", "--no-deps", "-T", "migrate", "grant"]);
+        // This counts for more than the same line in `.env`. The container of the database has that line
+        // as well, so without `--no-deps` Compose would make it anew for another name.
+        grant.env("POSTGRES_DB", database);
+        Ok(shown(build, output)? && shown(grant, output)?)
+    }
+
     /// Starts containers and shows what they say. Answers whether that worked.
     pub(crate) fn up(&self, arguments: &[&str], output: &mut Output) -> Result<bool, Error> {
         let mut command = self.compose(&["up"]);
         command.args(arguments);
-        stream(command, output, &mut io::stderr(), Error::Output)
+        shown(command, output)
     }
+}
+
+/// Runs a command and shows what it says. Answers whether it worked.
+fn shown(command: Command, output: &mut Output) -> Result<bool, Error> {
+    stream(command, output, &mut io::stderr(), Error::Output)
 }
 
 /// The folder openrunic is installed in: the one this program was built in or, when that is none,

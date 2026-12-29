@@ -1,7 +1,8 @@
 //! Looking before an upgrade, and upgrading.
 //!
 //! A release only adds to the tables what the version that is running can ignore. So the migrations
-//! are applied while it still works, the containers are replaced afterwards, and nobody notices. A
+//! are applied while it still works, and the containers are replaced afterwards, which takes about as
+//! long as a restart. A
 //! migration that takes something away breaks that version at once, and here is where that is
 //! found out before it happens instead of trusted not to.
 
@@ -57,8 +58,8 @@ impl Plan {
         match (self.pending.len(), self.destructive.len()) {
             (0, _) => "The database schema is already current; only the images change.".to_owned(),
             (pending, 0) => format!(
-                "All {pending} pending migration(s) are additive. The running version can serve \
-                 throughout: migrations apply first, containers are replaced after."
+                "All {pending} pending migration(s) are additive. The running version goes on serving \
+                 while they are applied, and the containers are replaced after that."
             ),
             (_, destructive) => format!(
                 "{destructive} pending migration(s) contain destructive statements, so the running \
@@ -205,7 +206,7 @@ pub(crate) fn upgrade(arguments: &Arguments, output: &mut Output) -> Result<bool
     let path = if plan.needs_a_window() {
         "maintenance-window"
     } else {
-        "zero-downtime"
+        "no window needed"
     };
     output.line(format_args!("\n  path: {path}\n  {}", plan.reason()));
     if plan.needs_a_window() {

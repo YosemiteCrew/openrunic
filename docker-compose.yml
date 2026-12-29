@@ -289,9 +289,10 @@ services:
       OPENRUNIC_HOSTED_VOICE_AGREEMENT: ${OPENRUNIC_HOSTED_VOICE_AGREEMENT:-}
       OPENRUNIC_HOSTED_VOICE_LANGUAGES: ${OPENRUNIC_HOSTED_VOICE_LANGUAGES:-}
       # The sign-in flow, for the same reason the API block above names its own
-      # copies. When the issuer, the client id or the redirect URI is missing
-      # there is no sign-in server, and the log of this container says which one
-      # it was not given. Changing one needs a restart and not a rebuild.
+      # copies. When the issuer, the client id or the redirect URI is missing, or
+      # the issuer does not begin with https://, there is no sign-in server, and
+      # the log of this container says why. Changing one needs a restart and not a
+      # rebuild.
       #
       # OIDC_ISSUER is deliberately the same value the API verifies against. A
       # deployment whose front door and whose token check disagree about the

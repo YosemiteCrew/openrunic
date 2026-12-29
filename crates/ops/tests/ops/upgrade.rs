@@ -30,8 +30,8 @@ fn plan(release: &[(&str, &str)], applied: &[&str]) -> Plan {
 #[test]
 fn a_release_that_only_adds_is_put_in_while_people_work() {
     let current = "The database schema is already current; only the images change.";
-    let two = "All 2 pending migration(s) are additive. The running version can serve throughout: \
-               migrations apply first, containers are replaced after.";
+    let two = "All 2 pending migration(s) are additive. The running version goes on serving while \
+               they are applied, and the containers are replaced after that.";
     let release = [("1_a", MAKES), ("2_b", ADDS), ("3_c", "")];
     let plans = [
         (&["1_a", "2_b", "3_c"][..], &[][..], current),
@@ -169,8 +169,8 @@ Upgrade pre-flight
   {backup}
   ok    settings               this release has all it needs
 
-  path: zero-downtime
-  All 1 pending migration(s) are additive. The running version can serve throughout: migrations apply first, containers are replaced after.
+  path: no window needed
+  All 1 pending migration(s) are additive. The running version goes on serving while they are applied, and the containers are replaced after that.
 "
         )
     };
@@ -358,17 +358,16 @@ fn whoever_goes_back_builds_the_release_they_go_back_to() {
     let releasing = page("RELEASING.md");
     let (_, operators) = releasing.split_once("\n**For operators.**").unwrap();
     let steps = operators.split("```").nth(1).unwrap();
-    let steps: Vec<_> = steps
-        .lines()
-        .skip(1)
-        .map(|step| step.split("  ").next().unwrap())
-        .collect();
+    let steps: Vec<_> = steps.lines().skip(1).collect();
+    // Each waits for the one before it. What a restore that fails says to run is only in the release
+    // somebody goes back from.
     let expected = [
-        "docker compose stop web api",
-        // By the release that wrote it, because an older one may not have the command.
-        "cargo ops restore --yes",
-        "git checkout api-v<previous>",
-        "docker compose up --detach --build --wait",
+        "docker compose stop web api &&",
+        // By the release somebody goes back from, because an older one does not give the API its rights. And
+        // by its name, because the newest backup can be from after the upgrade.
+        "  cargo ops restore backups/openrunic-<before the upgrade>.manifest.json --yes &&",
+        "  git checkout api-v<previous> &&",
+        "  docker compose up --detach --build --wait",
     ];
     assert_eq!(steps, expected);
 }

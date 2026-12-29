@@ -11,6 +11,7 @@ use openrunic_database::tables::records::TerminologyCode;
 use openrunic_schema::json;
 use openrunic_terminology::{Concept, ContentHash, Format, load};
 use serde_json::{Value, json};
+use tokio::task::spawn_blocking;
 use uuid::Uuid;
 
 use crate::support::{column, entries, only_entry_since, practice, refused, told};
@@ -141,12 +142,14 @@ async fn the_guide_sends_every_row_and_goes_on_where_it_was_stopped() {
     let commands = format!("while{commands}").replace("http://localhost:4000", &address);
     let folder = env::temp_dir().join(Uuid::new_v4().to_string());
     fs::create_dir(&folder).unwrap();
-    let send = |role: &str, rows: &[Value]| {
+    let send = async |role: &str, rows: &[Value]| {
         let rows: String = rows.iter().map(|row| format!("{row}\n")).collect();
         fs::write(folder.join("rows.ndjson"), rows).unwrap();
         let mut shell = Command::new("sh");
         shell.args(["-c", &commands]).current_dir(&folder);
-        let ran = shell.env("TOKEN", format!("token-of-{role}")).output();
+        shell.env("TOKEN", format!("token-of-{role}"));
+        // The API that it asks is in this program and has to go on meanwhile.
+        let ran = spawn_blocking(move || shell.output()).await.unwrap();
         String::from_utf8(ran.unwrap().stdout).unwrap()
     };
     let admin = demo.signed_in_as("admin");
@@ -158,7 +161,7 @@ async fn the_guide_sends_every_row_and_goes_on_where_it_was_stopped() {
 
     // Where it stops, it shows the row and why that was not taken. Those after it have to wait.
     for (role, stopped, status) in [("clinician", 0, " 403\n"), ("admin", 1, " 422\n")] {
-        let said = send(role, &rows);
+        let said = send(role, &rows).await;
         assert!(said.starts_with(&rows[stopped].to_string()), "{said}");
         assert!(said.ends_with(status), "{said}");
     }
@@ -170,12 +173,12 @@ async fn the_guide_sends_every_row_and_goes_on_where_it_was_stopped() {
     let other = demo.open().await.unwrap();
     let theirs = json!({ "system": SYSTEM, "code": "2", "display": "Theirs", "version": "" });
     other.insert::<TerminologyCode>(&theirs).await.unwrap();
-    let said = send("admin", &rows);
+    let said = send("admin", &rows).await;
     assert!(said.starts_with(&rows[1].to_string()), "{said}");
     assert!(said.ends_with(" 409\n"), "{said}");
     drop(other);
 
-    assert_eq!(send("admin", &rows), "");
+    assert_eq!(send("admin", &rows).await, "");
     assert_eq!(
         column(&admin, &there, "display").await,
         [odd, "Second", "Third"]

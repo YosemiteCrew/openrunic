@@ -447,8 +447,7 @@ async fn an_endpoint_that_says_nothing_is_not_waited_for_for_ever() {
 
 #[tokio::test]
 async fn nothing_is_asked_again_when_a_minute_would_be_over() {
-    let endpoint = Listening::with(|_, _| {
-        std::thread::sleep(Duration::from_secs(1));
+    let endpoint = Listening::late(Duration::from_secs(1), |_, _| {
         refusal("503 Service Unavailable", "retry-after: 59.5\r\n", "")
     })
     .await;

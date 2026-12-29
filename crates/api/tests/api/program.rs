@@ -1,6 +1,7 @@
 //! The program itself, as whoever runs it sees it.
 
 use std::{
+    collections::BTreeMap,
     env,
     io::{BufRead, BufReader, Read, Write},
     net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream},
@@ -378,15 +379,23 @@ async fn whoever_runs_it_sees_which_request_has_called_a_partner_and_what_came_o
         let list: Value = serde_json::from_str(&list).unwrap();
         list["data"][0]["id"].as_str().unwrap().to_owned()
     };
-    let (visit, prescription) = (first("/appointments"), first("/medications/prescriptions"));
-    // The demo network has everything in its memory, so it knows nothing of what was sent before it was started.
+    let (visit, chosen) = (first("/appointments"), first("/medications/prescriptions"));
     let (practice, connection) = tokio_postgres::connect(&owner, NoTls).await.unwrap();
     tokio::spawn(connection);
-    let sent_before = format!(
-        "SET openrunic.tenant_id = '{PRACTICE}';
-         UPDATE \"MedicationRequest\" SET \"erxRef\" = 'sent-before'"
-    );
-    practice.batch_execute(&sent_before).await.unwrap();
+    let theirs = format!("SET openrunic.tenant_id = '{PRACTICE}'");
+    practice.batch_execute(&theirs).await.unwrap();
+    let references = async || -> BTreeMap<String, Option<String>> {
+        let all = "SELECT id::text, \"erxRef\" FROM \"MedicationRequest\"";
+        let all = practice.query(all, &[]).await.unwrap();
+        all.iter().map(|row| (row.get(0), row.get(1))).collect()
+    };
+    let mut expected = references().await;
+    assert!(expected.len() > 1, "there is nothing beside it");
+    // The demo network has everything in its memory, so it knows nothing of what was sent before it was started.
+    let mark =
+        "UPDATE \"MedicationRequest\" SET \"erxRef\" = 'sent-before' WHERE id = $1::text::uuid";
+    assert_eq!(practice.execute(mark, &[&chosen]).await.unwrap(), 1);
+    expected.insert(chosen.clone(), Some("sent-before".to_owned()));
 
     let asked = [
         (
@@ -395,7 +404,7 @@ async fn whoever_runs_it_sees_which_request_has_called_a_partner_and_what_came_o
             "video.createVisitRoom mock-video success ",
         ),
         (
-            format!("POST /bff/v0/medications/prescriptions/{prescription}/transmit"),
+            format!("POST /bff/v0/medications/prescriptions/{chosen}/transmit"),
             "502",
             "erx.getTransmissionStatus mock-erx rejected ",
         ),
@@ -415,6 +424,8 @@ async fn whoever_runs_it_sees_which_request_has_called_a_partner_and_what_came_o
         assert!(head.contains(&format!("x-request-id: {request}")), "{head}");
         assert_eq!(request, number(of(call)));
     }
+    // The one that was asked about keeps its number, and nobody has touched the others.
+    assert_eq!(references().await, expected);
     discard(&owner).await.unwrap();
 }
 

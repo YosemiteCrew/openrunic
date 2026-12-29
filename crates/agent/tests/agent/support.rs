@@ -360,6 +360,14 @@ impl Listening {
 
     /// Answers each request as it is told to, by the number of the request and what is in it.
     pub async fn with(answer: impl Fn(usize, &Asked) -> Vec<u8> + Send + 'static) -> Self {
+        Self::late(Duration::ZERO, answer).await
+    }
+
+    /// The same, but each answer takes this long.
+    pub async fn late(
+        pause: Duration,
+        answer: impl Fn(usize, &Asked) -> Vec<u8> + Send + 'static,
+    ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("http://{}/v1", listener.local_addr().unwrap());
         let asked = Arc::<Mutex<Vec<Asked>>>::default();
@@ -371,6 +379,7 @@ impl Listening {
                 let number = all.lock().unwrap().len();
                 let answer = answer(number, &request);
                 all.lock().unwrap().push(request);
+                tokio::time::sleep(pause).await;
                 // Whoever asked may have gone by now.
                 let _ = stream.write_all(&answer).await;
                 let _ = stream.shutdown().await;

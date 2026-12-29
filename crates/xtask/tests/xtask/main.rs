@@ -48,6 +48,9 @@ mod pipelines;
 #[cfg(test)]
 mod program;
 #[cfg(test)]
+#[cfg(unix)]
+mod releases;
+#[cfg(test)]
 mod repo;
 #[cfg(test)]
 mod roadmap;

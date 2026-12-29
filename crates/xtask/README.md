@@ -137,5 +137,11 @@ argument, so a test gives the answers itself and none waits as long as the task 
 is tested with the finished program: against a server on the same machine (`server.rs`), or with a program of the test's
 own first on the path (`stand_in.rs`). The hooks are tried by committing and pushing in a repository that runs them.
 
+A release cannot be tried before there is one, and by then it is too late to find out what becomes of one that breaks
+off. So `releases.rs` reads the workflows, and runs the steps that make a release and publish its images, with
+programs of its own in the place of Docker and GitHub. They need `bash`, `tar`, `sha256sum` and
+[`jq`](https://jqlang.org), like the workflows themselves. What signs an image that is published, lists its packages
+and attaches the lists is not run there.
+
 What `phi` and `secrets` look for may not stand in their own tests either. A value that would be taken for real has a `~`
 in it there, which is taken out before the check sees it.

@@ -255,3 +255,10 @@ that release from the tag, refuses one that does not say what our program was bu
 the container registry, and records a Sigstore-signed SLSA provenance attestation bound to the image
 digest. It never runs on a pull request, and it never publishes an image under a tag that already has
 one. A release whose tag names no image publishes none.
+
+A run can break off when the registry has the image and nobody has noted which one it is. So the workflow
+also signs for the configuration of the image, and does that before the push. Whatever runs for the tag
+afterwards verifies that signature, down to the workflow, the tag and the commit, and goes on with the
+image that is there. Without it the image is refused, and so is one with another image beside it for a
+different kind of machine. `cargo test -p openrunic-xtask -- releases` runs the steps that publish the
+image, with a run that is lost right after the push and with images of somebody else.

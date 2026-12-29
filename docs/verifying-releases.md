@@ -18,6 +18,10 @@ For every release, CI publishes:
 | Image SBOM attestation (SPDX)          | Alongside each image, in the registry | `.github/workflows/release-attest.yml` |
 | Source-tree SBOMs (SPDX and CycloneDX) | Attached to the GitHub release        | `.github/workflows/supply-chain.yml`   |
 
+The list of attestations of this repository also names files such as `api-v0.6.0.json`. That is the
+configuration of the image, which the workflow signs for before it publishes the image, so that a run that
+broke off can go on with it. To verify an image you do not need it.
+
 Two images, one per deployable component: `ghcr.io/yosemitecrew/openrunic-api` and
 `ghcr.io/yosemitecrew/openrunic-web`.
 

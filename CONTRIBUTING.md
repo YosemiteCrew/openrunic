@@ -16,9 +16,9 @@ By participating, you agree to our [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Development setup
 
-You need [rustup](https://rustup.rs) and Docker, which runs the database. The tests that use a browser
-also need Chrome or Chromium. rustup reads `rust-toolchain.toml` and installs the right compiler the
-first time cargo runs.
+You need [rustup](https://rustup.rs) and Docker, which runs the database. The tests of the workflows that
+make a release also need [`jq`](https://jqlang.org), and those that use a browser need Chrome or Chromium.
+rustup reads `rust-toolchain.toml` and installs the right compiler the first time cargo runs.
 
 ```bash
 git clone https://github.com/YosemiteCrew/openrunic.git

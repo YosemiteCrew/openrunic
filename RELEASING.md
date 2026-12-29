@@ -186,11 +186,34 @@ promotion; doing them afterwards means patching `main` directly, which this mode
    them before announcing.
 
    Each step checks before it acts, so a run that failed half way is simply started again. A run
-   for a version that is already fully published changes nothing, and a published image is never
-   built again over its tag: the image workflow refuses a tag that already exists in the registry.
-   When that workflow broke off after it had published the image, run its failed jobs again, and only
-   those: `gh run rerun <run> --failed`. They sign and list the image that is there. GitHub allows that
-   for 30 days.
+   for a version that is already fully published changes nothing. That goes for what it starts as
+   well: started again, it goes on in the runs that broke off and leaves alone those that have not
+   ended.
+
+   **When something was merged into `main` in between**, a new start is refused, because the tags are on
+   the commit that was released. Run the old run again. It stays on its commit, and GitHub allows that
+   for 30 days, also when the run itself has not failed:
+
+   ```bash
+   gh run list --workflow release.yml
+   gh run rerun <run>
+   ```
+
+   After those 30 days, start what is missing from the tag, and the same for `web`:
+
+   ```bash
+   gh workflow run release-attest.yml --ref api-v<version> -f tag=api-v<version>
+   gh workflow run supply-chain.yml --ref api-v<version> -f release_tag=api-v<version>
+   ```
+
+   A published image is never built again over its tag. The image workflow signs for an image before
+   it publishes it. When it breaks off before the registry has the image, nothing was published, and the
+   next run builds another. When it breaks off after that, whatever is run for the tag next finds the
+   image, verifies that this workflow built it from this tag and this commit, and signs and lists that
+   one. An image for which that cannot be verified is refused and stays as it is. When GitHub or the
+   registry did not answer, which the log says, run it again. Otherwise find out where the image came
+   from, and release the next version.
+
    Do not create the tags or the releases by hand: a release published by hand is one nobody can
    say was made the same way as the last.
 

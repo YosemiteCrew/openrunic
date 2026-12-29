@@ -6,9 +6,17 @@ use std::os::unix::fs::PermissionsExt;
 
 /// A folder with a shell script of this name in it, to go first on the path.
 pub fn stand_in(name: &str, script: &str) -> Repository {
-    let made = Repository::new().with(name, format!("#!/bin/sh\n{script}\n"));
-    let script = made.path().join(name);
-    fs::set_permissions(script, fs::Permissions::from_mode(0o755)).unwrap();
+    stand_ins(&[(name, script)])
+}
+
+/// The same with several of them.
+pub fn stand_ins(programs: &[(&str, &str)]) -> Repository {
+    let mut made = Repository::new();
+    for (name, script) in programs {
+        made = made.with(name, format!("#!/bin/sh\n{script}\n"));
+        let script = made.path().join(name);
+        fs::set_permissions(script, fs::Permissions::from_mode(0o755)).unwrap();
+    }
     made
 }
 

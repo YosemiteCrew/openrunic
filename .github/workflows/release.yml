@@ -4,8 +4,8 @@ name: Release
 # belong to them. RELEASING.md says what has to be done before.
 #
 # Every step looks before it acts. A run that ended half way is started again with the same version, and
-# one for a version that is published already changes nothing. Only an image is never made twice: when its
-# own run broke off after publishing it, the failed jobs of that run are run again.
+# one for a version that is published already changes nothing. That goes for the workflows that this starts
+# as well: what broke off in one of them goes on there, with the image that is published.
 
 on:
   workflow_dispatch:
@@ -165,23 +165,42 @@ jobs:
       # started here, each from the tag, so that it describes the code that was released.
       #
       # Only while one of their files is missing. Those are the last thing either of them does, so when all
-      # are there it has finished, and an image that was published is not built again.
+      # are there it has finished. A run that is still at it is left alone, and one that broke off goes on.
+      # GitHub allows that for 30 days, and not when nothing has failed there. Then a new run looks what is
+      # there and does the rest.
       - name: Start what makes the images and the lists
         run: |
+          # What a workflow makes for a tag, and the input that names the tag to it.
+          make() {
+            local last run status
+            # Only what was started for a release attaches something. The push of a tag starts one as well,
+            # and so does a pull request, whose branch can have the name of the tag.
+            last=$(gh run list --workflow "$1" --branch "$2" --json databaseId,status,event \
+              --jq 'map(select(.event == "workflow_dispatch" or .event == "release")) | first // empty
+                | "\(.databaseId) \(.status)"')
+            read -r run status <<< "$last"
+            if [[ -n $run && $status != completed ]]; then
+              echo "Run $run of $1 is still at $2."
+            elif [[ -n $run ]] && gh run rerun "$run" --failed; then
+              echo "Run $run of $1 goes on with $2 where it broke off."
+            else
+              gh workflow run "$1" --ref "$2" -f "$3=$2"
+              echo "Started $1 for $2."
+            fi
+          }
           for tag in "api-v$VERSION" "web-v$VERSION"; do
+            # One whose upload broke off is not among them.
             files=$(gh release view "$tag" --json assets --jq '.assets[].name')
             # A list is one file as SPDX and one as CycloneDX.
             has_list() { grep -Fxq "$1.spdx.json" <<< "$files" && grep -Fxq "$1.cdx.json" <<< "$files"; }
             if has_list "openrunic-${tag%%-v*}-image"; then
               echo "The image of $tag is published."
             else
-              gh workflow run release-attest.yml --ref "$tag" -f "tag=$tag"
-              echo "Started the image of $tag."
+              make release-attest.yml "$tag" tag
             fi
             if has_list openrunic; then
               echo "The lists of $tag are attached."
             else
-              gh workflow run supply-chain.yml --ref "$tag" -f "release_tag=$tag"
-              echo "Started the lists of $tag."
+              make supply-chain.yml "$tag" release_tag
             fi
           done

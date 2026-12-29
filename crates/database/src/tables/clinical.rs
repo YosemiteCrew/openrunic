@@ -528,13 +528,13 @@ pub struct Observation {
 }
 
 impl Observation {
-    /// The number with everything that can say something else than it: the words, the unit and the code of the laboratory.
-    /// `None` when there is no number.
+    /// The number with everything that can say something else than it: the words, or else what came out as a code, the unit,
+    /// and how the laboratory reads it. `None` when there is no number.
     #[must_use]
     pub fn measured(&self) -> Option<Measured<'_>> {
         Some(Measured {
             number: self.value_number?,
-            words: self.value_text.as_deref(),
+            words: self.value_text.as_deref().or(self.value_code.as_deref()),
             unit: self.unit.as_deref(),
             code: self.interpretation_code.as_deref(),
         })

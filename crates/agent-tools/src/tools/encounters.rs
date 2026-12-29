@@ -360,7 +360,7 @@ fn is_so(row: &Observation) -> bool {
 }
 
 fn observation(row: Observation) -> Card {
-    let (text, unit) = (row.value_text.0, row.unit.0.as_deref());
+    let (text, unit) = (row.value_text.0.or(row.value_code.0), row.unit.0.as_deref());
     let value = match row.value_number.0 {
         // Beside 20 there can be "<20", and then nobody has measured 20.
         Some(number) => {
@@ -375,7 +375,7 @@ fn observation(row: Observation) -> Card {
                 None => number.to_string(),
             })
         }
-        None => text.or(row.value_code.0),
+        None => text,
     };
     let value = value.map(|value| match unit {
         Some(unit) => format!("{value} {unit}"),

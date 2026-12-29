@@ -40,6 +40,6 @@ pub use evaluate::{
 };
 pub use measure::{
     CodedEvent, Criterion, CriterionContext, CriterionResult, MeasureDefinition, MeasureSubject,
-    MeasurementPeriod, NumericEvent,
+    MeasurementPeriod, NumericEvent, Reading,
 };
 pub use measures::{CMS122, CMS165, MEASURES, measure_by_id, value_sets};

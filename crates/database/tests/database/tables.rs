@@ -286,7 +286,7 @@ fn a_value_comes_with_everything_that_stands_beside_its_number() {
         "createdAt": at, "updatedAt": at, "effectiveAt": at,
         "category": "LABORATORY", "status": "FINAL", "abnormalFlag": "NORMAL", "sequence": 0,
         "code": "EXAMPLE", "codeSystem": "http://loinc.org", "display": "Example",
-        "valueNumber": 20, "valueText": "<20", "unit": "mg/dL", "interpretationCode": "L",
+        "unit": "mg/dL", "interpretationCode": "L",
     });
     let measured = Measured {
         number: 20.0,
@@ -294,9 +294,21 @@ fn a_value_comes_with_everything_that_stands_beside_its_number() {
         unit: Some("mg/dL"),
         code: Some("L"),
     };
-    // Words alone are no number.
-    for (number, expected) in [(json!(20), Some(measured)), (json!(null), None)] {
+    let coded = Measured {
+        words: Some("HEM"),
+        ..measured
+    };
+    for (number, words, code, expected) in [
+        (json!(20), json!("<20"), json!(null), Some(measured)),
+        // Somebody can say it with a code. Words say more than that.
+        (json!(20), json!(null), json!("HEM"), Some(coded)),
+        (json!(20), json!("<20"), json!("HEM"), Some(measured)),
+        // Neither of them is a number.
+        (json!(null), json!("<20"), json!("HEM"), None),
+    ] {
         row["valueNumber"] = number;
+        row["valueText"] = words;
+        row["valueCode"] = code;
         let own: Observation = serde_json::from_value(row.clone()).unwrap();
         let theirs: ResultObservation = serde_json::from_value(row.clone()).unwrap();
         assert_eq!(own.measured(), expected);

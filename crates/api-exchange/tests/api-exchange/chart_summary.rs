@@ -1014,6 +1014,38 @@ async fn words_beside_a_number_go_out_when_they_say_something_else() {
     assert_eq!(habits, expected);
 }
 
+/// Somebody can have recorded as a code that the blood was haemolysed. Without it the receiver would rely on the number.
+#[tokio::test]
+async fn a_code_beside_a_number_goes_out_like_words() {
+    let demo = demo().await;
+    let clinician = demo.signed_in_as("clinician");
+    let patient = patient_of_the_clinician(&demo).await;
+    let report: DiagnosticReport = recorded(&demo, patient, report(), json!({})).await;
+    let coded = json!({ "valueNumber": 142, "valueCode": "HEM", "unit": "mg/dL" });
+    let row = with(analyte(&report), coded.clone());
+    demo.insert::<ResultObservation>(&row).await.unwrap();
+    for category in ["VITAL_SIGNS", "SOCIAL_HISTORY"] {
+        let changes = with(coded.clone(), json!({ "category": category }));
+        recorded::<Observation>(&demo, patient, observation(), changes).await;
+    }
+    let (document, _) = received(&clinician, patient).await;
+    let found = |panels: &[ccda::Panel]| -> Vec<_> {
+        let all = panels.iter().flat_map(|panel| panel.observations.clone());
+        all.map(|one| (one.code.display, one.value.unwrap_or_default()))
+            .collect()
+    };
+    let expected = |name: &str, value: &str| vec![(name.to_owned(), value.to_owned())];
+    assert_eq!(
+        found(&document.results),
+        expected("Glucose", "142 (HEM) mg/dL")
+    );
+    assert_eq!(
+        found(&document.vitals),
+        expected("Systolic blood pressure (HEM)", "142")
+    );
+    assert_eq!(document.social_history[0].value.display, "142 (HEM) mg/dL");
+}
+
 /// Another program can send a unit and a flag with a blank beside them. They are codes as well, and no list has those.
 #[tokio::test]
 async fn a_unit_and_a_flag_go_out_without_the_blanks_around_them() {

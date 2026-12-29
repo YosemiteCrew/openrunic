@@ -12,15 +12,36 @@ pub struct CodedEvent {
     pub at: Timestamp,
 }
 
-/// A numeric observation, such as a blood pressure or a lab result.
+/// What is known of a value that somebody has measured.
+///
+/// A number is not always what came out. A test that can go no further says ">14.0", and whoever took
+/// that for 14 would answer for a value nobody has seen. So a reading says what the value can have been,
+/// and each measure decides whether that is enough for an answer.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Reading {
+    /// It is this number.
+    Exactly(f64),
+    /// It is less than this number.
+    Below(f64),
+    /// It is this number or less.
+    AtMost(f64),
+    /// It is this number or more.
+    AtLeast(f64),
+    /// It is more than this number.
+    Above(f64),
+    /// There is a number, and something recorded beside it can take it back: "haemolysed", or a sign
+    /// that contradicts it.
+    Doubtful,
+}
+
+/// An observation that has a number, or should have one: a blood pressure or a lab result.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NumericEvent {
     /// What was measured, and when.
     pub event: CodedEvent,
-    /// The number.
-    pub value: f64,
-    /// The unit it was recorded in. The measures here do not read it: they take a blood pressure to
-    /// be in mmHg and an `HbA1c` to be a percentage.
+    /// What came out. `None` when the test was done and no number came of it.
+    pub value: Option<Reading>,
+    /// The unit of the number, as a code of UCUM or the way people write it.
     pub unit: Option<String>,
 }
 

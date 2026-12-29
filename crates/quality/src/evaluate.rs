@@ -44,7 +44,8 @@ pub struct MeasureReport {
     pub denominator_exception: u32,
     /// Patients who met it.
     pub numerator: u32,
-    /// Patients in the denominator whose record does not contain what the numerator needs.
+    /// Patients in the denominator whose record does not contain what the numerator needs, or only a value
+    /// that leaves the answer open.
     ///
     /// Reported because it is the difference between care that did not happen and care that was not
     /// written down, and a practice works on those two problems in completely different ways. They are

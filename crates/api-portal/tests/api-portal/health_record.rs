@@ -374,46 +374,57 @@ async fn the_latest_comes_first_and_a_day_that_is_not_known_is_when_it_was_told(
     }
 }
 
+/// What a patient reads of numbers with these things recorded beside them, in the same order.
+async fn read_with(number: u8, said: impl IntoIterator<Item = &Value>) -> Vec<ResultAnswer> {
+    let demo = Demo::new(routes()).await.unwrap();
+    let (id, own) = patient(&demo).await;
+    for (hour, said) in (1..).zip(said) {
+        let mut row = haemoglobin();
+        row["valueNumber"] = json!(number);
+        row["effectiveAt"] = json!(moment(SignedDuration::from_hours(-hour)));
+        for (field, value) in said.as_object().unwrap() {
+            row[field] = value.clone();
+        }
+        add::<Observation>(&demo, id, row).await;
+    }
+    let answer = own.get(path::HEALTH_RECORD).await;
+    answer.json::<HealthRecordAnswer>().unwrap().results
+}
+
 /// Whoever reads only the number takes "<20" for 20, which nobody has measured.
 #[tokio::test]
 async fn what_was_written_beside_a_number_is_said_when_it_says_something_else() {
-    let demo = Demo::new(routes()).await.unwrap();
-    let (id, own) = patient(&demo).await;
     let cases = [
-        (json!("<20"), "H", Some("<20")),
-        (json!("haemolysed"), "H", Some("haemolysed")),
-        (json!(" 20.0 "), "H", None),
-        (json!("20 g/dL"), "H", None),
-        (json!(" "), "H", None),
-        (Value::Null, "H", None),
+        (json!({ "valueText": "<20" }), Some("<20")),
+        (json!({ "valueText": "haemolysed" }), Some("haemolysed")),
+        // Somebody can have recorded that as a code.
+        (json!({ "valueCode": "HEM" }), Some("HEM")),
+        (json!({ "valueText": " 20.0 " }), None),
+        (json!({ "valueText": "20 g/dL" }), None),
+        (json!({ "valueText": " " }), None),
+        (json!({}), None),
         // The laboratory can say it with its code alone,
-        (Value::Null, ">", Some(">20")),
+        (json!({ "interpretationCode": ">" }), Some(">20")),
         // and also beside words that say something else.
-        (json!("haemolysed"), ">", Some(">20, haemolysed")),
-        (json!("<20"), ">", Some(">20, <20")),
+        (
+            json!({ "valueText": "haemolysed", "interpretationCode": ">" }),
+            Some(">20, haemolysed"),
+        ),
+        (
+            json!({ "valueText": "<20", "interpretationCode": ">" }),
+            Some(">20, <20"),
+        ),
     ];
-    for (hour, (text, code, _)) in (1..).zip(&cases) {
-        let mut row = haemoglobin();
-        row["valueNumber"] = json!(20);
-        row["valueText"] = text.clone();
-        row["interpretationCode"] = json!(code);
-        row["effectiveAt"] = json!(moment(SignedDuration::from_hours(-hour)));
-        add::<Observation>(&demo, id, row).await;
-    }
-    let answer: HealthRecordAnswer = own.get(path::HEALTH_RECORD).await.json().unwrap();
-    let found = answer.results.iter();
-    let found: Vec<_> = found
-        .map(|one| (one.value, one.written.as_deref()))
-        .collect();
-    assert_eq!(found, cases.map(|(_, _, written)| (20.0, written)));
+    let found = read_with(20, cases.iter().map(|(said, _)| said)).await;
+    let found = found.iter().map(|one| (one.value, one.written.as_deref()));
+    let found: Vec<_> = found.collect();
+    assert_eq!(found, cases.map(|(_, written)| (20.0, written)));
 }
 
 /// ">16" beside 16 is not a value of 16, which would be as expected. A patient reads the word for it first.
 #[tokio::test]
 async fn whether_a_value_is_as_expected_depends_on_what_is_written_beside_it() {
     use RangeState::{InRange, OutOfRange, Unknown};
-    let demo = Demo::new(routes()).await.unwrap();
-    let (id, own) = patient(&demo).await;
     // It is as expected from 12 to 16.
     let cases = [
         (json!({ "valueText": "16 g/dL" }), InRange),
@@ -447,16 +458,7 @@ async fn whether_a_value_is_as_expected_depends_on_what_is_written_beside_it() {
         ),
         (json!({ "interpretationCode": "HU" }), OutOfRange),
     ];
-    for (hour, (said, _)) in (1..).zip(&cases) {
-        let mut row = haemoglobin();
-        row["valueNumber"] = json!(16);
-        row["effectiveAt"] = json!(moment(SignedDuration::from_hours(-hour)));
-        for (field, value) in said.as_object().unwrap() {
-            row[field] = value.clone();
-        }
-        add::<Observation>(&demo, id, row).await;
-    }
-    let answer: HealthRecordAnswer = own.get(path::HEALTH_RECORD).await.json().unwrap();
-    let found: Vec<_> = answer.results.iter().map(|one| one.range).collect();
+    let found = read_with(16, cases.iter().map(|(said, _)| said)).await;
+    let found: Vec<_> = found.iter().map(|one| one.range).collect();
     assert_eq!(found, cases.map(|(_, range)| range));
 }

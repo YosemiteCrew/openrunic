@@ -506,7 +506,7 @@ const SETTLED: [ObservationStatus; 3] = [
 ];
 
 /// A number as a person writes it, or else the words, or else yes or no, or else the code. What stands beside a number goes
-/// out as well, and it can come from how the laboratory reads it.
+/// out as well: the words, or else the code. It can come from how the laboratory reads it, too.
 fn value(
     number: Option<f64>,
     unit: Option<&str>,
@@ -522,7 +522,7 @@ fn value(
     };
     let measured = Measured {
         number,
-        words: text.as_deref(),
+        words: text.as_deref().or(code.as_deref()),
         unit,
         code: read_as,
     };
@@ -674,6 +674,7 @@ async fn vitals(caller: &mut Caller, theirs: &Filter) -> Result<Vec<ccda::Panel>
         {
             row.display = remarked(&row.display, &words);
             row.value_text = None;
+            row.value_code = None;
         }
     }
     Ok(rounds(&measured, "Vital signs"))

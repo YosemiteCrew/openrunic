@@ -69,7 +69,7 @@ pub struct Outcome {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1, max = 256))]
     pub value_text: Option<String>,
-    /// What came out, as a code.
+    /// What came out, as a code. Beside a number it counts like words, when there are none.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1, max = 64))]
     pub value_code: Option<String>,

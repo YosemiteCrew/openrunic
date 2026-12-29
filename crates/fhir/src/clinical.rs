@@ -283,9 +283,10 @@ pub fn immunization(row: &Immunization) -> Value {
 /// A measurement, an answer or a finding.
 ///
 /// FHIR has room for one value. Of a number, a code and a yes or no the first is taken, and words that
-/// came with it go into the note. When they say on which side of the number the value is, as "<20" does, or the code of the
-/// laboratory says it, the number says so as well. A program reads the number, and nobody has measured 20. When a sign does
-/// not go with the number or with the code, the value is not known, and everything that was recorded is in the note.
+/// came with it go into the note. When there are none, the code beside a number does, because it can take the number back.
+/// When they say on which side of the number the value is, as "<20" does, or the code of the laboratory says it, the number
+/// says so as well. A program reads the number, and nobody has measured 20. When a sign does not go with the number or with
+/// the code, the value is not known, and everything that was recorded is in the note.
 ///
 /// Left out are the LOINC code that is kept a second time to search by, and the form that a value was
 /// filled in on.
@@ -316,7 +317,7 @@ pub fn observation(row: &Observation) -> Value {
             } else {
                 // The four signs that there are here are the four that FHIR knows.
                 let value = compared(measured.number, measured.sign(), &row.unit);
-                ("valueQuantity", value, words)
+                ("valueQuantity", value, json!(measured.words))
             }
         }
         (_, Some(code), _) => ("valueCodeableConcept", concept("", code), words),

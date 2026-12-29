@@ -8,7 +8,7 @@ use std::{borrow::Cow, cmp::Ordering};
 pub struct Measured<'a> {
     /// The number.
     pub number: f64,
-    /// What was written for it: ">500", "haemolysed".
+    /// What was written for it: ">500", "haemolysed". Without words a code can stand here that somebody has recorded for it.
     pub words: Option<&'a str>,
     /// Its unit, as a code or the way people write it.
     pub unit: Option<&'a str>,
@@ -95,6 +95,17 @@ impl<'a> Measured<'a> {
         self.has_a_written_sign() && self.sign().is_none()
     }
 
+    /// Whether the number can be taken at its word, with the sign that goes with it. Any other words can take it back, such as
+    /// "haemolysed". So do the codes for a test that has failed: `AC` and `TOX` because of what was in the sample, and `QCF`
+    /// because it did not pass its own check.
+    #[must_use]
+    pub fn is_sound(&self) -> bool {
+        let sign = self.sign();
+        let is_all_said =
+            self.other_words().is_none() || sign.is_some() && self.written_sign() == sign;
+        is_all_said && !matches!(self.code(), Some("AC" | "QCF" | "TOX"))
+    }
+
     /// Whether the value is below its limits, within them or above them. The limits are normal themselves. `None` when there
     /// are none, and when nobody can tell.
     ///
@@ -103,9 +114,8 @@ impl<'a> Measured<'a> {
     /// and 10. An osmolal gap can be below zero, and what is normal does not say of what else that is true. Where only a
     /// highest limit is recorded, "<5" is within it.
     ///
-    /// Any other words can take back what the number says, such as "haemolysed". So do the codes for a test that has failed:
-    /// `AC` and `TOX` because of what was in the sample, and `QCF` because it did not pass its own check. None of them lets
-    /// the number be within its limits. One that is outside of them stays there, because that makes somebody look.
+    /// A number that is not [sound](Self::is_sound) is never within its limits. One that is outside of them stays there,
+    /// because that makes somebody look.
     #[must_use]
     pub fn place(&self, (low, high): (Option<f64>, Option<f64>)) -> Option<Ordering> {
         let sign = self.sign();
@@ -123,11 +133,8 @@ impl<'a> Measured<'a> {
             return Some(Ordering::Less);
         }
         let has_limits = low.is_some() || high.is_some();
-        let is_all_said =
-            self.other_words().is_none() || sign.is_some() && self.written_sign() == sign;
-        let has_failed = matches!(self.code(), Some("AC" | "QCF" | "TOX"));
         let is_within = from <= least && most <= to;
-        (has_limits && is_all_said && !has_failed && is_within).then_some(Ordering::Equal)
+        (has_limits && is_within && self.is_sound()).then_some(Ordering::Equal)
     }
 }
 

@@ -18,7 +18,7 @@ use openrunic_database::{
         registration::Document,
     },
 };
-use openrunic_schema::{Day, Instant, Measured};
+use openrunic_schema::{Day, Instant};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -370,8 +370,7 @@ fn result(row: Observation) -> Option<ResultAnswer> {
     let (value, unit) = (measured.number, measured.unit?.to_owned());
     let expected = (row.reference_low, row.reference_high);
     let written = measured.beside().map(Cow::into_owned);
-    let words = measured.words.or(row.value_code.as_deref());
-    let place = Measured { words, ..measured }.place(expected);
+    let place = measured.place(expected);
     Some(ResultAnswer {
         id: row.id,
         plain: None,

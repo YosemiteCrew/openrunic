@@ -420,6 +420,10 @@ async fn an_observation_shows_what_was_measured_as_it_is_stored() {
             ),
             Some("20 mmHg"),
         ),
+        (
+            with(blood_pressure(), json!({ "valueCode": "MOVED" })),
+            Some("138 (MOVED) mmHg"),
+        ),
         // Written out, because an exponent is easily overlooked.
         (
             with(blood_pressure(), json!({ "valueNumber": 1e-7 })),

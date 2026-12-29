@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use jiff::SignedDuration;
 
 use crate::evaluate::{age_at, has_coded_event};
-use crate::measure::{CriterionContext, CriterionResult, MeasureDefinition};
+use crate::measure::{CriterionContext, CriterionResult, MeasureDefinition, Reading};
 
 /// Every value set a measure here reads, by canonical URL. None is defined here.
 ///
@@ -99,23 +99,83 @@ fn comfort_care(context: &CriterionContext<'_>) -> bool {
         .any(|url| has_coded_event(&context.subject.procedures, url, context))
 }
 
-/// The lowest reading of each day of the period that has one, by the number of the day.
+/// The readings of each day of the period on which there was a measurement, by the number of the day.
 ///
-/// The specifications ask about a day rather than about one reading: a blood pressure taken again
-/// because the first was high is one answer, and the lowest of the day is it. Days are counted from
-/// the instant the period starts, so a period that starts at the practice's midnight has the
-/// practice's days. In summer they begin at one in the morning, when nobody is measured.
-fn lowest_by_day(value_set_url: &str, context: &CriterionContext<'_>) -> BTreeMap<i64, f64> {
-    let mut days = BTreeMap::new();
-    for reading in &context.subject.observations {
-        let event = &reading.event;
+/// Days are counted from the instant the period starts, so a period that starts at the practice's
+/// midnight has the practice's days. In summer they begin at one in the morning, when nobody is
+/// measured.
+///
+/// A day on which no number came out is there, without a reading. A number in another unit is not one
+/// to compare with a limit: 24 kPa are 180 mmHg.
+fn by_day(
+    value_set_url: &str,
+    is_unit: fn(&str) -> bool,
+    context: &CriterionContext<'_>,
+) -> BTreeMap<i64, Vec<Reading>> {
+    let mut days = BTreeMap::<_, Vec<_>>::new();
+    for measured in &context.subject.observations {
+        let event = &measured.event;
         if context.period.contains(event.at) && (context.in_value_set)(value_set_url, event) {
             let day = (event.at - context.period.start).as_hours() / 24;
-            let lowest = days.entry(day).or_insert(reading.value);
-            *lowest = reading.value.min(*lowest);
+            let has_unit = measured.unit.as_deref().is_some_and(is_unit);
+            let judged = |reading| if has_unit { reading } else { Reading::Doubtful };
+            days.entry(day)
+                .or_default()
+                .extend(measured.value.map(judged));
         }
     }
     days
+}
+
+/// Whether the lowest reading of a day is low enough. `None` when nobody can tell.
+///
+/// The specifications ask about a day rather than about one reading: a blood pressure taken again
+/// because the first was high is one answer, and the lowest of the day is it. So one that is low enough
+/// decides, and it takes all of them to say no.
+fn is_low(readings: &[Reading], is_low_enough: impl Fn(Reading) -> Option<bool>) -> Option<bool> {
+    let said: Vec<_> = readings.iter().copied().map(is_low_enough).collect();
+    if said.contains(&Some(true)) {
+        return Some(true);
+    }
+    (!said.is_empty() && !said.contains(&None)).then_some(false)
+}
+
+/// Whether a blood pressure is under its limit.
+///
+/// The specification takes no ranges and wants a distinct number for each half, so "<120" does not show
+/// that a pressure is under control. ">200" shows that it is not.
+fn is_under(limit: f64, pressure: Reading) -> Option<bool> {
+    match pressure {
+        Reading::Exactly(number) => Some(number < limit),
+        Reading::AtLeast(least) | Reading::Above(least) if least >= limit => Some(false),
+        _ => None,
+    }
+}
+
+/// Whether an `HbA1c` is 9% or less.
+///
+/// The specification says nothing about ranges. One answers the question when there is no other answer
+/// in it: ">14.0" is above 9%, "<4.0" is not, and ">8" can be either.
+fn is_nine_or_less(percent: Reading) -> Option<bool> {
+    const LIMIT: f64 = 9.0;
+    match percent {
+        Reading::Exactly(number) => Some(number <= LIMIT),
+        Reading::Below(most) | Reading::AtMost(most) if most <= LIMIT => Some(true),
+        Reading::AtLeast(least) if least > LIMIT => Some(false),
+        Reading::Above(least) if least >= LIMIT => Some(false),
+        _ => None,
+    }
+}
+
+/// `mm[Hg]` in UCUM, and "mmHg" or "mm Hg" the way people write it.
+fn is_mmhg(unit: &str) -> bool {
+    let letters: String = unit.chars().filter(char::is_ascii_alphabetic).collect();
+    letters.eq_ignore_ascii_case("mmhg")
+}
+
+/// `%`, and what laboratories write behind it: `%{HemoglobinA1C}`, "% of total Hgb".
+fn is_per_cent(unit: &str) -> bool {
+    unit.contains('%')
 }
 
 /// CMS165: Controlling High Blood Pressure.
@@ -133,7 +193,8 @@ fn lowest_by_day(value_set_url: &str, context: &CriterionContext<'_>) -> BTreeMa
 /// lowest of each on it. A systolic from November and a diastolic from March are not a blood pressure
 /// anybody had.
 ///
-/// A patient with no blood pressure recorded is `Unknown`, never `Met`.
+/// A patient with no blood pressure recorded is `Unknown`, never `Met`. Neither is one whose most recent
+/// blood pressure leaves open what it was, whatever an earlier one says.
 pub const CMS165: MeasureDefinition = MeasureDefinition {
     id: "CMS165",
     title: "Controlling High Blood Pressure",
@@ -160,15 +221,24 @@ pub const CMS165: MeasureDefinition = MeasureDefinition {
     denominator_exception: None,
     numerator: |context| {
         // Both halves are needed. A systolic of 128 with no diastolic recorded is not a controlled
-        // blood pressure; it is half a blood pressure.
-        let diastolic = lowest_by_day(vs::DIASTOLIC_BLOOD_PRESSURE, context);
-        lowest_by_day(vs::SYSTOLIC_BLOOD_PRESSURE, context)
-            .iter()
-            .rev()
-            .find_map(|(day, systolic)| Some((systolic, diastolic.get(day)?)))
-            .map_or(CriterionResult::Unknown, |(systolic, diastolic)| {
-                (*systolic < 140.0 && *diastolic < 90.0).into()
-            })
+        // blood pressure; it is half a blood pressure. One that was refused is none at all.
+        let [systolic, mut diastolic] = [vs::SYSTOLIC_BLOOD_PRESSURE, vs::DIASTOLIC_BLOOD_PRESSURE]
+            .map(|half| {
+                let mut days = by_day(half, is_mmhg, context);
+                days.retain(|_, readings| !readings.is_empty());
+                days
+            });
+        let mut days = systolic.into_iter().rev();
+        let last = days.find_map(|(day, systolic)| Some((systolic, diastolic.remove(&day)?)));
+        let (systolic, diastolic) = last.unwrap_or_default();
+        match [
+            is_low(&systolic, |pressure| is_under(140.0, pressure)),
+            is_low(&diastolic, |pressure| is_under(90.0, pressure)),
+        ] {
+            [Some(true), Some(true)] => CriterionResult::Met,
+            halves if halves.contains(&Some(false)) => CriterionResult::NotMet,
+            _ => CriterionResult::Unknown,
+        }
     },
     unknown_counts_as_met: false,
 };
@@ -182,7 +252,8 @@ pub const CMS165: MeasureDefinition = MeasureDefinition {
 /// control. That is the opposite of the usual rule in this crate and it is deliberate in the
 /// specification: a year with no test is a year of unmonitored diabetes. The numerator answers
 /// `Unknown` and the measure sets `unknown_counts_as_met`, which is what also reports the patient as
-/// untested.
+/// untested. So it does when the most recent test has no result, or one that can be on either side of
+/// 9%: the specification looks at that test and not at the one before it.
 pub const CMS122: MeasureDefinition = MeasureDefinition {
     id: "CMS122",
     title: "Diabetes: Glycemic Status Assessment Greater Than 9%",
@@ -200,11 +271,10 @@ pub const CMS122: MeasureDefinition = MeasureDefinition {
     denominator_exclusion: Some(|context| comfort_care(context).into()),
     denominator_exception: None,
     numerator: |context| {
-        lowest_by_day(vs::HBA1C_LABORATORY_TEST, context)
+        by_day(vs::HBA1C_LABORATORY_TEST, is_per_cent, context)
             .last_key_value()
-            .map_or(CriterionResult::Unknown, |(_, percent)| {
-                (*percent > 9.0).into()
-            })
+            .and_then(|(_, results)| is_low(results, is_nine_or_less))
+            .map_or(CriterionResult::Unknown, |is_low| (!is_low).into())
     },
     unknown_counts_as_met: true,
 };

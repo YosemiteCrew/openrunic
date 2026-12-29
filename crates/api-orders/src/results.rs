@@ -182,7 +182,7 @@ pub struct NewAnalyte {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1, max = 256))]
     pub value_text: Option<String>,
-    /// What came out, as a code.
+    /// What came out, as a code. Beside a number it counts like words, when there are none.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1, max = 64))]
     pub value_code: Option<String>,
@@ -439,10 +439,8 @@ fn is_out(analyte: &ResultObservation) -> bool {
 
 /// Where a value is, compared with its limits, when that can be told.
 fn place(analyte: &ResultObservation) -> Option<Ordering> {
-    let measured = analyte.measured()?;
-    let words = measured.words.or(analyte.value_code.as_deref());
-    let measured = Measured { words, ..measured };
-    measured.place((analyte.reference_low, analyte.reference_high))
+    let limits = (analyte.reference_low, analyte.reference_high);
+    analyte.measured()?.place(limits)
 }
 
 /// How far from normal a value is by its flag, by the code of the laboratory and by where it is, compared with its limits.

@@ -33,7 +33,7 @@ use openrunic_database::{
 use openrunic_fhir::system::{APPOINTMENT_TYPE, LOINC};
 use openrunic_quality::{
     CodedEvent, EvaluateOptions, MEASURES, MeasureDefinition, MeasureReport, MeasureSubject,
-    MeasurementPeriod, NumericEvent, evaluate_measure, measure_by_id,
+    MeasurementPeriod, NumericEvent, Reading, evaluate_measure, measure_by_id,
 };
 use openrunic_schema::{Day, Instant, Issue, Measured, read};
 use openrunic_terminology::{Concept, Rule, ValueSet as Definition};
@@ -119,8 +119,8 @@ pub struct ReportAnswer {
     pub denominator_exception: u32,
     /// How many of those it counts are what it looks for.
     pub numerator: u32,
-    /// How many have nothing in their chart that would say so. They count against the practice, because
-    /// a result that nobody wrote down is not a result.
+    /// How many have nothing in their chart that would say so, or only a value that leaves it open. They
+    /// count against the practice, because a result that nobody wrote down is not a result.
     pub numerator_unknown: u32,
     /// The share, from 0 to 1. There is none when nobody is counted.
     pub performance_rate: Option<f64>,
@@ -163,7 +163,8 @@ pub(crate) fn routes() -> Vec<Route> {
                 description: "Answers 409 when the deployment has not loaded the value sets the measure \
                     reads, naming them, rather than computing a rate from a partial code list. \
                     `numeratorUnknown` counts patients whose record does not contain what the numerator \
-                    needs; they count against the rate, because an unrecorded result is not a result.",
+                    needs, or only a value that leaves it open; they count against the rate, because an \
+                    unrecorded result is not a result.",
                 answers: &[
                     (200, "The report."),
                     (400, "The request was malformed."),
@@ -407,8 +408,8 @@ async fn subjects(
 
 /// What a measure has to know about some patients.
 ///
-/// What did not happen, and what somebody took back, is never a part of it. Whoever evaluates the measure
-/// sees a code and a moment and could not tell.
+/// What did not happen, what is not final yet, and what somebody took back is never a part of it. Whoever
+/// evaluates the measure sees a code and a moment and could not tell.
 struct Wanted<'a> {
     charts: Vec<Uuid>,
     codes: &'a Codes,
@@ -459,7 +460,8 @@ impl Wanted<'_> {
         .await
     }
 
-    /// Whatever was measured and is a number, by the practice itself or by a laboratory.
+    /// Whatever was measured, by the practice itself or by a laboratory. A test without a number is there as well: that it
+    /// was done and nobody knows what came out is an answer to some measures.
     async fn observations(
         &self,
         caller: &mut Caller,
@@ -478,7 +480,7 @@ impl Wanted<'_> {
     ) -> Result<HashMap<Uuid, Vec<NumericEvent>>, Problem> {
         let filter = self.has_code("codeSystem", "code");
         self.read(caller, self.measured(filter), |row: Observation| {
-            let value = row.measured().and_then(known)?;
+            let value = row.measured().map(known);
             let event = CodedEvent {
                 system: row.code_system,
                 code: row.code,
@@ -511,7 +513,7 @@ impl Wanted<'_> {
             ])
             .whose::<DiagnosticReport>("diagnosticReportId", standing);
         self.read(caller, self.measured(filter), |row: ResultObservation| {
-            let value = row.measured().and_then(known);
+            let value = row.measured().map(known);
             let under = |system, code| CodedEvent {
                 system,
                 code,
@@ -519,13 +521,13 @@ impl Wanted<'_> {
             };
             let loinc = row.loinc_code.map(|code| under(LOINC.to_owned(), code));
             let events = [Some(under(row.code_system, row.code)), loinc].into_iter();
-            events.flatten().filter_map(move |event| {
+            events.flatten().map(move |event| {
                 let event = NumericEvent {
                     event,
-                    value: value?,
+                    value,
                     unit: row.unit.clone(),
                 };
-                Some((row.patient_id, event))
+                (row.patient_id, event)
             })
         })
         .await
@@ -561,10 +563,11 @@ impl Wanted<'_> {
         Filter::default().either(self.codes.values().flatten().map(of_system))
     }
 
-    /// What was measured during the period, and is not taken back.
+    /// What was measured during the period and stands. A preliminary result can still become another one, and the
+    /// specifications wait for the final one.
     fn measured(&self, filter: Filter) -> Filter {
-        use ObservationStatus::{Cancelled, EnteredInError};
-        let filter = filter.is_none_of("status", [Cancelled, EnteredInError]);
+        use ObservationStatus::{Amended, Corrected, Final};
+        let filter = filter.is_one_of("status", [Final, Amended, Corrected]);
         self.during(filter, "effectiveAt")
     }
 
@@ -594,9 +597,17 @@ impl Wanted<'_> {
     }
 }
 
-/// The number that was measured. When a sign beside it contradicts it, nobody knows what was measured, and nothing counts.
-fn known(measured: Measured<'_>) -> Option<f64> {
-    (!measured.is_unsettled()).then_some(measured.number)
+/// What is known of the value that was measured.
+fn known(measured: Measured<'_>) -> Reading {
+    let number = measured.number;
+    match measured.sign() {
+        _ if !measured.is_sound() => Reading::Doubtful,
+        None => Reading::Exactly(number),
+        Some("<") => Reading::Below(number),
+        Some("<=") => Reading::AtMost(number),
+        Some(">=") => Reading::AtLeast(number),
+        Some(_) => Reading::Above(number),
+    }
 }
 
 /// The moment a day begins.

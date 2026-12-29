@@ -422,29 +422,40 @@ async fn what_was_taken_back_does_not_count() {
     assert_eq!(measured.counted().await, [2, 0, 0, 2]);
 }
 
-/// With "<90" beside 100 nobody knows whether it was 100 or something below 90.
+/// What is recorded with a number is a part of it: the sign, a remark, the unit, and whether it is final. Only a number
+/// that stands by itself shows a pressure that is under control.
 #[tokio::test]
-async fn a_reading_that_its_own_sign_contradicts_does_not_count() {
+async fn a_blood_pressure_counts_with_all_that_is_recorded_with_it() {
     let measured = Measured::new().await;
-    for (words, expected) in [
-        ("<90", [1, 0, 0, 1]),
-        // One that goes with the number, and any other words, leave it as it is.
-        ("<100", [2, 0, 1, 1]),
-        ("seated", [3, 0, 2, 1]),
+    // How many more are under control, and of how many more nobody knows it.
+    let (under_control, too_high, unknown) = ([1, 0], [0, 0], [0, 1]);
+    for (value, different, expected) in [
+        (100, json!({ "valueText": "100 mmHg" }), under_control),
+        (100, json!({ "status": "AMENDED" }), under_control),
+        (100, json!({ "status": "PRELIMINARY" }), unknown),
+        (100, json!({ "status": "REGISTERED" }), unknown),
+        (100, json!({ "valueText": "<100" }), unknown),
+        (100, json!({ "valueText": "<90" }), unknown),
+        (100, json!({ "valueText": "the cuff slipped" }), unknown),
+        (200, json!({ "valueText": ">200" }), too_high),
+        (24, json!({ "unit": "kPa" }), unknown),
+        (
+            100,
+            json!({ "valueNumber": null, "valueText": "refused" }),
+            unknown,
+        ),
     ] {
+        let [counted, _, numerator, nothing_known] = measured.counted().await;
         let patient = measured.patient().await;
         measured.diagnosis(patient, json!({})).await;
         measured.visit(patient, json!({})).await;
-        for (code, value) in [("SBP", 100), ("DBP", 70)] {
-            let said = if code == "SBP" {
-                json!(words)
-            } else {
-                json!(null)
-            };
-            let said = json!({ "valueText": said });
-            measured.reading(patient, code, value, said).await;
-        }
-        assert_eq!(measured.counted().await, expected, "{words}");
+        let case = format!("{value} {different}");
+        measured.reading(patient, "SBP", value, different).await;
+        measured.reading(patient, "DBP", 70, json!({})).await;
+        let after = measured.counted().await;
+        assert_eq!(after[0] - counted, 1, "{case}");
+        let more = [after[2] - numerator, after[3] - nothing_known];
+        assert_eq!(more, expected, "{case}");
     }
 }
 
@@ -522,6 +533,8 @@ async fn what_a_laboratory_has_found_counts_like_a_reading_of_the_practice() {
     let own_code = json!({ "code": "GLY", "codeSystem": SYSTEM });
     let with_loinc = with(own_code.clone(), json!({ "loincCode": "EXAMPLE-A1C" }));
     let state = |status: &str| json!({ "status": status });
+    let beside = |words: &str| json!({ "valueText": words });
+    let coded = |code: &str| json!({ "interpretationCode": code });
     // How many more are out of control, and of how many of those nobody knows it.
     let (under_control, out_of_control, unknown) = ([0, 0], [1, 0], [1, 1]);
     for (value, report, analyte, expected) in [
@@ -530,30 +543,30 @@ async fn what_a_laboratory_has_found_counts_like_a_reading_of_the_practice() {
         (6.4, nothing(), with_loinc, under_control),
         (6.4, nothing(), own_code, unknown),
         (6.4, state("CORRECTED"), state("CORRECTED"), under_control),
+        (6.4, nothing(), state("AMENDED"), under_control),
         (6.4, state("CANCELLED"), nothing(), unknown),
         (6.4, state("ENTERED_IN_ERROR"), nothing(), unknown),
         (6.4, nothing(), state("CANCELLED"), unknown),
         (6.4, nothing(), state("ENTERED_IN_ERROR"), unknown),
-        // A sign that contradicts the number leaves open what was measured. Any other words do not.
-        (6.4, nothing(), json!({ "valueText": "<4" }), unknown),
-        (
-            14.0,
-            nothing(),
-            json!({ "valueText": "<14", "interpretationCode": ">" }),
-            unknown,
-        ),
-        (
-            14.0,
-            nothing(),
-            json!({ "valueText": ">14" }),
-            out_of_control,
-        ),
-        (
-            6.4,
-            nothing(),
-            json!({ "valueText": "haemolysed" }),
-            under_control,
-        ),
+        // What is not final can still become something else.
+        (6.4, nothing(), state("PRELIMINARY"), unknown),
+        (6.4, nothing(), state("REGISTERED"), unknown),
+        // A sign says what the value can have been. The limit is 9, and one that is 9 is not above it.
+        (14.0, nothing(), beside(">14"), out_of_control),
+        (9.0, nothing(), beside(">9"), out_of_control),
+        (9.0, nothing(), beside("≥9"), unknown),
+        (8.0, nothing(), beside(">8.0"), unknown),
+        (4.0, nothing(), beside("<4.0"), under_control),
+        (9.0, nothing(), beside("≤9"), under_control),
+        (12.0, nothing(), beside("<=12"), unknown),
+        (14.0, nothing(), coded(">"), out_of_control),
+        // Nobody knows what was measured when a remark or a failed test takes the number back, or a sign contradicts it.
+        (6.4, nothing(), beside("haemolysed"), unknown),
+        (6.4, nothing(), json!({ "valueCode": "HEM" }), unknown),
+        (6.4, nothing(), coded("QCF"), unknown),
+        (6.4, nothing(), beside("<4"), unknown),
+        (14.0, nothing(), with(beside("<14"), coded(">")), unknown),
+        (46.0, nothing(), json!({ "unit": "mmol/mol" }), unknown),
         (
             6.4,
             nothing(),
@@ -589,7 +602,7 @@ async fn what_a_laboratory_has_found_counts_like_a_reading_of_the_practice() {
         measured.visit(patient, json!({})).await;
         let at = |hour: &str| json!({ "effectiveAt": format!("2026-{hour}:00:00Z") });
         let (value, hour) = own;
-        let here = with(at(hour), json!({ "codeSystem": LOINC }));
+        let here = with(at(hour), json!({ "codeSystem": LOINC, "unit": "%" }));
         measured.reading(patient, "EXAMPLE-A1C", value, here).await;
         let (value, hour) = laboratory;
         measured.result(patient, value, nothing(), at(hour)).await;
@@ -600,6 +613,22 @@ async fn what_a_laboratory_has_found_counts_like_a_reading_of_the_practice() {
             "{own:?} here and {laboratory:?} there"
         );
     }
+
+    // So does the most recent test when no number came of it.
+    let before = measured.report("CMS122").await;
+    let patient = measured.patient().await;
+    measured.diagnosis(patient, json!({ "code": "DM" })).await;
+    measured.visit(patient, json!({})).await;
+    let earlier = json!({ "effectiveAt": "2026-05-01T09:00:00Z" });
+    measured.result(patient, 6.4, nothing(), earlier).await;
+    let spoilt = with(beside("not enough blood"), json!({ "valueNumber": null }));
+    measured.result(patient, 6.4, nothing(), spoilt).await;
+    let after = measured.report("CMS122").await;
+    let more = [
+        after.numerator - before.numerator,
+        after.numerator_unknown - before.numerator_unknown,
+    ];
+    assert_eq!(more, unknown);
 }
 
 /// A code that is left out is a patient who is not counted, and nobody would notice. So a rule is

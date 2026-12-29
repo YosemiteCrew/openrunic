@@ -55,7 +55,8 @@ to the API, which declares each search parameter next to the code that answers i
    and goes out as that day, without a time. The record has a day for each of them, so a death that comes in with only its
    year or month is kept, and goes out, as the first day of it. A value of which is only known that it is below 20 has `<` as its
    comparator, because nobody has measured 20. When a sign contradicts the number or the code of the laboratory, such as "<2"
-   beside 5, there is no value. `dataAbsentReason` says `unknown`, and the note has everything that was recorded.
+   beside 5, there is no value. `dataAbsentReason` says `unknown`, and the note has everything that was recorded. Other words
+   beside a number go into the note as well, or its `valueCode` when it has none.
 9. **No terminology comes with it.** `src/system.rs` has the names of code systems and nothing that is
    in them.
 

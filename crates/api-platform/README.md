@@ -129,13 +129,13 @@ in use.
 is up to the measure, and never to who has measured it. A laboratory that uses codes of its own sends the LOINC code
 beside them, or nobody knows what it has measured.
 
-**What did not happen and what was taken back does not count.** Those are diagnoses that were refuted,
-visits that were called off or that nobody came to, readings that were cancelled, everything in a report that
-was, procedures that were not done, and whatever was entered by mistake. A visit that is only booked counts,
-because not every practice marks who has arrived.
+**What did not happen, what is not final and what was taken back does not count.** Those are diagnoses that were refuted,
+visits that were called off or that nobody came to, readings that are registered or preliminary or were cancelled,
+everything in a report that was, procedures that were not done, and whatever was entered by mistake. A visit that is only
+booked counts, because not every practice marks who has arrived.
 
-**A number that its own sign contradicts does not count.** With "<2" beside 5 nobody knows what was measured. A sign that
-goes with its number takes nothing away: ">14" is counted as 14.
+**A value comes with everything that was recorded beside it:** its sign, a remark, the code of a failed test and its unit.
+A test without a number comes as well. What each of them proves is up to the measure.
 
 **A diagnosis without a first day counts from when it was written down,** and not from when the row was
 made. The rows of a practice that brought its charts along are all from one weekend.

@@ -8,8 +8,9 @@ use std::collections::HashSet;
 use jiff::Timestamp;
 use openrunic_quality::{
     CMS122, CMS165, CodedEvent, CriterionResult, EvaluateOptions, MEASURES, MeasureDefinition,
-    MeasureReport, MeasureSubject, MeasureUnavailable, MeasurementPeriod, NumericEvent, age_at,
-    evaluate_measure, measure_by_id, value_sets as vs,
+    MeasureReport, MeasureSubject, MeasureUnavailable, MeasurementPeriod, NumericEvent,
+    Reading::{self, Above, AtLeast, AtMost, Below, Doubtful, Exactly},
+    age_at, evaluate_measure, measure_by_id, value_sets as vs,
 };
 
 const SYSTEM: &str = "http://example.invalid/codes";
@@ -59,15 +60,21 @@ fn coded(code: &str) -> CodedEvent {
     coded_on(code, "2026-06-01")
 }
 
-fn reading_at(code: &str, value: f64, instant: &str) -> NumericEvent {
+/// What came out of a measurement, in the unit of its limit. `None` for one without a number.
+fn measured(code: &str, value: impl Into<Option<Reading>>, instant: &str) -> NumericEvent {
+    let unit = if code == "A1C" { "%" } else { "mm[Hg]" };
     NumericEvent {
         event: CodedEvent {
             at: at(instant),
             ..coded(code)
         },
-        value,
-        unit: None,
+        value: value.into(),
+        unit: Some(unit.to_owned()),
     }
+}
+
+fn reading_at(code: &str, value: f64, instant: &str) -> NumericEvent {
+    measured(code, Exactly(value), instant)
 }
 
 fn reading_on(code: &str, value: f64, date: &str) -> NumericEvent {
@@ -347,6 +354,186 @@ fn takes_both_halves_of_a_blood_pressure_from_one_day() {
             run(&CMS165, &[hypertensive(readings)]),
             one(controlled, 0),
             "{march}"
+        );
+    }
+}
+
+/// A laboratory that can go no further says ">14.0". A range answers the question when all of it is on
+/// one side of 9%, and the limit itself is not above 9%.
+#[test]
+fn counts_a_range_of_an_hba1c_only_when_it_leaves_one_answer() {
+    let (good, poor, unknown) = ([0, 0], [1, 0], [1, 1]);
+    for (reading, [numerator, unknown]) in [
+        (Exactly(9.0), good),
+        (Exactly(9.1), poor),
+        (Below(4.0), good),
+        (Below(9.0), good),
+        (Below(9.1), unknown),
+        (AtMost(9.0), good),
+        (AtMost(9.1), unknown),
+        (AtLeast(9.0), unknown),
+        (AtLeast(9.1), poor),
+        (Above(8.9), unknown),
+        (Above(9.0), poor),
+        (Above(14.0), poor),
+        (Doubtful, unknown),
+    ] {
+        let test = vec![measured("A1C", reading, "2026-06-01T09:00:00Z")];
+        assert_eq!(
+            run(&CMS122, &[patient(&["DM"], test)]),
+            one(numerator, unknown),
+            "{reading:?}"
+        );
+    }
+}
+
+/// The specification takes no ranges for a blood pressure. One can still say that it is too high, and
+/// one half that is too high is enough.
+#[test]
+fn never_takes_a_range_for_a_controlled_blood_pressure() {
+    let (controlled, too_high, unknown) = ([1, 0], [0, 0], [0, 1]);
+    for (systolic, diastolic, [numerator, unknown]) in [
+        (Exactly(139.0), Exactly(89.0), controlled),
+        (Below(100.0), Exactly(76.0), unknown),
+        (AtMost(100.0), Exactly(76.0), unknown),
+        (Exactly(120.0), Below(60.0), unknown),
+        (Exactly(120.0), AtMost(60.0), unknown),
+        (AtLeast(139.0), Exactly(76.0), unknown),
+        (AtLeast(140.0), Exactly(76.0), too_high),
+        (Above(139.0), Exactly(76.0), unknown),
+        (Above(140.0), Exactly(76.0), too_high),
+        (Exactly(120.0), AtLeast(89.0), unknown),
+        (Exactly(120.0), Above(90.0), too_high),
+        (Doubtful, Exactly(76.0), unknown),
+        (Exactly(120.0), Doubtful, unknown),
+        (Exactly(152.0), Doubtful, too_high),
+        (Doubtful, Exactly(94.0), too_high),
+    ] {
+        let pressure = [("SBP", systolic), ("DBP", diastolic)];
+        let pressure = pressure.map(|(half, value)| measured(half, value, "2026-06-01T09:00:00Z"));
+        assert_eq!(
+            run(&CMS165, &[hypertensive(pressure.into())]),
+            one(numerator, unknown),
+            "{systolic:?} over {diastolic:?}"
+        );
+    }
+}
+
+/// The lowest of a day decides. One reading that is low enough settles it, whatever the others leave
+/// open. To say that none is, each of them has to say so. A line without a number says nothing.
+#[test]
+fn takes_the_lowest_reading_of_a_day_also_when_one_is_a_range() {
+    let (good, poor, unknown) = ([0, 0], [1, 0], [1, 1]);
+    for (first, second, [numerator, unknown]) in [
+        (Some(Above(14.0)), Exactly(8.5), good),
+        (Some(Above(14.0)), Exactly(9.5), poor),
+        (Some(Above(8.0)), Exactly(9.5), unknown),
+        (Some(Doubtful), Exactly(8.5), good),
+        (Some(Doubtful), Exactly(9.5), unknown),
+        (None, Exactly(8.5), good),
+        (None, Exactly(9.5), poor),
+    ] {
+        let day = vec![
+            measured("A1C", first, "2026-06-01T09:00:00Z"),
+            measured("A1C", second, "2026-06-01T15:00:00Z"),
+        ];
+        assert_eq!(
+            run(&CMS122, &[patient(&["DM"], day)]),
+            one(numerator, unknown),
+            "{first:?} and {second:?}"
+        );
+    }
+
+    // It takes a number of its own to show a controlled pressure.
+    for (first, second, [numerator, unknown]) in [
+        (Above(200.0), Exactly(138.0), [1, 0]),
+        (Below(120.0), Exactly(152.0), [0, 1]),
+    ] {
+        let day = vec![
+            measured("SBP", first, "2026-06-01T09:00:00Z"),
+            measured("SBP", second, "2026-06-01T09:10:00Z"),
+            measured("DBP", Exactly(76.0), "2026-06-01T09:10:00Z"),
+        ];
+        assert_eq!(
+            run(&CMS165, &[hypertensive(day)]),
+            one(numerator, unknown),
+            "{first:?} and {second:?}"
+        );
+    }
+}
+
+/// A good reading from March says nothing about one from November that nobody can read. Only a blood
+/// pressure that was not taken at all is none.
+#[test]
+fn does_not_go_back_to_an_earlier_reading() {
+    let november = "2026-11-01T09:00:00Z";
+    for last in [None, Some(Doubtful), Some(Above(8.0))] {
+        let tests = vec![
+            reading_on("A1C", 7.1, "2026-03-01"),
+            measured("A1C", last, november),
+        ];
+        assert_eq!(
+            run(&CMS122, &[patient(&["DM"], tests)]),
+            one(1, 1),
+            "{last:?}"
+        );
+    }
+    for (systolic, diastolic, [numerator, unknown]) in [
+        (Some(Doubtful), Some(Exactly(80.0)), [0, 1]),
+        (Some(Above(200.0)), Some(Exactly(80.0)), [0, 0]),
+        (None, Some(Exactly(80.0)), [1, 0]),
+        (Some(Exactly(152.0)), None, [1, 0]),
+        (None, None, [1, 0]),
+    ] {
+        let mut readings = pressure_on(118.0, 74.0, "2026-03-01");
+        readings.push(measured("SBP", systolic, november));
+        readings.push(measured("DBP", diastolic, november));
+        assert_eq!(
+            run(&CMS165, &[hypertensive(readings)]),
+            one(numerator, unknown),
+            "{systolic:?} over {diastolic:?}"
+        );
+    }
+}
+
+/// 24 over 15 kPa is 180 over 112 mmHg, and 48 mmol/mol is 6.5%.
+#[test]
+fn compares_only_numbers_that_are_in_the_unit_of_the_limit() {
+    let in_unit = |unit: Option<&str>, readings: Vec<NumericEvent>| -> Vec<NumericEvent> {
+        let unit = unit.map(ToOwned::to_owned);
+        let readings = readings.into_iter().map(|reading| NumericEvent {
+            unit: unit.clone(),
+            ..reading
+        });
+        readings.collect()
+    };
+    for (unit, [numerator, unknown]) in [
+        (Some("mm[Hg]"), [1, 0]),
+        (Some("mmHg"), [1, 0]),
+        (Some("mm Hg"), [1, 0]),
+        (Some("kPa"), [0, 1]),
+        (Some("mm"), [0, 1]),
+        (None, [0, 1]),
+    ] {
+        let pressure = in_unit(unit, pressure(24.0, 15.0));
+        assert_eq!(
+            run(&CMS165, &[hypertensive(pressure)]),
+            one(numerator, unknown),
+            "{unit:?}"
+        );
+    }
+    for (unit, [numerator, unknown]) in [
+        (Some("%"), [1, 0]),
+        (Some("%{HemoglobinA1C}"), [1, 0]),
+        (Some("% of total Hgb"), [1, 0]),
+        (Some("mmol/mol"), [1, 1]),
+        (None, [1, 1]),
+    ] {
+        let test = in_unit(unit, a1c(48.0));
+        assert_eq!(
+            run(&CMS122, &[patient(&["DM"], test)]),
+            one(numerator, unknown),
+            "{unit:?}"
         );
     }
 }

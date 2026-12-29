@@ -824,7 +824,9 @@ fn a_value_beyond_what_could_be_measured_says_on_which_side_it_is() {
 
     // It can have nothing but a code for that. Every other code says something about the patient.
     for (code, comparator) in [(">", Some(">")), ("<", Some("<")), ("H", None)] {
-        let said = json!({ "valueNumber": 20, "valueText": null, "interpretationCode": code });
+        let said = json!({
+            "valueNumber": 20, "valueText": null, "valueCode": null, "interpretationCode": code,
+        });
         let sent = sent(observation(&read(&with(&a_measurement(), said))));
         let quantity = &sent["valueQuantity"];
         assert_eq!(
@@ -835,6 +837,18 @@ fn a_value_beyond_what_could_be_measured_says_on_which_side_it_is() {
         let interpretation = &sent["interpretation"][0]["coding"][0];
         assert_eq!(interpretation["code"], code);
         assert_eq!(sent.get("note"), None);
+    }
+
+    // Somebody can have recorded the remark as a code.
+    for (code, comparator) in [("HEM", None), ("<20", Some("<"))] {
+        let said = json!({ "valueNumber": 20, "valueText": null, "valueCode": code });
+        let sent = sent(observation(&read(&with(&a_measurement(), said))));
+        assert_eq!(
+            sent["valueQuantity"].get("comparator"),
+            comparator.map(|sign| json!(sign)).as_ref(),
+            "{code}"
+        );
+        assert_eq!(sent["note"], json!([{ "text": code }]));
     }
 
     // With other words both are said: the code by the number, and the words in the note.

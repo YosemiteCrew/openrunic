@@ -133,7 +133,7 @@ How long it takes, measured on a machine with 4 cores:
 
 |                                                       | Time             |
 | ----------------------------------------------------- | ---------------- |
-| First run, compiling everything from source           | about 17 minutes |
+| First run, compiling everything from source           | about 12 minutes |
 | Starting a stack that is built, until it is all there | half a minute    |
 
 Almost all of the first run is compilation. Later starts reuse the built images.

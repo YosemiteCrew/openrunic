@@ -1,6 +1,6 @@
 //! Checking a value, and settling the few things that can be written two ways.
 
-use std::ops::RangeInclusive;
+use std::{cmp::Ordering, ops::RangeInclusive};
 
 use serde_json::{Map, Number, Value};
 
@@ -178,15 +178,15 @@ fn settle_number(
         return report.misshapen("Invalid input: expected int, received number".to_owned());
     }
     let before = report.findings.issues.len();
-    let is_below = |least: &&Number| number.as_f64() < least.as_f64();
+    let is_below = |least: &&Number| against(number, least) == Some(Ordering::Less);
     if let Some(least) = limits.least.as_ref().filter(is_below) {
         report.add(format!("Too small: expected number to be >={least}"));
     }
-    let is_not_above = |above: &&Number| number.as_f64() <= above.as_f64();
+    let is_not_above = |above: &&Number| against(number, above) != Some(Ordering::Greater);
     if let Some(above) = limits.above.as_ref().filter(is_not_above) {
         report.add(format!("Too small: expected number to be >{above}"));
     }
-    let is_over = |most: &&Number| number.as_f64() > most.as_f64();
+    let is_over = |most: &&Number| against(number, most) == Some(Ordering::Greater);
     if let Some(most) = limits.most.as_ref().filter(is_over) {
         report.add(format!("Too big: expected number to be <={most}"));
     }
@@ -204,11 +204,20 @@ fn settle_number(
     }
 }
 
+/// How a number stands to a limit.
+///
+/// Floating point never turns the order of two numbers round. Beyond 2^53 it only makes neighbours
+/// equal, so where it finds two equal the whole numbers decide.
+fn against(number: &Number, limit: &Number) -> Option<Ordering> {
+    let roughly = number.as_f64().partial_cmp(&limit.as_f64());
+    roughly.map(|order| order.then_with(|| whole(number).cmp(&whole(limit))))
+}
+
 /// The number, when it is a whole one. `2.0` is, to whoever wrote it and to JSON.
 pub(crate) fn whole(number: &Number) -> Option<i128> {
     #[expect(
         clippy::cast_possible_truncation,
-        reason = "a number too large for this becomes the largest there is, which no limit lets through"
+        reason = "a number too large for this becomes the largest there is, which no whole-number type has room for"
     )]
     let from_float = |float: f64| (float.fract() == 0.0).then_some(float as i128);
     number.as_i128().or_else(|| from_float(number.as_f64()?))

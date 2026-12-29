@@ -18,6 +18,7 @@ use openrunic_schema::Day;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use tokio::sync::OnceCell;
+use tokio_postgres::{SimpleQueryMessage, SimpleQueryRow};
 use uuid::Uuid;
 
 use crate::{Database, Error, day, demo, hex, migrate::MIGRATIONS, tables::practice::Organisation};
@@ -117,6 +118,26 @@ pub async fn empty() -> Result<String, Error> {
     let create = format!("CREATE DATABASE {name} OWNER {OWNER}");
     administrator().await?.batch_execute(&create).await?;
     Ok(format!("{}&options=-c%20role%3D{OWNER}", server(&name)?))
+}
+
+/// Runs a script in one of these databases as whoever administers the server does, who sees every practice in it. What
+/// it answers with, row by row.
+///
+/// # Errors
+///
+/// When the database refuses it.
+pub async fn administer(address: &str, script: &str) -> Result<Vec<Vec<String>>, Error> {
+    let database = Database::at(&server(name_in(address))?)?;
+    let answered = database.pool.get().await?.simple_query(script).await?;
+    let rows = answered.iter().filter_map(|message| match message {
+        SimpleQueryMessage::Row(row) => Some(row),
+        _ => None,
+    });
+    let values = |row: &SimpleQueryRow| -> Vec<String> {
+        let values = (0..row.len()).filter_map(|at| row.get(at));
+        values.map(str::to_owned).collect()
+    };
+    Ok(rows.map(values).collect())
 }
 
 /// Deletes a database that [`empty`] made.

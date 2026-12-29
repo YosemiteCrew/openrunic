@@ -1,15 +1,24 @@
 //! Bringing a database up to date, from nothing and from where an earlier release left it.
 
-use std::{fs, path::Path};
+use std::{fs, path::Path, time::Duration};
 
 use openrunic_database::{
     Database, Migrated,
     testing::{self, APPLICATION, OWNER},
 };
+use tokio::time::{sleep, timeout};
 
 use crate::support::{ask, ask_within, connect_to, forget, new_database, rights};
 
 const FOLDER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/migrations");
+
+/// The tables that are only ever added to.
+const LEDGERS: [&str; 4] = [
+    "AuditEvent",
+    "PrescriptionFill",
+    "StockLotStatusChange",
+    "StockMovement",
+];
 
 /// The name of every migration in the folder, in order.
 pub fn folder() -> Vec<String> {
@@ -162,6 +171,62 @@ async fn a_migration_that_was_left_half_done_is_for_somebody_to_look_at() {
     testing::discard(&address).await.unwrap();
 }
 
+#[tokio::test]
+async fn a_migration_that_was_applied_with_another_content_is_for_somebody_to_look_at() {
+    let address = testing::empty().await.unwrap();
+    let (database, client) = (Database::at(&address).unwrap(), connect_to(&address).await);
+    database.migrate(APPLICATION).await.unwrap();
+    let names = folder();
+    let (one, last) = (&names[3], names.last().unwrap());
+    let checksum = |checksum: &str| {
+        format!(
+            r#"UPDATE "_prisma_migrations" SET "checksum" = '{checksum}' WHERE "migration_name" = '{one}'"#
+        )
+    };
+    // The last one is still to come. It can be applied as often as somebody likes.
+    let other = checksum(&sha256(b"SELECT 1"));
+    let other =
+        format!(r#"{other}; DELETE FROM "_prisma_migrations" WHERE "migration_name" = '{last}'"#);
+    client.batch_execute(&other).await.unwrap();
+    let error = database.migrate(APPLICATION).await.unwrap_err().to_string();
+    let problem = "was applied here with another content than this release has";
+    assert_eq!(error, format!("migration {one}: {problem}"));
+    let since = format!(
+        r#"SELECT "migration_name" FROM "_prisma_migrations" WHERE "migration_name" = '{last}'"#
+    );
+    assert_eq!(ask(&client, &since).await.unwrap(), []);
+
+    // Somebody has looked at it, and says so as the README has it.
+    let right = checksum(&sha256(script(one).as_bytes()));
+    client.batch_execute(&right).await.unwrap();
+    assert_eq!(database.migrate(APPLICATION).await.unwrap().added, [last]);
+
+    // What was taken back counts for nothing, so it does not matter either what it was.
+    let undone = format!(
+        r#"INSERT INTO "_prisma_migrations" ("id", "checksum", "rolled_back_at", "migration_name")
+        VALUES (gen_random_uuid(), '-', now(), '{one}')"#
+    );
+    client.batch_execute(&undone).await.unwrap();
+    assert_eq!(database.migrate(APPLICATION).await.unwrap().added, [""; 0]);
+    testing::discard(&address).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_migration_of_a_later_release_is_left_to_that_one() {
+    let address = testing::empty().await.unwrap();
+    let (database, client) = (Database::at(&address).unwrap(), connect_to(&address).await);
+    database.migrate(APPLICATION).await.unwrap();
+    let later = r#"INSERT INTO "_prisma_migrations" ("id", "checksum", "finished_at", "migration_name")
+        VALUES (gen_random_uuid(), '-', now(), '20990101000000_of_a_later_release')"#;
+    client.batch_execute(later).await.unwrap();
+    let record =
+        r#"SELECT to_json(line) FROM "_prisma_migrations" AS line ORDER BY "migration_name""#;
+    let before = ask(&client, record).await.unwrap();
+    assert_eq!(database.migrate(APPLICATION).await.unwrap().added, [""; 0]);
+    assert_eq!(ask(&client, record).await.unwrap(), before);
+    testing::discard(&address).await.unwrap();
+}
+
 /// The record as the releases before 0.6.0 made it, saying that everything after 0.1.0 has been applied.
 const LEFT_BY_0_1_0: &str = r#"CREATE TABLE "_prisma_migrations" (
     "id" VARCHAR(36) PRIMARY KEY NOT NULL,
@@ -304,9 +369,10 @@ async fn old_rows_are_brought_to_where_the_ones_of_today_are() {
     let (database, client) = (Database::at(&address).unwrap(), connect_to(&address).await);
     // The owner here is no superuser. That is how it is on a managed Postgres.
     let applied = |names: &[String]| {
-        let lines = names
-            .iter()
-            .map(|name| format!("(gen_random_uuid(), '-', now(), '{name}')"));
+        let lines = names.iter().map(|name| {
+            let checksum = sha256(script(name).as_bytes());
+            format!("(gen_random_uuid(), '{checksum}', now(), '{name}')")
+        });
         let columns = r#""_prisma_migrations" ("id", "checksum", "finished_at", "migration_name")"#;
         format!(
             "INSERT INTO {columns} VALUES {}",
@@ -439,6 +505,60 @@ async fn old_rows_are_brought_to_where_the_ones_of_today_are() {
     testing::discard(&address).await.unwrap();
 }
 
+/// The earlier release still serves the practice while a large one is filled in, and every row it adds looks at the list
+/// of practices.
+#[tokio::test]
+async fn rows_can_be_added_while_old_ones_are_filled_in() {
+    let address = testing::empty().await.unwrap();
+    let database = Database::at(&address).unwrap();
+    let nobody = "openrunic_nobody_yet";
+    database.migrate(nobody).await.unwrap();
+    let client = connect_to(&address).await;
+    let start = "00000000-0000-4000-8000-0000000003";
+    let practice = format!("{start}00").parse().unwrap();
+    let rows = FROM_BEFORE.replace("{p}", start);
+    ask_within(&client, practice, &rows).await.unwrap();
+    let forget =
+        format!(r#"DELETE FROM "_prisma_migrations" WHERE "migration_name" = '{FILLS_IN}'"#);
+    client.batch_execute(&forget).await.unwrap();
+
+    // Somebody has one of the orders open, so the migration gets as far as that and no further.
+    let busy = connect_to(&address).await;
+    let order = format!(r#"SELECT "id" FROM "ServiceRequest" WHERE "id" = '{start}60' FOR UPDATE"#);
+    let order = format!("BEGIN; SET LOCAL openrunic.tenant_id = '{practice}'; {order}");
+    assert_eq!(ask(&busy, &order).await.unwrap().len(), 1);
+    // Nobody else is told what other connections are waiting for.
+    let administrator = connect_to(&address).await;
+    administrator.batch_execute("SET ROLE NONE").await.unwrap();
+    let meanwhile = async {
+        let waiting = "SELECT pid::text FROM pg_stat_activity
+            WHERE datname = current_database() AND wait_event_type = 'Lock'";
+        let gets_there = async {
+            while ask(&administrator, waiting).await.unwrap().is_empty() {
+                sleep(Duration::from_millis(20)).await;
+            }
+        };
+        timeout(Duration::from_mins(1), gets_there).await.unwrap();
+        let another = format!(
+            r#"SET LOCAL lock_timeout = '2s';
+            INSERT INTO "Facility" ("id", "tenantId", "name", "code", "updatedAt")
+            VALUES ('{start}09', '{practice}', 'Testville North', 'N', now())"#
+        );
+        let added = ask_within(&client, practice, &another).await;
+        busy.batch_execute("COMMIT").await.unwrap();
+        added
+    };
+    let (migrated, added) = tokio::join!(database.migrate(nobody), meanwhile);
+    assert_eq!(migrated.unwrap().added, [FILLS_IN]);
+    added.unwrap();
+    let done = format!(r#"SELECT "status"::text FROM "ServiceRequest" WHERE "id" = '{start}60'"#);
+    assert_eq!(
+        ask_within(&client, practice, &done).await.unwrap(),
+        ["RESULTED"]
+    );
+    testing::discard(&address).await.unwrap();
+}
+
 #[test]
 fn a_migration_that_changes_rows_says_whose() {
     // For an owner who is held to the policies, a change for nobody in particular finds no row and reports success.
@@ -486,12 +606,7 @@ async fn a_role_that_was_made_late_gets_its_rights_the_next_time() {
     );
     let everything = "SELECT INSERT UPDATE DELETE";
     assert_eq!(rights(&administrator, &role, "Patient").await, everything);
-    for ledger in [
-        "AuditEvent",
-        "PrescriptionFill",
-        "StockLotStatusChange",
-        "StockMovement",
-    ] {
+    for ledger in LEDGERS {
         assert_eq!(
             rights(&administrator, &role, ledger).await,
             "SELECT INSERT",
@@ -508,6 +623,61 @@ async fn a_role_that_was_made_late_gets_its_rights_the_next_time() {
     administrator.batch_execute(&create).await.unwrap();
     assert_eq!(rights(&administrator, &role, "Later").await, everything);
     forget(&address, &role).await;
+}
+
+#[tokio::test]
+async fn a_restored_database_gets_the_rights_and_no_migration() {
+    // The last migration of a release, and the ledgers it had.
+    for (last, ledgers) in [
+        (FIRST_RELEASE, &["AuditEvent", "StockMovement"][..]),
+        (
+            "20260823140000_stock_posting_status_change",
+            &["AuditEvent", "StockLotStatusChange", "StockMovement"],
+        ),
+        (
+            "20260918000000_message_patient_compartment",
+            &[
+                "AuditEvent",
+                "PrescriptionFill",
+                "StockLotStatusChange",
+                "StockMovement",
+            ],
+        ),
+    ] {
+        let (address, administrator, role) = new_database().await;
+        // A backup brings back the tables as they were then, and nothing about any role.
+        let mut backup = format!("SET ROLE {OWNER}; {LEFT_BY_0_1_0};");
+        for name in folder().iter().filter(|name| name.as_str() <= last) {
+            let script = script(name);
+            let checksum = sha256(script.as_bytes());
+            backup.push_str(&format!(
+                r#"{script}; INSERT INTO "_prisma_migrations" ("id", "checksum", "finished_at", "migration_name")
+                    VALUES (gen_random_uuid(), '{checksum}', now(), '{name}');"#
+            ));
+        }
+        administrator.batch_execute(&backup).await.unwrap();
+        let create = format!("SET ROLE NONE; CREATE ROLE {role}");
+        administrator.batch_execute(&create).await.unwrap();
+        let there = r#"SELECT concat_ws(' ', (SELECT count(*) FROM "_prisma_migrations"),
+            (SELECT count(*) FROM pg_attribute JOIN pg_class ON pg_class.oid = attrelid
+                WHERE relnamespace = 'public'::regnamespace))"#;
+        let before = ask(&administrator, there).await.unwrap();
+        assert_eq!(rights(&administrator, &role, "Patient").await, "");
+
+        let granted = Database::at(&address).unwrap().grant(&role).await.unwrap();
+
+        assert_eq!((granted.added, granted.has_role), (Vec::new(), true));
+        assert_eq!(ask(&administrator, there).await.unwrap(), before);
+        let patients = rights(&administrator, &role, "Patient").await;
+        assert_eq!(patients, "SELECT INSERT UPDATE DELETE", "{last}");
+        for ledger in ledgers {
+            let held = rights(&administrator, &role, ledger).await;
+            assert_eq!(held, "SELECT INSERT", "{last}: {ledger}");
+        }
+        let record = rights(&administrator, &role, "_prisma_migrations").await;
+        assert_eq!(record, "", "{last}");
+        forget(&address, &role).await;
+    }
 }
 
 #[tokio::test]
@@ -578,5 +748,164 @@ async fn a_role_that_no_policy_would_hold_is_refused() {
     database.migrate(APPLICATION).await.unwrap();
     let refused = database.migrate(OWNER).await.unwrap_err().to_string();
     assert!(refused.contains("owns tables"), "{refused}");
+    testing::discard(&address).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_role_that_belongs_to_one_that_no_policy_holds_is_refused_until_it_is_taken_out() {
+    let (address, administrator, role) = new_database().await;
+    let database = Database::at(&address).unwrap();
+    // It belongs to that one through another role, and would have to ask twice for what that one may.
+    let (between, above) = (format!("{role}_between"), format!("{role}_above"));
+    let create = format!(
+        "CREATE ROLE {role} NOINHERIT; CREATE ROLE {between} NOINHERIT; GRANT {between} TO {role}"
+    );
+    administrator.batch_execute(&create).await.unwrap();
+    for attribute in ["SUPERUSER", "BYPASSRLS"] {
+        let create = format!("CREATE ROLE {above} {attribute}; GRANT {above} TO {between}");
+        administrator.batch_execute(&create).await.unwrap();
+        let refused = database.migrate(&role).await.unwrap_err().to_string();
+        let expected = format!(
+            "the database refused: the role {role} belongs to {above}, which is not held to any \
+             policy; take it out of that one, or give the application a role of its own (P0001)"
+        );
+        assert_eq!(refused, expected, "{attribute}");
+
+        let drop = format!("DROP ROLE {above}");
+        administrator.batch_execute(&drop).await.unwrap();
+        assert!(database.migrate(&role).await.unwrap().has_role);
+    }
+    let drop = format!("DROP ROLE {between}");
+    administrator.batch_execute(&drop).await.unwrap();
+    forget(&address, &role).await;
+}
+
+#[tokio::test]
+async fn a_role_empties_no_table_and_rewrites_no_ledger_whatever_it_was_given() {
+    let (address, administrator, role) = new_database().await;
+    let database = Database::at(&address).unwrap();
+    let create = format!("CREATE ROLE {role}");
+    administrator.batch_execute(&create).await.unwrap();
+    database.migrate(&role).await.unwrap();
+    let everything = format!("GRANT ALL ON ALL TABLES IN SCHEMA public TO {role}");
+    administrator.batch_execute(&everything).await.unwrap();
+    database.migrate(&role).await.unwrap();
+    for table in ["Patient", "Organisation"] {
+        let has = rights(&administrator, &role, table).await;
+        assert_eq!(has, "SELECT INSERT UPDATE DELETE", "{table}");
+    }
+    for ledger in LEDGERS {
+        let has = rights(&administrator, &role, ledger).await;
+        assert_eq!(has, "SELECT INSERT", "{ledger}");
+    }
+    forget(&address, &role).await;
+}
+
+#[tokio::test]
+async fn a_role_that_may_do_too_much_through_another_is_refused_until_that_is_taken_away() {
+    let (address, administrator, role) = new_database().await;
+    let database = Database::at(&address).unwrap();
+    let group = format!("{role}_group");
+    let create = format!("CREATE ROLE {role} NOINHERIT; CREATE ROLE {group}");
+    administrator.batch_execute(&create).await.unwrap();
+    database.migrate(&role).await.unwrap();
+    let everybody = |right: &str| (format!("GRANT {right} TO PUBLIC"), "PUBLIC");
+    let through = |right: &str| {
+        let grant = format!("GRANT {right} TO {group}; GRANT {group} TO {role}");
+        (grant, group.as_str())
+    };
+    for (may, (grant, whose)) in [
+        (
+            r#"UPDATE "AuditEvent""#,
+            everybody(r#"UPDATE ON "AuditEvent""#),
+        ),
+        (
+            r#"UPDATE "PrescriptionFill""#,
+            everybody(r#"UPDATE ("filledOn") ON "PrescriptionFill""#),
+        ),
+        (
+            r#"TRUNCATE "StockLotStatusChange""#,
+            everybody(r#"TRUNCATE ON "StockLotStatusChange""#),
+        ),
+        (
+            r#"TRUNCATE "Patient""#,
+            everybody(r#"TRUNCATE ON "Patient""#),
+        ),
+        (
+            r#"TRUNCATE "Organisation""#,
+            through(r#"TRUNCATE ON "Organisation""#),
+        ),
+        (
+            r#"DELETE "StockMovement""#,
+            through(r#"DELETE ON "StockMovement""#),
+        ),
+        (
+            r#"UPDATE "AuditEvent""#,
+            through(r#"UPDATE ON "AuditEvent""#),
+        ),
+    ] {
+        administrator.batch_execute(&grant).await.unwrap();
+        let refused = database.migrate(&role).await.unwrap_err().to_string();
+        let expected = format!(
+            "the database refused: the role {role} may {may}, because everybody may or a role it \
+             belongs to; take that right away (P0001)"
+        );
+        assert_eq!(refused, expected, "{grant}");
+
+        let revoke = format!(
+            "REVOKE ALL ON ALL TABLES IN SCHEMA public FROM {whose}; REVOKE {group} FROM {role}"
+        );
+        administrator.batch_execute(&revoke).await.unwrap();
+        database.migrate(&role).await.unwrap();
+    }
+    // A role that Postgres itself brings along may change every row, and belonging to it is enough.
+    let grant = format!("GRANT pg_write_all_data TO {role}");
+    administrator.batch_execute(&grant).await.unwrap();
+    let refused = database.migrate(&role).await.unwrap_err().to_string();
+    assert!(
+        refused.contains(&format!("the role {role} may ")),
+        "{refused}"
+    );
+    let drop = format!("DROP ROLE {group}");
+    administrator.batch_execute(&drop).await.unwrap();
+    forget(&address, &role).await;
+}
+
+/// It can be switched off to look into something, and then somebody forgets it.
+#[tokio::test]
+async fn a_policy_that_is_switched_off_is_for_somebody_to_switch_on_again() {
+    let (address, administrator, role) = new_database().await;
+    let database = Database::at(&address).unwrap();
+    // It does not matter whether there is a role yet.
+    database.migrate(&role).await.unwrap();
+    for (table, off) in [
+        ("Patient", "DISABLE"),
+        ("Organisation", "NO FORCE"),
+        ("AuditEvent", "DISABLE"),
+    ] {
+        let change = format!(r#"ALTER TABLE "{table}" {off} ROW LEVEL SECURITY"#);
+        administrator.batch_execute(&change).await.unwrap();
+        let refused = database.migrate(&role).await.unwrap_err().to_string();
+        let on =
+            format!(r#"ALTER TABLE "{table}" ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY"#);
+        let expected = format!(
+            "the database refused: the policy of \"{table}\" is switched off; {on} switches it on \
+             again (P0001)"
+        );
+        assert_eq!(refused, expected, "{off}");
+        administrator.batch_execute(&on).await.unwrap();
+        database.migrate(&role).await.unwrap();
+    }
+    // The table of an extension is none of ours. Every one that is says whose its rows are.
+    let extension = "CREATE TABLE of_an_extension (id integer)";
+    administrator.batch_execute(extension).await.unwrap();
+    database.migrate(&role).await.unwrap();
+    let not_asked = r#"SELECT relname FROM pg_class own
+        WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p') AND NOT EXISTS (
+            SELECT FROM pg_attribute WHERE attrelid = own.oid AND attname = 'tenantId'
+        ) ORDER BY relname"#;
+    let not_asked = ask(&administrator, not_asked).await.unwrap();
+    let known = ["Organisation", "_prisma_migrations", "of_an_extension"];
+    assert_eq!(not_asked, known.map(|name| Some(name.to_owned())));
     testing::discard(&address).await.unwrap();
 }

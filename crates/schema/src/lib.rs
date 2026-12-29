@@ -43,7 +43,9 @@ mod day;
 mod format;
 mod instant;
 pub mod json;
+mod measured;
 mod node;
+mod place;
 mod rules;
 mod settle;
 
@@ -57,7 +59,9 @@ use serde_path_to_error::Segment;
 pub use day::Day;
 pub use format::{Unreadable, has_format};
 pub use instant::Instant;
+pub use measured::{unit_in_words, words_beside};
 use node::Node;
+pub use place::{Place, is_https_or_within};
 pub use rules::{Broken, Rules};
 use settle::Findings;
 

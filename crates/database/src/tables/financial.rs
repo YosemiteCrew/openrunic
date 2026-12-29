@@ -212,6 +212,8 @@ pub struct Payment {
     pub posted_at: Option<Instant>,
     pub posted_by_id: Option<Uuid>,
     pub note: Option<String>,
+    /// Whether the balances of the statements went down when it was posted. They go up again when it is taken back.
+    pub settles: bool,
 }
 
 /// Applies part of a Payment to a claim, claim line or charge. The signed
@@ -270,8 +272,8 @@ pub struct Remittance {
     pub posted_by_id: Option<Uuid>,
 }
 
-/// One service line within an 835. Unmatched lines become exception Tasks
-/// rather than being silently dropped.
+/// One service line within an 835. One that matches no claim stays, and counts in the
+/// `exception_count` of its remittance.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemittanceLine {

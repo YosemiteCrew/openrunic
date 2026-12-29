@@ -99,7 +99,8 @@ pub struct User {
     pub last_login_at: Option<Instant>,
 }
 
-/// Facility grants. The policy layer intersects these with role permissions.
+/// Where somebody works, and which of these places is the main one. What they may reach is said by the
+/// sign-in and not by these rows.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UserFacility {
@@ -127,8 +128,8 @@ pub struct Role {
     pub is_system: bool,
 }
 
-/// One atomic capability, e.g. `patient.read`, `claim.submit`. The permission
-/// catalogue is data, not code, so plugins can register their own.
+/// One atomic capability, e.g. `patient.read`, `claim.submit`. These rows are there to be shown: what
+/// somebody may do goes by the list in the code of the API.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Permission {

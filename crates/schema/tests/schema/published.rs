@@ -8,7 +8,7 @@ use serde_json::json;
 /// What a patch may say.
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-#[allow(dead_code)]
+#[expect(dead_code, reason = "only what is published about it is looked at")]
 struct Patch {
     /// As the patient writes it.
     #[schemars(length(min = 1, max = 128))]
@@ -22,14 +22,13 @@ struct Patch {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
-#[allow(dead_code)]
 enum Sort {
     Asc,
     Desc,
 }
 
 #[derive(Deserialize, JsonSchema)]
-#[allow(dead_code)]
+#[expect(dead_code, reason = "only what is published about it is looked at")]
 struct Nested {
     kept: Option<bool>,
     always: Option<Tagged>,
@@ -37,7 +36,7 @@ struct Nested {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(tag = "kind")]
-#[allow(dead_code)]
+#[expect(dead_code, reason = "only what is published about it is looked at")]
 enum Tagged {
     One { a: bool },
     Two { b: bool },
@@ -80,7 +79,6 @@ fn an_optional_field_inside_another_is_treated_the_same() {
 
 #[derive(Deserialize, JsonSchema, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-#[allow(dead_code)]
 enum Status {
     /// Somebody still has to look at it.
     Open,
@@ -94,7 +92,7 @@ enum Status {
 #[test]
 fn a_list_of_values_with_comments_is_published_as_a_list() {
     #[derive(Deserialize, JsonSchema)]
-    #[allow(dead_code)]
+    #[expect(dead_code, reason = "only what is published about it is looked at")]
     struct Task {
         status: Status,
         former: Option<Status>,
@@ -111,7 +109,6 @@ fn a_list_of_values_with_comments_is_published_as_a_list() {
 #[test]
 fn values_with_and_without_a_comment_are_one_list() {
     #[derive(Deserialize, JsonSchema)]
-    #[allow(dead_code)]
     enum Size {
         Small,
         Medium,

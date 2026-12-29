@@ -20,10 +20,12 @@ pub struct Concept {
     /// that system, code and version are always a complete identity.
     pub version: String,
     /// The code one level up in the publisher's hierarchy.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_code: Option<String>,
     /// False once the publisher retires the code. It stays loaded: an old note still cites it.
     pub is_active: bool,
     /// Whatever else the publisher says about it, untouched.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub properties: Option<Map<String, Value>>,
 }
 

@@ -27,6 +27,8 @@ enum Condition {
     Either(Vec<Filter>),
     /// The column, the table it points at and that table's column for the practice.
     Whose(&'static str, [&'static str; 2], Filter),
+    /// A column of another table, that table and its column for the practice.
+    Unnamed(&'static str, [&'static str; 2], Filter),
 }
 
 impl Filter {
@@ -119,6 +121,18 @@ impl Filter {
         self.and(Condition::Compare(column, "ILIKE", Some(pattern)))
     }
 
+    /// Each word of this is in one of these columns somewhere. A list writes a name as "Lee, Anna", and no column holds both
+    /// words of it.
+    #[must_use]
+    pub fn has_words(mut self, columns: &[&'static str], sought: &str) -> Self {
+        let words = sought.split(|sign: char| sign == ',' || sign.is_whitespace());
+        for word in words.filter(|word| !word.is_empty()) {
+            let within = |column: &&'static str| Self::default().contains(column, word);
+            self = self.either(columns.iter().map(within));
+        }
+        self
+    }
+
     /// The column starts with this, in capitals or not.
     #[must_use]
     pub fn starts_with(self, column: &'static str, sought: &str) -> Self {
@@ -129,8 +143,8 @@ impl Filter {
     /// The values this names for a column, with [`is`](Self::is) or [`is_one_of`](Self::is_one_of).
     ///
     /// For whoever has to know what is being asked for before it is asked, such as whether
-    /// somebody may see a site they name. What is inside [`either`](Self::either) or
-    /// [`whose`](Self::whose) is not among them.
+    /// somebody may see a site they name. What is inside [`either`](Self::either),
+    /// [`whose`](Self::whose) or [`unnamed_by`](Self::unnamed_by) is not among them.
     pub fn names(&self, column: &str) -> impl Iterator<Item = &str> {
         let conditions = self.0.iter().flat_map(move |condition| match condition {
             Condition::Compare(of, "=", value) if *of == column => value.as_slice(),
@@ -145,6 +159,13 @@ impl Filter {
     #[must_use]
     pub fn whose<T: Table>(self, column: &'static str, filter: Self) -> Self {
         self.and(Condition::Whose(column, [T::NAME, T::PRACTICE], filter))
+    }
+
+    /// No row of another table for which this holds names this one in that column: the charges that no
+    /// line of a claim is about.
+    #[must_use]
+    pub fn unnamed_by<T: Table>(self, column: &'static str, filter: Self) -> Self {
+        self.and(Condition::Unnamed(column, [T::NAME, T::PRACTICE], filter))
     }
 
     /// At least one of these holds.
@@ -297,16 +318,37 @@ impl Statement {
                 }
                 self.push(")")
             }
-            Condition::Whose(column, [other, practice], filter) => {
-                self.column(table, column)
-                    .push(" IN (SELECT \"id\" FROM ")
-                    .name(other);
-                self.push(" WHERE ")
-                    .name(practice)
-                    .push(" = t.\"tenantId\"");
-                self.conditions(other, filter).push(")")
+            Condition::Whose(column, other, filter) => {
+                self.column(table, column).push(" IN (SELECT \"id\"");
+                let inner = self.from(other, table);
+                self.conditions(&inner, filter).push(")")
+            }
+            Condition::Unnamed(column, other, filter) => {
+                self.push("NOT EXISTS (SELECT");
+                let inner = self.from(other, table);
+                self.push(" AND ")
+                    .column(&inner, column)
+                    .push(" = ")
+                    .column(table, "id")
+                    .conditions(&inner, filter)
+                    .push(")")
             }
         }
+    }
+
+    /// Adds which rows a question inside another one is about: those of a table that belong to the same practice as the
+    /// row around it. Answers with the name that they have in there, which is one letter longer than the one outside. So
+    /// a table that is asked about inside a question about itself is not taken for that one.
+    ///
+    /// It compares with the row right around it and not with the outermost one. Only then does Postgres answer the inner
+    /// question once for all rows. Otherwise it asks it again for every row, which takes minutes where there are years of
+    /// claims.
+    fn from(&mut self, [other, practice]: &[&str; 2], table: &str) -> String {
+        let inner = format!("{table}t");
+        self.push(" FROM ").name(other).push(" AS ").name(&inner);
+        self.push(" WHERE ").column(&inner, practice);
+        self.push(" = ").column(table, "tenantId");
+        inner
     }
 
     /// Adds the order, and which part of the list is wanted. Rows that are otherwise equal are kept
@@ -326,3 +368,6 @@ impl Statement {
         self.push(&format!("\"id\" LIMIT {take} OFFSET {skip}"))
     }
 }
+
+#[cfg(test)]
+mod tests;

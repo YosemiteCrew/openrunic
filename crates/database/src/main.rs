@@ -1,8 +1,10 @@
 //! Gets the database of an installation ready, or adds the demo practice to one.
 //!
 //! `openrunic-database migrate` runs once whenever an installation starts, and nothing else may use
-//! the database before it has succeeded. `openrunic-database seed` is for somebody who wants the
-//! demo practice in a database of their own. The README has the variables that both of them read.
+//! the database before it has succeeded. `openrunic-database grant` is for a database that was made
+//! from a backup: it gives the role of the application its rights, and applies nothing.
+//! `openrunic-database seed` is for somebody who wants the demo practice in a database of their own.
+//! The README has the variables that they read.
 
 use std::{env, process::ExitCode, time::Duration};
 
@@ -23,13 +25,8 @@ const APPLICATION: &str = "openrunic_app";
 async fn main() -> ExitCode {
     let arguments: Vec<_> = env::args_os().skip(1).collect();
     match arguments.as_slice() {
-        [command] if command == "migrate" => match migrate().await {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(problem) => {
-                log(&format!("ERROR: {problem}"));
-                ExitCode::FAILURE
-            }
-        },
+        [command] if command == "migrate" => logged(migrate().await),
+        [command] if command == "grant" => logged(grant().await),
         [command] if command == "seed" => match seed().await {
             Ok(()) => ExitCode::SUCCESS,
             Err(problem) => {
@@ -38,23 +35,27 @@ async fn main() -> ExitCode {
             }
         },
         _ => {
-            eprintln!("usage: openrunic-database migrate | seed");
+            eprintln!("usage: openrunic-database migrate | grant | seed");
             ExitCode::FAILURE
         }
     }
 }
 
+/// How a step of the stack ended. When it failed, the last line of its log says why.
+fn logged(ended: Result<(), String>) -> ExitCode {
+    let Err(problem) = ended else {
+        return ExitCode::SUCCESS;
+    };
+    log(&format!("ERROR: {problem}"));
+    ExitCode::FAILURE
+}
+
 /// Waits for the database, brings it up to date, and adds the demo practice if there is none at all.
 async fn migrate() -> Result<(), String> {
-    let database = database()?;
-    log("waiting for the database");
-    wait(&database).await?;
-    log("database is reachable");
+    let (database, role) = reached().await?;
 
     log("applying migrations");
-    let role = setting("OPENRUNIC_DB_APP_USER");
-    let role = role.as_deref().unwrap_or(APPLICATION);
-    let migrated = database.migrate(role).await.map_err(text)?;
+    let migrated = database.migrate(&role).await.map_err(text)?;
     for name in &migrated.added {
         log(&format!("applied {name}"));
     }
@@ -66,6 +67,37 @@ async fn migrate() -> Result<(), String> {
         warn_about(&migrated.role);
     }
     is_done
+}
+
+/// Waits for the database, and gives the role of the application its rights in it.
+///
+/// Without that role a migration still brings the tables up to date, so it only warns. This does nothing
+/// then, so it fails.
+async fn grant() -> Result<(), String> {
+    let (database, role) = reached().await?;
+    let granted = database.grant(&role).await.map_err(text)?;
+    let role = granted.role;
+    if !granted.has_role {
+        warn_about(&role);
+        return Err(format!(
+            "nobody was given any rights, because the role {role} does not exist"
+        ));
+    }
+    // One that had some already keeps them as they are.
+    log(&format!(
+        "the role {role} has its rights here, and nothing else was changed"
+    ));
+    Ok(())
+}
+
+/// The database, as soon as it can be reached, and the role that the application connects as.
+async fn reached() -> Result<(Database, String), String> {
+    let database = database()?;
+    log("waiting for the database");
+    wait(&database).await?;
+    log("database is reachable");
+    let role = setting("OPENRUNIC_DB_APP_USER").unwrap_or_else(|| APPLICATION.to_owned());
+    Ok((database, role))
 }
 
 /// Tries to connect until the database lets this in.

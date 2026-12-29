@@ -8,12 +8,16 @@ use openrunic_database::{
     tables::{
         Table,
         care::{CarePlan, CareTeam, CareTeamParticipant, Device, Goal},
-        financial::Payment,
+        clinical::{ClinicalNote, Encounter, Immunization, Observation},
+        financial::{ChargeItem, Payment, Statement},
+        forms::FormSubmission,
+        inbox::Task,
+        orders::Specimen,
         practice::{Facility, Organisation, OrganisationMode, OrganisationStatus, Role, User},
         records::BreakGlassGrant,
         registration::{AdministrativeGender, Patient, RelatedPerson},
         scheduling::{Appointment, AppointmentStatus, TelehealthVisit},
-        stock::StockItem,
+        stock::{StockItem, StockPosting},
     },
     testing::{self, APPLICATION, OWNER},
 };
@@ -22,7 +26,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::support::{Opened, ask, connect, connect_to, new_patient};
+use crate::support::{Opened, ask, ask_within, connect, connect_to, new_patient};
 
 const EVERYONE: fn() -> Filter = Filter::default;
 
@@ -61,6 +65,34 @@ async fn a_time_that_nobody_gave_is_the_one_at_which_the_row_was_made() {
     let row = json!({ "amountCents": 1, "receivedAt": given });
     let row: Payment = open.insert(&row).await.unwrap();
     assert_eq!(json!(row.received_at), json!("2026-08-17T09:30:00.000Z"));
+}
+
+/// Nobody has to change a row that means "for ever" before this can read it, and reading it changes nothing either.
+#[tokio::test]
+async fn a_later_moment_than_the_last_one_is_read_as_the_last_one_and_stays_what_it_is() {
+    let opened = Opened::new().await;
+    let open = opened.open().await;
+    let row = json!({
+        "patientId": opened.patient.id,
+        "balanceCents": 2_500,
+        "holdUntil": "9999-12-31T23:59:59.999",
+        "holdReason": "Disputed.",
+    });
+    let held: Statement = open.insert(&row).await.unwrap();
+    assert_eq!(held.hold_until, Some(Timestamp::MAX.into()));
+    let found = open.find::<Statement>(&EVERYONE()).await.unwrap();
+    assert_eq!(found.as_ref(), Some(&held));
+    let all = open.list::<Statement>(&EVERYONE(), &[], 0..50).await;
+    assert_eq!(all.unwrap(), [held]);
+    let change = json!({ "balanceCents": 2_000 });
+    open.update::<Statement>(&EVERYONE(), &change)
+        .await
+        .unwrap();
+    open.commit().await.unwrap();
+
+    let kept = r#"SELECT "holdUntil" FROM "Statement""#;
+    let kept = ask_within(&connect(APPLICATION).await, opened.id, kept).await;
+    assert_eq!(kept.unwrap(), ["9999-12-31 23:59:59.999"]);
 }
 
 #[test]
@@ -530,9 +562,13 @@ async fn a_row_that_makes_no_sense_is_refused_by_its_table() {
     keeps_to::<BreakGlassGrant>(&opened, emergency, changes).await;
 }
 
-/// Three patients to look for.
+/// Three patients to look for. The first one is older than the others.
 async fn three() -> Opened {
     let opened = Opened::new().await;
+    // A moment is a thousandth of a second, and a row is written faster than that.
+    while Instant::now() <= opened.patient.created_at {
+        tokio::task::yield_now().await;
+    }
     let open = opened.open().await;
     for (mrn, name, sex, email) in [
         ("AB_7", "Quux", "FEMALE", Some("quux@example.com")),
@@ -667,6 +703,21 @@ async fn a_filter_finds_the_rows_it_describes() {
             "ABC7 AB_7",
         ),
         ("either of none", filter().either([]), ""),
+        (
+            "words in several columns",
+            filter().has_words(&["familyName", "email", "mrn"], "example.COM,  qu"),
+            "AB_7",
+        ),
+        (
+            "words of which one is nowhere",
+            filter().has_words(&["familyName", "mrn"], "brien, quux"),
+            "",
+        ),
+        (
+            "no words",
+            filter().has_words(&["familyName"], " , "),
+            "ABC7 AB_7 OR-100482",
+        ),
         (
             "either of anything",
             filter().either([filter()]),
@@ -969,6 +1020,59 @@ async fn a_row_can_be_found_by_the_row_it_points_at() {
     assert!(error.to_string().contains("(42703)"), "{error}");
 }
 
+#[tokio::test]
+async fn a_row_can_be_found_because_no_other_points_at_it() {
+    let opened = Opened::new().await;
+    let open = opened.open().await;
+    let (facility, provider) = site_and_provider(&open).await;
+    let mut booked = Vec::new();
+    for day in [17, 18, 19] {
+        let start = format!("2026-08-{day}T07:30:00Z");
+        let appointment = booking(facility, provider, &start);
+        let appointment: Appointment = open.insert(&appointment).await.unwrap();
+        if day < 19 {
+            let visit = json!({
+                "appointmentId": appointment.id,
+                "vendorId": "demo",
+                "roomRef": format!("room-{day}"),
+                "joinUrl": "https://video.example.org/room",
+                "scheduledStart": start,
+                "expiresAt": start,
+            });
+            open.insert::<TelehealthVisit>(&visit).await.unwrap();
+        }
+        booked.push(appointment.id);
+    }
+
+    let unnamed = async |visits: Filter| {
+        let filter = Filter::default().unnamed_by::<TelehealthVisit>("appointmentId", visits);
+        let order = [Order::Rising("start")];
+        let found: Vec<Appointment> = open.list(&filter, &order, 0..9).await.unwrap();
+        found
+            .iter()
+            .map(|appointment| appointment.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(unnamed(EVERYONE()).await, booked[2..]);
+    // Only the rows for which the condition holds count, and one that nothing names is always there.
+    let first = Filter::default().is("roomRef", "room-17");
+    assert_eq!(unnamed(first.clone()).await, booked[1..]);
+    // The condition can go on to the row that the other one names.
+    let later = Filter::default().after("start", "2026-08-17T12:00:00.000Z");
+    let later = Filter::default().whose::<Appointment>("appointmentId", later);
+    assert_eq!(unnamed(later).await, [booked[0], booked[2]]);
+    // It goes together with others about the row itself.
+    let both = Filter::default()
+        .unnamed_by::<TelehealthVisit>("appointmentId", first)
+        .is("id", booked[0]);
+    assert_eq!(open.count::<Appointment>(&both).await.unwrap(), 0);
+    // Only the appointment has such a column. So this is a mistake, and not one more condition on it.
+    let mistaken = Filter::default().is("providerId", provider);
+    let mistaken = Filter::default().unnamed_by::<TelehealthVisit>("appointmentId", mistaken);
+    let error = open.count::<Appointment>(&mistaken).await.unwrap_err();
+    assert!(error.to_string().contains("(42703)"), "{error}");
+}
+
 /// Postgres would take the first of these: there is such a provider, only not in this practice.
 #[tokio::test]
 async fn a_row_cannot_point_at_one_of_another_practice() {
@@ -1006,6 +1110,177 @@ async fn a_row_cannot_point_at_one_of_another_practice() {
     let change = json!({ "patientId": opened.patient.id });
     let changed: Vec<Appointment> = open.update(&this, &change).await.unwrap();
     assert_eq!(changed[0].patient_id, Some(opened.patient.id));
+}
+
+/// How many rows there are about one visit says something about whoever came. How many there are at a site, or of a
+/// clinician, does not.
+#[tokio::test]
+async fn a_question_about_one_record_is_told_from_one_about_many_people() {
+    let opened = Opened::new().await;
+    let open = opened.open().await;
+    let one = Uuid::now_v7();
+    let by = |column| Filter::default().is(column, one);
+    let several = Filter::default().is_one_of("encounterId", [one, Uuid::now_v7()]);
+    for (names, asked) in [
+        (true, open.names_a_record::<ChargeItem>(&by("id")).await),
+        (
+            true,
+            open.names_a_record::<ChargeItem>(&by("encounterId")).await,
+        ),
+        (true, open.names_a_record::<ChargeItem>(&several).await),
+        (
+            true,
+            open.names_a_record::<TelehealthVisit>(&by("appointmentId"))
+                .await,
+        ),
+        (true, open.names_a_record::<Task>(&by("subjectId")).await),
+        (
+            true,
+            open.names_a_record::<StockPosting>(&by("prescriptionId"))
+                .await,
+        ),
+        (
+            true,
+            open.names_a_record::<StockPosting>(&by("immunizationId"))
+                .await,
+        ),
+        (false, open.names_a_record::<ChargeItem>(&EVERYONE()).await),
+        (
+            false,
+            open.names_a_record::<ChargeItem>(&by("facilityId")).await,
+        ),
+        (
+            false,
+            open.names_a_record::<ChargeItem>(&by("renderingProviderId"))
+                .await,
+        ),
+        (
+            false,
+            open.names_a_record::<Task>(&by("assigneeUserId")).await,
+        ),
+        (
+            false,
+            open.names_a_record::<StockPosting>(&by("stockItemId"))
+                .await,
+        ),
+        (
+            true,
+            open.names_a_record::<ChargeItem>(&by("patientId")).await,
+        ),
+    ] {
+        assert_eq!(asked.unwrap(), names);
+    }
+}
+
+/// No foreign key says that this has to be a user, and a name that stands beside a dose or a note has to be
+/// somebody's here.
+#[tokio::test]
+async fn a_colleague_who_is_named_works_in_this_practice() {
+    let opened = Opened::new().await;
+    let elsewhere = Opened::new().await;
+    let there = elsewhere.open().await;
+    let (_, stranger) = site_and_provider(&there).await;
+    there.commit().await.unwrap();
+    let open = opened.open().await;
+    let (_, colleague) = site_and_provider(&open).await;
+    open.commit().await.unwrap();
+
+    // The rows lack everything else, so somebody of this practice gets as far as the table.
+    macro_rules! compares {
+        ($($table:ty: $column:literal),+) => {$(
+            for (who, expected) in [
+                (stranger, Some(vec![$column.to_owned()])),
+                (Uuid::now_v7(), Some(vec![$column.to_owned()])),
+                (colleague, None),
+            ] {
+                let row = json!({ $column: who });
+                let error = opened.open().await.insert::<$table>(&row).await.unwrap_err();
+                assert_eq!(error.dangling().map(<[String]>::to_vec), expected, "{error}");
+            }
+        )+};
+    }
+    compares!(
+        ChargeItem: "supervisingProviderId",
+        ClinicalNote: "cosignerId",
+        FormSubmission: "completedByUserId",
+        Immunization: "administeredById",
+        Observation: "performerId",
+        Specimen: "collectedById"
+    );
+}
+
+/// Both are there, and in this practice, but what was done for one patient was not done at a visit of another.
+#[tokio::test]
+async fn a_row_in_a_chart_points_at_nothing_in_another() {
+    let opened = Opened::new().await;
+    let open = opened.open().await;
+    let (facility, provider) = site_and_provider(&open).await;
+    let mine = opened.patient.id;
+    let other: Patient = open.insert(&new_patient("OR-2")).await.unwrap();
+    let start = "2026-08-17T07:30:00Z";
+    let visit = |patient: Uuid, booked: Option<Uuid>| {
+        json!({
+            "patientId": patient,
+            "facilityId": facility,
+            "providerId": provider,
+            "startedAt": start,
+            "appointmentId": booked,
+        })
+    };
+    let theirs: Encounter = open.insert(&visit(other.id, None)).await.unwrap();
+    let note = |patient: Uuid, author: Uuid| {
+        json!({
+            "patientId": patient,
+            "encounterId": theirs.id,
+            "authorId": author,
+            "title": "Progress",
+        })
+    };
+    let refused = async |row: Value, elsewhere: &[&str]| {
+        let row = open.insert_in_chart::<ClinicalNote>(&row, Some(mine), elsewhere);
+        let mut columns = row.await.unwrap_err().dangling().unwrap().to_vec();
+        columns.sort_unstable();
+        columns
+    };
+    assert_eq!(refused(note(mine, provider), &[]).await, ["encounterId"]);
+    // Everything that is wrong is said at once, and what may lead elsewhere has to be there all the same.
+    let nobody = Uuid::now_v7();
+    let both = refused(note(mine, nobody), &[]).await;
+    assert_eq!(both, ["authorId", "encounterId"]);
+    let one = refused(note(mine, nobody), &["encounterId", "authorId"]).await;
+    assert_eq!(one, ["authorId"]);
+
+    let row = note(mine, provider);
+    let taken = open.insert_in_chart::<ClinicalNote>(&row, Some(mine), &["encounterId"]);
+    let taken = taken.await.unwrap();
+    let row = note(other.id, provider);
+    let theirs_too = open.insert_in_chart::<ClinicalNote>(&row, Some(other.id), &[]);
+    theirs_too.await.unwrap();
+    // A time that nobody has taken is in no chart.
+    let free: Appointment = open
+        .insert(&booking(facility, provider, start))
+        .await
+        .unwrap();
+    let seen = visit(mine, Some(free.id));
+    let seen = open.insert_in_chart::<Encounter>(&seen, Some(mine), &[]);
+    seen.await.unwrap();
+
+    // Only what changes is compared, so what is wrong already is in nobody's way.
+    let this = Filter::default().is("id", taken.id);
+    let change = json!({ "title": "Another" });
+    let changed = open.update_in_chart::<ClinicalNote>(&this, &change, Some(mine), &[], &[]);
+    assert_eq!(changed.await.unwrap()[0].encounter_id, theirs.id);
+    let change = json!({ "encounterId": theirs.id, "cosignerId": nobody });
+    let error = open.update_in_chart::<ClinicalNote>(&this, &change, Some(mine), &[], &[]);
+    let error = error.await.unwrap_err();
+    let mut columns = error.dangling().unwrap().to_vec();
+    columns.sort_unstable();
+    assert_eq!(columns, ["cosignerId", "encounterId"]);
+    // What the row says already is no change of it.
+    let known = ["cosignerId", "encounterId"];
+    let changed = open.update_in_chart::<ClinicalNote>(&this, &change, Some(mine), &[], &known);
+    let changed = changed.await.unwrap();
+    assert_eq!(changed[0].cosigner_id, Some(nobody));
 }
 
 /// Both are there, but the member would be in the team of somebody else.

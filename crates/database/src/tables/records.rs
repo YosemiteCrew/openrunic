@@ -116,8 +116,8 @@ pub struct ConsentGrant {
 ///
 /// A row here is itself a care relationship, which is what makes the mechanism
 /// simple: the reader declares one, and every subsequent read inside the window
-/// is authorised the same way any other relationship authorises one, and every
-/// one of them is attributable to this row.
+/// is authorised the same way any other relationship authorises one. The entry in
+/// the audit trail about opening the chart has the mark of an emergency.
 ///
 /// Indexes that are there for a reason:
 ///

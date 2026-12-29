@@ -43,6 +43,7 @@ pub(crate) const MIGRATIONS: &[(&str, &str)] = &[
     migration!("20260905120000_break_glass_repeat_dedupe"),
     migration!("20260912120000_prescription_fills"),
     migration!("20260918000000_message_patient_compartment"),
+    migration!("20261227100000_payment_settles"),
     migration!("20261227120000_fill_in_old_rows"),
 ];
 
@@ -84,7 +85,7 @@ const LEDGERS: [&str; 4] = [
 /// What a run of the migrations did.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Migrated {
-    /// The migrations this database did not have yet, in the order they were applied.
+    /// The migrations that were applied, in this order.
     pub added: Vec<&'static str>,
     /// The role the application connects as.
     pub role: String,
@@ -105,10 +106,34 @@ impl Database {
     ///
     /// # Errors
     ///
-    /// The migration that failed, and why. An earlier release could leave one half done, and then
-    /// nothing is applied until somebody has looked at it. The database of another program is left as
-    /// it is, and a role that the walls between practices would not hold is refused as well.
+    /// The migration that failed, and why. An earlier release could leave one half done, or somebody
+    /// applied one with another content than it has here, and then nothing is applied until somebody
+    /// has looked at it. The database of another program is left as it is. A role that the walls
+    /// between practices would not hold is refused as well, and so is one that could empty a table or
+    /// change a ledger through a right that this cannot take away from it. So is a database in which the
+    /// policy of a table is switched off.
     pub async fn migrate(&self, role: &str) -> Result<Migrated, Error> {
+        self.prepare(MIGRATIONS, role).await
+    }
+
+    /// Gives the role its rights as [`migrate`](Self::migrate) does, and applies nothing.
+    ///
+    /// A backup says nothing about any role, so a database that was made from one needs this. It can
+    /// be the backup of an earlier release, for somebody who is going back to that.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`migrate`](Self::migrate), but for a migration that fails.
+    pub async fn grant(&self, role: &str) -> Result<Migrated, Error> {
+        self.prepare(&[], role).await
+    }
+
+    /// Applies those of these migrations that the database does not have, and gives the role its rights.
+    async fn prepare(
+        &self,
+        migrations: &[(&'static str, &str)],
+        role: &str,
+    ) -> Result<Migrated, Error> {
         // The lock belongs to the connection, so it is let go of by closing it.
         let owner = deadpool_postgres::Object::take(self.pool.get().await?);
         let lock = format!(
@@ -122,24 +147,29 @@ impl Database {
             coalesce(nullif(current_setting('openrunic.app_role', true), ''), $1), false)";
         let role = owner.query_one(name, &[&role]).await?.try_get(0)?;
 
-        let ledger = r#"SELECT "migration_name", "finished_at" IS NOT NULL
-            FROM "_prisma_migrations" WHERE "rolled_back_at" IS NULL"#;
+        let ledger = r#"SELECT "migration_name", "checksum", "finished_at" IS NOT NULL
+            FROM "_prisma_migrations" WHERE "rolled_back_at" IS NULL ORDER BY "migration_name""#;
         let mut applied = Vec::new();
         for row in owner.query(ledger, &[]).await? {
-            let name: String = row.try_get(0)?;
-            if !row.try_get::<_, bool>(1)? {
-                let problem = "was started by an earlier release and did not finish";
-                return Err(Error::Migration(name, problem.to_owned()));
-            }
-            applied.push(name);
+            let (name, checksum): (String, String) = (row.try_get(0)?, row.try_get(1)?);
+            let ours = MIGRATIONS.iter().find(|(ours, _)| *ours == name);
+            let problem = if !row.try_get::<_, bool>(2)? {
+                "was started by an earlier release and did not finish"
+            } else if ours.is_some_and(|(_, script)| checksum_of(script) != checksum) {
+                "was applied here with another content than this release has"
+            } else {
+                applied.push(name);
+                continue;
+            };
+            return Err(Error::Migration(name, problem.to_owned()));
         }
 
         let mut added = Vec::new();
-        for (name, script) in MIGRATIONS {
+        for (name, script) in migrations {
             if applied.iter().any(|applied| applied == name) {
                 continue;
             }
-            let (id, checksum) = (Uuid::now_v7(), hex(&Sha256::digest(script)));
+            let (id, checksum) = (Uuid::now_v7(), checksum_of(script));
             // Neither a name nor a checksum has anything in it that needs quoting.
             let apply = format!(
                 r#"BEGIN; {script}
@@ -166,17 +196,42 @@ impl Database {
     }
 }
 
-/// Gives the role of the application its rights, if it is there.
+/// What the record has about the content of a migration. Earlier releases write down the same.
+fn checksum_of(script: &str) -> String {
+    hex(&Sha256::digest(script))
+}
+
+/// Makes sure that every policy is on, and gives the role of the application its rights, if it is there.
 ///
 /// One that was made after the tables has none yet. Afterwards only what may never be allowed is
-/// taken away again, so whoever runs this can be stricter than we are.
+/// taken away again, so whoever runs this can be stricter than we are. What the role may do because
+/// everybody may, or because it belongs to another one, cannot be taken away from it here. So where
+/// that is too much, it is refused, whether or not it would have to ask for it with `SET ROLE` first.
 fn rights() -> String {
-    let ledgers = LEDGERS.map(|ledger| format!("\"{ledger}\"")).join(", ");
+    let ledgers = LEDGERS.map(|ledger| format!("'{ledger}'")).join(", ");
     format!(
         r#"DO $$
         DECLARE
             application name := current_setting('openrunic.app_role');
+            -- The tables with the rows of the practices. An extension can have others here.
+            ours regclass[] := ARRAY(
+                SELECT oid::regclass FROM pg_class own
+                WHERE relnamespace = 'public'::regnamespace AND relkind = 'r'
+                    AND (relname = 'Organisation' OR EXISTS (
+                        SELECT FROM pg_attribute WHERE attrelid = own.oid AND attname = 'tenantId'
+                    ))
+            );
+            -- Those that are only ever added to. The backup of an earlier release does not have all of them.
+            ledgers regclass[] := ARRAY(
+                SELECT oid::regclass FROM pg_class WHERE oid = ANY (ours) AND relname IN ({ledgers})
+            );
+            seen text;
         BEGIN
+            SELECT oid::regclass INTO seen FROM pg_class
+                WHERE oid = ANY (ours) AND NOT (relrowsecurity AND relforcerowsecurity);
+            IF FOUND THEN
+                RAISE EXCEPTION 'the policy of % is switched off; ALTER TABLE % ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY switches it on again', seen, seen;
+            END IF;
             IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = application) THEN
                 RETURN;
             END IF;
@@ -184,6 +239,11 @@ fn rights() -> String {
                 SELECT FROM pg_roles WHERE rolname = application AND (rolsuper OR rolbypassrls)
             ) THEN
                 RAISE EXCEPTION 'the role % is not held to any policy; make it again with NOSUPERUSER NOBYPASSRLS', application;
+            END IF;
+            SELECT rolname INTO seen FROM pg_roles
+                WHERE (rolsuper OR rolbypassrls) AND pg_has_role(application, oid, 'MEMBER');
+            IF FOUND THEN
+                RAISE EXCEPTION 'the role % belongs to %, which is not held to any policy; take it out of that one, or give the application a role of its own', application, seen;
             END IF;
             IF EXISTS (
                 SELECT FROM pg_tables
@@ -198,8 +258,21 @@ fn rights() -> String {
                 EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA public
                     GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO %I', application);
             END IF;
-            EXECUTE format('REVOKE UPDATE, DELETE ON {ledgers} FROM %I', application);
+            -- No policy applies to TRUNCATE, so it would empty a table for every practice.
+            EXECUTE format('REVOKE TRUNCATE ON %s FROM %I', array_to_string(ours, ', '), application);
+            EXECUTE format('REVOKE UPDATE, DELETE ON %s FROM %I', array_to_string(ledgers, ', '), application);
             EXECUTE format('REVOKE ALL ON "_prisma_migrations" FROM %I', application);
+            SELECT may || ' ' || own INTO seen
+                FROM pg_roles, unnest(ours) AS own, unnest(ARRAY['TRUNCATE', 'DELETE', 'UPDATE']) AS may
+                WHERE pg_has_role(application, oid, 'MEMBER')
+                    AND (may = 'TRUNCATE' OR own = ANY (ledgers))
+                    AND CASE may
+                        WHEN 'UPDATE' THEN has_any_column_privilege(oid, own, may)
+                        ELSE has_table_privilege(oid, own, may)
+                    END;
+            IF FOUND THEN
+                RAISE EXCEPTION 'the role % may %, because everybody may or a role it belongs to; take that right away', application, seen;
+            END IF;
         END $$"#
     )
 }

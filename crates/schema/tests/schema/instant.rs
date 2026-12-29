@@ -33,6 +33,29 @@ fn an_instant_from_the_database_has_no_zone_and_is_utc() {
     assert_eq!(read, instant("2026-08-17T09:30:00.120Z"));
 }
 
+/// Whoever means "for ever" writes the end of the year 9999. A row that cannot be read takes its whole list with it, so
+/// such a row has the last moment there is. Somebody who sends the same is told that it cannot be kept.
+#[test]
+fn a_later_moment_than_the_last_one_is_read_from_a_row_and_from_nobody_else() {
+    for text in [
+        "9999-12-30T22:00:01",
+        "9999-12-31T00:00:00",
+        "9999-12-31T23:59:59.999",
+    ] {
+        assert_eq!(instant(text), Instant::from(Timestamp::MAX), "{text}");
+        let sent = format!("{text}Z");
+        assert!(sent.parse::<Instant>().is_err(), "{sent}");
+    }
+    for text in [
+        "9999-13-01T00:00:00",
+        "9999-12-32T00:00:00",
+        "9999-12-31T24:00:00",
+        "10000-01-01T00:00:00",
+    ] {
+        assert!(text.parse::<Instant>().is_err(), "{text}");
+    }
+}
+
 /// Every one of these is a moment for the library that knows the calendar.
 #[test]
 fn an_instant_is_written_in_one_of_two_ways_and_in_no_other() {
@@ -151,6 +174,22 @@ fn the_day_of_an_instant_is_the_one_in_utc() {
         ("1969-12-31T23:59:59.999Z", "1969-12-31"),
     ] {
         assert_eq!(instant(moment).day(), day.parse().unwrap(), "{moment}");
+    }
+}
+
+/// Somebody who had a vaccine elsewhere often knows the day and not the hour, and the column holds a moment.
+#[test]
+fn the_beginning_of_a_day_stands_for_the_whole_of_it() {
+    for (moment, day) in [
+        ("2025-03-10T00:00:00Z", Some("2025-03-10")),
+        ("2025-03-10T02:00:00+02:00", Some("2025-03-10")),
+        ("1969-12-31T00:00:00Z", Some("1969-12-31")),
+        ("2025-03-10T00:00:00.001Z", None),
+        ("2025-03-10T00:00:00+02:00", None),
+        ("1969-12-31T23:59:59.999Z", None),
+    ] {
+        let day = day.map(|day| day.parse().unwrap());
+        assert_eq!(instant(moment).whole_day(), day, "{moment}");
     }
 }
 

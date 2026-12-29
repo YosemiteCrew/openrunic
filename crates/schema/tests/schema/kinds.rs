@@ -40,6 +40,18 @@ struct Share(#[schemars(range(max = 0.5), extend("exclusiveMinimum" = 0))] f64);
 struct Percent(#[schemars(range(min = 0.0, max = 100.0))] f64);
 
 #[derive(Debug, Deserialize, JsonSchema, PartialEq)]
+struct FromThere(#[schemars(range(min = 9_007_199_254_740_993_i64))] i64);
+
+#[derive(Debug, Deserialize, JsonSchema, PartialEq)]
+struct AfterThere(#[schemars(extend("exclusiveMinimum" = 9_007_199_254_740_992_i64))] i64);
+
+#[derive(Debug, Deserialize, JsonSchema, PartialEq)]
+struct UpToThere(#[schemars(range(max = 9_007_199_254_740_992_i64))] i64);
+
+#[derive(Debug, Deserialize, JsonSchema, PartialEq)]
+struct Vast(#[schemars(range(max = 1e40))] f64);
+
+#[derive(Debug, Deserialize, JsonSchema, PartialEq)]
 struct Few(#[schemars(length(min = 1, max = 2))] Vec<bool>);
 
 #[derive(Debug, Deserialize, JsonSchema, PartialEq)]
@@ -338,6 +350,33 @@ fn a_number_stays_inside_its_limits() {
     );
 }
 
+/// Two whole numbers of this size that follow each other are one and the same in floating point.
+#[test]
+fn a_whole_number_is_held_against_its_limits_exactly_however_large_it_is() {
+    let (one, next) = (9_007_199_254_740_992_i64, 9_007_199_254_740_993_i64);
+    assert_eq!(read(json!(next)), Ok(FromThere(next)));
+    assert_eq!(read(json!(next)), Ok(AfterThere(next)));
+    assert_eq!(read(json!(one)), Ok(UpToThere(one)));
+    assert_eq!(
+        problems::<FromThere>(json!(one)),
+        ["Too small: expected number to be >=9007199254740993"]
+    );
+    assert_eq!(
+        problems::<AfterThere>(json!(one)),
+        ["Too small: expected number to be >9007199254740992"]
+    );
+    assert_eq!(
+        problems::<UpToThere>(json!(next)),
+        ["Too big: expected number to be <=9007199254740992"]
+    );
+    // No type for whole numbers has room for these, and they are still told apart.
+    assert_eq!(read(json!(1e40)), Ok(Vast(1e40)));
+    assert_eq!(
+        problems::<Vast>(json!(1e50)),
+        ["Too big: expected number to be <=1e+40"]
+    );
+}
+
 #[test]
 fn a_whole_number_has_to_fit_the_type_that_keeps_it() {
     let small = "Too small: expected number to be >=";
@@ -519,7 +558,9 @@ fn an_enum_without_a_tag_says_itself_what_it_takes() {
 macro_rules! described_as {
     ($name:ident, $schema:tt) => {
         #[derive(Debug, Deserialize)]
-        struct $name(#[allow(dead_code)] Value);
+        struct $name(
+            #[expect(dead_code, reason = "only what is published about it is looked at")] Value,
+        );
         impl JsonSchema for $name {
             fn schema_name() -> std::borrow::Cow<'static, str> {
                 stringify!($name).into()

@@ -8,7 +8,7 @@ use std::{
 use bytes::{BufMut, BytesMut};
 use deadpool_postgres::{Hook, HookError, Manager, Object, Pool, Runtime};
 use openrunic_schema::Instant;
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 use tokio::{runtime::Handle, sync::OnceCell, time::timeout};
 use tokio_postgres::{
@@ -21,7 +21,7 @@ use crate::{
     Error, Filter, Order,
     address::Address,
     filter::Statement,
-    tables::{STAMPED, Table},
+    tables::{STAMPED, Table, registration::Patient},
 };
 
 /// How many connections one process keeps open at most.
@@ -56,8 +56,36 @@ const SILENCE: Duration = Duration::from_secs(10);
 /// slow.
 const LAST_WORD: Duration = Duration::from_secs(60);
 
-/// For each table, the columns that name a row of another one, and which.
-type References = HashMap<String, Vec<(String, String)>>;
+/// For each table, the columns that name a row of another one.
+type References = HashMap<String, Vec<Reference>>;
+
+/// Columns that name a colleague although no foreign key holds them to it.
+const COLLEAGUES: [(&str, &str); 6] = [
+    ("ChargeItem", "supervisingProviderId"),
+    ("ClinicalNote", "cosignerId"),
+    ("FormSubmission", "completedByUserId"),
+    ("Immunization", "administeredById"),
+    ("Observation", "performerId"),
+    ("Specimen", "collectedById"),
+];
+
+/// Columns that name something in somebody's chart although no foreign key holds them to it. What a task is about can be
+/// in any table.
+const SUBJECTS: [(&str, &str); 3] = [
+    ("StockPosting", "immunizationId"),
+    ("StockPosting", "prescriptionId"),
+    ("Task", "subjectId"),
+];
+
+/// A column that names a row of another table.
+#[derive(Deserialize)]
+struct Reference {
+    column: String,
+    /// Which table that is.
+    table: String,
+    /// What says in SQL whose chart a row of it is in, when anything does.
+    chart: Option<String>,
+}
 
 /// A database, and the connections to it.
 #[derive(Clone)]
@@ -312,8 +340,26 @@ impl Practice {
     /// When the database refuses the row or cannot be reached. [`Error::taken`] tells whether there
     /// is such a row already, and [`Error::dangling`] whether it names one that is not there.
     pub async fn insert<T: Table>(&self, row: &impl Serialize) -> Result<T, Error> {
+        self.insert_in_chart(row, None, &[]).await
+    }
+
+    /// The same for a row in the chart of this patient. Whatever it names has to be in that chart as well,
+    /// or in none, but for the columns in `elsewhere`.
+    ///
+    /// A foreign key knows nothing about patients, so nothing else keeps a claim from naming the visit of
+    /// somebody else. A row that is in no chart is compared with none.
+    ///
+    /// # Errors
+    ///
+    /// As for [`insert`](Self::insert). [`Error::dangling`] names what leads into another chart as well.
+    pub async fn insert_in_chart<T: Table>(
+        &self,
+        row: &impl Serialize,
+        chart: Option<Uuid>,
+        elsewhere: &[&str],
+    ) -> Result<T, Error> {
         let row = fields(row)?;
-        self.check_references::<T>(&row).await?;
+        self.check_references::<T>(&row, chart, elsewhere).await?;
         self.add(T::NAME, T::PRACTICE, &row).await
     }
 
@@ -384,9 +430,30 @@ impl Practice {
         filter: &Filter,
         change: &impl Serialize,
     ) -> Result<Vec<T>, Error> {
+        self.update_in_chart(filter, change, None, &[], &[]).await
+    }
+
+    /// The same for rows that are in the chart of this patient afterwards, see
+    /// [`insert_in_chart`](Self::insert_in_chart). Only what changes is compared, so a row from before can
+    /// still be changed, whatever it names. In `known` the change says what the row says already, and that is not
+    /// compared either.
+    ///
+    /// # Errors
+    ///
+    /// As for [`insert_in_chart`](Self::insert_in_chart).
+    pub async fn update_in_chart<T: Table>(
+        &self,
+        filter: &Filter,
+        change: &impl Serialize,
+        chart: Option<Uuid>,
+        elsewhere: &[&str],
+        known: &[&str],
+    ) -> Result<Vec<T>, Error> {
         let mut change = fields(change)?;
         change.remove(T::PRACTICE);
-        self.check_references::<T>(&change).await?;
+        let mut new = change.clone();
+        new.retain(|name, _| !known.contains(&name.as_str()));
+        self.check_references::<T>(&new, chart, elsewhere).await?;
         change
             .entry("updatedAt")
             .or_insert_with(|| Instant::now().to_string().into());
@@ -411,17 +478,23 @@ impl Practice {
         self.rows(&statement).await
     }
 
-    /// Refuses a row that names one which this practice does not have.
+    /// Refuses a row that names one which this practice does not have, or one in another chart than this.
     ///
     /// Postgres would look for it among everybody's rows, because a foreign key does not know about
     /// practices.
-    async fn check_references<T: Table>(&self, row: &Map<String, Value>) -> Result<(), Error> {
+    async fn check_references<T: Table>(
+        &self,
+        row: &Map<String, Value>,
+        chart: Option<Uuid>,
+        elsewhere: &[&str],
+    ) -> Result<(), Error> {
         let references = self
             .references
             .get_or_try_init(|| self.references())
             .await?;
         let mut missing = Statement::default();
-        for (column, table) in references.get(T::NAME).into_iter().flatten() {
+        for reference in references.get(T::NAME).into_iter().flatten() {
+            let column = &reference.column;
             let Some(Value::String(id)) = row.get(column) else {
                 continue;
             };
@@ -434,12 +507,21 @@ impl Practice {
                 })
                 .value(Some(column.clone()))
                 .push("::text)::text WHERE NOT EXISTS (SELECT FROM ")
-                .name(table)
+                .name(&reference.table)
                 .push(" WHERE \"id\" = ")
                 .value(Some(id.clone()))
                 .push(" AND \"tenantId\" = ")
-                .value(Some(self.id.to_string()))
-                .push(")");
+                .value(Some(self.id.to_string()));
+            let chart = chart.filter(|_| !elsewhere.contains(&column.as_str()));
+            if let Some((chart, theirs)) = chart.zip(reference.chart.as_ref()) {
+                missing
+                    .push(" AND coalesce(")
+                    .push(theirs)
+                    .push(" = ")
+                    .value(Some(chart.to_string()))
+                    .push(", true)");
+            }
+            missing.push(")");
         }
         if missing.sql.is_empty() {
             return Ok(());
@@ -452,10 +534,39 @@ impl Practice {
         }
     }
 
+    /// Whether this asks for a row by its number, or for what belongs to a patient or to something in somebody's chart, such
+    /// as a visit. How many there are of those says something about one patient.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be asked which columns name such a thing.
+    pub async fn names_a_record<T: Table>(&self, filter: &Filter) -> Result<bool, Error> {
+        let references = self
+            .references
+            .get_or_try_init(|| self.references())
+            .await?;
+        let held = references.get(T::NAME).into_iter().flatten();
+        let held = held.filter(|other| other.chart.is_some() || other.table == Patient::NAME);
+        let subjects = SUBJECTS.iter().filter(|(table, _)| *table == T::NAME);
+        let mut columns = held
+            .map(|reference| reference.column.as_str())
+            .chain(subjects.map(|(_, column)| *column))
+            .chain(["id"]);
+        Ok(columns.any(|column| filter.names(column).next().is_some()))
+    }
+
     /// Which columns name a row of another table. The practice itself is not one of them, because it
-    /// is always filled in here.
+    /// is always filled in here. The line of a claim is in the chart that the claim is in.
     async fn references(&self) -> Result<References, Error> {
-        let question = r#"SELECT json_build_array(own.relname, ours.attname, other.relname)::text
+        let question = r#"SELECT json_build_array(own.relname, json_build_object(
+                'column', ours.attname, 'table', other.relname, 'chart', CASE
+                    WHEN EXISTS (
+                        SELECT FROM pg_attribute
+                        WHERE attrelid = other.oid AND attname = 'patientId' AND NOT attisdropped
+                    ) THEN '"patientId"'
+                    WHEN other.relname = 'ClaimLine' THEN
+                        '(SELECT "patientId" FROM "Claim" WHERE "id" = "ClaimLine"."claimId")'
+                END))::text
             FROM pg_constraint c
             JOIN pg_class own ON own.oid = c.conrelid
             JOIN pg_class other ON other.oid = c.confrelid
@@ -465,9 +576,18 @@ impl Practice {
             WHERE c.contype = 'f' AND theirs.attname = 'id' AND other.relname <> 'Organisation'
             AND own.relnamespace = 'public'::regnamespace"#;
         let mut references = References::new();
-        let found: Vec<[String; 3]> = self.rows(&Statement::new(question.to_owned())).await?;
-        for [table, column, other] in found {
-            references.entry(table).or_default().push((column, other));
+        let found: Vec<(String, Reference)> =
+            self.rows(&Statement::new(question.to_owned())).await?;
+        let colleagues = COLLEAGUES.map(|(table, column)| {
+            let reference = Reference {
+                column: column.to_owned(),
+                table: "User".to_owned(),
+                chart: None,
+            };
+            (table.to_owned(), reference)
+        });
+        for (table, reference) in found.into_iter().chain(colleagues) {
+            references.entry(table).or_default().push(reference);
         }
         Ok(references)
     }

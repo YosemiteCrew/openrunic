@@ -31,6 +31,8 @@ let visit: NewVisit = openrunic_schema::read(body)?;
 | What does one look like when it is written?               | `document_as_written::<T>()`               |
 | Does a text have the format of this name, such as `date`? | `has_format(name, text)`                   |
 | A value as JSON, with numbers the way JavaScript has them | `json::write(&value)`                      |
+| Is an address on this computer, or in the own network?    | `Place::of(&url)`                          |
+| Is it one with `https://`, or no further away than that?  | `is_https_or_within(address, place)`       |
 
 Reading gives a `T` or a list of `Issue`, each with the field as `lines.0.quantity` and a sentence.
 Serde alone stops at the first problem, and somebody correcting a form or a manifest needs the list.
@@ -96,7 +98,12 @@ Two types declare their formats themselves, and whatever becomes JSON or a row h
 
 `jiff` by itself reads `20260817` as a day and `2026-08-17T09:30+02` as a moment. These two do not. An
 `Instant` also reads a moment without a zone, as UTC, because the database writes it so. The last day is
-31 December 9999, and the last moment is 22:00 UTC on the day before.
+31 December 9999, and the last moment is 22:00 UTC on the day before. A row can hold a later one of that year, which
+means "for ever" to some, and it is read as the last one. Somebody who sends a later one is refused.
+
+In the practice's own network are the private addresses, the names without a dot, and those that end in `.local` or
+`.internal`. The settings of the assistant tell by it whether a model is outside, and those of the API whether a sign-in
+server may do without https.
 
 For text there are `#[schemars(url)]`, `#[schemars(email)]` and `#[schemars(extend("format" = "uuid"))]`.
 

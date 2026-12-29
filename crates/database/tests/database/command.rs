@@ -355,6 +355,57 @@ async fn the_role_that_the_address_names_comes_first() {
 }
 
 #[tokio::test]
+async fn a_restored_database_gets_nothing_but_the_rights_of_the_role() {
+    let (address, administrator, role) = new_database().await;
+    let settings = [
+        ("DATABASE_URL", &*address),
+        ("OPENRUNIC_DB_APP_USER", &*role),
+    ];
+    run(
+        "migrate",
+        &[&settings[..], &[("OPENRUNIC_SEED", "never")]].concat(),
+    )
+    .succeeded();
+
+    // Without the role nobody can use the database, and whoever restores it has to find that out from this.
+    let ran = run("grant", &settings);
+    assert_eq!(
+        (ran.code, &ran.out[..2]),
+        (Some(1), &[READY[0], READY[1]].map(str::to_owned)[..])
+    );
+    let missing = format!(
+        "> WARNING: the role {role} does not exist, so the API cannot use this database yet."
+    );
+    assert_eq!(ran.out[2], missing);
+    let reason =
+        format!("> ERROR: nobody was given any rights, because the role {role} does not exist");
+    assert_eq!(ran.out.last(), Some(&reason));
+
+    // No practice is no reason to add the demo practice.
+    let create = format!("CREATE ROLE {role}");
+    administrator.batch_execute(&create).await.unwrap();
+    let ran = run("grant", &settings);
+    ran.succeeded();
+    let given = format!("> the role {role} has its rights here, and nothing else was changed");
+    assert_eq!(ran.out, [READY[0], READY[1], &given]);
+    let everything = "SELECT INSERT UPDATE DELETE";
+    assert_eq!(rights(&administrator, &role, "Patient").await, everything);
+    assert_eq!(practices(&administrator).await, "0");
+
+    // And when it cannot, it says why at the end, as a start does.
+    let unfinished = r#"UPDATE "_prisma_migrations" SET "finished_at" = NULL
+        WHERE "migration_name" = '0000000000000_init'"#;
+    administrator.batch_execute(unfinished).await.unwrap();
+    let ran = run("grant", &settings);
+    let reason = "> ERROR: migration 0000000000000_init: was started by an earlier release and did not finish";
+    assert_eq!(
+        (ran.code, ran.out.last().unwrap().as_str()),
+        (Some(1), reason)
+    );
+    forget(&address, &role).await;
+}
+
+#[tokio::test]
 async fn a_role_that_no_policy_would_hold_ends_the_start() {
     let (address, administrator) = with_tables().await;
     let name = ask(&administrator, "SELECT session_user").await.unwrap();
@@ -584,14 +635,17 @@ fn anything_else_is_answered_with_how_to_use_it() {
     nothing.env_clear().envs(address);
     let (help, wait) = (command("--help", &address), command("wait", &address));
     // Whoever asks for one of these does not mean what the first word alone would do.
-    let more = ["seed", "migrate"].map(|name| {
+    let more = ["seed", "grant", "migrate"].map(|name| {
         let mut command = command(name, &address);
         command.arg("--dry-run");
         command
     });
     for mut command in [nothing, help, wait].into_iter().chain(more) {
         let ran = Ran::from(command.output().unwrap());
-        assert_eq!(ran.err, "usage: openrunic-database migrate | seed\n");
+        assert_eq!(
+            ran.err,
+            "usage: openrunic-database migrate | grant | seed\n"
+        );
         assert_eq!((ran.code, ran.out.len()), (Some(1), 0), "{command:?}");
     }
 }

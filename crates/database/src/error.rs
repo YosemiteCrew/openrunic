@@ -1,7 +1,7 @@
 use std::{fmt, iter::successors};
 
 use deadpool_postgres::{PoolError, TimeoutType};
-use tokio_postgres::error::SqlState;
+use tokio_postgres::error::{DbError, SqlState};
 
 /// What can go wrong between here and the database.
 pub enum Error {
@@ -13,7 +13,8 @@ pub enum Error {
     Refused(tokio_postgres::Error),
     /// Somebody else had the row for as long as anybody waits for one.
     Busy,
-    /// These columns of a new or changed row name a row that the practice does not have.
+    /// These columns of a new or changed row name a row that the practice does not have, or that is in
+    /// another chart than it has to be.
     Dangling(Vec<String>),
     /// A row is not what its struct says, or a value cannot be written as a row.
     Unreadable(serde_json::Error),
@@ -59,8 +60,8 @@ impl Error {
         error.code() == Some(&SqlState::QUERY_CANCELED)
     }
 
-    /// The columns that name a row which is not there, when it was refused because of that. There are
-    /// none when it is two columns that do not go together.
+    /// The columns that name a row which is not there, or in another chart, when it was refused because of
+    /// that. There are none when it is two columns that do not go together.
     #[must_use]
     pub fn dangling(&self) -> Option<&[String]> {
         match self {
@@ -71,6 +72,16 @@ impl Error {
             }
             _ => None,
         }
+    }
+
+    /// Whether it was refused because the practice is not there for which it was to be written.
+    #[must_use]
+    pub fn has_no_practice(&self) -> bool {
+        let Self::Refused(error) = self else {
+            return false;
+        };
+        let constraint = error.as_db_error().and_then(DbError::constraint);
+        constraint.is_some_and(|name| name.ends_with("_tenantId_fkey"))
     }
 
     /// Whether it was refused because of what a value is: a number that is too large for its column, a

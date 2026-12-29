@@ -539,8 +539,21 @@ async fn every_remittance_adds_up_to_its_lines_and_to_its_payment() {
     let day = known().await;
     for remittance in day.all("Remittance") {
         let lines = day.whose("RemittanceLine", "remittanceId", &remittance["id"]);
-        let unmatched = lines.iter().filter(|line| line["matched"] == false).count();
-        assert_eq!(remittance["exceptionCount"], unmatched, "{remittance}");
+        // Somebody has to look at what is not matched, and at what was not paid as the claim says. It says nothing before
+        // the payer has decided.
+        let exceptions = lines.iter().filter(|line| {
+            let billed = day.all("ClaimLine").iter();
+            let mut billed = billed.filter(|one| one["id"] == line["claimLineId"]);
+            let is_other = |one: &Value| {
+                !one["allowedCents"].is_null() && one["paidCents"] != line["paidCents"]
+            };
+            line["matched"] == false || billed.any(is_other)
+        });
+        assert_eq!(
+            remittance["exceptionCount"],
+            exceptions.count(),
+            "{remittance}"
+        );
         let total = &remittance["totalPaidCents"];
         assert_eq!(sum(lines, "paidCents"), total.as_i64().unwrap());
         let payments = day.whose("Payment", "remittanceId", &remittance["id"]);
@@ -876,7 +889,7 @@ async fn the_money_is_the_one_the_screens_know() {
         .collect();
     waiting.sort();
     let expected = [
-        "CHK-550194 from Birchwood State Plan, PARSED: 17400, 0 exceptions",
+        "CHK-550194 from Birchwood State Plan, PARSED: 17400, 1 exceptions",
         "EFT-8839002 from Northfield Benefit, PARSED: 20300, 0 exceptions",
         "EFT-8841207 from Cedar Mutual Health, EXCEPTIONS: 39600, 3 exceptions",
     ];

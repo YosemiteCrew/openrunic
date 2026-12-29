@@ -9,7 +9,11 @@ mod json;
 #[cfg(test)]
 mod kinds;
 #[cfg(test)]
+mod measured;
+#[cfg(test)]
 mod objects;
+#[cfg(test)]
+mod place;
 #[cfg(test)]
 mod published;
 #[cfg(test)]

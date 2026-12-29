@@ -2,7 +2,7 @@ use std::{borrow::Cow, fmt, ops::Deref, str::FromStr, sync::LazyLock};
 
 #[cfg(feature = "testing")]
 use jiff::SignedDuration;
-use jiff::{RoundMode, Timestamp, TimestampRound, Unit, tz::Offset};
+use jiff::{RoundMode, Timestamp, TimestampRound, Unit, civil::DateTime, tz::Offset};
 use regex::Regex;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
@@ -21,7 +21,8 @@ use crate::{
 /// sending one to the API has to give the zone, because the published format asks for it.
 ///
 /// The last moment there is comes at 22:00 on 30 December 9999. After that it is the year 10000
-/// somewhere on earth.
+/// somewhere on earth. A row can hold a later one of that year, because it means "for ever" to some, and
+/// is read as the last moment. Somebody who sends a later one is refused.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct Instant(Timestamp);
 
@@ -38,7 +39,9 @@ const FORM: &str = concat!(
 /// How many whole days have gone by since the day on which every test lives, `DAY_OF_THE_TESTS`.
 ///
 /// `.cargo/config.toml` says which day that is and why. So a program that cargo has not started goes by the clock,
-/// even if it was built with this by mistake.
+/// even if it was built with this by mistake. The commands for operators are started by cargo, and they measure how old
+/// a backup is. So what is built with `--release` cannot have this at all. A program is built by itself for that, with
+/// `-p`: the tests in a browser ask for this, and whatever is built together with them would get it too.
 #[cfg(feature = "testing")]
 static SINCE_THAT_DAY: LazyLock<SignedDuration> = LazyLock::new(|| {
     let day = std::env::var("DAY_OF_THE_TESTS").unwrap_or_default();
@@ -46,6 +49,11 @@ static SINCE_THAT_DAY: LazyLock<SignedDuration> = LazyLock::new(|| {
     let since = began.map(|began| Timestamp::now().duration_since(began));
     SignedDuration::from_hours(since.map_or(0, |since| since.as_hours().div_euclid(24) * 24))
 });
+
+#[cfg(all(feature = "testing", not(debug_assertions)))]
+compile_error!(
+    "a program that somebody uses goes by the real clock: build it by itself, with `-p` and without `testing`"
+);
 
 impl Instant {
     /// The present moment. In a test it is the time that it is, on the day on which every test lives.
@@ -63,6 +71,15 @@ impl Instant {
     #[must_use]
     pub fn day(self) -> Day {
         Offset::UTC.to_datetime(self.0).date().into()
+    }
+
+    /// The day that this moment stands for, when it is the very beginning of one in UTC.
+    ///
+    /// That is how a day is kept of which nobody knows the time, with [`Day::begins`]. Sent on as a moment it would be the
+    /// evening before to anybody in America.
+    #[must_use]
+    pub fn whole_day(self) -> Option<Day> {
+        Some(self.day()).filter(|day| day.begins() == self)
     }
 }
 
@@ -104,13 +121,17 @@ fn read(text: &str) -> Option<Timestamp> {
     static MOMENT: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(FORM).ok());
     let parts = MOMENT.as_ref()?.captures(text)?;
     let part = |name| parts.name(name).map_or("", |part| part.as_str());
-    let (day, time, fraction) = (part("day"), part("time"), part("fraction"));
-    let zone = match (part("between"), part("zone")) {
-        ("T", "") => "Z",
-        (_, "") => return None,
-        (_, zone) => zone,
-    };
-    format!("{day}T{time}{fraction}{zone}").parse().ok()
+    let moment = format!("{}T{}{}", part("day"), part("time"), part("fraction"));
+    match (part("between"), part("zone")) {
+        // Only the database leaves the zone out. A row that cannot be read takes its whole list with it, so a
+        // moment that is later than the last one is read as the last one.
+        ("T", "") => {
+            let kept: DateTime = moment.parse().ok()?;
+            Some(Offset::UTC.to_timestamp(kept).unwrap_or(Timestamp::MAX))
+        }
+        (_, "") => None,
+        (_, zone) => format!("{moment}{zone}").parse().ok(),
+    }
 }
 
 impl Serialize for Instant {

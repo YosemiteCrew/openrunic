@@ -19,6 +19,8 @@ pub async fn connect_to(address: &str) -> Client {
     let config = Config::from_str(address).unwrap();
     let (client, connection) = config.connect(NoTls).await.unwrap();
     tokio::spawn(connection);
+    // The program writes down every moment in this zone, whichever one the server is in.
+    client.batch_execute("SET timezone = 'UTC'").await.unwrap();
     client
 }
 

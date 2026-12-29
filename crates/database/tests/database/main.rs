@@ -15,6 +15,8 @@ mod demo;
 #[cfg(test)]
 mod encryption;
 #[cfg(test)]
+mod guide;
+#[cfg(test)]
 mod isolation;
 #[cfg(test)]
 mod migrations;

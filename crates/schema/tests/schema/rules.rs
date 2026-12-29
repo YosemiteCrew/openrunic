@@ -108,7 +108,7 @@ fn rules_wait_until_every_field_is_there_and_can_be_read() {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(untagged)]
-#[allow(dead_code)]
+#[expect(dead_code, reason = "only whether it can be read is looked at")]
 enum Contact {
     Card(Card),
     Number(i32),
@@ -116,13 +116,13 @@ enum Contact {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[allow(dead_code)]
+#[expect(dead_code, reason = "only whether it can be read is looked at")]
 struct Card {
     name: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
-#[allow(dead_code)]
+#[expect(dead_code, reason = "only whether it can be read is looked at")]
 struct Entry {
     contact: Contact,
 }

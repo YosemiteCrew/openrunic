@@ -25,9 +25,11 @@ practice.commit().await?;
 | Change a row that nobody else changes meanwhile   | `Practice::hold`, and then `update`                                        |
 | Is it there already?                              | `Error::taken`, which names the constraint                                 |
 | Does it name a row that is not there?             | `Error::dangling`, which names the columns                                 |
+| Does it name one in the chart of another patient? | `Practice::insert_in_chart`, `update_in_chart`, and then the same          |
 | Is there a value in it that cannot be kept?       | `Error::unfit`                                                             |
 | Write down who did what, and check that later     | `Practice::record`, `audit::verify`                                        |
 | Get a database ready for an installation          | the command `openrunic-database migrate`                                   |
+| Use a database that was made from a backup        | the command `openrunic-database grant`                                     |
 | Bring the tables up to date, and nothing else     | `Database::migrate`                                                        |
 | Is there a practice yet?                          | `Database::practices`, for the owner of the tables                         |
 | Something to look at without any real patient     | `Database::seed`                                                           |
@@ -78,6 +80,7 @@ described below.
 | `sslmode=disable`, or neither | Does not encrypt. For a database on the same machine or the same private network |
 | `connect_timeout`             | How many seconds connecting may take. Without it, five                           |
 | `application_name`, `options` | As Postgres documents them                                                       |
+| `schema=public`               | Nothing. Older installations have it, and the tables are always there            |
 
 `prefer`, `require` and `verify-ca` mean `verify-full` here. Any other option is refused when the
 process starts, because one that is silently ignored is worse than one that is not there.
@@ -98,9 +101,17 @@ no practice at all. It reads these variables, and one that is blank counts as on
 | `OPENRUNIC_SEED`             | `never` for no demo practice. Without it, `if-empty`. No other word adds one |
 
 It ends with 0, or with 1 and the reason in the last line. It can be run as often as you like, and
-it has to be run after an update, and after a backup was put back without the rights that go with it.
-In a checkout of the repository, `cargo run -p openrunic-database -- migrate` runs it. It reads no
-`.env`: that is what Docker Compose does with it.
+it has to be run after an update. In a checkout of the repository,
+`cargo run -p openrunic-database -- migrate` runs it. It reads no `.env`: that is what Docker Compose
+does with it.
+
+A role that has rights already keeps those it has, so whoever runs openrunic can be stricter than this
+is. What it must never have, such as to change the audit trail, is taken away every time.
+
+`openrunic-database grant` gives the role of the application its rights and applies nothing. That is for
+a database that was made from a backup without them, also when an earlier release is to go on with it.
+When there is no such role, it says how to make one, as `migrate` does, and ends with 1.
+`cargo ops restore` does it by itself.
 
 openrunic needs a database of its own. One that has the tables of another program in it is refused
 and left as it is.
@@ -112,6 +123,18 @@ Look for what that migration has left behind, take it back, and say that you hav
 UPDATE "_prisma_migrations" SET "rolled_back_at" = now()
  WHERE "migration_name" = '<name>' AND "finished_at" IS NULL;
 ```
+
+The record has the SHA-256 of every migration that was applied. When it is another one than that of the
+file in this release, somebody applied something else under the same name, and this stops as well, names
+the migration and applies nothing. Compare the tables with what the file makes, put right what differs,
+and write down that it is the same again. `sha256sum migrations/<name>/migration.sql` says what to write:
+
+```sql
+UPDATE "_prisma_migrations" SET "checksum" = '<SHA-256 of the file>'
+ WHERE "migration_name" = '<name>' AND "rolled_back_at" IS NULL;
+```
+
+A name that this release does not know is from a later one, and is left as it is.
 
 The application must not connect as the owner of the tables. Somebody who administers the server
 makes a role for it, once, in `psql`. The second line asks for its password, which then is neither in
@@ -125,7 +148,13 @@ CREATE ROLE openrunic_app LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
 What `migrate` gives that role is to read, add, change and delete rows, and for the audit log and the
 other ledgers only to read and add. When the role is not there yet, it says so and does the rest.
 Make the role then, and run it once more. A role that the policies would not hold is refused: one
-with `SUPERUSER` or `BYPASSRLS`, or one that owns tables or belongs to a role that does.
+with `SUPERUSER` or `BYPASSRLS`, one that owns tables, or one that belongs to a role like that. So is
+one that could empty a table or rewrite a ledger all the same, because everybody may or a role it
+belongs to. Take the role out of the other one, or take that right away, and run this once more. Where
+a host puts the roles that are made in its console into such a group, make one with the command above.
+
+A database is refused as well while the policy of one of its tables is switched off. The message has the
+command that switches it on again.
 
 The address can name the role as well, and then the variable does not count:
 
@@ -139,12 +168,13 @@ what it has:
 ```sql
 SELECT count(*) FILTER (WHERE relrowsecurity AND relforcerowsecurity) = count(*) AS all_protected,
        has_table_privilege('openrunic_app', '"Patient"', 'SELECT') AS can_read,
-       has_table_privilege('openrunic_app', '"AuditEvent"', 'UPDATE, DELETE') AS can_rewrite
+       has_table_privilege('openrunic_app', '"AuditEvent"', 'UPDATE, DELETE') AS can_rewrite,
+       bool_or(has_table_privilege('openrunic_app', oid, 'TRUNCATE')) AS can_empty
   FROM pg_class
  WHERE relnamespace = 'public'::regnamespace AND relkind = 'r' AND relname <> '_prisma_migrations';
 ```
 
-The first two have to be true, and the last has to be false.
+The first two have to be true, and the others have to be false.
 
 A migration that was applied is never edited, so a few of them still send the reader to
 `packages/database/README.md`. That is this file.
@@ -178,23 +208,32 @@ file as the names of the migrations.
 **A migration that changes rows says whose.** The owner is held to the policies too, unless it is a
 superuser. So on a managed Postgres a plain `UPDATE` finds no row, reports success and leaves everything
 as it was, and in the containers of this repository it works. To go through all practices, take the policy
-off the list of them for a moment, and leave all the others in force:
+off the list of them, read it, and undo that at once. Leave all the others in force:
 
 ```sql
-ALTER TABLE "Organisation" NO FORCE ROW LEVEL SECURITY;
 DO $$
 DECLARE
+  practices UUID[];
   practice UUID;
 BEGIN
-  FOR practice IN SELECT "id" FROM "Organisation" LOOP
+  BEGIN
+    ALTER TABLE "Organisation" NO FORCE ROW LEVEL SECURITY;
+    SELECT array_agg("id") INTO practices FROM "Organisation";
+    RAISE EXCEPTION USING ERRCODE = 'OR001';
+  EXCEPTION WHEN SQLSTATE 'OR001' THEN
+    NULL;
+  END;
+  FOREACH practice IN ARRAY coalesce(practices, '{}') LOOP
     PERFORM set_config('openrunic.tenant_id', practice::TEXT, true);
     UPDATE "Patient" SET ... WHERE "tenantId" = practice;
   END LOOP;
   PERFORM set_config('openrunic.tenant_id', '', true);
 END
 $$;
-ALTER TABLE "Organisation" FORCE ROW LEVEL SECURITY;
 ```
+
+What an `ALTER TABLE` locks stays locked until the migration is over, and every row that somebody adds
+looks at the list of practices. When the block is undone, the lock goes and the variable keeps the list.
 
 Four of the older migrations did not do this, and `20261227120000_fill_in_old_rows` makes up for it. It also moves
 the orders whose report has come, because that happened to none before 0.6.0. The
@@ -218,9 +257,9 @@ Every entry ever written is checked by it.
 
 `openrunic-database seed` adds a practice with five facilities and twenty patients in the middle of a
 clinic day, laid out around the day it runs on, and lists how many rows of what that was: people wait,
-sit in rooms and are with a clinician, results wait for somebody to look at them, and claims are in
-every state. It takes the address from the same variables as `migrate`. Apart from the dates the practice
-is the same every time. Everybody in it is invented and has to look it: `src/demo.rs` says what to keep to
+sit in rooms and are with a clinician, results wait for somebody to look at them, and claims are drafts,
+sent, paid or denied. It takes the address from the same variables as `migrate`. Apart from the dates the
+practice is the same every time. Everybody in it is invented and has to look it: `src/demo.rs` says what to keep to
 when changing `seed/demo.jsonl` or `seed/day.jsonl`, and `src/day.rs` how to read the second one.
 
 `Database::demonstrate(today)` does that for whichever day is asked for, and `testing::demonstration` gives

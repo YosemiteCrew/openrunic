@@ -28,7 +28,7 @@ pub enum EncounterStatus {
     EnteredInError,
 }
 
-/// A visit. Created automatically on check-in from the appointment.
+/// A visit. Checking somebody in does not add one: it begins when somebody begins it.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Encounter {

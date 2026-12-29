@@ -12,12 +12,9 @@
 --
 -- Where nothing is missing, this changes nothing.
 
--- Only the list of practices is needed without saying which one is meant. All the rest is done for one
--- practice after the other, with the policies in force.
-ALTER TABLE "Organisation" NO FORCE ROW LEVEL SECURITY;
-
 DO $$
 DECLARE
+  practices UUID[];
   practice UUID;
   -- Until then nobody counted notices, and every statement said one.
   counted CONSTANT TIMESTAMP := (
@@ -26,7 +23,20 @@ DECLARE
     WHERE "migration_name" = '20260821000000_collections_workflow' AND "rolled_back_at" IS NULL
   );
 BEGIN
-  FOR practice IN SELECT "id" FROM "Organisation" LOOP
+  -- Only the list of practices is needed without saying which one is meant. All the rest is done for one
+  -- practice after the other, with the policies in force.
+  --
+  -- Every row that anybody adds looks at that list, and nobody gets at it while its policy is off. So this is
+  -- undone as soon as the list is read. The earlier release goes on working while the rest is done.
+  BEGIN
+    ALTER TABLE "Organisation" NO FORCE ROW LEVEL SECURITY;
+    SELECT array_agg("id") INTO practices FROM "Organisation";
+    RAISE EXCEPTION USING ERRCODE = 'OR001';
+  EXCEPTION WHEN SQLSTATE 'OR001' THEN
+    NULL;
+  END;
+
+  FOREACH practice IN ARRAY coalesce(practices, '{}') LOOP
     PERFORM set_config('openrunic.tenant_id', practice::TEXT, true);
 
     -- The same as `follow` in crates/api-orders/src/orders.rs does for a report of today.
@@ -123,5 +133,3 @@ BEGIN
   PERFORM set_config('openrunic.tenant_id', '', true);
 END
 $$;
-
-ALTER TABLE "Organisation" FORCE ROW LEVEL SECURITY;

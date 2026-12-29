@@ -827,6 +827,63 @@ async fn the_code_of_the_laboratory_says_how_far_from_normal_a_value_is() {
     }
 }
 
+/// ">5.1" beside 5.1 is no potassium of 5.1. Whoever compares only the number signs it together with the normal ones.
+#[tokio::test]
+async fn what_stands_beside_a_number_decides_how_far_from_normal_it_is() {
+    use AbnormalFlag::{Abnormal, Critical, Normal};
+    let clinic = Clinic::open().await;
+    let doctor = clinic.doctor();
+    let recorded = async |results: Value| -> ReportAnswer {
+        let new = with(clinic.testina.new_report(), json!({ "results": results }));
+        told(&doctor.post(path::RESULTS, &new).await, 201)
+    };
+    // It is normal from 3.5 to 5.1.
+    for (value, said, expected) in [
+        (5.1, json!({ "valueText": "5.1 mmol/L" }), Some(Normal)),
+        (5.1, json!({ "valueText": ">5.1 mmol/L" }), Some(Abnormal)),
+        (3.5, json!({ "valueText": "<3.5" }), Some(Abnormal)),
+        (5.0, json!({ "valueText": ">5.0" }), None),
+        (5.0, json!({ "valueText": "haemolysed" }), None),
+        (5.0, json!({ "valueCode": "HEM" }), None),
+        (5.2, json!({ "valueText": "haemolysed" }), Some(Abnormal)),
+        // What the laboratory says itself counts all the same.
+        (
+            5.0,
+            json!({ "valueText": ">5.0", "interpretationCode": "N" }),
+            Some(Normal),
+        ),
+        (
+            5.0,
+            json!({ "valueText": ">5.0", "interpretationCode": "H" }),
+            Some(Abnormal),
+        ),
+        (
+            5.0,
+            json!({ "valueText": ">5.0", "abnormalFlag": "CRITICAL" }),
+            Some(Critical),
+        ),
+    ] {
+        let report = recorded(json!([potassium(0, value, said.clone())])).await;
+        let worst = report.most_abnormal.map(|worst| worst.abnormal_flag);
+        assert_eq!(worst, expected.filter(|flag| *flag != Normal), "{said}");
+        assert_eq!(
+            report.unjudged_count,
+            usize::from(expected.is_none()),
+            "{said}"
+        );
+        // Whoever reads the values one by one is told the same.
+        let values = doctor.get(&path::analytes(report.id)).await;
+        let values: Page<AnalyteAnswer> = told(&values, 200);
+        assert_eq!(values.data[0].judged(), expected, "{said}");
+    }
+
+    // Of two that are equally far, the one that is out of its limits says more.
+    let marked = potassium(0, 5.0, json!({ "abnormalFlag": "ABNORMAL" }));
+    let beyond = potassium(1, 5.1, json!({ "valueText": ">5.1" }));
+    let worst = recorded(json!([marked, beyond])).await.most_abnormal;
+    assert_eq!(worst.unwrap().value_text.as_deref(), Some(">5.1"));
+}
+
 #[tokio::test]
 async fn an_analyte_comes_with_what_it_was_the_last_times() {
     let clinic = Clinic::open().await;

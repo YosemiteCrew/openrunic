@@ -5,7 +5,7 @@ use openrunic_database::tables::clinical::{
     ConditionVerificationStatus, Encounter, Immunization, MedicationRequest, MedicationStatement,
     Observation, ObservationCategory, Procedure,
 };
-use openrunic_schema::words_beside;
+use openrunic_schema::{sign_beside, words_beside};
 use serde_json::{Value, json};
 
 use crate::{
@@ -307,7 +307,8 @@ pub fn observation(row: &Observation) -> Value {
         (Some(number), _, _) => {
             let words = row.value_text.as_deref();
             let words = words.and_then(|words| words_beside(number, words, row.unit.as_deref()));
-            let comparator = comparator(words, number);
+            // The four signs that there are here are the four that FHIR knows.
+            let comparator = words.and_then(|words| sign_beside(number, words));
             let value = compared(number, comparator, &row.unit);
             ("valueQuantity", value, json!(row.value_text))
         }
@@ -339,21 +340,4 @@ pub fn observation(row: &Observation) -> Value {
             }],
         }),
     )
-}
-
-/// The sign in front of a number, when the words are that and nothing else. FHIR knows four of them.
-fn comparator(words: Option<&str>, number: f64) -> Option<&'static str> {
-    const SIGNS: [(&str, &str); 6] = [
-        ("<=", "<="),
-        ("≤", "<="),
-        ("<", "<"),
-        (">=", ">="),
-        ("≥", ">="),
-        (">", ">"),
-    ];
-    let words = words?.trim();
-    let (sign, rest) = SIGNS
-        .iter()
-        .find_map(|(written, sign)| Some((*sign, words.strip_prefix(written)?)))?;
-    (rest.trim().parse() == Ok(number)).then_some(sign)
 }

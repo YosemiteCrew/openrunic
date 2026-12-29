@@ -64,7 +64,8 @@ pub struct Outcome {
     /// What came out, as a number.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub value_number: Option<f64>,
-    /// What came out, in words.
+    /// What came out, in words. Beside a number they say what it cannot: with `<20` beside 20 the value is less than 20,
+    /// and that is what is compared with what is usual. After any other words nobody takes the number for a usual one.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1, max = 256))]
     pub value_text: Option<String>,

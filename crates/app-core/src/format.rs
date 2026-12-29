@@ -18,13 +18,13 @@
 //! # Ok::<(), openrunic_schema::Unreadable>(())
 //! ```
 
-use std::collections::BTreeMap;
+use std::{cmp::Ordering, collections::BTreeMap};
 
 use jiff::{SignedDuration, Timestamp, tz::Offset};
 use maud::{Output, ToHtml, html};
 use openrunic_i18n::{Language, say};
 pub use openrunic_schema::unit_in_words as unit;
-use openrunic_schema::{Day, Instant, words_beside};
+use openrunic_schema::{Day, Instant, beside_limits, words_beside};
 use openrunic_ui::BadgeTone;
 
 /// What stands in the place of something that nobody has written down.
@@ -307,7 +307,8 @@ pub struct Reading<'a> {
     pub label: &'a str,
     /// The value. `None` when nobody measured it, or when it is no number.
     pub value: Option<f64>,
-    /// What was written for it, in words or as a code: "Positive", or ">500" beside the number 500.
+    /// What was written for it, in words or as a code: "Positive", or ">500" beside the number 500. What stands beside a
+    /// number decides as well whether that is normal.
     pub text: Option<&'a str>,
     /// Its unit.
     pub unit: &'a str,
@@ -331,7 +332,7 @@ pub enum Range {
     /// Nobody knows, because nobody has written down what is normal.
     Unknown,
     /// What is normal is written down, and only somebody who reads both can compare them: "<5" with a limit of 14, or
-    /// 5.2 with "Fasting below 5.6".
+    /// 5.2 with "Fasting below 5.6". Or not even they can: with ">500" beside 500 and a limit of 600.
     Unjudged,
     /// There is no value.
     Absent,
@@ -358,16 +359,18 @@ impl Reading<'_> {
     /// Whether it is normal.
     #[must_use]
     pub fn range(&self) -> Range {
-        let has_limits = self.low.is_some() || self.high.is_some();
-        match self.measured() {
-            None if self.text.is_none() => Range::Absent,
-            Some(value) if has_limits => match (self.low, self.high) {
-                (_, Some(high)) if value > high => Range::Above,
-                (Some(low), _) if value < low => Range::Below,
-                _ => Range::In,
-            },
-            _ if has_limits || self.said.is_some() => Range::Unjudged,
-            _ => Range::Unknown,
+        let number = self.measured();
+        if number.is_none() && self.text.is_none() {
+            return Range::Absent;
+        }
+        let limits = (self.low, self.high);
+        let compare = |number| beside_limits(number, self.text, Some(self.unit), limits);
+        match number.and_then(compare) {
+            Some(Ordering::Greater) => Range::Above,
+            Some(Ordering::Less) => Range::Below,
+            Some(Ordering::Equal) => Range::In,
+            None if limits == (None, None) && self.said.is_none() => Range::Unknown,
+            None => Range::Unjudged,
         }
     }
 

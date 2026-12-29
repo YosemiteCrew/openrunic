@@ -39,9 +39,9 @@ are signed together.
 
 **What is only a text is read before it is signed.** A letter or the report of an X-ray has no values, so nothing in
 it is in range or out of it, and only somebody who has read it knows what it says. It is never among those that are
-signed together. Neither is a report with a value that nobody has judged, such as the words of a culture or a number
-without limits: the row says how many of those there are, and not that all is in range. The laboratory judges one with
-its flag or its code, and then it counts like every other.
+signed together. Neither is a report with a value that nobody has judged, such as the words of a culture, a number
+without limits, or ">500" where up to 600 is normal: the row says how many of those there are, and not that all is in
+range. The laboratory judges one with its flag or its code, and then it counts like every other.
 
 **What is not final says so, and is signed by itself.** A report that is preliminary, partial, cancelled or entered
 in error has that word in its row and above its values, and a value has its own. One that was cancelled or entered in

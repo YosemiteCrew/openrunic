@@ -452,6 +452,98 @@ fn what_nobody_can_compare_is_not_said_to_be_without_a_range() {
     assert_eq!(Range::Unjudged.tone(), BadgeTone::Neutral);
 }
 
+/// A machine that counts no further than 500 writes ">500", and 500 beside it. The number alone would be in range.
+#[test]
+fn what_stands_beside_a_number_decides_whether_it_is_in_range() {
+    for (value, text, low, high, range, sentence) in [
+        (500.0, "500", 70.0, 500.0, Range::In, "500 mg/dL, in range"),
+        (
+            500.0,
+            ">500 mg/dL",
+            70.0,
+            500.0,
+            Range::Above,
+            "500 (>500) mg/dL, above range",
+        ),
+        (
+            500.0,
+            ">500",
+            70.0,
+            600.0,
+            Range::Unjudged,
+            "500 (>500) mg/dL, not known to be in range",
+        ),
+        (
+            500.0,
+            ">=500",
+            70.0,
+            500.0,
+            Range::Unjudged,
+            "500 (>=500) mg/dL, not known to be in range",
+        ),
+        (
+            20.0,
+            "<20",
+            20.0,
+            90.0,
+            Range::Below,
+            "20 (<20) mg/dL, below range",
+        ),
+        (
+            30.0,
+            "<30",
+            20.0,
+            90.0,
+            Range::Unjudged,
+            "30 (<30) mg/dL, not known to be in range",
+        ),
+        (
+            80.0,
+            "haemolysed",
+            70.0,
+            90.0,
+            Range::Unjudged,
+            "80 (haemolysed) mg/dL, not known to be in range",
+        ),
+        (
+            95.0,
+            "haemolysed",
+            70.0,
+            90.0,
+            Range::Above,
+            "95 (haemolysed) mg/dL, above range",
+        ),
+        // Nobody has less than none of it.
+        (5.0, "<5", 0.0, 90.0, Range::In, "5 (<5) mg/dL, in range"),
+    ] {
+        let reading = Reading {
+            label: "Glucose",
+            value: Some(value),
+            text: Some(text),
+            unit: "mg/dL",
+            low: Some(low),
+            high: Some(high),
+            said: None,
+        };
+        assert_eq!(
+            (reading.range(), reading.sentence(En).as_str()),
+            (range, sentence)
+        );
+        // With nothing to compare it with, a sign changes nothing.
+        let unlimited = Reading {
+            low: None,
+            high: None,
+            ..reading
+        };
+        assert_eq!(unlimited.range(), Range::Unknown, "{text}");
+        let in_words = Reading {
+            said: Some("Fasting below 100"),
+            ..unlimited
+        };
+        assert_eq!(in_words.range(), Range::Unjudged, "{text}");
+    }
+}
+
 #[test]
 fn a_number_and_a_title_are_written_the_way_people_know_them() {
     assert_eq!(mrn("  or-100482 "), "OR-100482");

@@ -308,6 +308,43 @@ async fn a_value_that_is_not_final_says_so() {
     assert_eq!(said, states.map(|(_, words)| words));
 }
 
+/// The number alone would be a normal value, and somebody would sign it.
+#[tokio::test]
+async fn a_value_is_called_what_the_words_beside_its_number_say() {
+    let (api, mut visitor) = stand_in().await;
+    let cases = [
+        (json!({ "valueText": "5.1 mmol/L" }), "In range"),
+        (json!({ "valueText": ">5.1 mmol/L" }), "Above range"),
+        (json!({ "valueText": "<5.1" }), "Not known to be in range"),
+        (
+            json!({ "valueText": "haemolysed" }),
+            "Not known to be in range",
+        ),
+        // What the laboratory says itself counts, also where nobody else can compare anything.
+        (
+            json!({ "valueText": "<5.1", "interpretationCode": "N" }),
+            "In range",
+        ),
+        (
+            json!({ "valueText": "<5.1", "interpretationCode": "L" }),
+            "Not known to be in range Flagged by the laboratory",
+        ),
+        (
+            json!({ "valueText": "<5.1", "abnormalFlag": "CRITICAL" }),
+            "Not known to be in range Critical value",
+        ),
+    ];
+    let report = panel(cases.len());
+    let values = (11..).zip(&cases).map(|(number, (said, _))| {
+        let value = json!({ "valueNumber": 5.1, "sequence": number });
+        analyte(number, &report, with(value, said.clone()))
+    });
+    waits_with(&api, &report, &values.collect::<Vec<_>>());
+    visitor.open("/results").await;
+    let states: Vec<String> = cells(&visitor).iter().map(|row| row[3].clone()).collect();
+    assert_eq!(states, cases.map(|(_, state)| state));
+}
+
 /// "8" and ">8.0" are not the same, and somebody chooses the next dose by it.
 #[tokio::test]
 async fn a_value_beyond_what_can_be_measured_says_so() {

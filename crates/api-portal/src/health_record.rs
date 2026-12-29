@@ -3,6 +3,8 @@
 //! Nobody is beside a patient who reads this. So it holds facts and no judgement: no criticality, no
 //! remark of a clinician, and no explanation that nobody has written.
 
+use std::cmp::Ordering;
+
 use openrunic_api_core::{About, Caller, Json, Method, Permission, Problem, Route, needs};
 use openrunic_database::{
     Filter, Order,
@@ -15,7 +17,7 @@ use openrunic_database::{
         registration::Document,
     },
 };
-use openrunic_schema::{Day, Instant, words_beside};
+use openrunic_schema::{Day, Instant, beside_limits, words_beside};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -222,7 +224,7 @@ pub enum RangeState {
     InRange,
     /// It is not.
     OutOfRange,
-    /// The laboratory has not said what it expects.
+    /// Nobody can tell. The laboratory has not said what it expects, or what is written beside the number leaves it open.
     Unknown,
 }
 
@@ -367,6 +369,12 @@ fn result(row: Observation) -> Option<ResultAnswer> {
     let expected = (row.reference_low, row.reference_high);
     let words = row.value_text.as_deref();
     let written = words.and_then(|words| words_beside(value, words, Some(&unit)));
+    let place = beside_limits(
+        value,
+        words.or(row.value_code.as_deref()),
+        Some(&unit),
+        expected,
+    );
     Some(ResultAnswer {
         id: row.id,
         plain: None,
@@ -380,23 +388,17 @@ fn result(row: Observation) -> Option<ResultAnswer> {
             (None, Some(high)) => format!("up to {high}"),
             (None, None) => String::new(),
         },
-        range: range(row.interpretation_code.as_deref(), value, expected),
+        range: range(row.interpretation_code.as_deref(), place),
         taken_on: row.effective_at,
     })
 }
 
-/// What the laboratory said about a value counts, and what it expects only when it said nothing.
-fn range(said: Option<&str>, value: f64, (low, high): (Option<f64>, Option<f64>)) -> RangeState {
-    match said {
-        Some("H" | "HH" | "L" | "LL" | "A" | "AA") => return RangeState::OutOfRange,
-        Some("N") => return RangeState::InRange,
-        _ => {}
-    }
-    if low.is_none() && high.is_none() {
-        RangeState::Unknown
-    } else if low.is_some_and(|low| value < low) || high.is_some_and(|high| value > high) {
-        RangeState::OutOfRange
-    } else {
-        RangeState::InRange
+/// What the laboratory said about a value counts, and where the value is beside what it expects only when it said nothing.
+fn range(said: Option<&str>, place: Option<Ordering>) -> RangeState {
+    match (said, place) {
+        (Some("H" | "HH" | "L" | "LL" | "A" | "AA"), _) => RangeState::OutOfRange,
+        (Some("N"), _) | (_, Some(Ordering::Equal)) => RangeState::InRange,
+        (_, Some(Ordering::Less | Ordering::Greater)) => RangeState::OutOfRange,
+        (_, None) => RangeState::Unknown,
     }
 }

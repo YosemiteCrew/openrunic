@@ -448,12 +448,19 @@ async fn a_value_that_is_marked_within_its_limits_is_not_called_out_of_range() {
         });
         json!({ "analyteCount": 1, "mostAbnormal": potassium })
     };
+    let beside = |words: &str, value: f64| {
+        let mut said = worst(value, Some(5.1), "ABNORMAL");
+        said["mostAbnormal"]["valueText"] = json!(words);
+        said
+    };
     let reports = [
         report(10, "Marked", worst(5.0, Some(5.1), "ABNORMAL")),
         report(11, "High", worst(5.6, Some(5.1), "ABNORMAL")),
         report(14, "Low", worst(3.2, Some(5.1), "ABNORMAL")),
         report(12, "Critical", worst(5.0, Some(5.1), "CRITICAL")),
         report(13, "Unlimited", worst(5.6, None, "ABNORMAL")),
+        report(15, "Beyond", beside(">5.1 mmol/L", 5.1)),
+        report(16, "Unclear", beside(">5.0 mmol/L", 5.0)),
     ];
     waiting(&api, &reports);
     visitor.open("/results").await;
@@ -479,6 +486,17 @@ async fn a_value_that_is_marked_within_its_limits_is_not_called_out_of_range() {
         (
             "Unlimited",
             "Potassium 5.6 mmol/L",
+            "Flagged by the laboratory",
+        ),
+        // The number alone is within its limits.
+        (
+            "Beyond",
+            "Potassium 5.1 (>5.1) mmol/L, above range",
+            "Above or below range",
+        ),
+        (
+            "Unclear",
+            "Potassium 5 (>5.0) mmol/L, not known to be in range",
             "Flagged by the laboratory",
         ),
     ] {
@@ -673,10 +691,13 @@ async fn a_value_that_nobody_has_judged_is_not_called_in_range_and_is_read_by_it
     let patient = clinic.report("Lipid panel").await.patient_id;
     let culture = json!({ "code": "600-7", "valueText": "Staphylococcus aureus" });
     let ferritin = json!({ "code": "2276-4", "valueNumber": 4, "unit": "ng/mL" });
+    // It can be above 600 as well as below it.
+    let glucose = json!({ "code": "2345-7", "valueNumber": 500, "valueText": ">500", "unit": "mg/dL", "referenceHigh": 600 });
     let judged = with(culture.clone(), json!({ "interpretationCode": "N" }));
     for (panel, values) in [
         ("Blood culture", vec![&culture]),
         ("Iron studies", vec![&ferritin, &culture]),
+        ("Glucose", vec![&glucose]),
         ("Throat swab", vec![&judged]),
     ] {
         let analyte = |(sequence, value): (usize, &&Value)| {
@@ -700,6 +721,7 @@ async fn a_value_that_nobody_has_judged_is_not_called_in_range_and_is_read_by_it
     for row in [
         says("Blood culture", "1 analyte is not known to be in range"),
         says("Iron studies", "2 analytes are not known to be in range"),
+        says("Glucose", "1 analyte is not known to be in range"),
     ] {
         assert!(!row.contains("In range"), "{row}");
     }

@@ -246,6 +246,74 @@ async fn a_result_never_claims_to_be_normal_when_nobody_knows_the_limits() {
     assert_eq!(of("Glucose")[2], "500 (>500) mg/dL");
 }
 
+/// A machine that counts no further than 500 writes ">500", and 500 beside it. The number alone would be a normal value.
+#[tokio::test]
+async fn a_result_beyond_what_can_be_measured_is_called_what_its_words_say() {
+    let practice = practice().await;
+    let patient = practice.newcomer(json!({})).await;
+    let blood = report(&practice, patient, "Blood count", json!({})).await;
+    let cases = [
+        (
+            "Exact",
+            json!({ "valueText": "500", "referenceHigh": 500 }),
+            "In range",
+        ),
+        (
+            "Beyond",
+            json!({ "valueText": ">500", "referenceHigh": 500 }),
+            "Above range",
+        ),
+        (
+            "Open",
+            json!({ "valueText": ">500", "referenceHigh": 600 }),
+            "Not known to be in range",
+        ),
+        (
+            "Less",
+            json!({ "valueText": "<500", "referenceHigh": 600 }),
+            "In range",
+        ),
+        (
+            "Spoilt",
+            json!({ "valueText": "haemolysed", "referenceHigh": 600 }),
+            "Not known to be in range",
+        ),
+        // What the laboratory says itself counts, also where nobody else can compare anything.
+        (
+            "Normal",
+            json!({ "valueText": ">500", "referenceHigh": 600, "interpretationCode": "N" }),
+            "In range",
+        ),
+        (
+            "Marked",
+            json!({ "valueText": ">500", "referenceHigh": 600, "abnormalFlag": "ABNORMAL" }),
+            "Flagged by the laboratory",
+        ),
+        (
+            "Urgent",
+            json!({ "valueText": ">500", "referenceHigh": 600, "abnormalFlag": "CRITICAL" }),
+            "Critical value",
+        ),
+        (
+            "Unlimited",
+            json!({ "interpretationCode": "N" }),
+            "In range",
+        ),
+    ];
+    for (place, (name, said, _)) in (1..).zip(&cases) {
+        let value = json!({ "sequence": place, "valueNumber": 500, "unit": "mg/dL" });
+        analyte(&practice, patient, blood, name, with(value, said.clone())).await;
+    }
+    let visitor = practice.clinician(&at(patient, "?tab=results")).await;
+    let rows = visitor
+        .find(Role::Table.named("Results, most recent first"))
+        .rows();
+    for (name, _, state) in cases {
+        let row = rows.iter().find(|row| row[0].starts_with(name)).unwrap();
+        assert_eq!(row[4], state, "{name}");
+    }
+}
+
 #[tokio::test]
 async fn a_report_without_values_has_a_row_and_one_that_does_not_count_says_so() {
     let practice = practice().await;

@@ -1,6 +1,6 @@
 //! Results: the reports that came back, the analytes they are made of, and who has looked at them.
 
-use std::collections::HashSet;
+use std::{cmp::Ordering, collections::HashSet};
 
 use openrunic_api_core::{
     About, Body, Caller, Change, Created, Direction, Flag, Id, Ids, Json, MaybeBody, Method, Page,
@@ -18,7 +18,7 @@ use openrunic_database::{
         },
     },
 };
-use openrunic_schema::{Broken, Instant, Rules};
+use openrunic_schema::{Broken, Instant, Rules, beside_limits};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -176,7 +176,9 @@ pub struct NewAnalyte {
     /// What came out, as a number.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub value_number: Option<f64>,
-    /// What came out, in words.
+    /// What came out, in words. Beside a number they say what it cannot: with `<20` beside 20 the value is less than 20,
+    /// and that is what is compared with the limits. After any other words, such as `haemolysed`, the number is not
+    /// taken for normal by its limits alone.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1, max = 256))]
     pub value_text: Option<String>,
@@ -204,7 +206,7 @@ pub struct NewAnalyte {
     #[schemars(length(min = 1, max = 64))]
     pub interpretation_code: Option<String>,
     /// How far from normal it is. It is normal unless something else is said, so `NORMAL` alone does not say that
-    /// anybody has judged it. Of a value in words, or of a number without limits, the code `N` does.
+    /// anybody has judged it. Of a value in words, or of a number that cannot be compared with limits, the code `N` does.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub abnormal_flag: Option<AbnormalFlag>,
     /// The time it is about.
@@ -345,9 +347,10 @@ pub struct ReportAnswer {
     /// Whoever writes an answer down by hand, as a test does, may leave this out.
     #[serde(default)]
     pub unsettled_count: usize,
-    /// How many of the others nobody has judged. There is no limit for the number, or there are only words, and the
-    /// laboratory says neither with a flag nor with a code how far from normal it is. Whether such a value is normal is
-    /// known only to somebody who has read it. This may be left out like the one above.
+    /// How many of the others nobody has judged. There is no limit for the number, the words beside it leave open on which
+    /// side of a limit it is, or there are only words, and the laboratory says neither with a flag nor with a code how far
+    /// from normal it is. Whether such a value is normal is known only to somebody who has read it. This may be left out
+    /// like the one above.
     #[serde(default)]
     pub unjudged_count: usize,
     /// The one of them that is furthest from normal. Of those that are equally far it is the first that is out of its
@@ -424,27 +427,35 @@ fn distance(analyte: &ResultObservation) -> Option<AbnormalFlag> {
     judged(
         analyte.abnormal_flag,
         analyte.interpretation_code.as_deref(),
-        analyte.value_number,
-        (analyte.reference_low, analyte.reference_high),
+        place(analyte),
     )
 }
 
 /// Whether a value is above or below its limits, whatever the laboratory says about it.
 fn is_out(analyte: &ResultObservation) -> bool {
-    let limits = (analyte.reference_low, analyte.reference_high);
-    judged(AbnormalFlag::Normal, None, analyte.value_number, limits) == Some(AbnormalFlag::Abnormal)
+    matches!(place(analyte), Some(Ordering::Less | Ordering::Greater))
 }
 
-/// How far from normal a value is by its flag, by the code of the laboratory and by its limits, whichever of them is
-/// the furthest. There is no answer when none of them says anything.
+/// Where a value is, compared with its limits, when that can be told.
+fn place(analyte: &ResultObservation) -> Option<Ordering> {
+    let words = analyte.value_text.as_ref().or(analyte.value_code.as_ref());
+    beside_limits(
+        analyte.value_number?,
+        words.map(String::as_str),
+        analyte.unit.as_deref(),
+        (analyte.reference_low, analyte.reference_high),
+    )
+}
+
+/// How far from normal a value is by its flag, by the code of the laboratory and by where it is, compared with its limits.
+/// The furthest of them counts, and there is no answer when none of them says anything.
 ///
 /// A flag of normal says nothing. It is also what stands there when the laboratory has sent none.
 #[must_use]
 pub fn judged(
     flag: AbnormalFlag,
     code: Option<&str>,
-    value: Option<f64>,
-    (low, high): (Option<f64>, Option<f64>),
+    place: Option<Ordering>,
 ) -> Option<AbnormalFlag> {
     use AbnormalFlag::{Abnormal, Critical, Normal};
     let by_code = match code {
@@ -453,11 +464,7 @@ pub fn judged(
         Some("N") => Some(Normal),
         _ => None,
     };
-    let value = value.filter(|_| low.is_some() || high.is_some());
-    let by_limits = value.map(|value| {
-        let is_out = low.is_some_and(|low| value < low) || high.is_some_and(|high| value > high);
-        if is_out { Abnormal } else { Normal }
-    });
+    let by_limits = place.map(|place| if place.is_eq() { Normal } else { Abnormal });
     let said = [
         Some(flag).filter(|flag| *flag != Normal),
         by_code,
@@ -561,11 +568,19 @@ impl AnalyteAnswer {
     /// furthest. `None` says that nobody has judged it: it is not normal before somebody has read it.
     #[must_use]
     pub fn judged(&self) -> Option<AbnormalFlag> {
+        let words = self.value_text.as_ref().or(self.value_code.as_ref());
+        let place = self.value_number.and_then(|number| {
+            beside_limits(
+                number,
+                words.map(String::as_str),
+                self.unit.as_deref(),
+                (self.reference_low, self.reference_high),
+            )
+        });
         judged(
             self.abnormal_flag,
             self.interpretation_code.as_deref(),
-            self.value_number,
-            (self.reference_low, self.reference_high),
+            place,
         )
     }
 

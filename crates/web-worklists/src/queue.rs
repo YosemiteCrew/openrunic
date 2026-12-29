@@ -317,7 +317,8 @@ pub(crate) fn badges(t: Language, report: &ReportAnswer) -> Html {
     let flag = flag(report);
     let is_known = flag != AbnormalFlag::Normal || is_in_range(report);
     let worst = report.most_abnormal.as_ref();
-    let worst = worst.map(|worst| measured(worst, "").range());
+    let worst = worst.map(|worst| measured(worst, worst.unit.as_deref().unwrap_or_default()));
+    let worst = worst.map(|worst| worst.range());
     let is_out = matches!(worst, Some(Range::Above | Range::Below));
     html! {
         @if is_known && !was_taken_back(report.status) {

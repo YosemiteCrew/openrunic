@@ -31,7 +31,7 @@ use openrunic_database::{
     },
 };
 use openrunic_fhir::system;
-use openrunic_schema::{Instant, words_beside};
+use openrunic_schema::{Instant, sign_beside, words_beside};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -519,8 +519,7 @@ fn beside<'a>(number: f64, text: Option<&'a str>, unit: Option<&str>) -> Beside<
     let Some(words) = text.and_then(|text| words_beside(number, text, unit)) else {
         return Beside::Nothing;
     };
-    let limit = words.trim_start_matches(['<', '>', '=', '≤', '≥']);
-    if limit.trim().parse() == Ok(number) {
+    if sign_beside(number, words).is_some() {
         Beside::Instead(words)
     } else {
         Beside::Also(words)

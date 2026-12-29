@@ -59,7 +59,7 @@ use serde_path_to_error::Segment;
 pub use day::Day;
 pub use format::{Unreadable, has_format};
 pub use instant::Instant;
-pub use measured::{unit_in_words, words_beside};
+pub use measured::{beside_limits, sign_beside, unit_in_words, words_beside};
 use node::Node;
 pub use place::{Place, is_https_or_within};
 pub use rules::{Broken, Rules};

@@ -22,7 +22,8 @@ pub(crate) struct Measured<'a> {
     high: Option<f64>,
     /// What is normal in the words of the lab.
     normal: Option<&'a str>,
-    flag: AbnormalFlag,
+    /// How far from normal it is by the flag or the code of the lab, whatever its limits tell. `None` when neither says it.
+    judged: Option<AbnormalFlag>,
     /// What is said of one that is marked and not out of its limits. It can be within them, because they do not know what
     /// the value was yesterday. Or there are none.
     marked: Message,
@@ -42,7 +43,11 @@ impl<'a> From<&'a AnalyteAnswer> for Measured<'a> {
             low: analyte.reference_low,
             high: analyte.reference_high,
             normal: analyte.reference_range_text.as_deref(),
-            flag: analyte.judged().unwrap_or(AbnormalFlag::Normal),
+            judged: judged(
+                analyte.abnormal_flag,
+                analyte.interpretation_code.as_deref(),
+                None,
+            ),
             marked: message!("results.reading.flagged"),
         }
     }
@@ -50,13 +55,6 @@ impl<'a> From<&'a AnalyteAnswer> for Measured<'a> {
 
 impl<'a> From<&'a ObservationAnswer> for Measured<'a> {
     fn from(observation: &'a ObservationAnswer) -> Self {
-        // Nobody at the practice marks what they measure. A program that sends it can.
-        let flag = judged(
-            AbnormalFlag::Normal,
-            observation.interpretation_code.as_deref(),
-            observation.value_number,
-            (observation.reference_low, observation.reference_high),
-        );
         Self {
             label: &observation.display,
             number: observation.value_number,
@@ -69,7 +67,12 @@ impl<'a> From<&'a ObservationAnswer> for Measured<'a> {
             low: observation.reference_low,
             high: observation.reference_high,
             normal: None,
-            flag: flag.unwrap_or(AbnormalFlag::Normal),
+            // Nobody at the practice marks what they measure. A program that sends it can.
+            judged: judged(
+                AbnormalFlag::Normal,
+                observation.interpretation_code.as_deref(),
+                None,
+            ),
             marked: message!("chart.reading.flagged"),
         }
     }
@@ -123,23 +126,30 @@ impl Measured<'_> {
     }
 
     /// Whether it is normal, in a word or two. What the lab has marked is said even when the limits do not show it, or
-    /// when there are none: it knows more about its method than two numbers do.
+    /// when there are none: it knows more about its method than two numbers do. So does the lab that calls a value normal
+    /// which nobody else can compare with anything.
     pub fn states(&self, t: Language) -> Vec<(BadgeTone, &'static str)> {
         let reading = self.reading(t);
         let range = reading.range();
-        let marked = match (self.flag, range) {
-            (AbnormalFlag::Critical, _) => Some(say!(t, "results.flag.critical")),
-            (AbnormalFlag::Abnormal, Range::Above | Range::Below) | (AbnormalFlag::Normal, _) => {
-                None
+        let is_out = matches!(range, Range::Above | Range::Below);
+        let is_open = matches!(range, Range::Unknown | Range::Unjudged);
+        let judged = match self.judged {
+            Some(AbnormalFlag::Critical) => {
+                Some((BadgeTone::Danger, say!(t, "results.flag.critical")))
             }
-            (AbnormalFlag::Abnormal, _) => Some(t.text(self.marked)),
+            Some(AbnormalFlag::Abnormal) if !is_out => {
+                Some((BadgeTone::Danger, t.text(self.marked)))
+            }
+            Some(AbnormalFlag::Normal) if is_open => {
+                Some((BadgeTone::Success, say!(t, "results.flag.normal")))
+            }
+            _ => None,
         };
-        let marked = marked.map(|words| (BadgeTone::Danger, words));
         let compared = match range {
-            Range::Unknown | Range::Unjudged | Range::Absent if marked.is_some() => None,
+            Range::Unknown | Range::Unjudged | Range::Absent if judged.is_some() => None,
             range => Some((range.tone(), reading.word(t))),
         };
-        compared.into_iter().chain(marked).collect()
+        compared.into_iter().chain(judged).collect()
     }
 
     /// The value as a readout, with the day on which it was taken.

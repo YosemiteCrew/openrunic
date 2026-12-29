@@ -362,7 +362,7 @@ impl<'a> Row<'a> {
         let measured = self.measured();
         let range = measured.range();
         let is_normal = judged == Some(AbnormalFlag::Normal);
-        // Without limits to compare with it is as far from normal as the laboratory says.
+        // What nobody can compare with limits is as far from normal as the laboratory says.
         let is_open = matches!(range, Range::Unknown | Range::Unjudged);
         let is_said = self.is_in_words() || is_open && is_normal;
         if let Some(flag) = judged.filter(|_| is_said) {

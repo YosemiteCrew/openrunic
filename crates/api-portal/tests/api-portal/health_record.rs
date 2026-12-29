@@ -401,3 +401,40 @@ async fn what_was_written_beside_a_number_is_said_when_it_says_something_else() 
         .collect();
     assert_eq!(found, cases.map(|(_, written)| (20.0, written)));
 }
+
+/// ">16" beside 16 is not a value of 16, which would be as expected. A patient reads the word for it first.
+#[tokio::test]
+async fn whether_a_value_is_as_expected_depends_on_what_is_written_beside_it() {
+    use RangeState::{InRange, OutOfRange, Unknown};
+    let demo = Demo::new(routes()).await.unwrap();
+    let (id, own) = patient(&demo).await;
+    // It is as expected from 12 to 16.
+    let cases = [
+        (json!({ "valueText": "16 g/dL" }), InRange),
+        (json!({ "valueText": ">16 g/dL" }), OutOfRange),
+        (json!({ "valueText": "<16" }), Unknown),
+        (json!({ "valueText": "haemolysed" }), Unknown),
+        (json!({ "valueCode": "HEM" }), Unknown),
+        // What the laboratory says itself counts all the same.
+        (
+            json!({ "valueText": "<16", "interpretationCode": "N" }),
+            InRange,
+        ),
+        (
+            json!({ "valueText": "<16", "interpretationCode": "L" }),
+            OutOfRange,
+        ),
+    ];
+    for (hour, (said, _)) in (1..).zip(&cases) {
+        let mut row = haemoglobin();
+        row["valueNumber"] = json!(16);
+        row["effectiveAt"] = json!(moment(SignedDuration::from_hours(-hour)));
+        for (field, value) in said.as_object().unwrap() {
+            row[field] = value.clone();
+        }
+        add::<Observation>(&demo, id, row).await;
+    }
+    let answer: HealthRecordAnswer = own.get(path::HEALTH_RECORD).await.json().unwrap();
+    let found: Vec<_> = answer.results.iter().map(|one| one.range).collect();
+    assert_eq!(found, cases.map(|(_, range)| range));
+}

@@ -206,6 +206,10 @@ async fn every_digit_of_a_value_is_there() {
     let below = json!({ "value": 20, "written": "<20" });
     let patient = with_record(&first("results", below)).await;
     patient.sees("20 (<20) mIU/L");
+    // Nobody can tell whether it is within what is usual, and what is usual is known all the same.
+    let open = json!({ "value": 3, "written": ">3", "range": "unknown" });
+    let patient = with_record(&first("results", open)).await;
+    patient.sees("Range status not recorded 3 (>3) mIU/L Usual range: 0.4 to 4.0 mIU/L");
 
     let strength = json!({ "strength": 0.0625, "unit": "milligrams" });
     let patient = with_record(&first("medications", strength)).await;

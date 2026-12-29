@@ -98,6 +98,22 @@ async fn what_a_program_has_marked_is_said() {
             json!({ "referenceLow": 92, "interpretationCode": "L" }),
             "Below range",
         ),
+        // The device says that it was less than this, and nobody knows how much less.
+        (
+            96.0,
+            json!({ "referenceLow": 92, "valueText": "<96" }),
+            "Not known to be in range",
+        ),
+        (
+            92.0,
+            json!({ "referenceLow": 92, "valueText": "<92%" }),
+            "Below range",
+        ),
+        (
+            96.0,
+            json!({ "referenceLow": 92, "valueText": "<96", "interpretationCode": "N" }),
+            "In range",
+        ),
     ]
     .into_iter()
     .enumerate()

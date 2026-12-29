@@ -28,8 +28,9 @@ it.
 **That nobody has asked is not that there is none.** "Allergies not recorded" stands there as loudly as an allergy.
 The API has no way to record that somebody asked and there was none, so the page does not offer it.
 
-**A value without its unit says so,** and a value without limits is not called normal. What a lab has marked as
-critical is critical, whatever the limits say.
+**A value without its unit says so,** and a value without limits is not called normal. Neither is a number when the
+words beside it leave that open, such as ">500" where up to 600 is normal. What a lab has marked as critical is critical,
+whatever the limits say, and what it calls normal is normal where nobody else can compare it.
 
 **The rail has every allergy and three of the rest.** It says how many more there are. The most dangerous allergy is
 the first, and one whose severity nobody has judged comes before a moderate one, because it may be any of them.

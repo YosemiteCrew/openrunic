@@ -31,7 +31,7 @@ use openrunic_database::{
     },
 };
 use openrunic_fhir::system;
-use openrunic_schema::{Instant, sign_beside, words_beside};
+use openrunic_schema::{Instant, Measured};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -505,45 +505,32 @@ const SETTLED: [ObservationStatus; 3] = [
     ObservationStatus::Corrected,
 ];
 
-/// What the words beside a number say about it.
-enum Beside<'a> {
-    /// The same as the number, when there are any.
-    Nothing,
-    /// That nobody has measured the number. A laboratory that can count no further writes "<20", and 20 beside it.
-    Instead(&'a str),
-    /// Something else, such as that the blood was haemolysed.
-    Also(&'a str),
-}
-
-fn beside<'a>(number: f64, text: Option<&'a str>, unit: Option<&str>) -> Beside<'a> {
-    let Some(words) = text.and_then(|text| words_beside(number, text, unit)) else {
-        return Beside::Nothing;
-    };
-    if sign_beside(number, words).is_some() {
-        Beside::Instead(words)
-    } else {
-        Beside::Also(words)
-    }
-}
-
-/// A number as a person writes it, or else the words, or else yes or no, or else the code. Words beside a number go out as
-/// well.
+/// A number as a person writes it, or else the words, or else yes or no, or else the code. What stands beside a number goes
+/// out as well, and it can come from how the laboratory reads it.
 fn value(
     number: Option<f64>,
     unit: Option<&str>,
     text: Option<String>,
     yes: Option<bool>,
     code: Option<String>,
+    read_as: Option<&str>,
 ) -> Option<String> {
     let Some(number) = number else {
         let text = text.filter(|text| !text.trim().is_empty());
         let yes = yes.map(|yes| if yes { "Yes" } else { "No" }.to_owned());
         return text.or(yes).or(code);
     };
-    Some(match beside(number, text.as_deref(), unit) {
-        Beside::Nothing => number.to_string(),
-        Beside::Instead(text) => text.to_owned(),
-        Beside::Also(text) => format!("{number} ({text})"),
+    let measured = Measured {
+        number,
+        words: text.as_deref(),
+        unit,
+        code: read_as,
+    };
+    Some(match measured.beside() {
+        None => number.to_string(),
+        // Nobody has measured the number. A laboratory that can count no further writes "<20", and 20 beside it.
+        Some(words) if measured.sign().is_some() => words.into_owned(),
+        Some(words) => format!("{number} ({words})"),
     })
 }
 
@@ -648,6 +635,7 @@ fn measurement(row: ResultObservation) -> ccda::Observation {
             row.value_text,
             None,
             row.value_code,
+            row.interpretation_code.as_deref(),
         ),
         unit: row.unit,
         effective_at: Some(moment(row.effective_at)),
@@ -681,11 +669,19 @@ async fn vitals(caller: &mut Caller, theirs: &Filter) -> Result<Vec<ccda::Panel>
     let mut measured = observed(caller, theirs, SectionName::Vitals).await?;
     for row in &mut measured {
         // In the standard it is a number with a unit. With words in its value it would only be in the table.
-        if let Some(number) = row.value_number
-            && let Beside::Also(words) =
-                beside(number, row.value_text.as_deref(), row.unit.as_deref())
+        let Some(number) = row.value_number else {
+            continue;
+        };
+        let measured = Measured {
+            number,
+            words: row.value_text.as_deref(),
+            unit: row.unit.as_deref(),
+            code: row.interpretation_code.as_deref(),
+        };
+        if measured.sign().is_none()
+            && let Some(words) = measured.beside()
         {
-            row.display = remarked(&row.display, words);
+            row.display = remarked(&row.display, &words);
             row.value_text = None;
         }
     }
@@ -714,6 +710,7 @@ fn reading(row: Observation) -> ccda::Observation {
             row.value_text,
             row.value_boolean,
             row.value_code,
+            row.interpretation_code.as_deref(),
         ),
         unit: row.unit,
         effective_at: Some(moment(row.effective_at)),
@@ -735,6 +732,7 @@ async fn habits(
             row.value_text,
             row.value_boolean,
             row.value_code,
+            row.interpretation_code.as_deref(),
         )?;
         // The document has no place for a unit here.
         if let (Some(_), Some(unit)) = (row.value_number, tidy(row.unit)) {

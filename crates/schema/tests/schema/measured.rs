@@ -2,7 +2,7 @@
 
 use std::cmp::Ordering::{Equal, Greater, Less};
 
-use openrunic_schema::{beside_limits, sign_beside, words_beside};
+use openrunic_schema::Measured;
 
 #[test]
 fn words_count_when_they_say_something_else_than_the_number_and_its_unit() {
@@ -40,7 +40,13 @@ fn words_count_when_they_say_something_else_than_the_number_and_its_unit() {
         ("< detection limit", Some("t"), Some("< detection limit")),
         (" > 7.9 ", None, Some("> 7.9")),
     ] {
-        assert_eq!(words_beside(7.9, words, unit), more, "{words:?} {unit:?}");
+        let measured = Measured {
+            number: 7.9,
+            words: Some(words),
+            unit,
+            code: None,
+        };
+        assert_eq!(measured.beside().as_deref(), more, "{words:?} {unit:?}");
     }
 }
 
@@ -61,7 +67,12 @@ fn a_sign_counts_when_it_stands_in_front_of_the_same_number() {
         ("<", None),
         ("haemolysed", None),
     ] {
-        assert_eq!(sign_beside(20.0, words), sign, "{words:?}");
+        let measured = Measured {
+            number: 20.0,
+            words: Some(words),
+            ..Measured::default()
+        };
+        assert_eq!(measured.sign(), sign, "{words:?}");
     }
 }
 
@@ -84,14 +95,12 @@ fn a_value_is_compared_with_its_limits_by_all_that_it_can_be() {
         (5.0, (None, to), "===???"),
         (6.0, (None, to), "===?>?"),
         (7.0, (None, to), ">??>>>"),
-        // Where normal begins at zero, a sign for less leaves no end open.
-        (0.0, (zero, to), "=<=???"),
-        (5.0, (zero, to), "===???"),
+        // Zero is a limit like every other. An osmolal gap can be below it, and nobody has said what else can.
+        (0.0, (zero, to), "=<????"),
+        (5.0, (zero, to), "=?????"),
         (7.0, (zero, to), ">??>>>"),
-        (5.0, (zero, None), "=====?"),
-        // None at all can be what is normal, and less than five can be none.
+        (5.0, (zero, None), "=??==?"),
         (5.0, (zero, zero), ">??>>>"),
-        // What can be below zero can be far below it.
         (5.0, (Some(-2.0), to), "=?????"),
         // Without a limit there is nothing to compare with.
         (5.0, (None, None), "??????"),
@@ -111,8 +120,17 @@ fn a_value_is_compared_with_its_limits_by_all_that_it_can_be() {
                 '>' => Some(Greater),
                 _ => None,
             };
-            let said = beside_limits(number, Some(words), Some("mmol/L"), limits);
-            assert_eq!(said, expected, "{number} {words:?} {limits:?}");
+            let measured = Measured {
+                number,
+                words: Some(words),
+                unit: Some("mmol/L"),
+                code: None,
+            };
+            assert_eq!(
+                measured.place(limits),
+                expected,
+                "{number} {words:?} {limits:?}"
+            );
         }
     }
 }
@@ -127,8 +145,101 @@ fn only_words_that_say_something_else_change_what_a_number_says() {
         (Some("<2"), None),
         (Some("8"), None),
     ] {
+        let measured = Measured {
+            number: 5.0,
+            words,
+            unit: Some("mmol/L"),
+            code: None,
+        };
         let limits = (Some(4.0), Some(6.0));
-        let said = beside_limits(5.0, words, Some("mmol/L"), limits);
-        assert_eq!(said, expected, "{words:?}");
+        assert_eq!(measured.place(limits), expected, "{words:?}");
+    }
+}
+
+/// A laboratory can send 500 and put it into the code alone that this is where its scale ends.
+#[test]
+fn a_code_can_say_that_a_number_is_where_the_scale_ends() {
+    for (code, words, beside, sign) in [
+        ("<", None, Some("<0.5"), Some("<")),
+        (">", None, Some(">0.5"), Some(">")),
+        ("> ", None, Some(">0.5"), Some(">")),
+        // Words that say nothing else do not hide it,
+        (">", Some("0.50 ng/L"), Some(">0.5"), Some(">")),
+        (">", Some(" "), Some(">0.5"), Some(">")),
+        // and those that do come first, because they say more.
+        (">", Some("≥0.5"), Some("≥0.5"), Some(">=")),
+        (">", Some("haemolysed"), Some("haemolysed"), None),
+        ("<", Some("<=0.5"), Some("<=0.5"), Some("<=")),
+        // When they say the opposite, neither counts as a sign.
+        (">", Some("<0.5"), Some("<0.5"), None),
+        ("<", Some("≥0.5"), Some("≥0.5"), None),
+        // What is about the patient says nothing about the number.
+        ("N", None, None, None),
+        ("H", None, None, None),
+        ("H>", None, None, None),
+        ("LL", None, None, None),
+        ("POS", None, None, None),
+        ("U", None, None, None),
+        ("QCF", None, None, None),
+        ("", None, None, None),
+    ] {
+        let measured = Measured {
+            number: 0.5,
+            words,
+            unit: Some("ng/L"),
+            code: Some(code),
+        };
+        let said = (measured.beside(), measured.sign());
+        assert_eq!((said.0.as_deref(), said.1), (beside, sign), "{measured:?}");
+    }
+}
+
+#[test]
+fn a_code_for_the_end_of_the_scale_counts_like_the_sign_in_words() {
+    for (code, words, limits, expected) in [
+        (">", None, (None, Some(500.0)), Some(Greater)),
+        (">", None, (None, Some(600.0)), None),
+        (">", None, (Some(400.0), None), Some(Equal)),
+        ("<", None, (Some(500.0), None), Some(Less)),
+        ("<", None, (Some(400.0), None), None),
+        ("<", None, (None, Some(600.0)), Some(Equal)),
+        ("<", None, (Some(0.0), Some(600.0)), None),
+        (">", Some("haemolysed"), (None, Some(600.0)), None),
+        // The laboratory has said both that it is less and that it is more.
+        (">", Some("<500"), (None, Some(600.0)), None),
+        ("<", Some(">500"), (Some(400.0), None), None),
+        (">", Some("<500"), (None, Some(450.0)), Some(Greater)),
+        ("N", None, (None, Some(600.0)), Some(Equal)),
+        ("HU", None, (None, Some(600.0)), Some(Equal)),
+    ] {
+        let measured = Measured {
+            number: 500.0,
+            words,
+            unit: Some("mg/dL"),
+            code: Some(code),
+        };
+        assert_eq!(measured.place(limits), expected, "{measured:?} {limits:?}");
+    }
+}
+
+#[test]
+fn the_number_of_a_test_that_has_failed_is_never_within_its_limits() {
+    for code in ["AC", "QCF", "TOX", " QCF"] {
+        for (words, limits, expected) in [
+            (None, (Some(400.0), Some(600.0)), None),
+            (Some("<500"), (None, Some(600.0)), None),
+            // One that is outside of them makes somebody look.
+            (None, (Some(400.0), Some(450.0)), Some(Greater)),
+            (None, (Some(550.0), None), Some(Less)),
+            (None, (None, None), None),
+        ] {
+            let measured = Measured {
+                number: 500.0,
+                words,
+                unit: Some("mg/dL"),
+                code: Some(code),
+            };
+            assert_eq!(measured.place(limits), expected, "{measured:?} {limits:?}");
+        }
     }
 }

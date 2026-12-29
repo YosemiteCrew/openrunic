@@ -6,7 +6,7 @@
 //! only reads, and draws no conclusion. What counts as a current medicine is for the API to say: a
 //! prescription does too, when the list of what they take says nothing newer about it.
 
-use openrunic_schema::words_beside;
+use openrunic_schema::Measured;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::try_join;
@@ -364,13 +364,16 @@ fn observation(row: Observation) -> Card {
     let value = match row.value_number.0 {
         // Beside 20 there can be "<20", and then nobody has measured 20.
         Some(number) => {
-            let words = text.as_deref();
-            Some(
-                match words.and_then(|words| words_beside(number, words, unit)) {
-                    Some(words) => format!("{number} ({words})"),
-                    None => number.to_string(),
-                },
-            )
+            let measured = Measured {
+                number,
+                words: text.as_deref(),
+                unit,
+                code: row.interpretation_code.0.as_deref(),
+            };
+            Some(match measured.beside() {
+                Some(words) => format!("{number} ({words})"),
+                None => number.to_string(),
+            })
         }
         None => text.or(row.value_code.0),
     };

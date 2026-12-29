@@ -278,6 +278,7 @@ fn a_reading_says_in_words_where_it_stands() {
         label: "Glucose",
         value: Some(value),
         text: None,
+        code: None,
         unit: "mmol/L",
         low,
         high,
@@ -513,13 +514,21 @@ fn what_stands_beside_a_number_decides_whether_it_is_in_range() {
             Range::Above,
             "95 (haemolysed) mg/dL, above range",
         ),
-        // Nobody has less than none of it.
-        (5.0, "<5", 0.0, 90.0, Range::In, "5 (<5) mg/dL, in range"),
+        // That normal begins at zero does not say that nothing can be below it.
+        (
+            5.0,
+            "<5",
+            0.0,
+            90.0,
+            Range::Unjudged,
+            "5 (<5) mg/dL, not known to be in range",
+        ),
     ] {
         let reading = Reading {
             label: "Glucose",
             value: Some(value),
             text: Some(text),
+            code: None,
             unit: "mg/dL",
             low: Some(low),
             high: Some(high),
@@ -541,6 +550,42 @@ fn what_stands_beside_a_number_decides_whether_it_is_in_range() {
             ..unlimited
         };
         assert_eq!(in_words.range(), Range::Unjudged, "{text}");
+    }
+}
+
+/// A laboratory can send 500 with nothing but the code `>`. Whoever reads only 500 does not know that it was more.
+#[test]
+fn what_the_code_says_about_a_number_stands_beside_it() {
+    for (code, high, range, sentence) in [
+        (">", 500.0, Range::Above, "500 (>500) mg/dL, above range"),
+        (
+            ">",
+            600.0,
+            Range::Unjudged,
+            "500 (>500) mg/dL, not known to be in range",
+        ),
+        ("<", 600.0, Range::In, "500 (<500) mg/dL, in range"),
+        // The test has failed.
+        (
+            "QCF",
+            600.0,
+            Range::Unjudged,
+            "500 mg/dL, not known to be in range",
+        ),
+        // What the laboratory calls it is said by whoever shows the value.
+        ("HH", 600.0, Range::In, "500 mg/dL, in range"),
+    ] {
+        let reading = Reading {
+            value: Some(500.0),
+            code: Some(code),
+            unit: "mg/dL",
+            high: Some(high),
+            ..Reading::default()
+        };
+        assert_eq!(
+            (reading.range(), reading.sentence(En).as_str()),
+            (range, sentence)
+        );
     }
 }
 

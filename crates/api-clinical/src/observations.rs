@@ -86,7 +86,8 @@ pub struct Outcome {
     /// Where what is usual ends.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reference_high: Option<f64>,
-    /// The code of what it means: high, low, abnormal.
+    /// The code of what it means: high, low, abnormal. `<` and `>` say that the value is off the scale, so `>` beside 500
+    /// counts like `>500` in words.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1, max = 64))]
     pub interpretation_code: Option<String>,

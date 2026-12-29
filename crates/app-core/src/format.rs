@@ -24,7 +24,7 @@ use jiff::{SignedDuration, Timestamp, tz::Offset};
 use maud::{Output, ToHtml, html};
 use openrunic_i18n::{Language, say};
 pub use openrunic_schema::unit_in_words as unit;
-use openrunic_schema::{Day, Instant, beside_limits, words_beside};
+use openrunic_schema::{Day, Instant, Measured};
 use openrunic_ui::BadgeTone;
 
 /// What stands in the place of something that nobody has written down.
@@ -292,6 +292,7 @@ pub fn beside(amounts: &[Money<'_>]) -> String {
 ///     label: "Glucose",
 ///     value: Some(7.9),
 ///     text: None,
+///     code: None,
 ///     unit: "mmol/L",
 ///     low: Some(3.9),
 ///     high: Some(7.8),
@@ -310,6 +311,9 @@ pub struct Reading<'a> {
     /// What was written for it, in words or as a code: "Positive", or ">500" beside the number 500. What stands beside a
     /// number decides as well whether that is normal.
     pub text: Option<&'a str>,
+    /// How the laboratory reads it, as a code. Only what that says about the number counts here, such as `>` beside 500 for
+    /// ">500". Whoever shows the value says as well whether the laboratory calls it normal.
+    pub code: Option<&'a str>,
     /// Its unit.
     pub unit: &'a str,
     /// Where normal begins.
@@ -350,22 +354,27 @@ impl Range {
     }
 }
 
-impl Reading<'_> {
-    /// The value, if it is a number. What a machine sends that could not measure is none.
-    fn measured(&self) -> Option<f64> {
-        self.value.filter(|value| value.is_finite())
+impl<'a> Reading<'a> {
+    /// The value and what stands beside it, if it is a number. What a machine sends that could not measure is none.
+    fn measured(&self) -> Option<Measured<'a>> {
+        let number = self.value.filter(|value| value.is_finite())?;
+        Some(Measured {
+            number,
+            words: self.text,
+            unit: Some(self.unit),
+            code: self.code,
+        })
     }
 
     /// Whether it is normal.
     #[must_use]
     pub fn range(&self) -> Range {
-        let number = self.measured();
-        if number.is_none() && self.text.is_none() {
+        let measured = self.measured();
+        if measured.is_none() && self.text.is_none() {
             return Range::Absent;
         }
         let limits = (self.low, self.high);
-        let compare = |number| beside_limits(number, self.text, Some(self.unit), limits);
-        match number.and_then(compare) {
+        match measured.and_then(|measured| measured.place(limits)) {
             Some(Ordering::Greater) => Range::Above,
             Some(Ordering::Less) => Range::Below,
             Some(Ordering::Equal) => Range::In,
@@ -380,13 +389,11 @@ impl Reading<'_> {
     /// It has a point in every language, as long as the words around it are English.
     #[must_use]
     pub fn value(&self, t: Language) -> String {
-        let Some(number) = self.measured() else {
+        let Some(measured) = self.measured() else {
             return self.text.map_or_else(|| absent(t), ToOwned::to_owned);
         };
-        let words = self
-            .text
-            .and_then(|text| words_beside(number, text, Some(self.unit)));
-        match words {
+        let number = measured.number;
+        match measured.beside() {
             Some(words) => format!("{number} ({words})"),
             None => number.to_string(),
         }

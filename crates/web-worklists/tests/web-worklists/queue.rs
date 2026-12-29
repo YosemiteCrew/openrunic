@@ -565,11 +565,13 @@ async fn what_stands_beside_a_number_is_in_the_row_as_well() {
     };
     let beyond = worst(json!({ "valueNumber": 8, "valueText": ">8.0" }));
     let below = worst(json!({ "valueText": "<0.01", "unit": "mIU/L" }));
+    let coded = worst(json!({ "valueNumber": 8, "interpretationCode": ">" }));
     waiting(
         &api,
         &[
             report(10, "Coagulation", beyond),
             report(11, "Thyroid", below),
+            report(12, "Bedside", coded),
         ],
     );
     visitor.open("/results").await;
@@ -579,6 +581,10 @@ async fn what_stands_beside_a_number_is_in_the_row_as_well() {
         "{listed:?}"
     );
     assert!(listed[1].contains("Thyroid INR <0.01 mIU/L"), "{listed:?}");
+    assert!(
+        listed[2].contains("Bedside INR 8 (>8), above range"),
+        "{listed:?}"
+    );
 }
 
 #[tokio::test]

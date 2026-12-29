@@ -923,23 +923,28 @@ async fn words_beside_a_number_go_out_when_they_say_something_else() {
     let patient = patient_of_the_clinician(&demo).await;
     let report: DiagnosticReport = recorded(&demo, patient, report(), json!({})).await;
     let cases = [
-        // The number, the words, and what of it is read as a value and as a unit.
-        (20.0, "<20", ("<20 mg/dL", None)),
-        (500.0, ">500", (">500 mg/dL", None)),
-        (90.0, "\u{2265} 90", ("\u{2265} 90 mg/dL", None)),
-        (142.0, "haemolysed", ("142 (haemolysed) mg/dL", None)),
+        // The number, the words, the code of the laboratory, and what of it is read as a value and as a unit.
+        (20.0, "<20", "L", ("<20 mg/dL", None)),
+        (500.0, ">500", "H", (">500 mg/dL", None)),
+        (90.0, "\u{2265} 90", "H", ("\u{2265} 90 mg/dL", None)),
+        (142.0, "haemolysed", "H", ("142 (haemolysed) mg/dL", None)),
         (
             5.0,
             "taken 5 minutes later",
+            "N",
             ("5 (taken 5 minutes later) mg/dL", None),
         ),
-        // These say the same, so it stays a quantity.
-        (7.9, "7.90", ("7.9", Some("mg/dL"))),
-        (142.0, "142 mg/dL", ("142", Some("mg/dL"))),
-        (7.9, " ", ("7.9", Some("mg/dL"))),
+        // These say the same, so it stays a quantity,
+        (7.9, "7.90", "N", ("7.9", Some("mg/dL"))),
+        (142.0, "142 mg/dL", "N", ("142", Some("mg/dL"))),
+        (7.9, " ", "N", ("7.9", Some("mg/dL"))),
+        // unless the code has the sign that nobody has written down.
+        (600.0, " ", ">", (">600 mg/dL", None)),
     ];
-    for (sequence, (number, words, _)) in cases.iter().enumerate() {
-        let said = json!({ "valueNumber": number, "valueText": words, "unit": "mg/dL" });
+    for (sequence, (number, words, code, _)) in cases.iter().enumerate() {
+        let said = json!({
+            "valueNumber": number, "valueText": words, "unit": "mg/dL", "interpretationCode": code,
+        });
         let row = with(analyte(&report), json!({ "sequence": sequence }));
         let row = with(row, said.clone());
         demo.insert::<ResultObservation>(&row).await.unwrap();

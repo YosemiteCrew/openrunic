@@ -534,6 +534,7 @@ fn measured<'a>(finding: &'a Finding, unit: &'a str) -> Reading<'a> {
         label: &finding.display,
         value: finding.value_number,
         text: text.or(finding.value_code.as_deref()),
+        code: finding.interpretation_code.as_deref(),
         unit,
         low: finding.reference_low,
         high: finding.reference_high,

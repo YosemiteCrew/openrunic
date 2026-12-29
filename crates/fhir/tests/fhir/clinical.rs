@@ -824,6 +824,21 @@ fn a_value_beyond_what_could_be_measured_says_on_which_side_it_is() {
         );
         assert_eq!(sent["note"], json!([{ "text": words }]));
     }
+
+    // It can have nothing but a code for that. Every other code says something about the patient.
+    for (code, comparator) in [(">", Some(">")), ("<", Some("<")), ("H", None)] {
+        let said = json!({ "valueNumber": 20, "valueText": null, "interpretationCode": code });
+        let sent = sent(observation(&read(&with(&a_measurement(), said))));
+        let quantity = &sent["valueQuantity"];
+        assert_eq!(
+            quantity.get("comparator"),
+            comparator.map(|sign| json!(sign)).as_ref(),
+            "{code}"
+        );
+        let interpretation = &sent["interpretation"][0]["coding"][0];
+        assert_eq!(interpretation["code"], code);
+        assert_eq!(sent.get("note"), None);
+    }
 }
 
 #[test]

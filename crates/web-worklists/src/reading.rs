@@ -309,6 +309,7 @@ impl<'a> Row<'a> {
             label: &self.analyte.display,
             value: self.analyte.value_number,
             text: self.text,
+            code: self.analyte.interpretation_code.as_deref(),
             unit: &self.unit,
             low: self.analyte.reference_low,
             high: self.analyte.reference_high,
@@ -401,6 +402,7 @@ impl<'a> Row<'a> {
         let value = Measured {
             value: earlier.value_number,
             text: text.or(earlier.value_code.as_deref()),
+            code: earlier.interpretation_code.as_deref(),
             unit: &unit,
             ..Measured::default()
         };

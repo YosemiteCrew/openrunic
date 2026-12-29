@@ -299,6 +299,35 @@ async fn a_result_beyond_what_can_be_measured_is_called_what_its_words_say() {
             json!({ "interpretationCode": "N" }),
             "In range",
         ),
+        // Its code alone can say that the scale ends there, or that the test has failed.
+        (
+            "Coded",
+            json!({ "referenceHigh": 500, "interpretationCode": ">" }),
+            "Above range",
+        ),
+        (
+            "Unknown",
+            json!({ "referenceHigh": 600, "interpretationCode": ">" }),
+            "Not known to be in range",
+        ),
+        (
+            "Failed",
+            json!({ "referenceHigh": 600, "interpretationCode": "QCF" }),
+            "Not known to be in range",
+        ),
+        // What is normal from zero on can still be below it, unless somebody says otherwise.
+        (
+            "Gap",
+            json!({ "valueText": "<500", "referenceLow": 0, "referenceHigh": 600 }),
+            "Not known to be in range",
+        ),
+        (
+            "Judged",
+            json!({
+                "valueText": "<500", "referenceLow": 0, "referenceHigh": 600, "interpretationCode": "N",
+            }),
+            "In range",
+        ),
     ];
     for (place, (name, said, _)) in (1..).zip(&cases) {
         let value = json!({ "sequence": place, "valueNumber": 500, "unit": "mg/dL" });
@@ -308,10 +337,12 @@ async fn a_result_beyond_what_can_be_measured_is_called_what_its_words_say() {
     let rows = visitor
         .find(Role::Table.named("Results, most recent first"))
         .rows();
+    let of = |name: &str| rows.iter().find(|row| row[0].starts_with(name)).unwrap();
     for (name, _, state) in cases {
-        let row = rows.iter().find(|row| row[0].starts_with(name)).unwrap();
-        assert_eq!(row[4], state, "{name}");
+        assert_eq!(of(name)[4], state, "{name}");
     }
+    // Whoever reads 500 has to see that it was more.
+    assert_eq!(of("Coded")[2], "500 (>500) mg/dL");
 }
 
 #[tokio::test]

@@ -24,6 +24,8 @@ pub(crate) struct Measured<'a> {
     normal: Option<&'a str>,
     /// How far from normal it is by the flag or the code of the lab, whatever its limits tell. `None` when neither says it.
     judged: Option<AbnormalFlag>,
+    /// How the lab reads it, as a code. It can say something about the number as well.
+    code: Option<&'a str>,
     /// What is said of one that is marked and not out of its limits. It can be within them, because they do not know what
     /// the value was yesterday. Or there are none.
     marked: Message,
@@ -48,6 +50,7 @@ impl<'a> From<&'a AnalyteAnswer> for Measured<'a> {
                 analyte.interpretation_code.as_deref(),
                 None,
             ),
+            code: analyte.interpretation_code.as_deref(),
             marked: message!("results.reading.flagged"),
         }
     }
@@ -73,6 +76,7 @@ impl<'a> From<&'a ObservationAnswer> for Measured<'a> {
                 observation.interpretation_code.as_deref(),
                 None,
             ),
+            code: observation.interpretation_code.as_deref(),
             marked: message!("chart.reading.flagged"),
         }
     }
@@ -90,6 +94,7 @@ impl Measured<'_> {
             label: self.label,
             value: self.number,
             text: self.text.or(answer),
+            code: self.code,
             unit: self.unit.as_deref().unwrap_or_default(),
             low: self.low,
             high: self.high,

@@ -380,17 +380,20 @@ async fn what_was_written_beside_a_number_is_said_when_it_says_something_else() 
     let demo = Demo::new(routes()).await.unwrap();
     let (id, own) = patient(&demo).await;
     let cases = [
-        (json!("<20"), Some("<20")),
-        (json!("haemolysed"), Some("haemolysed")),
-        (json!(" 20.0 "), None),
-        (json!("20 g/dL"), None),
-        (json!(" "), None),
-        (Value::Null, None),
+        (json!("<20"), "H", Some("<20")),
+        (json!("haemolysed"), "H", Some("haemolysed")),
+        (json!(" 20.0 "), "H", None),
+        (json!("20 g/dL"), "H", None),
+        (json!(" "), "H", None),
+        (Value::Null, "H", None),
+        // The laboratory can say it with its code alone.
+        (Value::Null, ">", Some(">20")),
     ];
-    for (hour, (text, _)) in (1..).zip(&cases) {
+    for (hour, (text, code, _)) in (1..).zip(&cases) {
         let mut row = haemoglobin();
         row["valueNumber"] = json!(20);
         row["valueText"] = text.clone();
+        row["interpretationCode"] = json!(code);
         row["effectiveAt"] = json!(moment(SignedDuration::from_hours(-hour)));
         add::<Observation>(&demo, id, row).await;
     }
@@ -399,7 +402,7 @@ async fn what_was_written_beside_a_number_is_said_when_it_says_something_else() 
     let found: Vec<_> = found
         .map(|one| (one.value, one.written.as_deref()))
         .collect();
-    assert_eq!(found, cases.map(|(_, written)| (20.0, written)));
+    assert_eq!(found, cases.map(|(_, _, written)| (20.0, written)));
 }
 
 /// ">16" beside 16 is not a value of 16, which would be as expected. A patient reads the word for it first.
@@ -415,6 +418,16 @@ async fn whether_a_value_is_as_expected_depends_on_what_is_written_beside_it() {
         (json!({ "valueText": "<16" }), Unknown),
         (json!({ "valueText": "haemolysed" }), Unknown),
         (json!({ "valueCode": "HEM" }), Unknown),
+        (json!({ "interpretationCode": ">" }), OutOfRange),
+        (json!({ "interpretationCode": "<" }), Unknown),
+        (json!({ "interpretationCode": "QCF" }), Unknown),
+        // That something is expected from zero on does not say that nothing can be below that.
+        (json!({ "valueText": "<16", "referenceLow": 0 }), Unknown),
+        (json!({ "valueText": "<16", "referenceLow": null }), InRange),
+        (
+            json!({ "valueText": "<16", "referenceLow": 0, "interpretationCode": "N" }),
+            InRange,
+        ),
         // What the laboratory says itself counts all the same.
         (
             json!({ "valueText": "<16", "interpretationCode": "N" }),
@@ -424,6 +437,7 @@ async fn whether_a_value_is_as_expected_depends_on_what_is_written_beside_it() {
             json!({ "valueText": "<16", "interpretationCode": "L" }),
             OutOfRange,
         ),
+        (json!({ "interpretationCode": "HU" }), OutOfRange),
     ];
     for (hour, (said, _)) in (1..).zip(&cases) {
         let mut row = haemoglobin();

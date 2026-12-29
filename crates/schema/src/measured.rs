@@ -1,13 +1,94 @@
-//! A number that somebody has measured, its unit, the words that can stand beside it, and what is normal.
+//! A number that somebody has measured, what was recorded beside it, and what is normal.
 
-use std::cmp::Ordering;
+use std::{borrow::Cow, cmp::Ordering};
 
-/// What the words beside a number say that the number and its unit do not: that the blood was "haemolysed", or that a
-/// laboratory could count no further, "<20" beside 20. "7.90" beside 7.9 says nothing else, and neither does "7.9 mmol/L"
-/// when the unit is that one, as a code or in words. The unit behind a number is not part of what comes back. "1500 mL"
-/// beside 1.5 L ends in an L as well, and stays whole.
-#[must_use]
-pub fn words_beside<'a>(number: f64, words: &'a str, unit: Option<&str>) -> Option<&'a str> {
+/// A number that somebody has measured, and all that was recorded beside it. Together they are one value: with ">500" beside
+/// it, 500 is not what came out.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Measured<'a> {
+    /// The number.
+    pub number: f64,
+    /// What was written for it: ">500", "haemolysed".
+    pub words: Option<&'a str>,
+    /// Its unit, as a code or the way people write it.
+    pub unit: Option<&'a str>,
+    /// How the laboratory reads it, as a code of HL7's.
+    pub code: Option<&'a str>,
+}
+
+impl<'a> Measured<'a> {
+    /// What stands beside the number and says something else than it and its unit: that the blood was "haemolysed", or that a
+    /// laboratory could count no further, "<20" beside 20. "7.90" beside 7.9 says nothing else, and neither does "7.9 mmol/L"
+    /// when the unit is that one, as a code or in words. The unit behind a number is not part of what comes back. "1500 mL"
+    /// beside 1.5 L ends in an L as well, and stays whole.
+    ///
+    /// Where there are no such words, the code can say it. `<` and `>` are for a value that is off the scale of the test, so
+    /// `>` beside 500 comes back as ">500".
+    #[must_use]
+    pub fn beside(&self) -> Option<Cow<'a, str>> {
+        let words = self
+            .words
+            .and_then(|words| words_beside(self.number, words, self.unit));
+        words.map(Cow::from).or_else(|| {
+            let sign = self.code().filter(|code| matches!(*code, "<" | ">"))?;
+            Some(format!("{sign}{}", self.number).into())
+        })
+    }
+
+    /// The code without the blanks that another program can have sent around it.
+    fn code(&self) -> Option<&'a str> {
+        self.code.map(str::trim)
+    }
+
+    /// The sign in front of the number, when that and nothing else stands beside it: "<" for "<20" beside 20. It is one of
+    /// "<", "<=", ">=" and ">". A sign in front of another number is none, because the two do not agree. Nor is "<20" when
+    /// the code is `>`: one of the two is a mistake, and nobody here knows which.
+    #[must_use]
+    pub fn sign(&self) -> Option<&'static str> {
+        let sign = sign_beside(self.number, &self.beside()?)?;
+        let agrees = match self.code() {
+            Some(code @ ("<" | ">")) => sign.starts_with(code),
+            _ => true,
+        };
+        agrees.then_some(sign)
+    }
+
+    /// Whether the value is below its limits, within them or above them. The limits are normal themselves. `None` when there
+    /// are none, and when nobody can tell.
+    ///
+    /// With a sign beside it a number stands for all that the value can be. ">500" is above a limit of 500, although 500
+    /// itself is not, and whether it is above one of 600 nobody can tell. Nobody can tell either whether "<5" is within 0
+    /// and 10. An osmolal gap can be below zero, and what is normal does not say of what else that is true. Where only a
+    /// highest limit is recorded, "<5" is within it.
+    ///
+    /// Any other words can take back what the number says, such as "haemolysed". So do the codes for a test that has failed:
+    /// `AC` and `TOX` because of what was in the sample, and `QCF` because it did not pass its own check. None of them lets
+    /// the number be within its limits. One that is outside of them stays there, because that makes somebody look.
+    #[must_use]
+    pub fn place(&self, (low, high): (Option<f64>, Option<f64>)) -> Option<Ordering> {
+        let sign = self.sign();
+        let (least, most) = match sign {
+            Some("<" | "<=") => (f64::NEG_INFINITY, self.number),
+            Some(_) => (self.number, f64::INFINITY),
+            None => (self.number, self.number),
+        };
+        let from = low.unwrap_or(f64::NEG_INFINITY);
+        let to = high.unwrap_or(f64::INFINITY);
+        if least > to || sign == Some(">") && least >= to {
+            return Some(Ordering::Greater);
+        }
+        if most < from || sign == Some("<") && most <= from {
+            return Some(Ordering::Less);
+        }
+        let has_limits = low.is_some() || high.is_some();
+        let is_said = sign.is_some() || self.beside().is_none();
+        let has_failed = matches!(self.code(), Some("AC" | "QCF" | "TOX"));
+        let is_within = from <= least && most <= to;
+        (has_limits && is_said && !has_failed && is_within).then_some(Ordering::Equal)
+    }
+}
+
+fn words_beside<'a>(number: f64, words: &'a str, unit: Option<&str>) -> Option<&'a str> {
     let words = words.trim();
     let is_a_number = |words: &str| {
         let number = words.trim_start_matches(['<', '>', '=', '≤', '≥']).trim();
@@ -25,10 +106,7 @@ pub fn words_beside<'a>(number: f64, words: &'a str, unit: Option<&str>) -> Opti
     (!words.is_empty() && words.parse() != Ok(number)).then_some(words)
 }
 
-/// The sign in front of a number, when the words beside it are that and nothing else: "<" for "<20" beside 20. It is one of
-/// "<", "<=", ">=" and ">". A sign in front of another number is none, because the two do not agree.
-#[must_use]
-pub fn sign_beside(number: f64, words: &str) -> Option<&'static str> {
+fn sign_beside(number: f64, words: &str) -> Option<&'static str> {
     const SIGNS: [(&str, &str); 6] = [
         ("<=", "<="),
         ("≤", "<="),
@@ -42,44 +120,6 @@ pub fn sign_beside(number: f64, words: &str) -> Option<&'static str> {
         .iter()
         .find_map(|(written, sign)| Some((*sign, words.strip_prefix(written)?)))?;
     (rest.trim().parse() == Ok(number)).then_some(sign)
-}
-
-/// Whether a value is below its limits, within them or above them. The limits are normal themselves. `None` when there are
-/// none, and when nobody can tell.
-///
-/// With a sign beside it a number stands for all that the value can be. ">500" is above a limit of 500, although 500 itself
-/// is not, and whether it is above one of 600 nobody can tell. Any other words can take back what the number says, such as
-/// "haemolysed". So they never let it be within its limits. One that is outside of them stays there, because that makes
-/// somebody look.
-#[must_use]
-pub fn beside_limits(
-    number: f64,
-    words: Option<&str>,
-    unit: Option<&str>,
-    (low, high): (Option<f64>, Option<f64>),
-) -> Option<Ordering> {
-    let words = words.and_then(|words| words_beside(number, words, unit));
-    let sign = words.and_then(|words| sign_beside(number, words));
-    // What is normal from zero on is an amount, and nobody has less than none. So "<0.1" is within 0 and 4.
-    let is_an_amount = low.is_some_and(|low| low >= 0.0);
-    let nothing = if is_an_amount { 0.0 } else { f64::NEG_INFINITY };
-    let (least, most) = match sign {
-        Some("<" | "<=") => (nothing, number),
-        Some(_) => (number, f64::INFINITY),
-        None => (number, number),
-    };
-    let from = low.unwrap_or(f64::NEG_INFINITY);
-    let to = high.unwrap_or(f64::INFINITY);
-    if least > to || sign == Some(">") && least >= to {
-        return Some(Ordering::Greater);
-    }
-    if most < from || sign == Some("<") && most <= from {
-        return Some(Ordering::Less);
-    }
-    let has_limits = low.is_some() || high.is_some();
-    let is_said = words.is_none() || sign.is_some();
-    let is_within = from <= least && most <= to;
-    (has_limits && is_said && is_within).then_some(Ordering::Equal)
 }
 
 /// A unit the way people write it: "mmHg" for `mm[Hg]`, "°C" for `Cel`, "x10^9/L" for `10*9/L`.

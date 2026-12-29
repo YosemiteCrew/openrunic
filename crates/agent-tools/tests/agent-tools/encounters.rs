@@ -395,6 +395,13 @@ async fn an_observation_shows_what_was_measured_as_it_is_stored() {
         (
             with(
                 blood_pressure(),
+                json!({ "valueNumber": 20, "interpretationCode": "<" }),
+            ),
+            Some("20 (<20) mmHg"),
+        ),
+        (
+            with(
+                blood_pressure(),
                 json!({ "valueNumber": 20, "valueText": " 20.0" }),
             ),
             Some("20 mmHg"),

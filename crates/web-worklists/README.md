@@ -60,7 +60,8 @@ has to make a task when a result comes. So they say where the others are, and on
 are reviewed.
 
 **A text beside a number stays.** A device that measures no further than 8 says ">8.0", and 8 alone would be a value that
-nobody has. It is so in the queue, in the values and in those from before.
+nobody has. When it says so with the code `>` alone, ">8" stands beside it. It is so in the queue, in the values and in
+those from before.
 
 **Nobody signs what they could not read.** Without all of the values on the page there is nothing to press. The
 question carries when the report was changed last, and when it has changed since, nothing is signed. Signing

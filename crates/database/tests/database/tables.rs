@@ -255,3 +255,22 @@ async fn an_enum_has_the_values_that_its_column_may_hold() {
     }
     assert!(seen > 75, "only {seen} columns are enums");
 }
+
+#[test]
+fn the_code_of_a_laboratory_says_how_far_from_normal_a_value_is() {
+    use AbnormalFlag::{Abnormal, Critical, Normal};
+    for (codes, flag) in [
+        (&["N", " N "][..], Some(Normal)),
+        (
+            &["A", "H", "HU", "H>", "L", "LU", "L<", "H "],
+            Some(Abnormal),
+        ),
+        (&["AA", "HH", "LL"], Some(Critical)),
+        // A value that is off the scale, has risen or shows something can be normal or not.
+        (&["<", ">", "U", "POS", "QCF", "n", ""], None),
+    ] {
+        for code in codes {
+            assert_eq!(AbnormalFlag::by_code(code), flag, "{code:?}");
+        }
+    }
+}

@@ -18,7 +18,7 @@ use openrunic_database::{
         },
     },
 };
-use openrunic_schema::{Broken, Instant, Rules, beside_limits};
+use openrunic_schema::{Broken, Instant, Measured, Rules};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -200,8 +200,9 @@ pub struct NewAnalyte {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1, max = 256))]
     pub reference_range_text: Option<String>,
-    /// How the laboratory reads it, as a code. `N` is normal, `H`, `L` and `A` are not, and `HH`, `LL` and `AA`
-    /// are critical.
+    /// How the laboratory reads it, as a code. `N` is normal, `H`, `HU`, `L`, `LU` and `A` are not, and `HH`, `LL` and `AA`
+    /// are critical. `<` and `>` say that the value is off the scale of the test, so `>` beside 500 counts like `>500` in
+    /// words. After `AC`, `QCF` and `TOX` the test has failed, and its number is not taken for normal by its limits alone.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1, max = 64))]
     pub interpretation_code: Option<String>,
@@ -439,12 +440,13 @@ fn is_out(analyte: &ResultObservation) -> bool {
 /// Where a value is, compared with its limits, when that can be told.
 fn place(analyte: &ResultObservation) -> Option<Ordering> {
     let words = analyte.value_text.as_ref().or(analyte.value_code.as_ref());
-    beside_limits(
-        analyte.value_number?,
-        words.map(String::as_str),
-        analyte.unit.as_deref(),
-        (analyte.reference_low, analyte.reference_high),
-    )
+    let measured = Measured {
+        number: analyte.value_number?,
+        words: words.map(String::as_str),
+        unit: analyte.unit.as_deref(),
+        code: analyte.interpretation_code.as_deref(),
+    };
+    measured.place((analyte.reference_low, analyte.reference_high))
 }
 
 /// How far from normal a value is by its flag, by the code of the laboratory and by where it is, compared with its limits.
@@ -458,12 +460,7 @@ pub fn judged(
     place: Option<Ordering>,
 ) -> Option<AbnormalFlag> {
     use AbnormalFlag::{Abnormal, Critical, Normal};
-    let by_code = match code {
-        Some("HH" | "LL" | "AA") => Some(Critical),
-        Some("H" | "L" | "A") => Some(Abnormal),
-        Some("N") => Some(Normal),
-        _ => None,
-    };
+    let by_code = code.and_then(AbnormalFlag::by_code);
     let by_limits = place.map(|place| if place.is_eq() { Normal } else { Abnormal });
     let said = [
         Some(flag).filter(|flag| *flag != Normal),
@@ -492,6 +489,8 @@ pub struct Finding {
     pub reference_low: Option<f64>,
     /// The most that is normal.
     pub reference_high: Option<f64>,
+    /// How the laboratory reads it, as a code.
+    pub interpretation_code: Option<String>,
     /// How far from normal it is, by its flag, by the code of the laboratory or by its limits, whichever is the
     /// furthest.
     pub abnormal_flag: AbnormalFlag,
@@ -507,6 +506,7 @@ impl Finding {
             unit: row.unit.clone(),
             reference_low: row.reference_low,
             reference_high: row.reference_high,
+            interpretation_code: row.interpretation_code.clone(),
             abnormal_flag,
         }
     }
@@ -570,12 +570,13 @@ impl AnalyteAnswer {
     pub fn judged(&self) -> Option<AbnormalFlag> {
         let words = self.value_text.as_ref().or(self.value_code.as_ref());
         let place = self.value_number.and_then(|number| {
-            beside_limits(
+            let measured = Measured {
                 number,
-                words.map(String::as_str),
-                self.unit.as_deref(),
-                (self.reference_low, self.reference_high),
-            )
+                words: words.map(String::as_str),
+                unit: self.unit.as_deref(),
+                code: self.interpretation_code.as_deref(),
+            };
+            measured.place((self.reference_low, self.reference_high))
         });
         judged(
             self.abnormal_flag,
@@ -624,6 +625,8 @@ pub struct EarlierValue {
     pub value_code: Option<String>,
     /// The unit of the number. It can be another one than today.
     pub unit: Option<String>,
+    /// How the laboratory read it, as a code.
+    pub interpretation_code: Option<String>,
     /// The time it is about.
     pub effective_at: Instant,
 }
@@ -635,6 +638,7 @@ impl From<ResultObservation> for EarlierValue {
             value_text: row.value_text,
             value_code: row.value_code,
             unit: row.unit,
+            interpretation_code: row.interpretation_code,
             effective_at: row.effective_at,
         }
     }

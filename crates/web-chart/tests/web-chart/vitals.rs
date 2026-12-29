@@ -114,6 +114,11 @@ async fn what_a_program_has_marked_is_said() {
             json!({ "referenceLow": 92, "valueText": "<96", "interpretationCode": "N" }),
             "In range",
         ),
+        (
+            96.0,
+            json!({ "referenceLow": 92, "interpretationCode": "<" }),
+            "Not known to be in range",
+        ),
     ]
     .into_iter()
     .enumerate()

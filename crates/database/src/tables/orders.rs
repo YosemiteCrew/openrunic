@@ -136,6 +136,21 @@ pub enum AbnormalFlag {
     Critical,
 }
 
+impl AbnormalFlag {
+    /// How far from normal a value is by the code of the laboratory. `HU` and `LU` are far from it and not critical yet, and
+    /// `H>` and `L<` are what they were called before. `None` when the code says something else: that the value has risen, or
+    /// that it is off the scale. Another program can have sent it with blanks around it.
+    #[must_use]
+    pub fn by_code(code: &str) -> Option<Self> {
+        match code.trim() {
+            "N" => Some(Self::Normal),
+            "A" | "H" | "HU" | "H>" | "L" | "LU" | "L<" => Some(Self::Abnormal),
+            "AA" | "HH" | "LL" => Some(Self::Critical),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum DiagnosticReportStatus {

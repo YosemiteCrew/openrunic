@@ -31,6 +31,7 @@ let visit: NewVisit = openrunic_schema::read(body)?;
 | What does one look like when it is written?               | `document_as_written::<T>()`               |
 | Does a text have the format of this name, such as `date`? | `has_format(name, text)`                   |
 | A value as JSON, with numbers the way JavaScript has them | `json::write(&value)`                      |
+| Is a value within its limits, with all that is beside it? | `Measured { .. }.place(limits)`            |
 | Is an address on this computer, or in the own network?    | `Place::of(&url)`                          |
 | Is it one with `https://`, or no further away than that?  | `is_https_or_within(address, place)`       |
 

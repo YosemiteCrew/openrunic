@@ -3,7 +3,7 @@
 //! Nobody is beside a patient who reads this. So it holds facts and no judgement: no criticality, no
 //! remark of a clinician, and no explanation that nobody has written.
 
-use std::cmp::Ordering;
+use std::{borrow::Cow, cmp::Ordering};
 
 use openrunic_api_core::{About, Caller, Json, Method, Permission, Problem, Route, needs};
 use openrunic_database::{
@@ -14,10 +14,11 @@ use openrunic_database::{
             Immunization, ImmunizationStatus, MedicationStatement, MedicationStatementStatus,
             Observation, ReactionSeverity,
         },
+        orders::AbnormalFlag,
         registration::Document,
     },
 };
-use openrunic_schema::{Day, Instant, beside_limits, words_beside};
+use openrunic_schema::{Day, Instant, Measured};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -204,7 +205,7 @@ pub struct ResultAnswer {
     /// What came out.
     pub value: f64,
     /// What was written beside that number, when it says something else: `<20` beside 20, where nobody could measure
-    /// less.
+    /// less. It can come from the code of the laboratory as well.
     pub written: Option<String>,
     /// What that is measured in.
     pub unit: String,
@@ -367,20 +368,21 @@ impl From<Document> for DocumentAnswer {
 fn result(row: Observation) -> Option<ResultAnswer> {
     let (value, unit) = row.value_number.zip(row.unit)?;
     let expected = (row.reference_low, row.reference_high);
-    let words = row.value_text.as_deref();
-    let written = words.and_then(|words| words_beside(value, words, Some(&unit)));
-    let place = beside_limits(
-        value,
-        words.or(row.value_code.as_deref()),
-        Some(&unit),
-        expected,
-    );
+    let measured = Measured {
+        number: value,
+        words: row.value_text.as_deref(),
+        unit: Some(&unit),
+        code: row.interpretation_code.as_deref(),
+    };
+    let written = measured.beside().map(Cow::into_owned);
+    let words = measured.words.or(row.value_code.as_deref());
+    let place = Measured { words, ..measured }.place(expected);
     Some(ResultAnswer {
         id: row.id,
         plain: None,
         name: row.display,
         value,
-        written: written.map(ToOwned::to_owned),
+        written,
         unit,
         reference_range: match expected {
             (Some(low), Some(high)) => format!("{low} to {high}"),
@@ -388,16 +390,22 @@ fn result(row: Observation) -> Option<ResultAnswer> {
             (None, Some(high)) => format!("up to {high}"),
             (None, None) => String::new(),
         },
-        range: range(row.interpretation_code.as_deref(), place),
+        range: range(
+            row.interpretation_code
+                .as_deref()
+                .and_then(AbnormalFlag::by_code),
+            place,
+        ),
         taken_on: row.effective_at,
     })
 }
 
 /// What the laboratory said about a value counts, and where the value is beside what it expects only when it said nothing.
-fn range(said: Option<&str>, place: Option<Ordering>) -> RangeState {
+fn range(said: Option<AbnormalFlag>, place: Option<Ordering>) -> RangeState {
+    use AbnormalFlag::{Abnormal, Critical, Normal};
     match (said, place) {
-        (Some("H" | "HH" | "L" | "LL" | "A" | "AA"), _) => RangeState::OutOfRange,
-        (Some("N"), _) | (_, Some(Ordering::Equal)) => RangeState::InRange,
+        (Some(Abnormal | Critical), _) => RangeState::OutOfRange,
+        (Some(Normal), _) | (_, Some(Ordering::Equal)) => RangeState::InRange,
         (_, Some(Ordering::Less | Ordering::Greater)) => RangeState::OutOfRange,
         (_, None) => RangeState::Unknown,
     }

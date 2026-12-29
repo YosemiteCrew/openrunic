@@ -5,7 +5,7 @@ use openrunic_database::tables::clinical::{
     ConditionVerificationStatus, Encounter, Immunization, MedicationRequest, MedicationStatement,
     Observation, ObservationCategory, Procedure,
 };
-use openrunic_schema::{sign_beside, words_beside};
+use openrunic_schema::Measured;
 use serde_json::{Value, json};
 
 use crate::{
@@ -283,8 +283,8 @@ pub fn immunization(row: &Immunization) -> Value {
 /// A measurement, an answer or a finding.
 ///
 /// FHIR has room for one value. Of a number, a code and a yes or no the first is taken, and words that
-/// came with it go into the note. When they say on which side of the number the value is, as "<20" does, the number says
-/// so as well. A program reads the number, and nobody has measured 20.
+/// came with it go into the note. When they say on which side of the number the value is, as "<20" does, or the code of the
+/// laboratory says it, the number says so as well. A program reads the number, and nobody has measured 20.
 ///
 /// Left out are the LOINC code that is kept a second time to search by, and the form that a value was
 /// filled in on.
@@ -305,11 +305,14 @@ pub fn observation(row: &Observation) -> Value {
     let words = json!(row.value_text);
     let (kind, value, note) = match (row.value_number, said(&row.value_code), row.value_boolean) {
         (Some(number), _, _) => {
-            let words = row.value_text.as_deref();
-            let words = words.and_then(|words| words_beside(number, words, row.unit.as_deref()));
+            let measured = Measured {
+                number,
+                words: row.value_text.as_deref(),
+                unit: row.unit.as_deref(),
+                code: row.interpretation_code.as_deref(),
+            };
             // The four signs that there are here are the four that FHIR knows.
-            let comparator = words.and_then(|words| sign_beside(number, words));
-            let value = compared(number, comparator, &row.unit);
+            let value = compared(number, measured.sign(), &row.unit);
             ("valueQuantity", value, json!(row.value_text))
         }
         (_, Some(code), _) => ("valueCodeableConcept", concept("", code), words),

@@ -333,6 +333,29 @@ async fn a_value_is_called_what_the_words_beside_its_number_say() {
             json!({ "valueText": "<5.1", "abnormalFlag": "CRITICAL" }),
             "Not known to be in range Critical value",
         ),
+        // Its code alone can say that the scale ends there, or that the test has failed.
+        (json!({ "interpretationCode": ">" }), "Above range"),
+        (
+            json!({ "interpretationCode": "<" }),
+            "Not known to be in range",
+        ),
+        (
+            json!({ "interpretationCode": "QCF" }),
+            "Not known to be in range",
+        ),
+        // What is normal from zero on can still be below it, unless somebody says otherwise.
+        (
+            json!({ "valueText": "<5.1", "referenceLow": 0 }),
+            "Not known to be in range",
+        ),
+        (
+            json!({ "valueText": "<5.1", "referenceLow": null }),
+            "In range",
+        ),
+        (
+            json!({ "valueText": "<5.1", "referenceLow": 0, "interpretationCode": "N" }),
+            "In range",
+        ),
     ];
     let report = panel(cases.len());
     let values = (11..).zip(&cases).map(|(number, (said, _))| {
@@ -348,16 +371,18 @@ async fn a_value_is_called_what_the_words_beside_its_number_say() {
 /// "8" and ">8.0" are not the same, and somebody chooses the next dose by it.
 #[tokio::test]
 async fn a_value_beyond_what_can_be_measured_says_so() {
-    let (api, mut visitor) = stand_in().await;
-    let report = panel(1);
-    let beyond = json!({ "valueNumber": 8, "valueText": ">8.0" });
-    waits_with(&api, &report, &[analyte(11, &report, beyond)]);
-    visitor.open("/results").await;
-    let row = &cells(&visitor)[0];
-    assert_eq!(
-        row[1..4],
-        ["8 (>8.0) mmol/L", "3.5 to 5.1 mmol/L", "Above range"]
-    );
+    for (said, value) in [
+        (json!({ "valueText": ">8.0" }), "8 (>8.0) mmol/L"),
+        (json!({ "interpretationCode": ">" }), "8 (>8) mmol/L"),
+    ] {
+        let (api, mut visitor) = stand_in().await;
+        let report = panel(1);
+        let beyond = with(json!({ "valueNumber": 8 }), said);
+        waits_with(&api, &report, &[analyte(11, &report, beyond)]);
+        visitor.open("/results").await;
+        let row = &cells(&visitor)[0];
+        assert_eq!(row[1..4], [value, "3.5 to 5.1 mmol/L", "Above range"]);
+    }
 }
 
 #[tokio::test]
@@ -371,6 +396,7 @@ async fn an_earlier_value_in_another_unit_says_which() {
         earlier(json!({ "valueNumber": 16.4, "unit": "mg/dL" }), "2026-06-01T09:00:00.000Z"),
         earlier(json!({ "valueText": "haemolysed" }), "2026-05-01T09:00:00.000Z"),
         earlier(json!({ "valueNumber": 8, "valueText": ">8.0" }), "2026-04-02T09:00:00.000Z"),
+        earlier(json!({ "valueNumber": 9, "interpretationCode": ">" }), "2026-04-01T09:00:00.000Z"),
         // The number and its unit once more in words are nothing new.
         earlier(json!({ "valueNumber": 7.9, "valueText": "7.9 mmol/L" }), "2026-03-02T09:00:00.000Z"),
         earlier(
@@ -386,7 +412,7 @@ async fn an_earlier_value_in_another_unit_says_which() {
 
     assert_eq!(
         cells(&visitor)[0][4],
-        "4.05 on 1 Jul, 16.4 mg/dL on 1 Jun, haemolysed on 1 May, 8 (>8.0) on 2 Apr, 7.9 on 2 Mar, \
+        "4.05 on 1 Jul, 16.4 mg/dL on 1 Jun, haemolysed on 1 May, 8 (>8.0) on 2 Apr, 9 (>9) on 1 Apr, 7.9 on 2 Mar, \
          140 mg/dL on 2 Feb, 3.9 on 12 Aug 2023, Not recorded on 1 Apr 2022"
     );
 }

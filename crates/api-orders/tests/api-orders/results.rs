@@ -579,6 +579,7 @@ async fn a_report_says_which_of_its_values_is_furthest_from_normal() {
             "unit": "mmol/L",
             "referenceLow": 3.5,
             "referenceHigh": 5.1,
+            "interpretationCode": null,
             "abnormalFlag": flag,
         })
     };
@@ -662,6 +663,7 @@ async fn a_report_says_which_of_its_values_is_furthest_from_normal() {
                 "unit": null,
                 "referenceLow": null,
                 "referenceHigh": null,
+                "interpretationCode": null,
                 "abnormalFlag": "ABNORMAL",
             }),
         ),
@@ -796,6 +798,11 @@ async fn the_code_of_the_laboratory_says_how_far_from_normal_a_value_is() {
         (culture(0, said("H")), Some("ABNORMAL")),
         (culture(0, said("L")), Some("ABNORMAL")),
         (culture(0, said("A")), Some("ABNORMAL")),
+        // Far from normal, and not critical yet. The last two are what these were called before.
+        (culture(0, said("HU")), Some("ABNORMAL")),
+        (culture(0, said("LU")), Some("ABNORMAL")),
+        (culture(0, said("H>")), Some("ABNORMAL")),
+        (culture(0, said("L<")), Some("ABNORMAL")),
         (culture(0, said("HH")), Some("CRITICAL")),
         (culture(0, said("LL")), Some("CRITICAL")),
         (culture(0, said("AA")), Some("CRITICAL")),
@@ -809,6 +816,7 @@ async fn the_code_of_the_laboratory_says_how_far_from_normal_a_value_is() {
         (potassium(0, 4.2, said("A")), Some("ABNORMAL")),
         // A code that says something else.
         (culture(0, said("POS")), None),
+        (culture(0, said(">")), None),
         (potassium(0, 4.2, said("POS")), None),
     ] {
         let results = json!({ "results": [analyte] });
@@ -846,6 +854,18 @@ async fn what_stands_beside_a_number_decides_how_far_from_normal_it_is() {
         (5.0, json!({ "valueText": "haemolysed" }), None),
         (5.0, json!({ "valueCode": "HEM" }), None),
         (5.2, json!({ "valueText": "haemolysed" }), Some(Abnormal)),
+        // The sign can be in the code alone, and that can say as well that the test has failed.
+        (5.1, json!({ "interpretationCode": ">" }), Some(Abnormal)),
+        (3.5, json!({ "interpretationCode": "<" }), Some(Abnormal)),
+        (5.0, json!({ "interpretationCode": ">" }), None),
+        (5.0, json!({ "interpretationCode": "QCF" }), None),
+        // That it is normal from zero on does not say that nothing can be below that.
+        (5.0, json!({ "valueText": "<5.0", "referenceLow": 0 }), None),
+        (
+            5.0,
+            json!({ "valueText": "<5.0", "referenceLow": 0, "interpretationCode": "N" }),
+            Some(Normal),
+        ),
         // What the laboratory says itself counts all the same.
         (
             5.0,
@@ -877,11 +897,24 @@ async fn what_stands_beside_a_number_decides_how_far_from_normal_it_is() {
         assert_eq!(values.data[0].judged(), expected, "{said}");
     }
 
-    // Of two that are equally far, the one that is out of its limits says more.
+    // Below a highest limit alone everything is normal, also what is below zero.
+    let below = potassium(0, 5.0, json!({ "valueText": "<5.0" }));
+    let report = recorded(json!([without(below, &["referenceLow"])])).await;
+    assert_eq!((report.unjudged_count, report.most_abnormal), (0, None));
+
+    // Of two that are equally far, the one that is out of its limits says more, whichever way it says that.
     let marked = potassium(0, 5.0, json!({ "abnormalFlag": "ABNORMAL" }));
-    let beyond = potassium(1, 5.1, json!({ "valueText": ">5.1" }));
-    let worst = recorded(json!([marked, beyond])).await.most_abnormal;
-    assert_eq!(worst.unwrap().value_text.as_deref(), Some(">5.1"));
+    for beyond in [
+        json!({ "valueText": ">5.1" }),
+        json!({ "interpretationCode": ">" }),
+    ] {
+        let beyond = potassium(1, 5.1, beyond);
+        let worst = recorded(json!([marked, beyond])).await.most_abnormal;
+        let worst = serde_json::to_value(worst.unwrap()).unwrap();
+        for said in ["valueNumber", "valueText", "interpretationCode"] {
+            assert_eq!(worst[said], beyond[said], "{beyond}");
+        }
+    }
 }
 
 #[tokio::test]
@@ -898,7 +931,8 @@ async fn an_analyte_comes_with_what_it_was_the_last_times() {
 
     // The oldest of four is one too many, and the unit is the one of that day.
     measured(of_testina(), json!([potassium(0, 4.1, on("01-10"))])).await;
-    let march = with(on("03-11"), json!({ "unit": "mg/dL" }));
+    let march = json!({ "unit": "mg/dL", "interpretationCode": ">" });
+    let march = with(on("03-11"), march);
     measured(of_testina(), json!([potassium(0, 19.5, march)])).await;
     let words = json!({
         "sequence": 0,
@@ -933,20 +967,23 @@ async fn an_analyte_comes_with_what_it_was_the_last_times() {
     let today = measured(of_testina(), today).await;
     let page = doctor.get(&path::analytes(today)).await;
     let page: Page<Value> = told(&page, 200);
-    let value =
-        |number: Option<f64>, text: Option<&str>, code: Option<&str>, unit: &str, at: &str| {
-            json!({
-                "valueNumber": number,
-                "valueText": text,
-                "valueCode": code,
-                "unit": unit,
-                "effectiveAt": format!("2026-{at}:00:00.000Z"),
-            })
-        };
-    let june = value(None, Some("haemolysed"), Some("HEM"), "mmol/L", "06-14T08");
-    let march = value(Some(19.5), None, None, "mg/dL", "03-11T08");
-    let january = value(Some(4.1), None, None, "mmol/L", "01-10T08");
-    let early = value(Some(5.9), None, None, "mmol/L", "08-12T06");
+    let value = |said: Value, unit: &str, at: &str| {
+        let nothing = json!({
+            "valueNumber": null,
+            "valueText": null,
+            "valueCode": null,
+            "unit": unit,
+            "interpretationCode": null,
+            "effectiveAt": format!("2026-{at}:00:00.000Z"),
+        });
+        with(nothing, said)
+    };
+    let june = json!({ "valueText": "haemolysed", "valueCode": "HEM" });
+    let june = value(june, "mmol/L", "06-14T08");
+    let march = json!({ "valueNumber": 19.5, "interpretationCode": ">" });
+    let march = value(march, "mg/dL", "03-11T08");
+    let january = value(json!({ "valueNumber": 4.1 }), "mmol/L", "01-10T08");
+    let early = value(json!({ "valueNumber": 5.9 }), "mmol/L", "08-12T06");
     let previous: Vec<&Value> = page.data.iter().map(|one| &one["previous"]).collect();
     let expected = [json!([june, march, january]), json!([early, june, march])];
     assert_eq!(previous, expected.iter().collect::<Vec<_>>());

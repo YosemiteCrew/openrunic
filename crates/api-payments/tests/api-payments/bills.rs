@@ -1,5 +1,7 @@
 //! What happens to a bill in the tests: it is made and corrected, somebody pays it, and what it asked for changes.
 
+use std::time::Duration;
+
 use openrunic_api_core::{PaymentAnswer, testing::Demo};
 use openrunic_api_payments::{path, statements::StatementAnswer};
 use openrunic_database::{
@@ -11,6 +13,7 @@ use openrunic_database::{
 };
 use openrunic_schema::Instant;
 use serde_json::{Value, json};
+use tokio::time::sleep;
 use uuid::Uuid;
 
 use crate::support::{
@@ -61,12 +64,17 @@ pub async fn another(demo: &Demo, like: &Statement, balance: i32, except: Value)
     row(demo, bill).await
 }
 
-/// Another bill, as an earlier release has made it just now.
+/// Another bill, as an earlier release has made it just now. Nothing else happens in the same thousandth of a second, because
+/// nobody could tell then what came first.
 pub async fn made_before(demo: &Demo, like: &Statement, except: Value) -> Statement {
+    let a_moment = Duration::from_millis(2);
+    sleep(a_moment).await;
     let now = Instant::now();
     let own = json!({ "id": Uuid::now_v7(), "createdAt": now, "generatedAt": now });
     let bill = with(json!(like), &with(own, &except));
-    demo.insert(&bill).await.unwrap()
+    let bill = demo.insert(&bill).await.unwrap();
+    sleep(a_moment).await;
+    bill
 }
 
 /// Makes a bill of a draft.

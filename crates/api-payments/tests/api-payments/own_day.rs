@@ -24,7 +24,7 @@ use crate::{
     support::{Step, alter, becomes, clinic_day, days_ago, line, lines, paid_towards, row, with},
 };
 
-const DAY: &str = "2026-01-10";
+pub const DAY: &str = "2026-01-10";
 
 /// What a bill has to say about itself so that the next reminder is due.
 fn long_ago() -> Value {
@@ -130,7 +130,7 @@ async fn what_went_back_too_much_for_a_claim_that_waits_can_be_paid() {
 }
 
 /// Writes down what whoever has this plan pays for a visit themselves.
-async fn has_copay(demo: &Demo, claim: Uuid, cents: i32) {
+pub async fn has_copay(demo: &Demo, claim: Uuid, cents: i32) {
     let plan = Filter::default().is("id", row::<Claim>(demo, claim).await.coverage_id);
     alter::<Coverage>(demo, &plan, json!({ "copayCents": cents })).await;
 }
@@ -272,6 +272,86 @@ async fn a_bill_can_ask_for_several_copays() {
         assert_eq!(says(&demo, bill.id).await, after_the_first, "{balance}");
         pays(&demo, &bill, CLAIM, &[(second, 1_000)]).await;
         assert_eq!(says(&demo, bill.id).await, after_both, "{balance}");
+    }
+}
+
+/// Two bills are about one visit, and only one of them asks for the copay of a claim that waits. It is paid for that claim, so the
+/// other bill goes on asking for the rest. After the decision both say what is left of that.
+#[tokio::test]
+async fn a_copay_is_off_no_bill_that_does_not_ask_for_it() {
+    // What the claim leaves, and what both bills say once a dollar of the rest is paid. What is more than the copay is new to them.
+    for (leaves, left) in [(2_500, 600), (4_000, 600), (1_000, -900)] {
+        let demo = clinic_day().await;
+        let (about, [on_claim, beside]) = a_day_with(&demo, DAY, [12_000, 700]).await;
+        let claim = is_claimed(&demo, &[on_claim]).await;
+        has_copay(&demo, claim, 2_500).await;
+        let one = another(&demo, &about, 700, json!({})).await;
+        let other = another(&demo, &about, 3_200, json!({})).await;
+        takes(&demo, &other, 2_500).await;
+        for bill in [&one, &other] {
+            assert_eq!(figures(&demo, bill).await, (700, 700));
+        }
+        is_decided(&demo, claim, leaves).await;
+        pays(&demo, &one, CHARGE, &[(beside, 100)]).await;
+        for bill in [&one, &other] {
+            assert_eq!(says(&demo, bill.id).await, left, "{leaves}");
+        }
+    }
+}
+
+/// They had paid a dollar too much for a claim when the bill was made, and that is off it. When the claim goes to the insurer
+/// once more, all of that stays as they were told until there is another decision.
+#[tokio::test]
+async fn what_was_paid_too_much_is_off_a_bill_while_a_claim_waits_again() {
+    let demo = clinic_day().await;
+    let (about, [on_claim, beside]) = a_day_with(&demo, DAY, [5_000, 2_000]).await;
+    let claim = is_claimed(&demo, &[on_claim]).await;
+    is_decided(&demo, claim, 3_000).await;
+    pays(&demo, &about, CLAIM, &[(claim, 3_100)]).await;
+    let bill = another(&demo, &about, 1_900, json!({})).await;
+    becomes(&demo, claim, json!({ "status": "SUBMITTED" })).await;
+    pays(&demo, &bill, CHARGE, &[(beside, 100)]).await;
+    assert_eq!(figures(&demo, &bill).await, (1_800, 1_800));
+    is_decided(&demo, claim, 2_500).await;
+    pays(&demo, &bill, CHARGE, &[(beside, 100)]).await;
+    assert_eq!(figures(&demo, &bill).await, (1_200, 1_200));
+}
+
+/// Two services were on a claim that is void by now. One of them is with the insurer again on a claim of its own, and the other
+/// one with nobody. All of that one is open then, also when it costs more than they were told about both.
+#[tokio::test]
+async fn what_no_insurer_decides_about_is_open_beside_what_one_does() {
+    let demo = clinic_day().await;
+    let (about, [again, alone]) = a_day_with(&demo, DAY, [3_000, 2_000]).await;
+    let both = is_claimed(&demo, &[again, alone]).await;
+    is_decided(&demo, both, 1_000).await;
+    let bill = another(&demo, &about, 1_000, json!({})).await;
+    is_void(&demo, both).await;
+    is_claimed(&demo, &[again]).await;
+    pays(&demo, &bill, CHARGE, &[(alone, 100)]).await;
+    assert_eq!(figures(&demo, &bill).await, (900, 1_900));
+}
+
+/// They have paid ahead for a claim that waits, and get a bill about another service of that visit. It can ask for all of this
+/// one, or only for what is left when that money is taken off. Either way it goes on from there, and what the claim leaves in the
+/// end is new to them.
+#[tokio::test]
+async fn whoever_makes_a_bill_says_whether_money_paid_ahead_is_off_it() {
+    for told in [2_000, 1_000] {
+        let demo = clinic_day().await;
+        let (about, [on_claim, beside]) = a_day_with(&demo, DAY, [12_000, 2_000]).await;
+        let claim = is_claimed(&demo, &[on_claim]).await;
+        pays(&demo, &about, CLAIM, &[(claim, 1_000)]).await;
+        let bill = another(&demo, &about, told, json!({})).await;
+        assert_eq!(figures(&demo, &bill).await, (told, told.into()));
+        pays(&demo, &bill, CHARGE, &[(beside, 100)]).await;
+        assert_eq!(
+            figures(&demo, &bill).await,
+            (told - 100, (told - 100).into())
+        );
+        is_decided(&demo, claim, 1_500).await;
+        pays(&demo, &bill, CHARGE, &[(beside, 100)]).await;
+        assert_eq!(figures(&demo, &bill).await, (told - 200, 2_300));
     }
 }
 
@@ -791,18 +871,23 @@ async fn money_that_was_too_much_by_then_does_not_pay_for_what_was_on_a_claim() 
 }
 
 /// A claim with two services is voided, and one of them waits on another claim. The other one costs more than what they were told
-/// about both. Whoever pays more than that has something to come back, whatever the claim leaves to them later.
+/// about both, and they pay more than that. The rest is there for the claim that waits. Once its insurer has decided, whatever
+/// is too much by then is theirs.
 #[tokio::test]
-async fn money_that_is_more_than_all_that_is_asked_for_is_theirs() {
+async fn money_that_is_more_than_all_that_is_asked_for_waits_for_the_insurer() {
     let demo = clinic_day().await;
     let (about, [first, second]) = a_day_with(&demo, DAY, [2_500, 2_200]).await;
     let claim = is_claimed(&demo, &[first, second]).await;
     is_decided(&demo, claim, 1_000).await;
     let bill = another(&demo, &about, 1_000, json!({})).await;
     is_void(&demo, claim).await;
-    is_claimed(&demo, &[first]).await;
+    let waits = is_claimed(&demo, &[first]).await;
     pays(&demo, &bill, CHARGE, &[(second, 2_700)]).await;
-    assert_eq!(figures(&demo, &bill).await, (-500, -500));
+    assert_eq!(figures(&demo, &bill).await, (0, 0));
+    is_decided(&demo, waits, 300).await;
+    assert_eq!(figures(&demo, &bill).await, (0, -200));
+    pays(&demo, &bill, CHARGE, &[(second, -100)]).await;
+    assert_eq!(figures(&demo, &bill).await, (-100, -100));
 }
 
 /// They had paid too much for a service, and that is off the bill. They pay for another one that came in late, and get a part of

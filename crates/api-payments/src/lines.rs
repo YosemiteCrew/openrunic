@@ -30,7 +30,7 @@ use uuid::Uuid;
 
 use crate::path;
 
-pub use balance::UpToDate;
+pub use balance::LeftBefore;
 use balance::asked_for;
 pub(crate) use balance::{Owed, told, told_again};
 use claims::Claims;
@@ -52,12 +52,12 @@ pub struct StatementLineAnswer {
     /// How much of that nobody has to pay.
     pub adjusted_cents: i64,
     /// How much of that is for the patient to pay. As long as an insurer has not decided about a claim, only
-    /// what the statement asks for of it is, such as the copay.
+    /// what the statement asks for of it is, such as the copay, and what the patient has paid for it ahead.
     pub patient_share_cents: i64,
     /// How much of their share the patient has paid.
     pub patient_paid_cents: i64,
-    /// How much of it is still open. It is less than nothing when they have paid more than their share,
-    /// as somebody has who paid before the insurer decided.
+    /// How much of it is still open. It is less than nothing when they have paid more than their share, as
+    /// somebody has who paid the copay ahead and to whom the insurer then leaves less than that.
     pub outstanding_cents: i64,
     /// How much of what is open the statement asks for. The rest has come in since, or it is what something
     /// costs more by now than the patient was told, or what they were let off. All lines together never ask
@@ -125,7 +125,7 @@ async fn lines(
     let statement: Statement = caller.read(id).await?;
     let asked = asked_for(caller, &statement).await?;
     let scope = Scope::from(&statement).and(&asked);
-    let charges = caller.all(&scope.charges(), &BY_DAY).await?;
+    let charges = caller.all(&scope.charges(None), &BY_DAY).await?;
     let ledger = Ledger::of(caller, &scope, charges, Moment::Now).await?;
     let lines = ledger.lines(&asked, statement.balance_cents.into());
     Ok(Json(Page::whole(lines, 500)))
@@ -184,9 +184,14 @@ impl Scope {
     }
 
     /// What was charged to the patient. Nobody owes anything for a visit that did not take place, whatever was charged for
-    /// it before that was known.
-    fn charges(&self) -> Filter {
-        let took_place = Filter::default().is_one_of("status", EncounterStatus::BILLABLE);
+    /// it before that was known. For what it was at an earlier moment those count that somebody has changed since: the last
+    /// thing that happens to such a visit is that it is cancelled.
+    fn charges(&self, then: Option<Instant>) -> Filter {
+        let mut took_place = Filter::default().is_one_of("status", EncounterStatus::BILLABLE);
+        if then.is_some() {
+            let changed_since = Filter::default().within("updatedAt", then, None::<Instant>);
+            took_place = Filter::default().either([took_place, changed_since]);
+        }
         Filter::default()
             .is("patientId", self.patient)
             .whose::<Encounter>("encounterId", took_place)

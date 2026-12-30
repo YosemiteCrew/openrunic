@@ -556,6 +556,7 @@ jobs:
           docker compose exec -T postgres psql -U openrunic -d openrunic -v ON_ERROR_STOP=1 <<'SQL'
           ALTER TABLE "Statement" DROP COLUMN "asked";
           ALTER TABLE "PaymentAllocation" DROP COLUMN "reversesAllocationId";
+          DROP INDEX "PaymentAllocation_tenantId_paymentId_patientId_id_key";
           DELETE FROM "_prisma_migrations"
            WHERE "migration_name" IN ('20261227120000_fill_in_old_rows', '20261229220000_statement_asked',
                                       '20261230140000_allocation_reversals');

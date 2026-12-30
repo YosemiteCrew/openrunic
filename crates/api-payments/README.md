@@ -75,8 +75,8 @@ let found: Page<StatementAnswer> = /* what the server answers to GET address */;
   visits of the statement, without what is still open of anything that came in after it, because nobody told
   them about that. So whoever pays for what the letter asked for has paid the letter, whatever else is open
   by then, and nobody is asked again for what was cancelled and paid back. What the letter asked for and what
-  waits for an insurer by now stays in the balance until that has decided. What was paid ahead for a claim of
-  which the letter asks for nothing is off the balance until then. Visits at every site count, also
+  waits for an insurer by now stays in the balance until that has decided. What was paid ahead for a claim is
+  there for that claim until then, and is off nothing else that a letter asks for. Visits at every site count, also
   at one that is closed to whoever takes the payment: the patient owes the same whoever is at the desk, and
   nobody is shown those visits. A payment is about the statements that asked for a visit it is for, whatever
   has become of that visit. A draft among them moves too, and one that was given up stays as it is. One in
@@ -84,10 +84,10 @@ let found: Page<StatementAnswer> = /* what the server answers to GET address */;
   because it never counted the payment.
 - **What comes back is asked for at once.** When a charge is voided or costs less and a payment comes in, the balance goes
   on without that. Whoever then restores the charge or corrects its price makes the balance go up by as much in the
-  same step (`UpToDate`), as far as the patient was told about it. Otherwise nobody might ask for it any more: nobody
-  is reminded of a statement on which nothing is left to pay, and the page for payments does not show it. That happens
-  only when the balance was just what a payment had left of it, and it never makes the balance less. What costs less
-  waits for the next payment, and so does what an insurer decides anew.
+  same step (`LeftBefore`), as far as the patient was told about it. Otherwise nobody might ask for it any more: nobody
+  is reminded of a statement on which nothing is left to pay, and the page for payments does not show it. The balance
+  goes up by what comes back and by nothing else, as far as it does not say that already, and it never becomes less
+  this way. What costs less waits for the next payment, and so does what an insurer decides anew.
 - **A statement keeps what it asked for,** for every claim and every charge, and which payments had come by
   then. The balance follows from that and from what is owed now, so it is the same in whatever order things
   happen.
@@ -99,11 +99,11 @@ let found: Page<StatementAnswer> = /* what the server answers to GET address */;
 - **A balance can say less.** Then the patient was let off the rest. What comes off the visits after that, such as
   with the decision of an insurer, was a part of it, as far as it goes.
 - **Whoever says the balance that a statement has already says nothing new about what it is for,** and neither
-  does a reminder, as long as what is left of that comes to that balance. When it does not and what is there now
-  explains the balance as well as that did, the statement asks for what is there now. So a wrong code can be corrected
-  before a draft goes out. Either way what was voided or cost nothing by then is no part of it any more, and what was
-  paid for that has paid for the rest of the visit. When it is restored or costs something again after that, it waits for
-  the next statement.
+  does a reminder: it goes on asking for what is still there of that. Only when this does not come to the balance,
+  and what is there now explains the balance as well as the old did, it asks for what is there now. So a wrong code
+  can be corrected before a draft goes out. Either way what was voided or cost nothing by then is no part of it any
+  more, as far as the balance can be explained without it, and what was paid for that has paid for the rest of the
+  visit. When it is restored or costs something again after that, it waits for the next statement.
 - **A charge is the service that the patient was told about, and no other one takes its place.** One that was voided by
   mistake and is restored is on the statement as before, and what was paid for it is for it again. One whose code or
   price was wrong is corrected in place, with `PATCH`, and counts up to what they were told. Every other charge is
@@ -123,11 +123,12 @@ let found: Page<StatementAnswer> = /* what the server answers to GET address */;
   a part, or has something to come back for one of the visits. Nobody knows which of the others that is for, so the
   oldest visits ask first, and that part is paid last.
 - **A statement from before 0.6.0 does not say what it asked for,** and neither does one that was recorded by
-  somebody who may not open the account of the patient. The first payment of the patient with `settles` works that out,
-  whatever it is for, or the next reminder does, from what had been entered and paid by the time its balance was said,
-  and keeps it. Nobody can tell any more what was voided before that, or got another price, or was moved to another day.
-  So that stays in the balance until somebody corrects it or writes the statement off, and the page says that the two
-  differ.
+  somebody who may not open the account of the patient. That is worked out from what had been entered and paid by the
+  time its balance was said. A charge that was voided since was on it, and so was a visit that was cancelled since. The
+  next reminder keeps what it finds, and so does a payment with `settles` for one of its visits. One for anything else
+  does only when that explains the balance: otherwise something can be wrong for the moment, and come back. Nobody can
+  tell any more what got another price since or was moved to another day. So that stays in the balance until somebody
+  corrects it or writes the statement off, and the page says that the two differ.
 - **The caller can name a payment.** Under an `id` that is taken nothing is recorded, so a request that is sent
   twice pays once.
 - **Nobody is asked twice for the same money.** What a patient paid for a claim or a charge that is gone

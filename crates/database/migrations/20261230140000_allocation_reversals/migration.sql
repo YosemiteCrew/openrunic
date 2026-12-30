@@ -11,5 +11,10 @@ ALTER TABLE "PaymentAllocation" ADD COLUMN "reversesAllocationId" UUID;
 CREATE UNIQUE INDEX "PaymentAllocation_tenantId_reversesAllocationId_key"
   ON "PaymentAllocation" ("tenantId", "reversesAllocationId");
 
+-- The one that takes it back is of the same payment and about the same patient, whichever program writes it.
+CREATE UNIQUE INDEX "PaymentAllocation_tenantId_paymentId_patientId_id_key"
+  ON "PaymentAllocation" ("tenantId", "paymentId", "patientId", "id");
+
 ALTER TABLE "PaymentAllocation" ADD CONSTRAINT "PaymentAllocation_reversesAllocationId_fkey"
-  FOREIGN KEY ("reversesAllocationId") REFERENCES "PaymentAllocation" ("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+  FOREIGN KEY ("tenantId", "paymentId", "patientId", "reversesAllocationId")
+  REFERENCES "PaymentAllocation" ("tenantId", "paymentId", "patientId", "id") ON DELETE RESTRICT ON UPDATE CASCADE;

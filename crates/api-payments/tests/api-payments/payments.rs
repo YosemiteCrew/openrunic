@@ -630,6 +630,7 @@ async fn whoever_gives_money_back_takes_back_everything_it_was_applied_to() {
     let claim = claim_about(&demo, patient).await;
     // One payment can be for a whole family.
     let charge = charge_about(&demo, relative).await;
+    let another = demo.rows::<Payment>(&Filter::default()).await.unwrap()[0].id;
     let biller = demo.signed_in_as("biller");
     let allocations = json!({ "status": "POSTED", "allocations": [
         { "patientId": patient, "claimId": claim, "amountCents": 3_000 },
@@ -649,6 +650,21 @@ async fn whoever_gives_money_back_takes_back_everything_it_was_applied_to() {
             .await;
         let payment: PaymentAnswer = payment.json().unwrap();
         let before = applied(&demo, payment.id).await;
+
+        // The table takes nothing that takes back a part of another payment or for somebody else, whoever writes it.
+        let part: PaymentAllocation = row(&demo, before[0].id).await;
+        let own = json!({ "id": Uuid::now_v7(), "reversesAllocationId": part.id });
+        let own = with(json!(part), &own);
+        for wrong in [
+            json!({ "paymentId": another }),
+            json!({ "patientId": relative }),
+        ] {
+            let wrong = with(own.clone(), &wrong);
+            let refused = demo.insert::<PaymentAllocation>(&wrong).await.unwrap_err();
+            let refused = refused.to_string();
+            let rule = "PaymentAllocation_reversesAllocationId_fkey";
+            assert!(refused.contains(rule), "{refused}");
+        }
 
         let answer = biller
             .post(&address(payment.id), &json!({ "note": "Paid twice" }))
@@ -690,11 +706,13 @@ async fn whoever_gives_money_back_takes_back_everything_it_was_applied_to() {
             assert_eq!(part.note.as_deref(), Some("Paid twice"));
             assert!(just_now(part.applied_at));
 
-            // The table has room for one of them, whoever writes it.
+            // The table has room for one of them.
             let once_more: PaymentAllocation = row(&demo, part.id).await;
             let once_more = with(json!(once_more), &json!({ "id": Uuid::now_v7() }));
             let refused = demo.insert::<PaymentAllocation>(&once_more).await;
-            assert!(refused.is_err(), "{refused:?}");
+            let refused = refused.unwrap_err().to_string();
+            let rule = "PaymentAllocation_tenantId_reversesAllocationId_key";
+            assert!(refused.contains(rule), "{refused}");
         }
 
         let entries = entries(&demo, "paymentAllocation.created").await;

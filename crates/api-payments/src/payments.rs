@@ -256,8 +256,8 @@ pub struct PaymentMove {
     pub note: Option<String>,
     /// Whether the balances of the statements that asked for a visit it is for are brought up to date. They stay as they
     /// are unless this is said. Nobody is asked again for something that is gone, such as a visit that was cancelled or a
-    /// charge that was voided. A statement from before 0.6.0 does not say what it asked for. What was gone before the first
-    /// payment of the patient with `settles`, whatever that is for, or before it was sent out again, stays in its balance.
+    /// charge that was voided. A statement from before 0.6.0 does not say what it asked for. What had got another price before
+    /// the first payment for one of its visits, or before it was sent out again, stays in its balance as it was.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub settles: Option<bool>,
 }

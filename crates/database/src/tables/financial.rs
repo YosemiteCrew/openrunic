@@ -357,8 +357,9 @@ pub struct AskedForVisit {
     pub shares: BTreeMap<Uuid, AskedForShare>,
     /// The allocations with which the patient had paid for these by then.
     pub paid: BTreeSet<Uuid>,
-    /// Those with which they had paid for something else, such as for a claim that nobody had decided yet, and those with which
-    /// the practice had given up something for anything else, such as for a claim that was void.
+    /// Those with which they had paid for something else, and those with which the practice had given up something for anything
+    /// else, such as for a claim that was void. What had been paid ahead for a claim that nobody had decided yet is there only
+    /// when it was off the balance.
     pub for_others: BTreeSet<Uuid>,
 }
 

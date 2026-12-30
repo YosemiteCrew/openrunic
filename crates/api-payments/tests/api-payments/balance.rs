@@ -455,10 +455,10 @@ async fn a_payment_leaves_the_bills_about_other_visits_alone() {
         let two = (says(&demo, first.id).await, says(&demo, second.id).await);
         (says(&demo, both.id).await, two)
     };
-    // From the one that an earlier release made nothing says that it asked for the other visit.
-    assert_eq!(all().await, (30_600, (21_000, 9_600)));
+    // The one about both visits goes on without the one that was cancelled.
+    assert_eq!(all().await, (21_000, (21_000, 9_600)));
     gets_back(&demo, paid, path::refund_payment).await;
-    assert_eq!(all().await, (31_000, (21_400, 9_600)));
+    assert_eq!(all().await, (21_400, (21_400, 9_600)));
 }
 
 /// Somebody at the desk of one site gives back what was paid for a visit at another. Nobody shows them that visit, and

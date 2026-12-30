@@ -1138,8 +1138,7 @@ async fn two_statements_can_name_different_services_as_open() {
 }
 
 /// An insurer still has to decide about a service. The newer of two statements asks for the copay of it ahead, and the older one
-/// does not. Whoever pays what the newer one says owes nothing on either. On the older one that is 4 dollars too much until the
-/// insurer has decided.
+/// does not. Whoever pays what the newer one says owes nothing on either, and has paid nothing too much on the older one.
 #[tokio::test]
 async fn a_copay_is_open_when_one_of_two_statements_asks_for_it() {
     let office = office().await;
@@ -1158,8 +1157,8 @@ async fn a_copay_is_open_when_one_of_two_statements_asks_for_it() {
     visitor.press(OLDEST).await;
     visitor.press(TAKE).await;
     visitor.find(Role::Dialog).says("42.00 US dollars");
-    for (statement, says) in [(first, -400), (newer, 0)] {
-        assert_eq!(office.now(statement.id).await.balance_cents, says);
+    for statement in [first, newer] {
+        assert_eq!(office.now(statement.id).await.balance_cents, 0);
     }
 }
 

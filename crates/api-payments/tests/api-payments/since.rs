@@ -53,8 +53,8 @@ async fn money_for_a_visit_that_is_gone_is_not_asked_for_twice() {
     }
 }
 
-/// A bill that was made after the visit was cancelled never asked for it. One from before did, and an earlier release has not
-/// written down what a bill asked for. So that one stays what the patient was told until somebody corrects it.
+/// A bill that was made after the visit was cancelled never asked for it, and stays what the patient was told. One from before
+/// did, also when an earlier release has made it.
 #[tokio::test]
 async fn a_visit_that_was_gone_before_does_not_move_a_bill() {
     for how in GONE {
@@ -80,7 +80,7 @@ async fn a_visit_that_was_gone_before_does_not_move_a_bill() {
             balances
         };
 
-        let left = [2_500, 2_500, 2_500, 2_500, 0];
+        let left = [0, 2_500, 2_500, 2_500, 0];
         let paid = pays(&demo, &older, CHARGE, &[(charge, 1_000)]).await;
         assert_eq!(all().await, left, "{how}");
         gets_back(&demo, paid, path::refund_payment).await;
@@ -251,11 +251,10 @@ async fn money_for_a_charge_that_is_gone_is_not_asked_for_twice() {
 }
 
 /// Nobody has paid for the service that was taken off, and the patient has the letter about both. The next payment leaves on
-/// the bill what they owe. One from an earlier release goes on asking for it until somebody corrects that, because nothing
-/// says any more what it asked for.
+/// the bill what they owe, also when an earlier release has made it.
 #[tokio::test]
 async fn a_charge_that_is_gone_and_was_never_paid_leaves_a_bill_with_the_next_payment() {
-    for (is_older, besides) in [(true, 2_200), (false, 0)] {
+    for is_older in [true, false] {
         let demo = clinic_day().await;
         let bill = owed(&demo, 7_500).await;
         let [stays, goes] = both_charges(&demo, &bill).await;
@@ -268,15 +267,15 @@ async fn a_charge_that_is_gone_and_was_never_paid_leaves_a_bill_with_the_next_pa
         }
         is_voided(&demo, goes).await;
         let paid = pays(&demo, &bill, CHARGE, &[(stays, 5_300)]).await;
-        assert_eq!(figures(&demo, &bill).await, (besides, 0));
+        assert_eq!(figures(&demo, &bill).await, (0, 0));
         gets_back(&demo, paid, path::refund_payment).await;
-        assert_eq!(figures(&demo, &bill).await, (5_300 + besides, 5_300));
+        assert_eq!(figures(&demo, &bill).await, (5_300, 5_300));
 
         // They pay for it because the letter says so. That has paid for the other one.
         let paid = pays(&demo, &bill, CHARGE, &[(goes, 2_200)]).await;
-        assert_eq!(figures(&demo, &bill).await, (3_100 + besides, 3_100));
+        assert_eq!(figures(&demo, &bill).await, (3_100, 3_100));
         gets_back(&demo, paid, path::refund_payment).await;
-        assert_eq!(figures(&demo, &bill).await, (5_300 + besides, 5_300));
+        assert_eq!(figures(&demo, &bill).await, (5_300, 5_300));
     }
 }
 

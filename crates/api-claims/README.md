@@ -50,9 +50,9 @@ Payments that patients make, statements and collections are in
   afterwards, also when it was BILLED before: its claims say whether it was billed. One that was billed to the patient
   without a claim is among what nobody has billed then.
 - **What comes back on a charge is on its statements at once.** A payment can come in while a charge is voided or costs too
-  little, and the balance goes on without that. Whoever restores the charge or corrects its price brings the balance up to
-  date in the same step. [`openrunic-api-payments`](../api-payments/README.md) has the rule, and says when a restored
-  charge waits for the next statement instead.
+  little, and the balance goes on without that. Whoever restores the charge or corrects its price makes the balance go up
+  by as much in the same step. [`openrunic-api-payments`](../api-payments/README.md) has the rule, and says when a
+  restored charge waits for the next statement instead.
 - **A claim that is a draft here is checked before it is submitted.** So SUBMITTED means that somebody has looked at it.
   Whoever records a claim that began somewhere else says themselves how far it is.
 - **There is one way from one state of a claim to the next,** for a button and for a message from a payer. A

@@ -7,7 +7,8 @@ use openrunic_api_payments::{path, statements::StatementAnswer};
 use openrunic_database::{
     Filter,
     tables::{
-        financial::{ClaimStatusHistory, Payment, PaymentAllocation, Statement},
+        clinical::Encounter,
+        financial::{ChargeItem, ClaimStatusHistory, Payment, PaymentAllocation, Statement},
         registration::Coverage,
     },
 };
@@ -18,9 +19,11 @@ use uuid::Uuid;
 use crate::{
     bills::{
         CHARGE, CLAIM, a_day_with, another, both_charges, charged_late, figures, gets_back,
-        is_changed, is_claimed, is_corrected, is_decided, is_generated, is_given_up, is_recorded,
-        is_reminded, is_voided, made_before, one_of_each, pays, pays_apart, says,
+        has_price, is_changed, is_claimed, is_corrected, is_decided, is_generated, is_given_up,
+        is_gone, is_recorded, is_reminded, is_restored, is_voided, made_before, one_of_each, pays,
+        pays_apart, says,
     },
+    parts::takes,
     support::{
         alter, becomes, claim_of, clinic_day, days_ago, entries, owed, paid_towards, row, stranger,
         twenty_five_dollars, with,
@@ -237,6 +240,92 @@ async fn what_an_older_bill_asked_for_is_known_from_any_payment_on() {
     let now: Statement = row(&demo, bill.id).await;
     assert_eq!(now.asked_for().unwrap().balance_cents, 2_500);
     assert_eq!(figures(&demo, &bill).await, (2_500, 2_500));
+}
+
+/// A service is taken off after an earlier release has made the bill. The bill was about it, so it comes off with the next
+/// payment, and it is on it again once somebody restores it. One that was gone before the bill was made is new to them then, so
+/// what they pay for it is off nothing that the bill asks for.
+#[tokio::test]
+async fn an_older_bill_was_about_what_was_voided_since() {
+    for (told, is_gone_before) in [(7_500, false), (5_300, true)] {
+        let demo = clinic_day().await;
+        let like = owed(&demo, 7_500).await;
+        let [stays, goes] = both_charges(&demo, &like).await;
+        is_voided(&demo, goes).await;
+        if is_gone_before {
+            let since = json!({ "updatedAt": days_ago(8) });
+            is_changed(&demo, goes, since).await;
+        }
+        let bill = made(&demo, &like, 7, json!({ "balanceCents": told })).await;
+        assert_eq!(figures(&demo, &bill).await, (told, 5_300));
+        pays(&demo, &bill, CHARGE, &[(stays, 300)]).await;
+        assert_eq!(figures(&demo, &bill).await, (5_000, 5_000));
+        is_restored(&demo, goes).await;
+        let says = if is_gone_before { 5_000 } else { 7_200 };
+        assert_eq!(figures(&demo, &bill).await, (says, 7_200));
+        pays(&demo, &bill, CHARGE, &[(goes, 2_200)]).await;
+        assert_eq!(figures(&demo, &bill).await, (5_000, 5_000));
+    }
+}
+
+/// The same about a whole visit that was cancelled, and takes place after all.
+#[tokio::test]
+async fn an_older_bill_was_about_what_was_cancelled_since() {
+    for (told, is_gone_before) in [(5_000, false), (3_000, true)] {
+        let demo = clinic_day().await;
+        let (first, [stays]) = a_day_with(&demo, "2026-01-10", [3_000]).await;
+        let (second, [goes]) = a_day_with(&demo, "2026-01-12", [2_000]).await;
+        let visit = row::<ChargeItem>(&demo, goes).await.encounter_id;
+        let visit: Encounter = row(&demo, visit).await;
+        let this = Filter::default().is("id", visit.id);
+        let both = json!({
+            "balanceCents": told, "periodStart": first.period_start, "periodEnd": second.period_end,
+        });
+        if is_gone_before {
+            is_gone(&demo, visit.id, "CANCELLED").await;
+        }
+        let bill = made_before(&demo, &first, both).await;
+        if !is_gone_before {
+            is_gone(&demo, visit.id, "CANCELLED").await;
+        }
+        pays(&demo, &bill, CHARGE, &[(stays, 300)]).await;
+        assert_eq!(figures(&demo, &bill).await, (2_700, 2_700));
+        alter::<Encounter>(&demo, &this, json!({ "status": visit.status })).await;
+        pays(&demo, &bill, CHARGE, &[(stays, 100)]).await;
+        let left = if is_gone_before { 2_600 } else { 4_600 };
+        assert_eq!(figures(&demo, &bill).await, (left, 4_600));
+        pays(&demo, &bill, CHARGE, &[(goes, 2_000)]).await;
+        assert_eq!(figures(&demo, &bill).await, (2_600, 2_600));
+    }
+}
+
+/// A service on an older bill is voided or costs too little by mistake, and they pay for another visit before somebody notices.
+/// Nothing is lost by that: whoever pays what the bill says has settled it.
+#[tokio::test]
+async fn an_older_bill_with_a_mistake_on_it_can_be_paid_once_that_is_corrected() {
+    for is_the_price in [false, true] {
+        let demo = clinic_day().await;
+        let (like, [_, wrong]) = a_day_with(&demo, "2026-01-08", [5_300, 2_200]).await;
+        let bill = made_before(&demo, &like, json!({ "balanceCents": 7_500 })).await;
+        if is_the_price {
+            has_price(&demo, wrong, 200).await;
+        } else {
+            is_voided(&demo, wrong).await;
+        }
+        let (about, [charge]) = a_day_with(&demo, "2026-01-10", [1_000]).await;
+        pays(&demo, &about, CHARGE, &[(charge, 100)]).await;
+        let now: Statement = row(&demo, bill.id).await;
+        // What it cost before is not written down anywhere.
+        assert_eq!(now.asked_for().is_none(), is_the_price);
+        if is_the_price {
+            has_price(&demo, wrong, 2_200).await;
+        } else {
+            is_restored(&demo, wrong).await;
+        }
+        assert_eq!(figures(&demo, &bill).await, (7_500, 7_500));
+        takes(&demo, &bill, 7_500).await;
+        assert_eq!(figures(&demo, &bill).await, (0, 0));
+    }
 }
 
 /// The other program has asked for 10 of the 25 dollars. That is less than half, and still it is for this visit.

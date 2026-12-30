@@ -28,7 +28,8 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::{
-    BY_DAY, Claims, Ledger, OpenPart, Payer, Scope, Share, StatementLineAnswer, past::Past, stands,
+    BY_DAY, Claims, Ledger, OpenPart, Payer, Scope, Share, StatementLineAnswer, StillOpen,
+    lines_on, past::Past, stands,
 };
 
 /// The states in which a statement asks for money, or will once it is generated.
@@ -140,6 +141,33 @@ impl Owed {
             statements.push((statement, asked));
         }
         Ok(Self(statements))
+    }
+
+    /// Refuses when something else is open by now on one of the statements that somebody has looked at.
+    ///
+    /// Nobody else can take a payment for these, so this stays true until the one that is being recorded is there. One that is
+    /// not among them asks for nothing any more.
+    pub(crate) async fn are_still(
+        &self,
+        caller: &mut Caller,
+        open: &[StillOpen],
+    ) -> Result<(), Problem> {
+        let caller = &mut caller.unseen();
+        for then in open {
+            let mut now = None;
+            for (statement, asked) in &self.0 {
+                if statement.id == then.statement_id {
+                    let lines = lines_on(caller, statement, asked).await?;
+                    now = Some(lines.iter().map(|line| line.outstanding_cents).sum());
+                }
+            }
+            if now != Some(then.outstanding_cents) {
+                return Err(Problem::conflict(
+                    "Something else is open on a statement by now. Read its lines again.",
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Brings those up to date that asked for a visit that these parts of a payment are for.

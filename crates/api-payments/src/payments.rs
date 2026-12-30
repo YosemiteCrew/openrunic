@@ -20,7 +20,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::{lines::Owed, path};
+use crate::{
+    lines::{Owed, StillOpen},
+    path,
+};
 
 pub use openrunic_api_core::{AdjustmentGroup, PaymentAnswer};
 
@@ -137,6 +140,12 @@ pub struct NewPayment {
     /// are unless this is said. For a payment that is still pending it is said when it is posted.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub settles: Option<bool>,
+    /// What was open on the statements that it is for when the amount was agreed on, as their lines say it. The answer is a
+    /// 409 and nothing is recorded when that is something else by now, such as when somebody else has just taken a payment.
+    /// Without it nothing is compared. Only a posted payment that settles can say it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = 500))]
+    pub still_open: Option<Vec<StillOpen>>,
 }
 
 impl Rules for NewPayment {
@@ -164,6 +173,13 @@ impl Rules for NewPayment {
             allocations.is_none_or(|parts| sum(parts) <= self.amount_cents.into()),
             "allocations",
             "allocations must not exceed the payment amount",
+        );
+        // Nothing keeps the statements as they are while any other payment is recorded.
+        let settles = self.settles == Some(true) && self.status == Some(PaymentStatus::Posted);
+        broken.unless(
+            self.still_open.is_none() || settles,
+            "stillOpen",
+            "only a posted payment that settles can say what is still open",
         );
     }
 }
@@ -374,7 +390,8 @@ pub(crate) fn routes() -> Vec<Route> {
             .create(record)
             .says(
                 409,
-                "There is a payment with this `id` already, or it settles a statement in another currency.",
+                "There is a payment with this `id` already, it settles a statement in another currency, or \
+                 something else is open by now than `stillOpen` says.",
             ),
         PAYMENTS.read(read),
         PAYMENTS.update(correct),
@@ -492,6 +509,7 @@ async fn record(
     let is_posted = payment.status == Some(PaymentStatus::Posted);
     // One that has not come yet settles nothing.
     let settles = payment.settles.take().filter(|_| is_posted);
+    let still_open = payment.still_open.take().unwrap_or_default();
     let recorded = Recorded {
         payment,
         posted_at: is_posted.then(|| caller.now()),
@@ -501,6 +519,7 @@ async fn record(
     // Nothing is applied to anything yet, so this is as it was before it came.
     let patients = allocations.iter().map(|part| part.patient_id);
     let owed = Owed::of(caller, settles, Filter::default(), patients).await?;
+    owed.are_still(caller, &still_open).await?;
     let parts = caller.insert_parts(&payment, allocations).await?;
     owed.settle(caller, &payment.currency, &parts).await?;
     Ok(Created::at(path::payment(payment.id), payment.into()))

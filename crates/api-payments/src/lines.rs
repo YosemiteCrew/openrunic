@@ -126,11 +126,29 @@ async fn lines(
 ) -> Result<Json<Page<StatementLineAnswer>>, Problem> {
     let statement: Statement = caller.read(id).await?;
     let asked = asked_for(caller, &statement).await?;
-    let scope = Scope::from(&statement).and(&asked);
+    let lines = lines_on(caller, &statement, &asked).await?;
+    Ok(Json(Page::whole(lines, 500)))
+}
+
+async fn lines_on(
+    caller: &mut Caller,
+    statement: &Statement,
+    asked: &Asked,
+) -> Result<Vec<StatementLineAnswer>, Problem> {
+    let scope = Scope::from(statement).and(asked);
     let charges = caller.all(&scope.charges(None), &BY_DAY).await?;
     let ledger = Ledger::of(caller, &scope, charges, None).await?;
-    let lines = ledger.lines(&asked, statement.balance_cents.into());
-    Ok(Json(Page::whole(lines, 500)))
+    Ok(ledger.lines(asked, statement.balance_cents.into()))
+}
+
+/// What was open on a statement when somebody looked at it.
+#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StillOpen {
+    /// The statement.
+    pub statement_id: Uuid,
+    /// What was open on all its lines together.
+    pub outstanding_cents: i64,
 }
 
 const BY_DAY: [Order; 2] = [Order::Rising("serviceDate"), Order::Rising("id")];

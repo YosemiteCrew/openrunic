@@ -1,6 +1,7 @@
 //! Taking a payment.
 
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 use openrunic_api_payments::path;
 use openrunic_app_core::testing::{Role, Visitor};
@@ -521,6 +522,42 @@ async fn what_somebody_else_was_paid_in_the_meantime_is_not_paid_twice() {
     second.find(Role::Dialog).says("50.00 US dollars");
     assert_eq!(office.payments().await.len(), before + 2);
     assert_eq!(office.statement(21_000).await.balance_cents, 21_000);
+}
+
+/// Both have pressed before one of the two payments is there, so neither page can know of the other one.
+#[tokio::test]
+async fn two_people_who_press_at_the_same_moment_do_not_take_the_same_money_twice() {
+    let office = office().await;
+    let mut first = office.at(PAYMENTS).await;
+    let mut second = office.at(PAYMENTS).await;
+    for visitor in [&mut first, &mut second] {
+        visitor.fill("Amount", "214");
+        visitor.press(OLDEST).await;
+    }
+    let before = office.payments().await.len();
+    // While somebody else changes something on the statement, both payments wait for it.
+    let practice = office.demo.open().await.unwrap();
+    let this = Filter::default().is("id", office.statement(31_000).await.id);
+    let on_paper = json!({ "deliveredVia": "PRINT" });
+    practice
+        .update::<Statement>(&this, &on_paper)
+        .await
+        .unwrap();
+    tokio::join!(first.press(TAKE), second.press(TAKE), async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        practice.commit().await.unwrap();
+    });
+    assert_eq!(office.payments().await.len(), before + 1);
+    let mut both = [first, second];
+    both.sort_by_key(|visitor| visitor.status());
+    let [taken, refused] = both;
+    taken.find(Role::Dialog).says("214.00 US dollars");
+    assert_eq!(refused.status(), 422);
+    refused.sees("What Dummonde Stubbins owes has changed since this page was opened.");
+    // The first visit is paid, so what was typed for it does not stand beside the other one.
+    refused.sees("Balance $96.00");
+    assert_eq!(refused.find(SECOND).value(), "0");
+    refused.finds_no(FIRST);
 }
 
 /// The page looks over the form whenever somebody leaves a field. It must not take what has changed for granted then.

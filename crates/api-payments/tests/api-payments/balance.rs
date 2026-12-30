@@ -549,6 +549,100 @@ async fn two_people_who_take_a_payment_at_the_same_moment_are_both_on_the_statem
     assert_eq!(figures(&demo, &bill).await, (1_800, 1_800));
 }
 
+/// A payment in cash for a charge that goes by this being open on the statement.
+fn agreed_on(bill: &Statement, charge: Uuid, cents: i32, open: i64) -> Value {
+    let open = json!([{ "statementId": bill.id, "outstandingCents": open }]);
+    paid_towards(bill, charge, cents, &json!({ "stillOpen": open }))
+}
+
+#[tokio::test]
+async fn of_two_people_who_take_the_same_money_at_the_same_moment_one_is_told() {
+    let demo = clinic_day().await;
+    let (bill, charge) = twenty_five_dollars(&demo).await;
+    let (one, other) = (demo.signed_in_as("biller"), demo.signed_in_as("biller"));
+    let pays = || agreed_on(&bill, charge, 2_500, 2_500);
+    let (first, second) = (pays(), pays());
+    let practice = demo.open().await.unwrap();
+    let this = Filter::default().is("id", bill.id);
+    let on_paper = json!({ "deliveredVia": "PRINT" });
+    practice
+        .update::<Statement>(&this, &on_paper)
+        .await
+        .unwrap();
+    let (first, second, ()) = tokio::join!(
+        one.post(path::PAYMENTS, &first),
+        other.post(path::PAYMENTS, &second),
+        async {
+            // Both are under way by then, and wait until the statement is free.
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            practice.commit().await.unwrap();
+        }
+    );
+    let mut statuses = [first.status, second.status];
+    statuses.sort_unstable();
+    assert_eq!(statuses, [201, 409], "{first}\n{second}");
+    assert_eq!(figures(&demo, &bill).await, (0, 0));
+}
+
+#[tokio::test]
+async fn a_payment_can_go_by_what_was_open_when_it_was_agreed_on() {
+    let demo = clinic_day().await;
+    let (bill, charge) = twenty_five_dollars(&demo).await;
+    let biller = demo.signed_in_as("biller");
+    for (open, status, left) in [
+        (2_400, 409, 2_500),
+        (2_500, 201, 2_000),
+        (2_500, 409, 2_000),
+        (2_000, 201, 1_500),
+    ] {
+        let payment = agreed_on(&bill, charge, 500, open);
+        let answer = biller.post(path::PAYMENTS, &payment).await;
+        assert_eq!(answer.status, status, "{answer}");
+        assert_eq!(figures(&demo, &bill).await, (left, left.into()));
+        // Of one that is refused nothing stays behind.
+        let address = path::payment(payment["id"].as_str().unwrap());
+        let is_there = biller.get(&address).await.status == 200;
+        assert_eq!(is_there, status == 201);
+    }
+    // What was done since is open as well, although the balance does not ask for it.
+    charged_late(&demo, charge, 1_000).await;
+    assert_eq!(figures(&demo, &bill).await, (1_500, 2_500));
+    for (open, status) in [(1_500, 409), (2_500, 201)] {
+        let payment = agreed_on(&bill, charge, 500, open);
+        let answer = biller.post(path::PAYMENTS, &payment).await;
+        assert_eq!(answer.status, status, "{answer}");
+    }
+}
+
+#[tokio::test]
+async fn only_a_posted_payment_that_settles_goes_by_what_was_open() {
+    let demo = clinic_day().await;
+    let (bill, charge) = twenty_five_dollars(&demo).await;
+    let biller = demo.signed_in_as("biller");
+    for except in [json!({ "settles": false }), json!({ "status": "PENDING" })] {
+        let payment = with(agreed_on(&bill, charge, 500, 2_500), &except);
+        let answer = biller.post(path::PAYMENTS, &payment).await;
+        assert_eq!(answer.status, 422, "{answer}");
+        assert!(answer.to_string().contains("stillOpen"), "{answer}");
+    }
+    assert_eq!(figures(&demo, &bill).await, (2_500, 2_500));
+}
+
+#[tokio::test]
+async fn nobody_pays_for_a_statement_that_has_been_given_up_since() {
+    let demo = clinic_day().await;
+    let (bill, charge) = twenty_five_dollars(&demo).await;
+    let given_up = json!({ "status": "WRITTEN_OFF" });
+    alter::<Statement>(&demo, &Filter::default().is("id", bill.id), given_up).await;
+    let payment = agreed_on(&bill, charge, 500, 2_500);
+    let answer = demo
+        .signed_in_as("biller")
+        .post(path::PAYMENTS, &payment)
+        .await;
+    assert_eq!(answer.status, 409, "{answer}");
+    assert_eq!(figures(&demo, &bill).await, (2_500, 2_500));
+}
+
 #[tokio::test]
 async fn a_payment_that_is_sent_twice_is_recorded_once() {
     let demo = clinic_day().await;

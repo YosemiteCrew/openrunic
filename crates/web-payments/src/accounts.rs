@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use openrunic_api_core::{Flag, Page as Rows};
 use openrunic_api_patients::path::PATIENTS;
 use openrunic_api_patients::patients::PatientAnswer;
-use openrunic_api_payments::lines::{OpenPart, StatementLineAnswer};
+use openrunic_api_payments::lines::{OpenPart, StatementLineAnswer, StillOpen};
 use openrunic_api_payments::path;
 use openrunic_api_payments::payments::NewAllocation;
 use openrunic_api_payments::worklist::{Worklist, WorklistEntry, WorklistQuery};
@@ -241,14 +241,21 @@ impl OpenVisit {
     }
 }
 
-/// The visits on these statements that something is owed for, from the oldest to the newest, and each of them once.
+/// The visits on these statements that something is owed for, from the oldest to the newest, and each of them once. With them
+/// comes what is open on each statement, for the API to compare when a payment for that is recorded.
 pub(crate) async fn open_visits(
     visit: &Visit,
     statements: &[WorklistEntry],
-) -> Answer<Vec<OpenVisit>> {
+) -> Answer<(Vec<OpenVisit>, Vec<StillOpen>)> {
     let mut visits: Vec<OpenVisit> = Vec::new();
+    let mut open = Vec::new();
     for statement in statements {
-        let lines = lines(visit, statement.statement_id).await?.into_iter();
+        let lines = lines(visit, statement.statement_id).await?;
+        open.push(StillOpen {
+            statement_id: statement.statement_id,
+            outstanding_cents: outstanding(&lines),
+        });
+        let lines = lines.into_iter();
         for line in lines.filter(|line| line.outstanding_cents > 0) {
             match visits
                 .iter_mut()
@@ -260,5 +267,5 @@ pub(crate) async fn open_visits(
         }
     }
     visits.sort_by_key(|visit| visit.day);
-    Ok(visits)
+    Ok((visits, open))
 }

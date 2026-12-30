@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use maud::{Html, html};
 use openrunic_api_core::{Direction, Flag, Page as Rows, Paging, PaymentAnswer};
+use openrunic_api_payments::lines::StillOpen;
 use openrunic_api_payments::path;
 use openrunic_api_payments::payments::{NewPayment, PaymentDetails, PaymentQuery};
 use openrunic_app_core::format::{self, Money, sums};
@@ -317,6 +318,7 @@ impl Tender {
             },
             allocations: Some(allocations),
             settles: Some(true),
+            still_open: Some(desk.still_open.clone()),
         })
     }
 }
@@ -356,6 +358,8 @@ struct Desk {
     people: People,
     account: Option<Account>,
     visits: Vec<OpenVisit>,
+    /// The same, statement by statement.
+    still_open: Vec<StillOpen>,
 }
 
 impl Desk {
@@ -380,9 +384,9 @@ impl Desk {
         owing.retain(|account| account.balance() > 0 && listed.insert(account.patient));
         let named = owing.iter().chain(&account).map(|account| account.patient);
         let people = People::of(visit, named).await;
-        let visits = match &account {
+        let (visits, still_open) = match &account {
             Some(account) => open_visits(visit, &account.statements).await?,
-            None => Vec::new(),
+            None => Default::default(),
         };
         Ok(Self {
             accounts: owing,
@@ -390,6 +394,7 @@ impl Desk {
             people,
             account,
             visits,
+            still_open,
         })
     }
 
@@ -442,7 +447,7 @@ pub(crate) async fn act(mut change: Change<Tender>) -> Answer<Reply> {
         change.values.reference.clear();
         change.values.lines.clear();
     }
-    let desk = match Desk::of(&change, chosen(&change.values)).await {
+    let mut desk = match Desk::of(&change, chosen(&change.values)).await {
         Ok(desk) => desk,
         Err(failure) => {
             let none = Mistakes::default();
@@ -463,6 +468,7 @@ pub(crate) async fn act(mut change: Change<Tender>) -> Answer<Reply> {
         let dialog = in_between(&change).await?;
         return change.ask(page(&change, &form, Ok(desk), dialog).await?);
     };
+    let is_sent = checked.is_ok();
     let recorded = match checked {
         Ok(new) => change.post(path::PAYMENTS, &new).await,
         Err(mistakes) => Err(mistakes),
@@ -494,7 +500,13 @@ pub(crate) async fn act(mut change: Change<Tender>) -> Answer<Reply> {
             };
             change.done(receipt_of(&payment, behind), message)
         }
-        Err(mistakes) => {
+        Err(mut mistakes) => {
+            // The API refuses it when somebody else has taken a payment since the page has looked at what is open.
+            if is_sent && let Ok(now) = Desk::of(&change, chosen(&change.values)).await {
+                change.values.fit(&now);
+                mistakes = change.values.checked(t, &now).err().unwrap_or(mistakes);
+                desk = now;
+            }
             // Whoever presses once more has seen what is open now.
             change.values.seen = desk.outstanding();
             let form = change.form(&mistakes).named(FORM);

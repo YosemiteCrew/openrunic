@@ -32,7 +32,8 @@ the other, in the order in which the API lists them. So whoever pays what the st
 
 **The form knows what it was filled in for.** Two hidden fields say whose visits were on the page and how much was
 open on them when somebody began. When that has changed nothing is recorded, and the page comes back with what is open
-now. Whoever presses once more has seen it.
+now. Whoever presses once more has seen it. Two people can press at the same moment, when neither payment is there yet. So
+the payment says as well what was open on each statement (`stillOpen`), and the API compares that while it records it.
 
 **The button says which payment it takes.** Its value is the identifier that the payment gets. So whoever presses twice, or
 once more because no answer came, records one payment and is led to its receipt. Taking one back is done once in the same

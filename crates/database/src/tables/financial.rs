@@ -350,14 +350,14 @@ pub struct Asked {
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AskedForVisit {
-    /// For each claim that was decided, and for each charge that was on none.
+    /// For each claim that was decided and left something to the patient, and for each charge that was on none. A claim that
+    /// was not decided yet is there when they were asked for its copay.
     pub shares: BTreeMap<Uuid, AskedForShare>,
     /// The allocations with which the patient had paid for these by then.
     pub paid: BTreeSet<Uuid>,
-    /// Those for something else, such as for a claim that nobody had decided yet.
-    pub paid_for_others: BTreeSet<Uuid>,
-    /// The charges that the visit had by then, whether it asked for them or not.
-    pub charges: BTreeSet<Uuid>,
+    /// Those with which they had paid for something else, such as for a claim that nobody had decided yet, and those with which
+    /// the practice had given up something for anything else, such as for a claim that was void.
+    pub for_others: BTreeSet<Uuid>,
 }
 
 /// What a statement asked for, for one claim or one charge.

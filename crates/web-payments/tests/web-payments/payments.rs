@@ -934,6 +934,88 @@ async fn of_two_statements_about_a_visit_the_one_that_asks_for_more_counts() {
     }
 }
 
+/// An insurer has still to decide about a service when a second statement goes out, so that asks only for what has come in since.
+/// Then the insurer decides, and together the two statements ask for all that is open on that visit. It is paid before what
+/// neither of them asks for, which is on an older visit.
+#[tokio::test]
+async fn two_statements_can_ask_for_different_services_of_one_visit() {
+    let office = office().await;
+    let first = office.statement(31_000).await;
+    office.charges_more_since(&first).await;
+    let biller = office.demo.signed_in_as("biller");
+    let lines = biller.get(&path::statement_lines(first.id)).await;
+    let lines: Value = lines.json().unwrap();
+    let there = &lines["data"][1]["open"][0]["chargeItemId"];
+    let there = there.as_str().unwrap().parse().unwrap();
+    let claim = office.claims(there).await;
+    office.gives_a_vaccine_too(there, 1_200).await;
+    let only_the_second = json!({
+        "patientId": first.patient_id, "balanceCents": 1_200, "status": "SENT",
+        "periodStart": "2026-04-27", "periodEnd": "2026-04-28",
+    });
+    let second = biller.post(path::STATEMENTS, &only_the_second).await;
+    assert_eq!(second.status, 201, "{second}");
+    let second: Value = second.json().unwrap();
+    let second = second["id"].as_str().unwrap().parse().unwrap();
+    office.decides(claim, 9_600).await;
+
+    let mut visitor = office.at(PAYMENTS).await;
+    visitor.sees("$15.00 is not on the statement yet 229.00 US dollars");
+    visitor.does_not_see("$12.00 is not on the statement yet");
+    visitor.fill("Amount", "322");
+    visitor.press(OLDEST).await;
+    let parts = ["13 Apr 2026", "27 Apr 2026"].map(|day| {
+        let part = format!("Amount allocated to the visit on {day}");
+        visitor.find(part.as_str()).value()
+    });
+    assert_eq!(parts, ["214", "108"]);
+    visitor.press(TAKE).await;
+    visitor.find(Role::Dialog).says("322.00 US dollars");
+    for statement in [first.id, second] {
+        assert_eq!(office.now(statement).await.balance_cents, 0);
+    }
+}
+
+/// Somebody has paid 5 dollars too much for one service of a visit, and that is there for the others. Two statements ask for a
+/// different one each. Together they do not ask for more than there is.
+#[tokio::test]
+async fn nobody_is_asked_for_more_than_is_open_on_a_visit() {
+    let office = office().await;
+    let first = office.statement(31_000).await;
+    let lines = office.demo.signed_in_as("biller");
+    let lines = lines.get(&path::statement_lines(first.id)).await;
+    let mut lines: Value = lines.json().unwrap();
+    let another = another(&office, &first, 31_000).await;
+    let [one, other] = [1, 2].map(|end| format!("019f7285-0000-7000-8000-00000000000{end}"));
+    for (statement, [asked_for, new]) in [(first.id, [&one, &other]), (another.id, [&other, &one])]
+    {
+        let open = [(asked_for, 1_000), (new, 500)];
+        let open = open.map(|(charge, cents)| {
+            json!({ "claimId": null, "chargeItemId": charge, "outstandingCents": cents })
+        });
+        let line = &mut lines["data"][1];
+        line["outstandingCents"] = json!(1_500);
+        line["askedForCents"] = json!(1_000);
+        line["open"] = json!(open);
+        let path = path::statement_lines(statement);
+        office.api.answers("GET", &path, &lines);
+    }
+    let mut visitor = office.at(PAYMENTS).await;
+    visitor.does_not_see("is not on the statement");
+    visitor.fill("Amount", "229");
+    visitor.press(OLDEST).await;
+    assert_eq!(allocated(&visitor), ["214", "15"]);
+
+    visitor.press(TAKE).await;
+    let sent = office.api.took("POST", path::PAYMENTS).json();
+    let applied = sent["allocations"].as_array().unwrap();
+    let applied = applied
+        .iter()
+        .map(|part| (&part["chargeItemId"], &part["amountCents"]));
+    let expected = [(&json!(one), &json!(1_000)), (&json!(other), &json!(500))];
+    assert_eq!(applied.skip(1).collect::<Vec<_>>(), expected);
+}
+
 /// Somebody whose statement comes to nothing owes nothing.
 #[tokio::test]
 async fn nobody_is_asked_for_nothing() {

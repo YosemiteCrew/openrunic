@@ -73,7 +73,7 @@ const OPENS: &str = "
         /telehealth/{id}/end
     audit.read GET /audit /audit/verify /audit/{id}
     charge.read GET /charges /charges/{id}
-    charge.write PATCH /charges/{id} POST /charges /charges/{id}/void
+    charge.write PATCH /charges/{id} POST /charges /charges/{id}/restore /charges/{id}/void
     claim.read GET /claims /claims/{id} /claims/{id}/history /claims/{id}/lines
     claim.write PATCH /claims/{id} POST /claims /claims/{id}/scrub /claims/{id}/status /claims/{id}/submit
     coverage.read GET /coverage /coverage/{id} /payers POST /coverage/{id}/eligibility

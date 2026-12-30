@@ -316,9 +316,8 @@ async fn carry_out(change: &Change<Sheet>, sheet: &FeeSheet) -> Result<Option<To
             )
         }
         Step::Restore(id) => {
-            let _: ChargeAnswer = change
-                .post(path::CHARGES, &once_more(find(*id, true)?))
-                .await?;
+            let there = path::restore_charge(find(*id, true)?.id);
+            let _: ChargeAnswer = change.post(&there, &()).await?;
             info(say!(t, "billing.charges.toast.restored").to_owned(), "")
         }
     };
@@ -437,31 +436,6 @@ async fn capture(change: &Change<Sheet>, sheet: &FeeSheet, code: Code) -> Result
     };
     let _: ChargeAnswer = change.post(path::CHARGES, &charge).await?;
     Ok(())
-}
-
-/// The same charge as one that was removed.
-fn once_more(charge: &ChargeAnswer) -> NewCharge {
-    NewCharge {
-        facility_id: charge.facility_id,
-        encounter_id: charge.encounter_id,
-        patient_id: charge.patient_id,
-        code: charge.code.clone(),
-        display: charge.display.clone(),
-        unit_price_cents: charge.unit_price_cents,
-        total_price_cents: charge.total_price_cents,
-        rendering_provider_id: charge.rendering_provider_id,
-        service_date: charge.service_date,
-        status: None,
-        void_reason: None,
-        details: ChargeDetails {
-            code_system: Some(charge.code_system.clone()),
-            modifiers: Some(charge.modifiers.clone()),
-            units: Some(charge.units),
-            diagnosis_pointers: Some(charge.diagnosis_pointers.clone()),
-            supervising_provider_id: charge.supervising_provider_id,
-            place_of_service_code: charge.place_of_service_code.clone(),
-        },
-    }
 }
 
 /// Refuses a sheet that no payer would take.

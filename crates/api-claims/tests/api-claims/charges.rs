@@ -241,29 +241,84 @@ async fn a_charge_is_voided_with_a_reason_and_a_name() {
     }
 }
 
+/// Two people do it at the same moment, and one of them is told that it is done already.
 #[tokio::test]
-async fn a_charge_is_voided_once() {
+async fn a_charge_is_voided_once_and_restored_once() {
     let office = Office::open().await;
-    let address = path::void_charge(office.charge);
-    let (one, other) = (
+    let (biller, admin) = (office.biller(), office.demo.signed_in_as("admin"));
+    let void = [
         json!({ "voidReason": "One." }),
         json!({ "voidReason": "Other." }),
-    );
-    let (biller, admin) = (office.biller(), office.demo.signed_in_as("admin"));
-    let (one, other) = tokio::join!(biller.post(&address, &one), admin.post(&address, &other));
-    let (done, late) = if one.status == 200 {
-        (one, other)
-    } else {
-        (other, one)
+    ];
+    for (address, [one, other], refusal) in [
+        (
+            path::void_charge(office.charge),
+            void,
+            "A charge in VOIDED cannot move to VOIDED. It can move to: OPEN.",
+        ),
+        (
+            path::restore_charge(office.charge),
+            [json!({}), json!({})],
+            "A charge in OPEN cannot move to OPEN. It can move to: VOIDED.",
+        ),
+    ] {
+        let (one, other) = tokio::join!(biller.post(&address, &one), admin.post(&address, &other));
+        let (done, late) = if one.status == 200 {
+            (one, other)
+        } else {
+            (other, one)
+        };
+        let done: ChargeAnswer = told(&done, 200);
+        assert_eq!(refused(&late, 409).detail, refusal);
+        let row: ChargeItem = office.row(office.charge).await;
+        assert_eq!(ChargeAnswer::from(row), done);
+    }
+}
+
+/// Everything that says something about a charge names it, such as the payments for it. So it has to be the same one again.
+#[tokio::test]
+async fn a_charge_that_was_voided_by_mistake_is_the_same_as_before_when_it_is_restored() {
+    let office = Office::open().await;
+    let biller = office.biller();
+    for status in ["OPEN", "BILLED"] {
+        let charge = with(office.new_charge(), json!({ "status": status }));
+        let charge: ChargeItem = office.demo.insert(&charge).await.unwrap();
+        let reason = json!({ "voidReason": "Entered twice." });
+        let voided = biller.post(&path::void_charge(charge.id), &reason).await;
+        assert_eq!(voided.status, 200, "{voided}");
+        let answer = just(&biller, &path::restore_charge(charge.id)).await;
+        let restored: ChargeAnswer = told(&answer, 200);
+        let expected = ChargeAnswer {
+            status: ChargeItemStatus::Open,
+            updated_at: restored.updated_at,
+            ..charge.into()
+        };
+        assert_eq!(restored, expected);
+        assert_eq!(
+            ChargeAnswer::from(office.row::<ChargeItem>(restored.id).await),
+            restored
+        );
+    }
+}
+
+/// Nobody has billed it once it is there again, and as long as it is gone nobody has to.
+#[tokio::test]
+async fn a_charge_that_is_restored_is_still_to_be_billed() {
+    let office = Office::open().await;
+    let biller = office.biller();
+    let charge = office.demo.insert::<ChargeItem>(&office.new_charge()).await;
+    let charge = charge.unwrap().id;
+    let unbilled = async || {
+        let hers = format!("{}?patientId={}", path::CHARGES, office.patient);
+        let found = listed(&biller.get(&format!("{hers}&unbilledOnly=true")).await);
+        found.contains(&charge)
     };
-    let done: ChargeAnswer = told(&done, 200);
-    let problem = refused(&late, 409);
-    assert_eq!(
-        problem.detail,
-        "A charge in VOIDED cannot move to VOIDED. It can move to: nothing."
-    );
-    let row: ChargeItem = office.row(office.charge).await;
-    assert_eq!(ChargeAnswer::from(row), done);
+    assert!(unbilled().await);
+    let reason = json!({ "voidReason": "Entered twice." });
+    biller.post(&path::void_charge(charge), &reason).await;
+    assert!(!unbilled().await);
+    just(&biller, &path::restore_charge(charge)).await;
+    assert!(unbilled().await);
 }
 
 #[tokio::test]

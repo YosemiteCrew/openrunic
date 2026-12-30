@@ -10,9 +10,9 @@ use uuid::Uuid;
 
 use crate::{
     bills::{
-        CHARGE, CLAIM, also_done, both_charges, charged_late, figures, gets_back, has_price,
-        is_changed, is_claimed, is_corrected, is_decided, is_from_now, is_given_up, is_recorded,
-        is_voided, one_of_each, pays, says,
+        CHARGE, CLAIM, a_day_with, also_done, another, both_charges, charged_late, figures,
+        gets_back, has_price, is_changed, is_claimed, is_corrected, is_decided, is_from_now,
+        is_given_up, is_recorded, is_restored, is_voided, made_before, one_of_each, pays, says,
     },
     older::{is_entered, made},
     support::{
@@ -88,7 +88,7 @@ async fn what_a_new_price_adds_is_paid_last() {
     let bill = owed(&demo, 7_500).await;
     is_from_now(&demo, &bill).await;
     let [first, second] = both_charges(&demo, &bill).await;
-    has_price(&demo, first, 8_500, false).await;
+    has_price(&demo, first, 8_500).await;
     let parts = [
         (CHARGE, first, 5_300),
         (CHARGE, second, 2_200),
@@ -100,8 +100,8 @@ async fn what_a_new_price_adds_is_paid_last() {
     takes(&demo, &bill, 1_500).await;
     assert_eq!(figures(&demo, &bill).await, (0, 700));
     // With nothing else in between it is there once.
-    has_price(&demo, second, 2_600, false).await;
-    has_price(&demo, first, 7_800, false).await;
+    has_price(&demo, second, 2_600).await;
+    has_price(&demo, first, 7_800).await;
     assert_eq!(open(&demo, &bill).await, [(CHARGE, second, 400)]);
 }
 
@@ -143,26 +143,85 @@ async fn money_for_a_claim_stays_with_what_was_on_it() {
     assert_eq!(figures(&demo, &bill).await, (0, 1_200));
 }
 
-/// They have paid for a service, and it is taken off and entered again at a higher price. Their money is with that one.
+/// They were told about two services on one claim together, and have paid a part of it. When it is voided, that part is paid of
+/// the first service.
 #[tokio::test]
-async fn money_for_a_service_stays_with_it_when_it_is_entered_again() {
+async fn what_was_paid_for_a_claim_is_off_the_first_service_on_it() {
+    let demo = clinic_day().await;
+    let (about, [first, second]) = a_day_with(&demo, "2026-01-10", [1_000, 1_000]).await;
+    let claim = is_claimed(&demo, &[first, second]).await;
+    is_decided(&demo, claim, 1_500).await;
+    let bill = another(&demo, &about, 1_500, json!({})).await;
+    pays(&demo, &bill, CLAIM, &[(claim, 400)]).await;
+    becomes(&demo, claim, json!({ "status": "VOID" })).await;
+    let parts = [(CHARGE, first, 600), (CHARGE, second, 1_000)];
+    assert_eq!(open(&demo, &bill).await, parts);
+    takes(&demo, &bill, 1_100).await;
+    assert_eq!(figures(&demo, &bill).await, (0, 500));
+}
+
+/// A claim for two services is voided, and both cost less by now. They pay more for the first one than that, and what is left
+/// of it is for the second one, before what the bill asks for beside the claim.
+#[tokio::test]
+async fn what_is_open_of_a_voided_claim_is_asked_for_on_the_service_that_costs_something() {
+    let demo = clinic_day().await;
+    let prices = [5_300, 2_200, 1_000];
+    let (about, [first, second, beside]) = a_day_with(&demo, "2026-01-10", prices).await;
+    let claim = is_claimed(&demo, &[first, second]).await;
+    is_decided(&demo, claim, 4_000).await;
+    let bill = another(&demo, &about, 5_000, json!({})).await;
+    becomes(&demo, claim, json!({ "status": "VOID" })).await;
+    has_price(&demo, first, 1_000).await;
+    has_price(&demo, second, 1_500).await;
+    pays(&demo, &bill, CHARGE, &[(first, 1_500)]).await;
+    let parts = [(CHARGE, second, 1_000), (CHARGE, beside, 1_000)];
+    assert_eq!(open(&demo, &bill).await, parts);
+    assert_eq!(figures(&demo, &bill).await, (2_000, 2_000));
+}
+
+/// They had paid for a claim, and it was void before an earlier release made the bill. Their money has paid for the visit as a
+/// whole, and is off whatever is paid last.
+#[tokio::test]
+async fn what_was_paid_for_a_claim_that_was_void_by_then_is_off_the_whole_visit() {
+    let demo = clinic_day().await;
+    let (about, [first, second]) = a_day_with(&demo, "2026-01-10", [2_000, 2_000]).await;
+    let claim = is_claimed(&demo, &[first]).await;
+    pays(&demo, &about, CLAIM, &[(claim, 300)]).await;
+    becomes(&demo, claim, json!({ "status": "VOID" })).await;
+    let bill = made_before(&demo, &about, json!({ "balanceCents": 3_700 })).await;
+    let parts = [(CHARGE, first, 2_000), (CHARGE, second, 1_700)];
+    assert_eq!(open(&demo, &bill).await, parts);
+    takes(&demo, &bill, 3_700).await;
+    assert_eq!(figures(&demo, &bill).await, (0, 0));
+}
+
+/// They have paid for a service, and it is taken off. As long as it is gone their money has paid for the rest of the visit, also
+/// when the same service is entered once more. When it is restored their money is with it again, and only the other one is new.
+#[tokio::test]
+async fn money_for_a_service_is_with_it_again_when_it_is_restored() {
     let demo = clinic_day().await;
     let bill = owed(&demo, 7_500).await;
     let [first, second] = both_charges(&demo, &bill).await;
-    takes(&demo, &bill, 5_300).await;
     pays(&demo, &bill, CHARGE, &[(second, 1_000)]).await;
-    let again = has_price(&demo, second, 2_600, true).await;
-    assert_eq!(open(&demo, &bill).await, [(CHARGE, again, 1_600)]);
-    has_price(&demo, first, 8_000, false).await;
+    is_voided(&demo, second).await;
+    let another = charged_late(&demo, second, 2_600).await;
+    let parts = [(CHARGE, first, 5_300), (CHARGE, another, 1_600)];
+    assert_eq!(open(&demo, &bill).await, parts);
+    let line = line(&demo, &bill).await;
+    assert_eq!(
+        (line.asked_for_cents, line.outstanding_cents),
+        (4_300, 6_900)
+    );
+
+    is_restored(&demo, second).await;
     let parts = [
-        (CHARGE, again, 1_200),
-        (CHARGE, first, 200),
-        (CHARGE, again, 400),
+        (CHARGE, first, 5_300),
+        (CHARGE, second, 1_200),
+        (CHARGE, another, 2_600),
     ];
     assert_eq!(open(&demo, &bill).await, parts);
-    // When it is gone for good, it has paid for the rest of the visit.
-    is_voided(&demo, again).await;
-    assert_eq!(open(&demo, &bill).await, []);
+    takes(&demo, &bill, 6_500).await;
+    assert_eq!(figures(&demo, &bill).await, (0, 2_600));
 }
 
 /// They have paid for a claim before it was decided, and it is voided. Nobody can tell which of the two services on it that was
@@ -256,7 +315,7 @@ async fn what_was_paid_for_a_claim_pays_first_for_what_the_bill_asks_for() {
     assert_eq!(figures(&demo, &bill).await, (5_000, 6_200));
     let parts = [(CHARGE, beside, 5_000), (CHARGE, late, 1_200)];
     assert_eq!(open(&demo, &bill).await, parts);
-    has_price(&demo, late, 1_000, false).await;
+    has_price(&demo, late, 1_000).await;
     pays(&demo, &bill, CHARGE, &[(beside, 100)]).await;
     assert_eq!(figures(&demo, &bill).await, (4_100, 4_100));
 }
@@ -274,7 +333,7 @@ async fn what_was_paid_for_a_claim_pays_for_a_higher_price_last() {
     pays(&demo, &bill, CLAIM, &[(claim, 2_000)]).await;
     assert_eq!(figures(&demo, &bill).await, (5_500, 8_500));
     becomes(&demo, claim, json!({ "status": "VOID" })).await;
-    has_price(&demo, told, 2_500, false).await;
+    has_price(&demo, told, 2_500).await;
     pays(&demo, &bill, CHARGE, &[(beside, 100)]).await;
     assert_eq!(figures(&demo, &bill).await, (5_400, 8_700));
 }
@@ -399,7 +458,7 @@ async fn every_line_says_how_much_of_it_the_bill_asks_for() {
         (32_000, vec![(21_400, 21_400), (10_600, 10_600)])
     );
 
-    has_price(&demo, first, 21_900, false).await;
+    has_price(&demo, first, 21_900).await;
     charged_late(&demo, first, 3_000).await;
     let vaccine = json!({ "code": "DEMO-VACCINE-1" });
     also_done(&demo, second, 700, vaccine).await;

@@ -1,0 +1,309 @@
+//! A service is taken off a visit after the patient was told what it costs. When it is restored it is the same as before then,
+//! and so is the statement. Everything else that comes in is new to them, also the same service once more.
+
+use openrunic_api_payments::path;
+use serde_json::json;
+
+use crate::{
+    bills::{
+        CHARGE, CLAIM, also_done, another, both_charges, charged_late, figures, gets_back,
+        has_price, insurer_pays, is_claimed, is_corrected, is_decided, is_from_now, is_given_up,
+        is_reminded, is_restored, is_voided, pays,
+    },
+    support::{Step, becomes, clinic_day, days_ago, owed, twenty_five_dollars},
+};
+
+/// Another service comes in late, before the one is taken off or after that. It was never on the bill, so nobody is asked for
+/// it there, whatever is paid and given back. The same service once more is another one as well: only somebody who was there
+/// knows whether it was given twice.
+#[tokio::test]
+async fn another_service_does_not_take_the_place_of_one_that_is_gone() {
+    let services = [
+        (json!({}), path::refund_payment as Step),
+        (
+            json!({ "code": "DEMO-VACCINE-1", "display": "Giving a vaccine" }),
+            path::void_payment,
+        ),
+        // It has the same number in another list of services.
+        (
+            json!({ "codeSystem": "http://example.invalid/fs/other-procedures" }),
+            path::refund_payment,
+        ),
+    ];
+    for (service, take_back) in services {
+        for comes_first in [false, true] {
+            let demo = clinic_day().await;
+            let bill = owed(&demo, 7_500).await;
+            is_from_now(&demo, &bill).await;
+            let [stays, goes] = both_charges(&demo, &bill).await;
+            if !comes_first {
+                is_voided(&demo, goes).await;
+            }
+            let late = also_done(&demo, goes, 3_000, service.clone()).await;
+            is_voided(&demo, goes).await;
+            assert_eq!(figures(&demo, &bill).await, (7_500, 8_300));
+
+            let first = pays(&demo, &bill, CHARGE, &[(stays, 300)]).await;
+            assert_eq!(figures(&demo, &bill).await, (5_000, 8_000));
+            let some = pays(&demo, &bill, CHARGE, &[(late, 1_000)]).await;
+            assert_eq!(figures(&demo, &bill).await, (5_000, 7_000));
+            let rest = pays(&demo, &bill, CHARGE, &[(late, 2_000)]).await;
+            assert_eq!(figures(&demo, &bill).await, (5_000, 5_000));
+            for (payment, open) in [(some, 6_000), (rest, 8_000)] {
+                gets_back(&demo, payment, take_back).await;
+                assert_eq!(figures(&demo, &bill).await, (5_000, open));
+            }
+            gets_back(&demo, first, take_back).await;
+            assert_eq!(figures(&demo, &bill).await, (5_300, 8_300));
+            pays(&demo, &bill, CHARGE, &[(stays, 5_300)]).await;
+            assert_eq!(figures(&demo, &bill).await, (0, 3_000));
+        }
+    }
+}
+
+/// They had paid for the service that is gone. That has paid for the rest of what the bill asks for, and not for what came in
+/// late, also when that is the same service once more.
+#[tokio::test]
+async fn what_was_paid_for_a_service_that_is_gone_does_not_pay_for_another_one() {
+    for late in [json!({}), json!({ "code": "DEMO-VACCINE-1" })] {
+        let demo = clinic_day().await;
+        let bill = owed(&demo, 7_500).await;
+        let [stays, goes] = both_charges(&demo, &bill).await;
+        let paid = pays(&demo, &bill, CHARGE, &[(goes, 2_200)]).await;
+        is_voided(&demo, goes).await;
+        also_done(&demo, goes, 3_000, late).await;
+        pays(&demo, &bill, CHARGE, &[(stays, 100)]).await;
+        assert_eq!(figures(&demo, &bill).await, (3_000, 6_000));
+        gets_back(&demo, paid, path::refund_payment).await;
+        assert_eq!(figures(&demo, &bill).await, (5_200, 8_200));
+    }
+}
+
+/// A service is taken off by mistake and restored, and somebody pays in between. The same service was given once more, and that
+/// came in late. From the next payment on the bill asks for the first one as before, and never for the second one.
+#[tokio::test]
+async fn a_service_that_is_restored_is_on_a_bill_as_before() {
+    let demo = clinic_day().await;
+    let bill = owed(&demo, 7_500).await;
+    is_from_now(&demo, &bill).await;
+    let [stays, goes] = both_charges(&demo, &bill).await;
+    let late = charged_late(&demo, goes, 3_000).await;
+    is_voided(&demo, goes).await;
+    pays(&demo, &bill, CHARGE, &[(stays, 300)]).await;
+    assert_eq!(figures(&demo, &bill).await, (5_000, 8_000));
+
+    is_restored(&demo, goes).await;
+    assert_eq!(figures(&demo, &bill).await, (5_000, 10_200));
+    let some = pays(&demo, &bill, CHARGE, &[(goes, 1_000)]).await;
+    assert_eq!(figures(&demo, &bill).await, (6_200, 9_200));
+    let rest = pays(&demo, &bill, CHARGE, &[(goes, 1_200)]).await;
+    assert_eq!(figures(&demo, &bill).await, (5_000, 8_000));
+    let other = pays(&demo, &bill, CHARGE, &[(late, 500)]).await;
+    assert_eq!(figures(&demo, &bill).await, (5_000, 7_500));
+    for (payment, take_back, says) in [
+        (some, path::refund_payment as Step, (6_000, 8_500)),
+        (rest, path::void_payment, (7_200, 9_700)),
+        (other, path::refund_payment, (7_200, 10_200)),
+    ] {
+        gets_back(&demo, payment, take_back).await;
+        assert_eq!(figures(&demo, &bill).await, says);
+    }
+}
+
+/// They had paid for it, all or a part. As long as it is gone that has paid for the rest of the visit, and when it is restored
+/// it is for that service again.
+#[tokio::test]
+async fn what_was_paid_for_a_service_is_for_it_again_when_it_is_restored() {
+    for cents in [1_000, 2_200] {
+        let demo = clinic_day().await;
+        let bill = owed(&demo, 7_500).await;
+        let [stays, goes] = both_charges(&demo, &bill).await;
+        let paid = pays(&demo, &bill, CHARGE, &[(goes, cents)]).await;
+        is_voided(&demo, goes).await;
+        pays(&demo, &bill, CHARGE, &[(stays, 100)]).await;
+        let left = 5_200 - cents;
+        assert_eq!(figures(&demo, &bill).await, (left, left.into()));
+
+        is_restored(&demo, goes).await;
+        pays(&demo, &bill, CHARGE, &[(stays, 200)]).await;
+        let left = 7_200 - cents;
+        assert_eq!(figures(&demo, &bill).await, (left, left.into()));
+        gets_back(&demo, paid, path::refund_payment).await;
+        assert_eq!(figures(&demo, &bill).await, (7_200, 7_200));
+    }
+}
+
+/// The same with a service that came in late, so the bill never asked for it. When it is entered once more instead, that is
+/// another service, and nobody has paid for that one.
+#[tokio::test]
+async fn what_was_paid_for_a_late_service_is_for_it_again_when_it_is_restored() {
+    for is_back in [true, false] {
+        let demo = clinic_day().await;
+        let (bill, told) = twenty_five_dollars(&demo).await;
+        is_from_now(&demo, &bill).await;
+        let vaccine = json!({ "code": "DEMO-VACCINE-1" });
+        let late = also_done(&demo, told, 1_000, vaccine).await;
+        pays(&demo, &bill, CHARGE, &[(late, 1_000)]).await;
+        assert_eq!(figures(&demo, &bill).await, (2_500, 2_500));
+        is_voided(&demo, late).await;
+        pays(&demo, &bill, CHARGE, &[(told, 500)]).await;
+        assert_eq!(figures(&demo, &bill).await, (1_000, 1_000));
+
+        if is_back {
+            is_restored(&demo, late).await;
+        } else {
+            charged_late(&demo, late, 1_000).await;
+        }
+        assert_eq!(figures(&demo, &bill).await, (1_000, 2_000));
+        pays(&demo, &bill, CHARGE, &[(told, 100)]).await;
+        let left = if is_back { 1_900 } else { 900 };
+        assert_eq!(figures(&demo, &bill).await, (left, 1_900));
+    }
+}
+
+/// The practice has asked for less for a service. That is off the bill again as soon as the service is restored.
+#[tokio::test]
+async fn what_was_given_up_for_a_service_is_off_it_again_when_it_is_restored() {
+    let demo = clinic_day().await;
+    let bill = owed(&demo, 7_500).await;
+    let [stays, goes] = both_charges(&demo, &bill).await;
+    is_given_up(&demo, &bill, CHARGE, goes, 500).await;
+    assert_eq!(figures(&demo, &bill).await, (7_000, 7_000));
+    is_voided(&demo, goes).await;
+    pays(&demo, &bill, CHARGE, &[(stays, 300)]).await;
+    assert_eq!(figures(&demo, &bill).await, (5_000, 5_000));
+    is_restored(&demo, goes).await;
+    pays(&demo, &bill, CHARGE, &[(stays, 100)]).await;
+    assert_eq!(figures(&demo, &bill).await, (6_600, 6_600));
+}
+
+/// The bill asks for what a claim has left to the patient. The claim is voided, and one of the services on it is taken off. All
+/// that is left of it counts up to what they were told about the claim, and that is no more when the service is restored. The
+/// same service once more is new to them.
+#[tokio::test]
+async fn a_service_from_a_claim_counts_with_the_others_when_it_is_restored() {
+    let demo = clinic_day().await;
+    let bill = owed(&demo, 7_500).await;
+    let [stays, goes] = both_charges(&demo, &bill).await;
+    let claim = is_claimed(&demo, &[stays, goes]).await;
+    is_decided(&demo, claim, 4_000).await;
+    is_corrected(&demo, &bill, json!({ "balanceCents": 1_500 })).await;
+    becomes(&demo, claim, json!({ "status": "VOID" })).await;
+    is_voided(&demo, goes).await;
+    pays(&demo, &bill, CHARGE, &[(stays, 500)]).await;
+    assert_eq!(figures(&demo, &bill).await, (1_000, 4_800));
+
+    is_restored(&demo, goes).await;
+    pays(&demo, &bill, CHARGE, &[(goes, 300)]).await;
+    assert_eq!(figures(&demo, &bill).await, (700, 6_700));
+    let late = charged_late(&demo, goes, 2_600).await;
+    pays(&demo, &bill, CHARGE, &[(late, 600)]).await;
+    assert_eq!(figures(&demo, &bill).await, (700, 8_700));
+    pays(&demo, &bill, CHARGE, &[(stays, 700)]).await;
+    assert_eq!(figures(&demo, &bill).await, (0, 8_000));
+}
+
+/// A reminder goes out while a service is gone, and somebody says the balance once more in the same way. Then they are told
+/// about the visit without it, so it is new to them when it is restored. What they had paid for it has paid for the rest by
+/// then. Without a reminder the bill asks for it again.
+#[tokio::test]
+async fn a_service_that_is_restored_after_a_reminder_waits_for_the_next_bill() {
+    for how in ["reminder", "said again", "nothing"] {
+        let demo = clinic_day().await;
+        let like = owed(&demo, 7_500).await;
+        let is_due = json!({ "dunningCycle": 1, "lastNoticeAt": days_ago(90) });
+        let bill = another(&demo, &like, 7_500, is_due).await;
+        let [stays, goes] = both_charges(&demo, &bill).await;
+        let paid = pays(&demo, &bill, CHARGE, &[(goes, 1_000)]).await;
+        is_voided(&demo, goes).await;
+        pays(&demo, &bill, CHARGE, &[(stays, 100)]).await;
+        assert_eq!(figures(&demo, &bill).await, (4_200, 4_200));
+        match how {
+            "reminder" => is_reminded(&demo, &bill, json!({})).await,
+            "said again" => is_corrected(&demo, &bill, json!({ "balanceCents": 4_200 })).await,
+            _ => {}
+        }
+
+        is_restored(&demo, goes).await;
+        assert_eq!(figures(&demo, &bill).await, (4_200, 6_400), "{how}");
+        pays(&demo, &bill, CHARGE, &[(stays, 200)]).await;
+        let new = if how == "nothing" { 0 } else { 2_200 };
+        let left = 6_200 - new;
+        assert_eq!(figures(&demo, &bill).await, (left, 6_200), "{how}");
+        gets_back(&demo, paid, path::refund_payment).await;
+        assert_eq!(figures(&demo, &bill).await, (left + 1_000, 7_200), "{how}");
+        pays(&demo, &bill, CHARGE, &[(goes, 2_200)]).await;
+        assert_eq!(figures(&demo, &bill).await, (5_000, 5_000), "{how}");
+    }
+}
+
+/// The same service was done twice, and an insurer had still to decide about one of them when the patient was told about the
+/// other one. When that is taken off, the first one does not take its place.
+#[tokio::test]
+async fn what_was_there_already_takes_the_place_of_nothing() {
+    let demo = clinic_day().await;
+    let bill = owed(&demo, 7_500).await;
+    let [stays, goes] = both_charges(&demo, &bill).await;
+    let waits = charged_late(&demo, goes, 1_000).await;
+    let claim = is_claimed(&demo, &[waits]).await;
+    is_from_now(&demo, &bill).await;
+    becomes(&demo, claim, json!({ "status": "VOID" })).await;
+    is_voided(&demo, goes).await;
+    pays(&demo, &bill, CHARGE, &[(stays, 300)]).await;
+    assert_eq!(figures(&demo, &bill).await, (5_000, 6_000));
+    pays(&demo, &bill, CHARGE, &[(waits, 1_000)]).await;
+    assert_eq!(figures(&demo, &bill).await, (5_000, 5_000));
+}
+
+/// A service costs less by now, and another one has come in late. Both went to an insurer on one claim, and that was voided. The
+/// patient was never told about the claim, so the late service does not make up for the lower price, whoever has paid something
+/// for the claim. What the patient has paid is for what the bill asks for.
+#[tokio::test]
+async fn a_claim_that_nobody_was_told_about_does_not_tie_its_services_together() {
+    for payer in ["nobody", "insurer", "patient"] {
+        let demo = clinic_day().await;
+        let (bill, told) = twenty_five_dollars(&demo).await;
+        is_from_now(&demo, &bill).await;
+        let vaccine = json!({ "code": "DEMO-VACCINE-1" });
+        let late = also_done(&demo, told, 3_000, vaccine).await;
+        let claim = is_claimed(&demo, &[told, late]).await;
+        is_decided(&demo, claim, 6_500).await;
+        if payer == "insurer" {
+            insurer_pays(&demo, &bill, CLAIM, claim, 1_000).await;
+        }
+        if payer == "patient" {
+            let paid = pays(&demo, &bill, CLAIM, &[(claim, 500)]).await;
+            becomes(&demo, claim, json!({ "status": "VOID" })).await;
+            has_price(&demo, told, 3_500).await;
+            pays(&demo, &bill, CHARGE, &[(told, 100)]).await;
+            assert_eq!(figures(&demo, &bill).await, (900, 3_900));
+            gets_back(&demo, paid, path::refund_payment).await;
+        } else {
+            becomes(&demo, claim, json!({ "status": "VOID" })).await;
+            has_price(&demo, told, 3_500).await;
+            pays(&demo, &bill, CHARGE, &[(told, 100)]).await;
+        }
+        assert_eq!(figures(&demo, &bill).await, (1_400, 4_400), "{payer}");
+        pays(&demo, &bill, CHARGE, &[(told, 1_400)]).await;
+        assert_eq!(figures(&demo, &bill).await, (0, 3_000), "{payer}");
+    }
+}
+
+/// A vaccine comes in late, and it is taken off and entered again. It goes out on one claim with what the bill asks for, and
+/// then a second one is given. Nobody was told about any of them, so the second one is not on the bill because of the first.
+#[tokio::test]
+async fn a_late_service_that_is_entered_again_brings_no_other_one_onto_a_bill() {
+    let demo = clinic_day().await;
+    let (bill, told) = twenty_five_dollars(&demo).await;
+    is_from_now(&demo, &bill).await;
+    let vaccine = json!({ "code": "DEMO-VACCINE-1" });
+    let wrong = also_done(&demo, told, 3_000, vaccine).await;
+    is_voided(&demo, wrong).await;
+    let first = charged_late(&demo, wrong, 3_000).await;
+    let claim = is_claimed(&demo, &[told, first]).await;
+    // They had paid the 20 dollars that the insurer leaves to them.
+    is_decided(&demo, claim, 2_000).await;
+    let second = charged_late(&demo, wrong, 3_000).await;
+    pays(&demo, &bill, CHARGE, &[(second, 100)]).await;
+    assert_eq!(figures(&demo, &bill).await, (0, 2_900));
+}

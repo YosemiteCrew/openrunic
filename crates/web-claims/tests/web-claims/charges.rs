@@ -450,6 +450,8 @@ async fn a_code_that_was_typed_and_not_added_is_not_forgotten() {
 #[tokio::test]
 async fn a_removed_charge_stays_on_the_sheet_without_its_money_and_can_come_back() {
     let office = office().await;
+    let visit = visit_of(&office, "Patientsson").await;
+    let before = charge(&office, &visit, TRACING).await;
     let mut visitor = office.biller(CHARGES).await;
     visitor.press("Remove DEMO-ECG-1").await;
     visitor.sees("Charge removed");
@@ -457,18 +459,41 @@ async fn a_removed_charge_stays_on_the_sheet_without_its_money_and_can_come_back
     assert_eq!(amounts(&row(&visitor, TRACING).text()), [0]);
     assert_eq!(sums(&visitor), [20_400, 3_000, 17_400]);
     visitor.finds_no("Units for DEMO-ECG-1");
-    let visit = visit_of(&office, "Patientsson").await;
     assert_eq!(kept(&office, &visit).await.len(), 2);
 
     visitor.press("Restore DEMO-ECG-1").await;
     visitor.sees("Charge restored");
     assert_eq!(sums(&visitor), [30_000, 3_000, 27_000]);
-    // It is there once, and not a second time as the one that was removed.
     row(&visitor, TRACING).says("Not justified");
+    // It is the one that was there, and not another one like it.
+    let after = charge(&office, &visit, TRACING).await;
+    let updated_at = after.updated_at;
     assert_eq!(
-        charge(&office, &visit, TRACING).await.total_price_cents,
-        9_600
+        after,
+        ChargeItem {
+            updated_at,
+            ..before
+        }
     );
+}
+
+/// A service that was removed can be done after all, and somebody enters it anew instead of restoring it. Then both lines are
+/// there, and only the new one costs something.
+#[tokio::test]
+async fn a_service_that_is_entered_anew_is_another_line() {
+    let office = office().await;
+    let visit = visit_of(&office, "Patientsson").await;
+    let mut visitor = office.biller(CHARGES).await;
+    visitor.press("Remove DEMO-ECG-1").await;
+    visitor.fill("Code", TRACING);
+    visitor.fill("Description", "Heart tracing");
+    visitor.fill("Price per unit", "96");
+    visitor.press("Add this code").await;
+    visitor.sees("DEMO-ECG-1 added");
+    assert_eq!(sums(&visitor), [30_000, 3_000, 27_000]);
+    visitor.find("Restore DEMO-ECG-1");
+    visitor.find("Remove DEMO-ECG-1");
+    assert_eq!(kept(&office, &visit).await.len(), 3);
 }
 
 /// Whatever somebody types while an answer is on its way belongs to the charge, and not to the place where its line stood.

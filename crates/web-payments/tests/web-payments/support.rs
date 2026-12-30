@@ -12,7 +12,8 @@ use openrunic_api_payments::path::{
 };
 use openrunic_app_core::testing::{self, Server, StandIn, Visitor};
 use openrunic_database::Filter;
-use openrunic_database::tables::financial::{ChargeItem, Payment, Statement};
+use openrunic_database::tables::Table;
+use openrunic_database::tables::financial::{ChargeItem, Claim, ClaimLine, Payment, Statement};
 use openrunic_database::tables::practice::Facility;
 use openrunic_database::tables::registration::Patient;
 use openrunic_schema::{Day, Instant};
@@ -138,29 +139,64 @@ impl Office {
             assert_eq!(answer.status, 200, "{answer}");
         }
         let told = lines[0].open[0].charge_item_id.unwrap();
-
-        let this = Filter::default().is("id", told);
-        let charge = self.demo.rows::<ChargeItem>(&this).await.unwrap().remove(0);
-        let practice = self.demo.open().await.unwrap();
+        let charge: ChargeItem = self.row(told).await;
         let dearer = json!({ "totalPriceCents": charge.total_price_cents + 500 });
-        practice.update::<ChargeItem>(&this, &dearer).await.unwrap();
-        let mut late = json!(charge);
+        self.changes::<ChargeItem>(told, &dearer).await;
+        [told, self.gives_a_vaccine_too(told, 1_000).await]
+    }
+
+    /// Has a vaccine for so much come in now, for the visit of this charge and the day before it.
+    pub async fn gives_a_vaccine_too(&self, charge: Uuid, cents: i32) -> Uuid {
+        let charge: ChargeItem = self.row(charge).await;
         let day_before = Day::from(charge.service_date.yesterday().unwrap());
         let now = Instant::now();
-        for (field, value) in [
-            ("id", json!(Uuid::now_v7())),
-            ("code", json!("DEMO-VACCINE-1")),
-            ("display", json!("Giving a vaccine")),
-            ("totalPriceCents", json!(1_000)),
-            ("serviceDate", json!(day_before)),
-            ("createdAt", json!(now)),
-            ("updatedAt", json!(now)),
-        ] {
-            late[field] = value;
-        }
-        let late: ChargeItem = practice.insert(&late).await.unwrap();
+        let own = json!({
+            "id": Uuid::now_v7(), "code": "DEMO-VACCINE-1", "display": "Giving a vaccine",
+            "totalPriceCents": cents, "serviceDate": day_before, "createdAt": now, "updatedAt": now,
+        });
+        self.adds::<ChargeItem>(json!(charge), own).await.id
+    }
+
+    /// Puts a charge on a claim about which an insurer has still to decide.
+    pub async fn claims(&self, charge: Uuid) -> Uuid {
+        let charge: ChargeItem = self.row(charge).await;
+        let every = Filter::default();
+        let line = self.demo.rows::<ClaimLine>(&every).await.unwrap().remove(0);
+        let claim: Claim = self.row(line.claim_id).await;
+        let own = json!({
+            "id": Uuid::now_v7(), "patientId": charge.patient_id, "encounterId": charge.encounter_id,
+            "status": "SUBMITTED", "priorClaimId": null, "secondaryOfId": null,
+            "patientResponsibilityCents": 0, "createdAt": Instant::now(),
+        });
+        let claim = self.adds::<Claim>(json!(claim), own).await.id;
+        let own = json!({ "id": Uuid::now_v7(), "claimId": claim, "chargeItemId": charge.id });
+        self.adds::<ClaimLine>(json!(line), own).await;
+        claim
+    }
+
+    /// The insurer has decided that so much of a claim is for the patient.
+    pub async fn decides(&self, claim: Uuid, cents: i32) {
+        let decided = json!({ "status": "PAID", "patientResponsibilityCents": cents });
+        self.changes::<Claim>(claim, &decided).await;
+    }
+
+    async fn row<T: Table>(&self, id: Uuid) -> T {
+        let this = Filter::default().is("id", id);
+        self.demo.rows::<T>(&this).await.unwrap().remove(0)
+    }
+
+    async fn changes<T: Table>(&self, id: Uuid, change: &Value) {
+        let practice = self.demo.open().await.unwrap();
+        let this = Filter::default().is("id", id);
+        practice.update::<T>(&this, change).await.unwrap();
         practice.commit().await.unwrap();
-        [told, late.id]
+    }
+
+    /// Another row like this one, with these values of its own.
+    async fn adds<T: Table>(&self, mut like: Value, own: Value) -> T {
+        let own = own.as_object().unwrap().clone();
+        like.as_object_mut().unwrap().extend(own);
+        self.demo.insert(&like).await.unwrap()
     }
 
     /// The payments of the practice, with the one that was recorded last at the end.

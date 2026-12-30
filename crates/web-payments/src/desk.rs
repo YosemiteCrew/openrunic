@@ -218,10 +218,7 @@ impl Tender {
     fn oldest_first(&mut self, visits: &[OpenVisit]) {
         let mut left = self.takes();
         let mut parts = vec![0; visits.len()];
-        for most in [
-            |visit: &OpenVisit| visit.asked_for,
-            |visit: &OpenVisit| visit.outstanding,
-        ] {
+        for most in [OpenVisit::asked_for, |visit: &OpenVisit| visit.outstanding] {
             for (part, visit) in parts.iter_mut().zip(visits) {
                 let more = left.min(most(visit) - *part);
                 left -= more;
@@ -831,7 +828,7 @@ fn allocation(t: Language, form: &Form<'_, Tender>, desk: &Desk, currency: &str)
 
 /// What was done on a visit, and how much of what is open on it the patient has not been told yet. That part is paid last.
 fn description(t: Language, visit: &OpenVisit, currency: &str) -> Html {
-    let new = visit.outstanding - visit.asked_for;
+    let new = visit.outstanding - visit.asked_for();
     let new = (new > 0).then(|| Money::new(t, new, currency).text());
     html! {
         (visit.services)

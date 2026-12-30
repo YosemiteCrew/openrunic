@@ -45,10 +45,10 @@ fn every_route_is_published_under_a_name_of_its_own() {
         .flat_map(|path| path.as_object().unwrap().values())
         .filter_map(|operation| operation["operationId"].as_str())
         .collect();
-    assert_eq!(operations.len(), 27);
+    assert_eq!(operations.len(), 28);
     assert_eq!(
         operations.iter().collect::<HashSet<_>>().len(),
-        27,
+        28,
         "{operations:?}"
     );
 }
@@ -404,6 +404,7 @@ async fn nothing_can_be_done_to_what_is_not_there() {
             path::void_charge(NOBODY),
             json!({ "voidReason": "R" }),
         ),
+        ("No such charge.", path::restore_charge(NOBODY), json!({})),
         ("No such claim.", path::scrub_claim(NOBODY), json!({})),
         ("No such claim.", path::submit_claim(NOBODY), json!({})),
         ("No such claim.", path::claim_status(NOBODY), lost),

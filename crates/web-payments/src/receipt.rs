@@ -1,5 +1,7 @@
 //! One payment: its receipt, and taking it back.
 
+use std::mem::swap;
+
 use maud::{Html, html};
 use openrunic_api_core::{Flag, Page as Rows, PaymentAnswer};
 use openrunic_api_payments::path;
@@ -261,6 +263,8 @@ struct Paid {
     visit: Option<Uuid>,
     day: Option<Day>,
     services: Vec<String>,
+    /// Whether some of it is for a claim. That names everything that was done on the visit.
+    is_for_a_claim: bool,
     cents: i64,
 }
 
@@ -323,9 +327,19 @@ impl Receipt {
         {
             let same =
                 |known: &&mut Paid| known.visit.is_some() && known.visit == part.encounter_id;
+            let is_for_a_claim = part.claim_id.is_some();
             if let Some(known) = paid.iter_mut().find(same) {
                 known.cents += i64::from(part.amount_cents);
-                known.services.extend(part.services.iter().cloned());
+                let mut more = part.services.clone();
+                if is_for_a_claim {
+                    known.is_for_a_claim = true;
+                    swap(&mut known.services, &mut more);
+                }
+                // Beside a claim, a charge is named already.
+                if known.is_for_a_claim {
+                    more.retain(|service| !known.services.contains(service));
+                }
+                known.services.append(&mut more);
                 // A visit can go on for several days, and it is the first of those that were paid for.
                 known.day = known.day.into_iter().chain(part.service_date).min();
             } else {
@@ -333,6 +347,7 @@ impl Receipt {
                     visit: part.encounter_id,
                     day: part.service_date,
                     services: part.services.clone(),
+                    is_for_a_claim,
                     cents: part.amount_cents.into(),
                 });
             }

@@ -283,59 +283,53 @@ async fn a_charge_that_is_gone_and_was_never_paid_leaves_a_bill_with_the_next_pa
 /// The patient has paid a price that was wrong. They get the money back, owe the right price then, and pay it.
 #[tokio::test]
 async fn after_a_corrected_price_a_bill_asks_for_the_right_one() {
-    for is_replaced in [false, true] {
-        let demo = clinic_day().await;
-        let (bill, charge) = twenty_five_dollars(&demo).await;
-        let wrong = pays(&demo, &bill, CHARGE, &[(charge, 2_500)]).await;
-        assert_eq!(figures(&demo, &bill).await, (0, 0));
+    let demo = clinic_day().await;
+    let (bill, charge) = twenty_five_dollars(&demo).await;
+    let wrong = pays(&demo, &bill, CHARGE, &[(charge, 2_500)]).await;
+    assert_eq!(figures(&demo, &bill).await, (0, 0));
 
-        let charge = has_price(&demo, charge, 4_000, is_replaced).await;
-        assert_eq!(figures(&demo, &bill).await, (0, -500));
-        gets_back(&demo, wrong, path::refund_payment).await;
-        assert_eq!(figures(&demo, &bill).await, (2_000, 2_000));
-        let paid = pays(&demo, &bill, CHARGE, &[(charge, 2_000)]).await;
-        assert_eq!(figures(&demo, &bill).await, (0, 0));
-        gets_back(&demo, paid, path::void_payment).await;
-        assert_eq!(figures(&demo, &bill).await, (2_000, 2_000));
-    }
+    has_price(&demo, charge, 4_000).await;
+    assert_eq!(figures(&demo, &bill).await, (0, -500));
+    gets_back(&demo, wrong, path::refund_payment).await;
+    assert_eq!(figures(&demo, &bill).await, (2_000, 2_000));
+    let paid = pays(&demo, &bill, CHARGE, &[(charge, 2_000)]).await;
+    assert_eq!(figures(&demo, &bill).await, (0, 0));
+    gets_back(&demo, paid, path::void_payment).await;
+    assert_eq!(figures(&demo, &bill).await, (2_000, 2_000));
 }
 
 /// A price was too low and is corrected. Whoever pays what the letter says has paid the letter, and what the correction adds
 /// is open on the lines.
 #[tokio::test]
 async fn whoever_pays_what_a_bill_said_has_paid_it_whatever_it_costs_by_now() {
-    for is_replaced in [false, true] {
-        let demo = clinic_day().await;
-        let (bill, charge) = twenty_five_dollars(&demo).await;
-        is_from_now(&demo, &bill).await;
-        let charge = has_price(&demo, charge, 5_000, is_replaced).await;
-        let paid = pays(&demo, &bill, CHARGE, &[(charge, 2_500)]).await;
-        assert_eq!(figures(&demo, &bill).await, (0, 500));
-        pays(&demo, &bill, CHARGE, &[(charge, 500)]).await;
-        assert_eq!(figures(&demo, &bill).await, (0, 0));
-        gets_back(&demo, paid, path::refund_payment).await;
-        assert_eq!(figures(&demo, &bill).await, (2_000, 2_500));
-    }
+    let demo = clinic_day().await;
+    let (bill, charge) = twenty_five_dollars(&demo).await;
+    is_from_now(&demo, &bill).await;
+    has_price(&demo, charge, 5_000).await;
+    let paid = pays(&demo, &bill, CHARGE, &[(charge, 2_500)]).await;
+    assert_eq!(figures(&demo, &bill).await, (0, 500));
+    pays(&demo, &bill, CHARGE, &[(charge, 500)]).await;
+    assert_eq!(figures(&demo, &bill).await, (0, 0));
+    gets_back(&demo, paid, path::refund_payment).await;
+    assert_eq!(figures(&demo, &bill).await, (2_000, 2_500));
 }
 
-/// One of two services was paid and costs more by now, whether its price was corrected or it was entered anew. Whoever pays the
-/// difference as well has paid nothing of the other one.
+/// One of two services was paid, and then its price is corrected and higher. Whoever pays the difference as well has paid
+/// nothing of the other one.
 #[tokio::test]
 async fn the_difference_to_a_new_price_pays_for_nothing_else_on_a_bill() {
-    for is_replaced in [false, true] {
-        let demo = clinic_day().await;
-        let bill = owed(&demo, 7_500).await;
-        let [stays, goes] = both_charges(&demo, &bill).await;
-        pays(&demo, &bill, CHARGE, &[(goes, 2_200)]).await;
-        let new = has_price(&demo, goes, 3_000, is_replaced).await;
-        assert_eq!(figures(&demo, &bill).await, (5_300, 6_100));
-        let difference = pays(&demo, &bill, CHARGE, &[(new, 800)]).await;
-        assert_eq!(figures(&demo, &bill).await, (5_300, 5_300));
-        pays(&demo, &bill, CHARGE, &[(stays, 5_300)]).await;
-        assert_eq!(figures(&demo, &bill).await, (0, 0));
-        gets_back(&demo, difference, path::refund_payment).await;
-        assert_eq!(figures(&demo, &bill).await, (0, 800));
-    }
+    let demo = clinic_day().await;
+    let bill = owed(&demo, 7_500).await;
+    let [other, charge] = both_charges(&demo, &bill).await;
+    pays(&demo, &bill, CHARGE, &[(charge, 2_200)]).await;
+    has_price(&demo, charge, 3_000).await;
+    assert_eq!(figures(&demo, &bill).await, (5_300, 6_100));
+    let difference = pays(&demo, &bill, CHARGE, &[(charge, 800)]).await;
+    assert_eq!(figures(&demo, &bill).await, (5_300, 5_300));
+    pays(&demo, &bill, CHARGE, &[(other, 5_300)]).await;
+    assert_eq!(figures(&demo, &bill).await, (0, 0));
+    gets_back(&demo, difference, path::refund_payment).await;
+    assert_eq!(figures(&demo, &bill).await, (0, 800));
 }
 
 /// An insurer leaves more to the patient than the bill had asked for. Whoever pays all of that has paid nothing of the other
@@ -387,10 +381,10 @@ async fn what_costs_less_by_now_makes_no_room_for_what_came_in_later() {
     }
 
     // It cost 78 dollars.
-    has_price(&demo, open, 6_800, false).await;
+    has_price(&demo, open, 6_800).await;
     pays(&demo, &bill, CHARGE, &[(open, 100)]).await;
     assert_eq!(figures(&demo, &bill).await, (6_400, 7_400));
-    has_price(&demo, open, 8_800, false).await;
+    has_price(&demo, open, 8_800).await;
     is_given_up(&demo, &bill, CHARGE, open, 500).await;
     assert_eq!(figures(&demo, &bill).await, (6_900, 8_900));
 }
@@ -434,7 +428,7 @@ async fn what_was_taken_off_too_much_is_not_asked_for_again() {
         gets_back(&demo, adjustment, path::void_payment).await;
         assert_eq!(figures(&demo, &bill).await, (left, left.into()));
     }
-    has_price(&demo, other, 3_000, false).await;
+    has_price(&demo, other, 3_000).await;
     pays(&demo, &bill, CHARGE, &[(open, 100)]).await;
     assert_eq!(figures(&demo, &bill).await, (7_400, 8_200));
 }
@@ -536,7 +530,7 @@ async fn what_was_paid_too_much_since_is_there_for_what_comes_in_late() {
     let late = charged_late(&demo, charge, 700).await;
     // They have paid 45 dollars for it.
     for (price, left) in [(4_000, (0, 100)), (3_000, (-1_000, -1_000))] {
-        has_price(&demo, charge, price, false).await;
+        has_price(&demo, charge, price).await;
         pays(&demo, &bill, CHARGE, &[(late, 100)]).await;
         assert_eq!(figures(&demo, &bill).await, left);
     }
@@ -892,16 +886,17 @@ async fn what_is_paid_for_a_service_that_waited_is_not_for_the_other_on_the_same
     assert_eq!(figures(&demo, &bill).await, (5_300, 5_500));
 }
 
-/// A service is taken off the visit after they have paid for it, and they pay for the one in its place once more. So the
-/// practice owes them what they had paid for the first one, and the bill says so.
+/// A service is taken off the visit after they have paid for it, and they pay for another one that comes in after that. So
+/// the practice owes them what they had paid for the first one, and the bill says so.
 #[tokio::test]
 async fn whoever_pays_twice_gets_the_money_for_what_is_gone_back() {
     let demo = clinic_day().await;
     let (bill, charge) = twenty_five_dollars(&demo).await;
     is_from_now(&demo, &bill).await;
     pays(&demo, &bill, CHARGE, &[(charge, 2_500)]).await;
-    let instead = has_price(&demo, charge, 5_000, true).await;
-    pays(&demo, &bill, CHARGE, &[(instead, 5_000)]).await;
+    is_voided(&demo, charge).await;
+    let late = charged_late(&demo, charge, 5_000).await;
+    pays(&demo, &bill, CHARGE, &[(late, 5_000)]).await;
     assert_eq!(figures(&demo, &bill).await, (-4_500, -4_500));
 }
 
@@ -924,17 +919,17 @@ async fn what_was_paid_for_a_claim_stays_with_everything_that_was_on_it() {
 }
 
 /// The patient has paid too much, and the bill says what they have to come back. A higher price for the same service takes
-/// nothing of that, in its place or as another charge, because nobody has told them about it. Once they have it back, what
-/// they pay for the difference has paid for all of that. That is so as well when it was written down for something else.
+/// nothing of that, because nobody has told them about it. Once they have it back, what they pay for the difference has paid
+/// for all of that. That is so as well when it was written down for something else.
 #[tokio::test]
 async fn a_credit_stays_on_a_bill_when_the_service_costs_more_by_now() {
-    for (is_replaced, is_for_it) in [(false, true), (true, true), (false, false)] {
+    for is_for_it in [true, false] {
         let demo = clinic_day().await;
         let (like, charge) = twenty_five_dollars(&demo).await;
         pays(&demo, &like, CHARGE, &[(charge, 2_600)]).await;
         let bill = another(&demo, &like, -100, json!({})).await;
-        let new = has_price(&demo, charge, 5_000, is_replaced).await;
-        pays(&demo, &bill, CHARGE, &[(new, 200)]).await;
+        has_price(&demo, charge, 5_000).await;
+        pays(&demo, &bill, CHARGE, &[(charge, 200)]).await;
         assert_eq!(figures(&demo, &bill).await, (-100, 200));
 
         let mut goes_back_for = charge;
@@ -944,7 +939,7 @@ async fn a_credit_stays_on_a_bill_when_the_service_costs_more_by_now() {
         }
         pays(&demo, &bill, CHARGE, &[(goes_back_for, -100)]).await;
         assert_eq!(figures(&demo, &bill).await, (0, 300));
-        pays(&demo, &bill, CHARGE, &[(new, 300)]).await;
+        pays(&demo, &bill, CHARGE, &[(charge, 300)]).await;
         assert_eq!(figures(&demo, &bill).await, (0, 0));
     }
 }
@@ -1054,28 +1049,23 @@ async fn what_was_paid_ahead_and_given_back_has_paid_for_nothing() {
 
 /// A patient has paid too much for one visit. Only the balance says whether that was taken off the other one. When the money
 /// is given back, they owe for the other visit what they owed before, either way. Whatever comes in later for the first visit
-/// changes nothing about that, also when its charge was taken off and entered again.
+/// changes nothing about that.
 #[tokio::test]
 async fn a_balance_says_whether_money_that_was_left_over_is_in_it() {
-    for (told, left, late, is_replaced) in [
-        (9_300, 0, 0, false),
-        (9_600, 300, 0, false),
-        (9_300, 0, 700, false),
-        (9_600, 300, 700, false),
-        (9_300, 0, 700, true),
-        (9_600, 300, 700, true),
+    for (told, left, late) in [
+        (9_300, 0, 0),
+        (9_600, 300, 0),
+        (9_300, 0, 700),
+        (9_600, 300, 700),
     ] {
         let demo = clinic_day().await;
         let like = owed(&demo, 31_000).await;
-        let [mut first, second] = one_of_each(&demo, &like).await;
+        let [first, second] = one_of_each(&demo, &like).await;
         pays(&demo, &like, CHARGE, &[(first, 21_700)]).await;
         assert_eq!(figures(&demo, &like).await, (9_300, 9_300));
         let bill = another(&demo, &like, told, json!({})).await;
         if late > 0 {
             charged_late(&demo, first, late).await;
-        }
-        if is_replaced {
-            first = has_price(&demo, first, 21_400, true).await;
         }
         let open = i64::from(late);
         let some = pays(&demo, &bill, CHARGE, &[(second, 300)]).await;

@@ -103,6 +103,16 @@ async fn whoever_changes_a_record_leaves_an_entry_that_says_what_it_was_about() 
     });
     let expected = entry("charge.updated", about, biller.user, metadata);
     let there = with(of_a_visit.clone(), json!({ "site": office.site }));
+    assert_eq!(reader.news().await, [with(expected, there.clone())]);
+
+    let answer = just(&biller, &path::restore_charge(office.charge)).await;
+    assert_eq!(answer.status, 200, "{answer}");
+    let metadata = json!({
+        "fields": ["status", "voidReason", "voidedById"],
+        "statusFrom": "VOIDED",
+        "statusTo": "OPEN",
+    });
+    let expected = entry("charge.updated", about, biller.user, metadata);
     assert_eq!(reader.news().await, [with(expected, there)]);
 
     let answer = biller.post(path::CLAIMS, &office.new_claim()).await;

@@ -42,8 +42,9 @@ saved until the button is pressed again.
 **Enter in a form with several buttons only shows the page again.** A browser presses the first button of the form,
 and that could be the one that removes a charge. `shared::enter` puts a button there that changes nothing.
 
-**A removed charge stays on the sheet.** The API voids it and has no way back, so restoring records the same charge
-once more. The sheet then shows only the new one, because two rows would say that the service was given twice.
+**A removed charge stays on the sheet,** struck through and without its money, and it can be restored there. It is the same
+charge then, with what was paid for it, and a statement that asked for it does so as before. Whoever adds the code
+once more instead has another line. That is another service, which the patient hears of with the next statement.
 
 **A sheet is locked while a claim of it stands.** The claim has a copy of the charges, and changing them afterwards
 would make the two differ. A draft can still be corrected: its page leads here with `correct=true`, and marking the

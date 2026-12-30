@@ -44,6 +44,12 @@ pub fn void_charge(id: impl Display) -> String {
     format!("{CHARGES}/{id}/void")
 }
 
+/// Where a voided charge is restored.
+#[must_use]
+pub fn restore_charge(id: impl Display) -> String {
+    format!("{CHARGES}/{id}/restore")
+}
+
 /// One claim.
 #[must_use]
 pub fn claim(id: impl Display) -> String {

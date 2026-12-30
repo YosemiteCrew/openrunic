@@ -130,19 +130,78 @@ pub(crate) struct OpenVisit {
     pub(crate) day: Day,
     pub(crate) services: String,
     pub(crate) outstanding: i64,
-    /// How much of that the patient has been told on a statement.
-    pub(crate) asked_for: i64,
-    parts: Vec<OpenPart>,
+    /// What the patient has been told on a statement, in the order in which it is paid.
+    told: Vec<OpenPart>,
+    /// The rest, which is paid after that. Something can be in both.
+    since: Vec<OpenPart>,
+}
+
+/// What a statement asks for on a visit, and the rest. Its line has the one after the other.
+fn told_and_since(line: StatementLineAnswer) -> (Vec<OpenPart>, Vec<OpenPart>) {
+    let mut asked_for = line.asked_for_cents;
+    let (mut told, mut since) = (Vec::new(), line.open);
+    for part in &mut since {
+        let cents = asked_for.min(part.outstanding_cents);
+        asked_for -= cents;
+        part.outstanding_cents -= cents;
+        told.push(OpenPart {
+            outstanding_cents: cents,
+            ..part.clone()
+        });
+    }
+    (told, since)
 }
 
 impl OpenVisit {
+    fn of(line: StatementLineAnswer) -> Self {
+        let (id, day) = (line.encounter_id, line.service_date);
+        let (services, outstanding) = (line.services.join(", "), line.outstanding_cents);
+        let (told, since) = told_and_since(line);
+        Self {
+            id,
+            day,
+            services,
+            outstanding,
+            told,
+            since,
+        }
+    }
+
+    /// Another statement is about this visit as well. It can ask for something else on it, or for more of the same.
+    fn is_also_on(&mut self, line: StatementLineAnswer) {
+        for also in told_and_since(line).0 {
+            let is_it = |part: &&mut OpenPart| {
+                (part.claim_id, part.charge_item_id) == (also.claim_id, also.charge_item_id)
+            };
+            let known = self.told.iter_mut().find(is_it);
+            let told = known.as_ref().map_or(0, |known| known.outstanding_cents);
+            let mut more = (also.outstanding_cents - told).max(0);
+            for part in self.since.iter_mut().filter(is_it) {
+                let cents = more.min(part.outstanding_cents);
+                part.outstanding_cents -= cents;
+                more -= cents;
+            }
+            match known {
+                Some(known) => known.outstanding_cents = told.max(also.outstanding_cents),
+                None => self.told.push(also),
+            }
+        }
+    }
+
+    /// How much of what is open the patient has been told on a statement.
+    pub(crate) fn asked_for(&self) -> i64 {
+        let told = self.told.iter().map(|part| part.outstanding_cents);
+        // What they have paid too much for one thing is there for any of the others, and every statement takes it off its own.
+        told.sum::<i64>().min(self.outstanding)
+    }
+
     /// What so much of a payment is applied to. A visit can have several charges, and the money goes to one after the
     /// other, so that none of them gets more than is open on it. One that is among them twice gets it all at once, and is on
     /// the receipt once.
     pub(crate) fn apply(&self, patient: Uuid, cents: i32) -> Vec<NewAllocation> {
         let mut left = cents;
         let mut applied: Vec<NewAllocation> = Vec::new();
-        for part in &self.parts {
+        for part in self.told.iter().chain(&self.since) {
             let open = i32::try_from(part.outstanding_cents).map_or(left, |open| open.min(left));
             if open <= 0 {
                 continue;
@@ -180,24 +239,13 @@ pub(crate) async fn open_visits(
     for statement in statements {
         let lines = lines(visit, statement.statement_id).await?.into_iter();
         for line in lines.filter(|line| line.outstanding_cents > 0) {
-            let is_known = |known: &&mut OpenVisit| known.id == line.encounter_id;
-            if let Some(known) = visits.iter_mut().find(is_known) {
-                // One of two statements about a visit can have been made later, and ask for more of it. Only in its own order
-                // does all of that come before what neither of them asks for.
-                if known.asked_for < line.asked_for_cents {
-                    known.asked_for = line.asked_for_cents;
-                    known.parts = line.open;
-                }
-                continue;
+            match visits
+                .iter_mut()
+                .find(|known| known.id == line.encounter_id)
+            {
+                Some(known) => known.is_also_on(line),
+                None => visits.push(OpenVisit::of(line)),
             }
-            visits.push(OpenVisit {
-                id: line.encounter_id,
-                day: line.service_date,
-                services: line.services.join(", "),
-                outstanding: line.outstanding_cents,
-                asked_for: line.asked_for_cents,
-                parts: line.open,
-            });
         }
     }
     visits.sort_by_key(|visit| visit.day);

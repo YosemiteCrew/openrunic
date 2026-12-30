@@ -6,6 +6,8 @@ mod asks;
 #[cfg(test)]
 mod assistant;
 #[cfg(test)]
+mod billing;
+#[cfg(test)]
 mod compose;
 #[cfg(test)]
 mod gates;

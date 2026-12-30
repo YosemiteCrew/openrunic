@@ -6,11 +6,9 @@
 //! them once the claim says so. What a statement keeps is what it asked for: see `lines/balance.rs`.
 
 mod balance;
+mod claims;
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    iter::successors,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 use openrunic_api_core::{
     About, Caller, Id, Json, Method, Page, Permission, Problem, Route, needs,
@@ -34,6 +32,7 @@ use crate::path;
 
 use balance::asked_for;
 pub(crate) use balance::{Owed, told, told_again};
+use claims::Claims;
 
 /// What a patient owes for one visit.
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
@@ -59,9 +58,9 @@ pub struct StatementLineAnswer {
     /// How much of it is still open. It is less than nothing when they have paid more than their share,
     /// as somebody has who paid before the insurer decided.
     pub outstanding_cents: i64,
-    /// How much of what is open the statement asks for. The rest has come in since. A payment for several
-    /// visits pays this for each of them before anything else, so that whoever pays what a statement says
-    /// has settled it.
+    /// How much of what is open the statement asks for. The rest has come in since, or it is what something
+    /// costs more by now than the patient was told. A payment for several visits pays this for each of them
+    /// before anything else, so that whoever pays what a statement says has settled it.
     pub asked_for_cents: i64,
     /// What a payment for this visit is applied to, one after the other. First comes what the statement
     /// asks for, and then what has come in since.
@@ -94,7 +93,8 @@ pub(crate) fn route() -> Route {
             summary: "List what a statement is made of.",
             description: "One line for each visit in its period, oldest first, with what was charged, \
                 what insurers paid, and what the patient still owes. A visit that its balance asked for \
-                stays among them when it begins on another day by now. Computed on read, so what the \
+                is among them also when that is from before the period or begins on another day by now. \
+                Computed on read, so what the \
                 patient paid counts as soon as the payment is posted, if it is in the currency of the \
                 statement. What an insurer decided counts once its claim says so. Visits at a site \
                 without a grant are not among the lines, and neither are visits that were CANCELLED \
@@ -120,6 +120,7 @@ async fn lines(
 const BY_DAY: [Order; 2] = [Order::Rising("serviceDate"), Order::Rising("id")];
 
 /// What a statement is about: the visits of a patient in a period, and money in one currency.
+#[derive(Clone)]
 pub(crate) struct Scope {
     patient: Uuid,
     /// The first day, or none when it is about everything until the last one.
@@ -154,6 +155,20 @@ impl Scope {
         self
     }
 
+    /// The same without a first day, or none when it has none.
+    fn always(&self) -> Option<Self> {
+        self.from.map(|_| Self {
+            from: None,
+            ..self.clone()
+        })
+    }
+
+    /// Whether this visit is on the statement, which began on this day.
+    fn covers(&self, day: Day, visit: Uuid) -> bool {
+        let is_in_period = day <= self.until && self.from.is_none_or(|from| from <= day);
+        is_in_period || self.asked_for.contains(&visit)
+    }
+
     /// What was charged to the patient. Nobody owes anything for a visit that did not take place, whatever was charged for
     /// it before that was known.
     fn charges(&self) -> Filter {
@@ -163,19 +178,17 @@ impl Scope {
             .whose::<Encounter>("encounterId", took_place)
     }
 
-    /// The visits in the period, and those that were asked for. One of several days belongs to the period in which it began,
-    /// so no two statements ask for the same money. One of which every charge was voided is no longer there.
+    /// The visits in the period, and those that were asked for. One of several days belongs to the period in which it began.
+    /// One of which every charge was voided is no longer there.
     fn visits(&self, charges: Vec<ChargeItem>) -> BTreeMap<(Day, Uuid), Vec<ChargeItem>> {
         let mut visits: BTreeMap<Uuid, Vec<ChargeItem>> = BTreeMap::new();
         for charge in charges {
             visits.entry(charge.encounter_id).or_default().push(charge);
         }
-        let covers = |day: Day| day <= self.until && self.from.is_none_or(|from| from <= day);
         let dated = visits.into_iter().filter_map(|(visit, charges)| {
             let standing = charges.iter().filter(|charge| stands(charge));
             let day = standing.map(|charge| charge.service_date).min()?;
-            let is_on_it = covers(day) || self.asked_for.contains(&visit);
-            is_on_it.then_some(((day, visit), charges))
+            self.covers(day, visit).then_some(((day, visit), charges))
         });
         dated.collect()
     }
@@ -225,8 +238,7 @@ struct Ledger {
     /// The charges, under the first day of their visit and the visit.
     visits: BTreeMap<(Day, Uuid), Vec<ChargeItem>>,
     /// The claims about them.
-    claims: Vec<Claim>,
-    claim_lines: Vec<ClaimLine>,
+    claims: Claims,
     /// What posted payments were applied to, under the visit.
     applied: BTreeMap<Uuid, Vec<(Payer, PaymentAllocation)>>,
 }
@@ -245,18 +257,17 @@ impl Ledger {
         let encounters = visits.keys().map(|(_, encounter)| encounter);
         let about = theirs.clone().is_one_of("encounterId", encounters);
         let claims: Vec<Claim> = caller.all(&about, &[Order::Rising("id")]).await?;
-        let claim_lines: Vec<ClaimLine> = caller.parts(&claims, &[]).await?;
+        let lines: Vec<ClaimLine> = caller.parts(&claims, &[]).await?;
 
         let charges = visits.values().flatten().map(|charge| charge.id);
         let towards = theirs.either([
             Filter::default().is_one_of("claimId", claims.iter().map(|claim| claim.id)),
-            Filter::default().is_one_of("claimLineId", claim_lines.iter().map(|line| line.id)),
+            Filter::default().is_one_of("claimLineId", lines.iter().map(|line| line.id)),
             Filter::default().is_one_of("chargeItemId", charges),
         ]);
         let mut ledger = Self {
             visits,
-            claims,
-            claim_lines,
+            claims: Claims::new(claims, lines),
             applied: BTreeMap::new(),
         };
         for (payer, sources) in [
@@ -299,10 +310,12 @@ impl Ledger {
     /// Puts an allocation where its visit is. It may name a claim, a line of one, a charge, or all of
     /// them, and is counted once.
     fn book(&mut self, mut payer: Payer, mut allocation: PaymentAllocation) {
-        let mut lines = self.claim_lines.iter();
+        let mut lines = self.claims.lines.iter();
         let line = lines.find(|line| Some(line.id) == allocation.claim_line_id);
         allocation.claim_id = allocation.claim_id.or(line.map(|line| line.claim_id));
-        let mut claims = self.claims.iter();
+        let its_charge = line.map(|line| line.charge_item_id);
+        allocation.charge_item_id = allocation.charge_item_id.or(its_charge);
+        let mut claims = self.claims.all.iter();
         let claim = claims.find(|claim| Some(claim.id) == allocation.claim_id);
         let mut charges = self.visits.values().flatten();
         let charge = charges.find(|charge| Some(charge.id) == allocation.charge_item_id);
@@ -332,7 +345,7 @@ impl Ledger {
     fn lines(&self, asked: &Asked) -> Vec<StatementLineAnswer> {
         let visits = self.visits.iter().map(|((day, visit), charges)| {
             let (mut line, shares) = self.line(*day, *visit, charges);
-            self.open(asked, &mut line, charges, &shares);
+            self.open(asked, &mut line, &shares);
             line
         });
         visits.collect()
@@ -346,9 +359,9 @@ impl Ledger {
         charges: &[ChargeItem],
     ) -> (StatementLineAnswer, Vec<Share>) {
         let charges: Vec<_> = charges.iter().filter(|charge| stands(charge)).collect();
-        let claims = self.claims.iter();
+        let claims = self.claims.all.iter();
         let claims: Vec<_> = claims
-            .filter(|claim| claim.encounter_id == visit && self.counts(claim))
+            .filter(|claim| claim.encounter_id == visit && self.claims.counts(claim))
             .collect();
         let mut line = StatementLineAnswer {
             encounter_id: visit,
@@ -405,14 +418,13 @@ impl Ledger {
     /// What the patient is asked for: what insurers have left of their claims, and every charge that is
     /// on none.
     fn shares(&self, claims: &[&Claim], charges: &[&ChargeItem]) -> Vec<Share> {
-        // Of two insurers the second says what is left.
         let decided = claims
             .iter()
-            .filter(|claim| self.last_after(claim.id) == claim.id)
+            .filter(|claim| self.claims.last_after(claim.id) == claim.id)
             .map(|claim| (Part::Claim(claim.id), for_patient(claim)));
         let alone = charges
             .iter()
-            .filter(|charge| self.claim_with(charge.id).is_none())
+            .filter(|charge| self.claims.with(charge.id).is_none())
             .map(|charge| (Part::Charge(charge.id), Some(charge.total_price_cents)));
         let shares = decided.chain(alone).map(|(of, price)| Share {
             of,
@@ -426,54 +438,11 @@ impl Ledger {
 
     /// Which of these a claim or a charge is now. It is none when it is gone.
     fn place(&self, claim: Option<Uuid>, charge: Option<Uuid>, shares: &[Share]) -> Option<usize> {
-        let with_it = charge.and_then(|charge| self.claim_with(charge));
-        let last = |claim| Part::Claim(self.last_after(claim));
+        let with_it = charge.and_then(|charge| self.claims.with(charge));
+        let last = |claim| Part::Claim(self.claims.last_after(claim));
         let named = [claim.map(last), with_it.map(last), charge.map(Part::Charge)];
         let mut named = named.into_iter().flatten();
         named.find_map(|part| shares.iter().position(|share| share.of == part))
-    }
-
-    /// The claim that a charge is on now.
-    fn claim_with(&self, charge: Uuid) -> Option<Uuid> {
-        let lines = self.claim_lines.iter();
-        let lines = lines.filter(|line| line.charge_item_id == charge);
-        let of = |line: &ClaimLine| self.claims.iter().find(|claim| claim.id == line.claim_id);
-        let mut claims = lines.filter_map(of);
-        let claim = claims.find(|claim| self.counts(claim));
-        claim.map(|claim| claim.id)
-    }
-
-    /// Whether a claim still says what is owed. It does until it is void or there is another in its
-    /// place, also when it is marked for that already.
-    fn counts(&self, claim: &Claim) -> bool {
-        claim.status != ClaimStatus::Void && self.now(claim.id) == claim.id
-    }
-
-    /// The claim that has taken the place of this one, or this one.
-    fn now(&self, claim: Uuid) -> Uuid {
-        self.last(claim, |next| next.prior_claim_id)
-    }
-
-    /// The claim to the last insurer, beginning with this one.
-    fn last_after(&self, claim: Uuid) -> Uuid {
-        self.last(self.now(claim), |next| {
-            let first = next.secondary_of_id.filter(|_| self.counts(next));
-            first.map(|first| self.now(first))
-        })
-    }
-
-    /// The last of several claims, each of which says after which one it comes. A void one comes after
-    /// none.
-    fn last(&self, first: Uuid, after: impl Fn(&Claim) -> Option<Uuid>) -> Uuid {
-        let next = |claim: &Uuid| {
-            let mut claims = self.claims.iter();
-            let next =
-                claims.find(|next| next.status != ClaimStatus::Void && after(next) == Some(*claim));
-            next.map(|next| next.id)
-        };
-        // No more than there are claims, also when two wrongly name each other.
-        let claims = successors(Some(first), next).take(self.claims.len());
-        claims.last().unwrap_or(first)
     }
 }
 

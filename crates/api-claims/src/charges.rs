@@ -323,6 +323,23 @@ pub(crate) fn routes() -> Vec<Route> {
         )
         .id_is("Charge id (UUIDv7).")
         .says(409, WRONG_STATE),
+        Route::new(
+            Method::POST,
+            path::restore_charge("{id}"),
+            needs(CHARGES.write, restore),
+            About {
+                operation: "restoreCharge",
+                tag: CHARGES.tag,
+                summary: "Restore a voided charge.",
+                description: "A VOIDED charge becomes OPEN, and is the same charge as before. What was \
+                              paid for it is for it again, and a statement that asked for it does so \
+                              again. Whoever records a charge like it instead has a second service: it \
+                              waits for the next statement.",
+                answers: &[(200, "The restored charge.")],
+            },
+        )
+        .id_is("Charge id (UUIDv7).")
+        .says(409, WRONG_STATE),
     ]
 }
 
@@ -401,15 +418,31 @@ async fn void(
 ) -> Result<Json<ChargeAnswer>, Problem> {
     let charge = caller.hold::<ChargeItem>(id).await?;
     let to = ChargeItemStatus::Voided;
-    let next: &[_] = match charge.status {
-        ChargeItemStatus::Open | ChargeItemStatus::Billed => &[to],
-        ChargeItemStatus::Voided => &[],
-    };
-    transition("charge", charge.status, to, next)?;
+    transition("charge", charge.status, to, next(charge.status))?;
     let voided = json!({
         "status": to,
         "voidReason": void.void_reason,
         "voidedById": caller.user().await?,
     });
     Ok(Json(caller.update(charge, &voided).await?.into()))
+}
+
+/// Takes that back. It is the same charge as before, so what was paid for it and what a statement says about it is about it
+/// again. Another charge like it would be another service to both. Who had voided it is in the trail.
+async fn restore(caller: &mut Caller, Id(id): Id) -> Result<Json<ChargeAnswer>, Problem> {
+    let charge = caller.hold::<ChargeItem>(id).await?;
+    let to = ChargeItemStatus::Open;
+    transition("charge", charge.status, to, next(charge.status))?;
+    let charge = charge.emptying("voidReason").emptying("voidedById");
+    let restored = json!({ "status": to });
+    Ok(Json(caller.update(charge, &restored).await?.into()))
+}
+
+/// Where a charge can go from here. Whether it was billed before it was voided does not matter afterwards: a claim says
+/// which charges it is about, and nobody has billed one that is in no claim that stands.
+fn next(from: ChargeItemStatus) -> &'static [ChargeItemStatus] {
+    match from {
+        ChargeItemStatus::Open | ChargeItemStatus::Billed => &[ChargeItemStatus::Voided],
+        ChargeItemStatus::Voided => &[ChargeItemStatus::Open],
+    }
 }

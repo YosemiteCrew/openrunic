@@ -6,7 +6,10 @@ use openrunic_api_core::{PaymentAnswer, testing::Demo};
 use openrunic_api_payments::{path, statements::StatementAnswer};
 use openrunic_database::{
     Filter,
-    tables::financial::{ClaimStatusHistory, Payment, PaymentAllocation, Statement},
+    tables::{
+        financial::{ClaimStatusHistory, Payment, PaymentAllocation, Statement},
+        registration::Coverage,
+    },
 };
 use openrunic_schema::Instant;
 use serde_json::{Value, json};
@@ -14,9 +17,9 @@ use uuid::Uuid;
 
 use crate::{
     bills::{
-        CHARGE, CLAIM, another, both_charges, charged_late, figures, gets_back, is_changed,
-        is_claimed, is_corrected, is_decided, is_generated, is_given_up, is_reminded, is_voided,
-        made_before, one_of_each, pays, pays_apart, says,
+        CHARGE, CLAIM, a_day_with, another, both_charges, charged_late, figures, gets_back,
+        is_changed, is_claimed, is_corrected, is_decided, is_generated, is_given_up, is_recorded,
+        is_reminded, is_voided, made_before, one_of_each, pays, pays_apart, says,
     },
     support::{
         alter, becomes, claim_of, clinic_day, days_ago, entries, owed, paid_towards, row, stranger,
@@ -113,6 +116,39 @@ async fn an_older_bill_says_what_was_open_when_it_was_drafted_or_when_it_was_gen
         assert_eq!(figures(&demo, &bill).await, (some, 900), "{told}");
         gets_back(&demo, paid, path::refund_payment).await;
         assert_eq!(figures(&demo, &bill).await, (some + 600, 1_500), "{told}");
+    }
+}
+
+/// An earlier release generated a draft and left its balance as it was. So the bill is about what was there when it was drafted,
+/// unless that comes to something else by then and what is there when it is generated comes to the same again.
+#[tokio::test]
+async fn an_older_bill_can_be_about_what_was_there_when_it_was_drafted() {
+    // What was paid before it was generated and what came in by then, and what the bill says when so much is paid for one of
+    // these.
+    for (paid, came_in, (is_for_the_late_one, cents), says) in [
+        (1_000, 0, (false, 600), 900),
+        (0, 1_000, (true, 1_000), 2_500),
+        (1_000, 1_000, (false, 500), 2_000),
+    ] {
+        let demo = clinic_day().await;
+        let (like, charge) = twenty_five_dollars(&demo).await;
+        let bill = made_before(&demo, &like, json!({ "status": "DRAFT" })).await;
+        if paid > 0 {
+            pays_apart(&demo, &bill, CHARGE, charge, paid).await;
+        }
+        let mut pays_for = charge;
+        if came_in > 0 {
+            let late = charged_late(&demo, charge, came_in).await;
+            if is_for_the_late_one {
+                pays_for = late;
+            }
+        }
+        let now = Instant::now();
+        let generated = json!({ "status": "GENERATED", "generatedAt": now, "updatedAt": now });
+        alter::<Statement>(&demo, &Filter::default().is("id", bill.id), generated).await;
+        pays(&demo, &bill, CHARGE, &[(pays_for, cents)]).await;
+        let open = i64::from(2_500 - paid + came_in - cents);
+        assert_eq!(figures(&demo, &bill).await, (says, open));
     }
 }
 
@@ -257,6 +293,27 @@ async fn an_older_bill_knows_what_a_later_claim_is_about() {
     assert_eq!(says(&demo, bill.id).await, 2_700);
 }
 
+/// A claim for two services was made after an older bill. The practice gave up all of one of them and named the claim as well,
+/// and another program has taken that off. It is not off the other one.
+#[tokio::test]
+async fn an_older_bill_knows_for_which_service_on_a_later_claim_something_was_given_up() {
+    let demo = clinic_day().await;
+    let (about, [first, second]) = a_day_with(&demo, "2026-01-10", [500, 3_000]).await;
+    let bill = made_before(&demo, &about, json!({ "balanceCents": 3_500 })).await;
+    let claim = is_claimed(&demo, &[first, second]).await;
+    let part = json!({
+        "patientId": bill.patient_id, "claimId": claim, "chargeItemId": second,
+        "amountCents": 3_000, "adjustmentGroupCode": "CO",
+    });
+    let given_up = json!({ "source": "ADJUSTMENT", "settles": false, "allocations": [part] });
+    is_recorded(&demo, &paid_towards(&bill, second, 3_000, &given_up)).await;
+    let this = Filter::default().is("id", bill.id);
+    alter::<Statement>(&demo, &this, json!({ "balanceCents": 500 })).await;
+    becomes(&demo, claim, json!({ "status": "VOID" })).await;
+    pays(&demo, &bill, CHARGE, &[(first, 100)]).await;
+    assert_eq!(figures(&demo, &bill).await, (400, 400));
+}
+
 /// A claim about the second visit was made after the bill, and they have paid 4 dollars too much for it. Another program has
 /// taken these off what they owe for the first visit. So they are not there once more for a charge that comes in late.
 #[tokio::test]
@@ -278,8 +335,8 @@ async fn an_older_bill_knows_for_which_visit_too_much_was_paid() {
     assert_eq!(says(&demo, bill.id).await, 19_000);
 }
 
-/// Nobody owed anything for the claim yet when an earlier release made this bill about an older debt. The claim says by now
-/// what is for the patient, and only its history says that it did not then.
+/// Nobody owed anything for the claim yet when an earlier release made two of these bills. One asks for the copay, and the other
+/// one for an older debt. The claim says by now what is for the patient, and only its history says that it did not then.
 #[tokio::test]
 async fn an_older_bill_did_not_ask_for_what_was_decided_after_it() {
     let demo = clinic_day().await;
@@ -293,13 +350,18 @@ async fn an_older_bill_did_not_ask_for_what_was_decided_after_it() {
         .unwrap();
     let from_then = async |at: Instant, balance: i32| {
         let own = json!({
-            "id": Uuid::now_v7(), "balanceCents": balance, "createdAt": at, "generatedAt": at,
+            "id": Uuid::now_v7(), "balanceCents": balance, "createdAt": at, "updatedAt": at,
+            "generatedAt": at, "lastNoticeAt": null,
         });
         let bill = demo.insert::<Statement>(&with(json!(like), &own)).await;
         bill.unwrap()
     };
     let minutes = |at: Instant, minutes| Instant::from(*at + SignedDuration::from_mins(minutes));
-    let waiting = from_then(minutes(paid.occurred_at, -1), 1_200).await;
+    let waiting = minutes(paid.occurred_at, -1);
+    let its_plan = Filter::default().is("id", claim.coverage_id);
+    alter::<Coverage>(&demo, &its_plan, json!({ "copayCents": 1_200 })).await;
+    let copay = from_then(waiting, 1_200).await;
+    let debt = from_then(waiting, 1_300).await;
     let decided = from_then(paid.occurred_at, 5_000).await;
     // Before there was a claim, the whole price was for the patient.
     let charged = from_then(minutes(claim.created_at, -1), 18_600).await;
@@ -307,18 +369,18 @@ async fn an_older_bill_did_not_ask_for_what_was_decided_after_it() {
     let part = pays(&demo, &like, CLAIM, &[(claim.id, 1_000)]).await;
     let all = async || {
         let mut balances = Vec::new();
-        for bill in [&waiting, &decided, &charged] {
+        for bill in [&copay, &debt, &decided, &charged] {
             balances.push(says(&demo, bill.id).await);
         }
         balances
     };
-    assert_eq!(all().await, [1_200, 4_000, 2_800]);
+    assert_eq!(all().await, [200, 1_300, 4_000, 2_800]);
     let rest = pays(&demo, &like, CLAIM, &[(claim.id, 2_800)]).await;
-    assert_eq!(all().await, [1_200, 1_200, 0]);
+    assert_eq!(all().await, [0, 1_300, 1_200, 0]);
     for payment in [part, rest] {
         gets_back(&demo, payment, path::refund_payment).await;
     }
-    assert_eq!(all().await, [1_200, 5_000, 3_800]);
+    assert_eq!(all().await, [1_200, 1_300, 5_000, 3_800]);
 }
 
 /// A claim was still a draft when the bill was made. Nobody writes that down, only that it was sent later. So the bill did not

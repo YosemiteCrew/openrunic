@@ -577,6 +577,34 @@ async fn a_reason_has_the_room_that_the_note_leaves() {
     visitor.sees("$45.00 voided");
 }
 
+/// What is paid for a claim is for the whole visit, and names all that was done there. What is paid beside it for a charge has
+/// been named then, whichever of the two comes first. Without a claim each charge is named, also when it is the same service.
+#[tokio::test]
+async fn a_receipt_names_each_service_of_a_visit_once() {
+    const ALL: &str = "Giving a vaccine, Ear wax removal";
+    const EACH: &str = "Ear wax removal, Giving a vaccine, Giving a vaccine";
+    for (on_a_claim, says) in [(Some(0), ALL), (Some(1), ALL), (None, EACH)] {
+        let office = office().await;
+        let statement = office.statement(3_300).await;
+        let charges = office.charges_more_since(&statement).await;
+        if let Some(place) = on_a_claim {
+            let claim = office.claims(charges[place]).await;
+            office.decides(claim, [8_300, 1_000][place]).await;
+        } else {
+            office.gives_a_vaccine_too(charges[0], 500).await;
+        }
+        let open = if on_a_claim.is_some() { 48 } else { 53 };
+        let mut visitor = office.at(PAYMENTS).await;
+        visitor.choose("Patient", "Fakeley, Syntheta $33.00");
+        visitor.leave("Patient").await;
+        visitor.fill("Amount", &open.to_string());
+        visitor.press("Allocate oldest first").await;
+        visitor.press("Take payment").await;
+        let receipt = format!("Applied 11 Jun 2026 {says} {open}.00 US dollars Void");
+        visitor.find(Role::Dialog).says(&receipt);
+    }
+}
+
 /// Otherwise nobody could take the payment back, because the API has room for one note.
 #[tokio::test]
 async fn a_long_note_from_before_makes_room_for_the_reason() {

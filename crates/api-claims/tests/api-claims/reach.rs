@@ -119,6 +119,7 @@ async fn about_her(office: &Office) -> Vec<Wish> {
             path::void_charge(charge),
             json!({ "voidReason": "Mine" }),
         ),
+        act(NO_CHARGE, path::restore_charge(charge), json!({})),
         see(NO_PATIENT, of_hers(path::CLAIMS)),
         see(NO_CLAIM, path::claim(draft)),
         see(NO_CLAIM, path::claim_lines(draft)),
@@ -374,6 +375,7 @@ async fn a_charge_is_there_for_those_who_work_where_it_was_made() {
             path::void_charge(office.charge),
             json!({ "voidReason": "Mine" }),
         ),
+        act(NO_GRANT, path::restore_charge(office.charge), json!({})),
         act(NO_GRANT, path::CHARGES.to_owned(), office.new_charge()),
     ] {
         let at = format!("{} {}", wish.method, wish.address);

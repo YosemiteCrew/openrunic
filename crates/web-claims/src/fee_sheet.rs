@@ -99,7 +99,7 @@ impl FeeSheet {
                 .into_iter()
                 .find(|person| person.id == encounter.provider_id),
             appointment: kind,
-            charges: without_restored(charges),
+            charges,
             diagnoses,
             coverage: first_covering(coverages, &encounter),
             collected: known(collected(visit, &encounter).await)?,
@@ -231,28 +231,6 @@ pub(crate) struct Finding {
 
 pub(crate) fn is_removed(charge: &ChargeAnswer) -> bool {
     charge.status == ChargeItemStatus::Voided
-}
-
-/// Leaves out what was removed and is back. The API never takes a removal back, so restoring makes a new charge like the
-/// old one, and two rows would say that the service was given twice.
-fn without_restored(charges: Vec<ChargeAnswer>) -> Vec<ChargeAnswer> {
-    let mut back = BTreeSet::new();
-    let mut gone = BTreeSet::new();
-    for removed in charges.iter().filter(|charge| is_removed(charge)) {
-        let is_same = |later: &&ChargeAnswer| {
-            later.id != removed.id
-                && later.code == removed.code
-                && later.created_at >= removed.updated_at
-                && !back.contains(&later.id)
-        };
-        if let Some(later) = charges.iter().find(is_same) {
-            back.insert(later.id);
-            gone.insert(removed.id);
-        }
-    }
-    let mut charges = charges;
-    charges.retain(|charge| !gone.contains(&charge.id));
-    charges
 }
 
 fn first_covering(

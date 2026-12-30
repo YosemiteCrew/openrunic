@@ -16,6 +16,7 @@ it, and what the payer says it paid.
 | `GET /bff/v0/charges/{id}`               | Reads one                                         | `charge.read`    |
 | `PATCH /bff/v0/charges/{id}`             | Corrects one                                      | `charge.write`   |
 | `POST /bff/v0/charges/{id}/void`         | Takes it off again, with a reason                 | `charge.write`   |
+| `POST /bff/v0/charges/{id}/restore`      | Takes that back                                   | `charge.write`   |
 | `GET /bff/v0/claims`                     | The claims, the one that has waited longest first | `claim.read`     |
 | `POST /bff/v0/claims`                    | Records a claim with its lines                    | `claim.write`    |
 | `GET /bff/v0/claims/{id}`                | Reads one                                         | `claim.read`     |
@@ -44,6 +45,9 @@ Payments that patients make, statements and collections are in
   be connected.
 - **A policy that was entered by mistake is not answered about.** To say that it does not cover the day would
   mean that somebody had looked at it.
+- **A charge that was voided by mistake is restored, and not recorded once more.** Payments, claims and statements name
+  the charge. So only the same one has what was paid for it and is on the statement as before, and another one like it
+  is another service. It is OPEN afterwards, also when it was BILLED before: its claims say whether it was billed.
 - **A claim that is a draft here is checked before it is submitted.** So SUBMITTED means that somebody has looked at it.
   Whoever records a claim that began somewhere else says themselves how far it is.
 - **There is one way from one state of a claim to the next,** for a button and for a message from a payer. A

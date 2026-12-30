@@ -52,7 +52,7 @@ impl Column {
                 let id = "01920000-0000-7000-8000-000000000001";
                 let share = json!({ "cents": 2_500, "takenOffCents": 400 });
                 let visit = json!({
-                    "shares": { id: share }, "paid": [id], "paidForOthers": [id], "charges": [id],
+                    "shares": { id: share }, "paid": [id], "forOthers": [id],
                 });
                 json!({
                     "balanceCents": 1_300, "visits": { id: visit },

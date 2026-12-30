@@ -13,7 +13,9 @@ use openrunic_schema::Instant;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::support::{Step, alter, becomes, line, lines, paid_towards, row, with};
+use crate::support::{
+    Step, alter, becomes, line, lines, paid_towards, row, twenty_five_dollars, with,
+};
 
 /// What a bill says.
 pub async fn says(demo: &Demo, bill: Uuid) -> i32 {
@@ -172,15 +174,39 @@ pub async fn is_voided(demo: &Demo, charge: Uuid) {
     is_changed(demo, charge, json!({ "status": "VOIDED" })).await;
 }
 
-/// Corrects the price of a charge: in its place, or by taking it off and entering another one, as on the fee sheet.
-pub async fn has_price(demo: &Demo, charge: Uuid, cents: i32, is_replaced: bool) -> Uuid {
-    if is_replaced {
-        is_voided(demo, charge).await;
-        charged_late(demo, charge, cents).await
-    } else {
-        is_changed(demo, charge, json!({ "totalPriceCents": cents })).await;
-        charge
+/// Takes that back. It is the same charge as before.
+pub async fn is_restored(demo: &Demo, charge: Uuid) {
+    is_changed(demo, charge, json!({ "status": "OPEN" })).await;
+}
+
+/// Corrects the price of a charge in its place.
+pub async fn has_price(demo: &Demo, charge: Uuid, cents: i32) {
+    is_changed(demo, charge, json!({ "totalPriceCents": cents })).await;
+}
+
+/// A visit on this day with a service for each of these prices, and nothing else. It comes with what a bill about that day
+/// alone looks like, which nobody has made yet.
+pub async fn a_day_with<const N: usize>(
+    demo: &Demo,
+    day: &str,
+    prices: [i32; N],
+) -> (Statement, [Uuid; N]) {
+    let (like, charge) = twenty_five_dollars(demo).await;
+    let theirs: ChargeItem = row(demo, charge).await;
+    let visit = another_visit(demo, theirs.encounter_id).await;
+    let mut charges = [Uuid::nil(); N];
+    for (one, cents) in charges.iter_mut().zip(prices) {
+        *one = charged_late(demo, charge, cents).await;
+        is_changed(
+            demo,
+            *one,
+            json!({ "encounterId": visit, "serviceDate": day }),
+        )
+        .await;
     }
+    let of_that_day = json!({ "periodStart": day, "periodEnd": day });
+    let about = serde_json::from_value(with(json!(like), &of_that_day)).unwrap();
+    (about, charges)
 }
 
 /// The two charges that are open on the only visit of a bill.

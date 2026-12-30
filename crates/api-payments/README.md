@@ -72,7 +72,8 @@ let found: Page<StatementAnswer> = /* what the server answers to GET address */;
   one with `settles` gets both in one step or neither. The balance then says what the patient owes for the
   visits of the statement, without what is still open of anything that came in after it, because nobody told
   them about that. So whoever pays for what the letter asked for has paid the letter, whatever else is open
-  by then, and nobody is asked again for what was cancelled and paid back. Visits at every site count, also
+  by then, and nobody is asked again for what was cancelled and paid back. What the letter asked for and what
+  waits for an insurer by now stays in the balance until that has decided. Visits at every site count, also
   at one that is closed to whoever takes the payment: the patient owes the same whoever is at the desk, and
   nobody is shown those visits. A payment is about the statements that asked for a visit it is for, whatever
   has become of that visit. A draft among them moves too, and one that was given up stays as it is. One in
@@ -80,20 +81,30 @@ let found: Page<StatementAnswer> = /* what the server answers to GET address */;
   because it never counted the payment.
 - **A statement keeps what it asked for,** for every claim and every charge, and which payments had come by
   then. The balance follows from that and from what is owed now, so it is the same in whatever order things
-  happen. What else was in the balance stays there, such as an older debt, or a part that the patient was let off.
+  happen.
+- **A balance can say more than the visits in its period come to.** When that is just what was still open from
+  before the first day, the statement is about those visits as well. When it is the copay of a claim that waits for
+  its insurer, as the patient's coverage has it, that is a part of what the claim leaves to them in the end. What
+  anything else is for is not known here, such as a debt from another program. That stays in the balance until
+  somebody corrects it.
+- **A balance can say less.** Then the patient was let off the rest. What comes off the visits after that, such as
+  with the decision of an insurer, was a part of it, as far as it goes.
 - **Whoever says the balance that a statement has already says nothing new about what it is for,** and neither
-  does a reminder, as long as what it asked for still comes to that balance. When it does not and what is there now
-  does, the statement asks for that. So a wrong code can be corrected before a draft goes out.
-- **A service that is entered again takes the place of the one that was voided.** It is the same service on the
-  same visit, by its code, and it came in after the patient was told. The fee sheet restores what was removed in
-  that way. However often it is entered, all of it together counts up to what they were told about whatever was voided
-  of it, like a price that is corrected in place. A charge does not say which other one it replaces, so nothing else
-  counts as that: any other service that comes in late is new to the patient and waits for the next statement,
-  whatever was voided. So a wrong code is best corrected in place, with `PATCH`.
-- **What was on one claim stays together** when the claim is voided, also when it goes out on several, if the
-  patient was told about the claim. Nobody can tell which part of that was for which charge. What they paid for any
-  other claim pays first for those services on it that the statement asks for, and then for the rest of them. In the same
-  way a payment for a late service that was entered again as several is for all of these.
+  does a reminder, as long as what is left of that comes to that balance. When it does not and what is there now
+  explains the balance as well as that did, the statement asks for what is there now. So a wrong code can be corrected
+  before a draft goes out. Either way what was voided by then is no part of it any more, and when it is restored after
+  that it waits for the next statement.
+- **A charge is the service that the patient was told about, and no other one takes its place.** One that was voided by
+  mistake and is restored is on the statement as before, and what was paid for it is for it again. One whose code or
+  price was wrong is corrected in place, with `PATCH`, and counts up to what they were told. Every other charge is
+  another service, also with the same code on the same visit: only those who were there know whether it was given
+  twice. So it is new to the patient and waits for the next statement, whatever was voided. Whoever has removed a
+  charge by mistake restores it (`POST /bff/v0/charges/{id}/restore`), as the fee sheet does, and does not record it
+  once more.
+- **What was on one claim stays together** when the claim is voided or another takes its place, also when it goes out
+  on several, if the patient was told about the claim. Nobody can tell which part of that was for which charge. What
+  they paid for any other claim pays first what the statement asks for of each service on it, then what the same
+  costs more by now, and then what is new to them.
 - **The open parts of a line are in the order in which they are paid.** First comes what the statement asks for,
   and then what has come in since. Something that costs more by now can be there twice. `askedForCents` says how much
   of a line the statement asks for. A payment for several visits pays that on each of them before anything else. So
@@ -109,10 +120,12 @@ let found: Page<StatementAnswer> = /* what the server answers to GET address */;
 - **Nobody is asked twice for the same money.** What a patient paid for a claim or a charge that is gone
   by now has paid for the rest of that visit, and too much for one charge is there for the others. An
   insurer gets back what it paid for a claim that is void, so that counts for nothing.
-- **Nobody gets back more for something than they have paid for it.** What is more than that had been paid for
-  something else, so it is owed again for the first thing that the statement asked for.
-- **What the practice has given up stays off the balance** when the charge or the claim is voided, although the lines
-  ask for it again. When it is given up once more for what is in the place of that one, only the larger amount counts.
+- **Nobody gets back more for something that has come in since than they have paid for it.** What is more than that had
+  been paid for something else, so it is owed again for the first thing that the statement asked for.
+- **What the practice has given up on a claim stays off the balance** when the claim is voided, although the lines ask
+  for it again. It is divided over what was on that claim, and takes no more off any of it than the patient was told.
+  When it is given up once more for one of these, that is once. What was given up on a claim that was void before the
+  statement never comes off it, because the balance goes on without that.
 - **The lines leave out visits at a site that the reader has no grant for,** like every list. So they can
   come to less than the balance. A visit of which every charge was voided is not there either, nor is one
   that was cancelled or entered in error, and what was paid for it has to be given back.

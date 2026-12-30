@@ -22,7 +22,7 @@ use crate::{
     bills::{
         CHARGE, CLAIM, also_done, another, another_visit, charged_late, figures, gets_back,
         is_changed, is_corrected, is_decided, is_from_now, is_generated, is_gone, is_recorded,
-        is_reminded, is_voided, made_before, pays, pays_apart, says,
+        is_reminded, is_voided, made_before, one_of_each, pays, pays_apart, says,
     },
     support::{
         alter, becomes, biller_at, charges_of, claim_of, clinic_day, days_ago, line, lines, owed,
@@ -379,21 +379,30 @@ async fn a_bill_that_goes_out_asks_for_what_is_on_it_by_then() {
 }
 
 /// The days that a bill is about can be corrected without a word about its balance. It asks for the visits of these days
-/// from then on, and for whatever it says besides them.
+/// from then on, and for whatever it says besides them. What it says besides them can be for what was open before, but not for
+/// a visit that comes after its last day.
 #[tokio::test]
 async fn a_bill_about_other_days_is_about_other_visits() {
-    let demo = clinic_day().await;
-    let bill = owed(&demo, 31_000).await;
-    is_from_now(&demo, &bill).await;
-    let visits = lines(&demo.signed_in_as("biller"), bill.id).await;
-    let [first, second] = [0, 1].map(|place| visits[place].open[0].charge_item_id.unwrap());
-    let from_the_second = json!({ "periodStart": bill.period_end });
-    is_corrected(&demo, &bill, from_the_second).await;
-    assert_eq!(figures(&demo, &bill).await, (31_000, 9_600));
-    pays(&demo, &bill, CHARGE, &[(first, 21_400)]).await;
-    assert_eq!(figures(&demo, &bill).await, (31_000, 9_600));
-    pays(&demo, &bill, CHARGE, &[(second, 9_600)]).await;
-    assert_eq!(figures(&demo, &bill).await, (21_400, 0));
+    for is_later in [false, true] {
+        let demo = clinic_day().await;
+        let bill = owed(&demo, 31_000).await;
+        is_from_now(&demo, &bill).await;
+        let [first, second] = one_of_each(&demo, &bill).await;
+        let days = if is_later {
+            json!({ "periodStart": bill.period_end })
+        } else {
+            json!({ "periodEnd": bill.period_start })
+        };
+        is_corrected(&demo, &bill, days).await;
+        let of_the_second = if is_later { 9_600 } else { 0 };
+        let open = 21_400 + of_the_second;
+        assert_eq!(figures(&demo, &bill).await, (31_000, open));
+        pays(&demo, &bill, CHARGE, &[(second, 9_600)]).await;
+        let left = if is_later { 21_400 } else { 31_000 };
+        assert_eq!(figures(&demo, &bill).await, (left, 21_400));
+        pays(&demo, &bill, CHARGE, &[(first, 21_400)]).await;
+        assert_eq!(figures(&demo, &bill).await, (left - 21_400, 0));
+    }
 }
 
 /// The practice has corrected a bill by hand, so it asks for less than its visits come to, or for an older debt as well. No

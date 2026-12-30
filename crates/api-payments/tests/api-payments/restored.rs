@@ -2,6 +2,7 @@
 //! and so is the statement. Everything else that comes in is new to them, also the same service once more.
 
 use openrunic_api_payments::path;
+use openrunic_database::tables::financial::Statement;
 use serde_json::json;
 
 use crate::{
@@ -10,7 +11,7 @@ use crate::{
         has_price, insurer_pays, is_claimed, is_corrected, is_decided, is_from_now, is_given_up,
         is_reminded, is_restored, is_voided, pays,
     },
-    support::{Step, becomes, clinic_day, days_ago, owed, twenty_five_dollars},
+    support::{Step, becomes, clinic_day, days_ago, owed, row, twenty_five_dollars},
 };
 
 /// Another service comes in late, before the one is taken off or after that. It was never on the bill, so nobody is asked for
@@ -208,13 +209,24 @@ async fn a_service_from_a_claim_counts_with_the_others_when_it_is_restored() {
 /// then. Without a reminder the bill asks for it again.
 #[tokio::test]
 async fn a_service_that_is_restored_after_a_reminder_waits_for_the_next_bill() {
-    for how in ["reminder", "said again", "nothing"] {
+    for (how, is_paid_first) in [
+        ("reminder", false),
+        ("reminder", true),
+        ("said again", false),
+        ("nothing", false),
+    ] {
         let demo = clinic_day().await;
         let like = owed(&demo, 7_500).await;
         let is_due = json!({ "dunningCycle": 1, "lastNoticeAt": days_ago(90) });
-        let bill = another(&demo, &like, 7_500, is_due).await;
-        let [stays, goes] = both_charges(&demo, &bill).await;
-        let paid = pays(&demo, &bill, CHARGE, &[(goes, 1_000)]).await;
+        let [stays, goes] = both_charges(&demo, &like).await;
+        let pays_for_it = async || pays(&demo, &like, CHARGE, &[(goes, 1_000)]).await;
+        let (bill, paid) = if is_paid_first {
+            let paid = pays_for_it().await;
+            (another(&demo, &like, 6_500, is_due).await, paid)
+        } else {
+            let bill = another(&demo, &like, 7_500, is_due).await;
+            (bill, pays_for_it().await)
+        };
         is_voided(&demo, goes).await;
         pays(&demo, &bill, CHARGE, &[(stays, 100)]).await;
         assert_eq!(figures(&demo, &bill).await, (4_200, 4_200));
@@ -223,6 +235,9 @@ async fn a_service_that_is_restored_after_a_reminder_waits_for_the_next_bill() {
             "said again" => is_corrected(&demo, &bill, json!({ "balanceCents": 4_200 })).await,
             _ => {}
         }
+        let asked = row::<Statement>(&demo, bill.id).await.asked.unwrap();
+        let mut visits = asked.visits.values();
+        assert!(visits.all(|visit| visit.paid.is_disjoint(&visit.for_others)));
 
         is_restored(&demo, goes).await;
         assert_eq!(figures(&demo, &bill).await, (4_200, 6_400), "{how}");

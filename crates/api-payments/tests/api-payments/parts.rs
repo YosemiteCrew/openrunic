@@ -35,7 +35,7 @@ async fn open(demo: &Demo, bill: &Statement) -> Vec<(&'static str, Uuid, i64)> {
 }
 
 /// Pays so much for the visit, as the desk does: for one thing after the other, and for none of them more than is open on it.
-async fn takes(demo: &Demo, bill: &Statement, cents: i32) {
+pub async fn takes(demo: &Demo, bill: &Statement, cents: i32) {
     let mut left = cents;
     let mut parts: Vec<Value> = Vec::new();
     for (what, id, open) in open(demo, bill).await {
@@ -158,6 +158,23 @@ async fn what_was_paid_for_a_claim_is_off_the_first_service_on_it() {
     assert_eq!(open(&demo, &bill).await, parts);
     takes(&demo, &bill, 1_100).await;
     assert_eq!(figures(&demo, &bill).await, (0, 500));
+}
+
+/// They paid for a claim that came in late, and it is voided. One of the services on it is on the bill and costs more by now. That
+/// is paid before the other one, about which nobody told them anything.
+#[tokio::test]
+async fn what_a_service_costs_more_by_now_is_paid_before_a_new_one() {
+    let demo = clinic_day().await;
+    let (about, [told]) = a_day_with(&demo, "2026-01-10", [2_500]).await;
+    let bill = another(&demo, &about, 2_500, json!({})).await;
+    has_price(&demo, told, 3_000).await;
+    let late = charged_late(&demo, told, 2_000).await;
+    let claim = is_claimed(&demo, &[told, late]).await;
+    is_decided(&demo, claim, 5_000).await;
+    pays(&demo, &bill, CLAIM, &[(claim, 2_700)]).await;
+    becomes(&demo, claim, json!({ "status": "VOID" })).await;
+    let parts = [(CHARGE, told, 300), (CHARGE, late, 2_000)];
+    assert_eq!(open(&demo, &bill).await, parts);
 }
 
 /// A claim for two services is voided, and both cost less by now. They pay more for the first one than that, and what is left

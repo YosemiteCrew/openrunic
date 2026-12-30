@@ -976,44 +976,99 @@ async fn two_statements_can_ask_for_different_services_of_one_visit() {
     }
 }
 
-/// Somebody has paid 5 dollars too much for one service of a visit, and that is there for the others. Two statements ask for a
-/// different one each. Together they do not ask for more than there is.
-#[tokio::test]
-async fn nobody_is_asked_for_more_than_is_open_on_a_visit() {
+/// Two statements about the same visits. They ask for 200 of the 214 dollars that are open on the first visit. The API says how
+/// many dollars are open on the second one, for which charges, and how many cents of that each statement asks for. The page
+/// says how much nobody has asked for yet. That is paid last, and no visit gets more than is open on it. When all of it is paid,
+/// this says what each charge of the second visit gets.
+async fn paid_for_each<const N: usize>(
+    [open, new]: [i64; 2],
+    asked: [(i64, [(&str, i64); N]); 2],
+) -> Vec<(String, i64)> {
     let office = office().await;
     let first = office.statement(31_000).await;
     let lines = office.demo.signed_in_as("biller");
     let lines = lines.get(&path::statement_lines(first.id)).await;
     let mut lines: Value = lines.json().unwrap();
     let another = another(&office, &first, 31_000).await;
-    let [one, other] = [1, 2].map(|end| format!("019f7285-0000-7000-8000-00000000000{end}"));
-    for (statement, [asked_for, new]) in [(first.id, [&one, &other]), (another.id, [&other, &one])]
-    {
-        let open = [(asked_for, 1_000), (new, 500)];
-        let open = open.map(|(charge, cents)| {
+    lines["data"][0]["askedForCents"] = json!(20_000);
+    for (statement, (asked_for, open_for)) in [first.id, another.id].into_iter().zip(asked) {
+        let open_for = open_for.map(|(charge, cents)| {
             json!({ "claimId": null, "chargeItemId": charge, "outstandingCents": cents })
         });
         let line = &mut lines["data"][1];
-        line["outstandingCents"] = json!(1_500);
-        line["askedForCents"] = json!(1_000);
-        line["open"] = json!(open);
+        line["outstandingCents"] = json!(open * 100);
+        line["askedForCents"] = json!(asked_for);
+        line["open"] = json!(open_for.as_slice());
         let path = path::statement_lines(statement);
         office.api.answers("GET", &path, &lines);
     }
     let mut visitor = office.at(PAYMENTS).await;
-    visitor.does_not_see("is not on the statement");
-    visitor.fill("Amount", "229");
-    visitor.press(OLDEST).await;
-    assert_eq!(allocated(&visitor), ["214", "15"]);
+    let words = "is not on the statement yet";
+    let new_on_each = [14, new].into_iter().filter(|new| *new > 0);
+    let new_on_each: Vec<_> = new_on_each.collect();
+    assert_eq!(visitor.text().matches(words).count(), new_on_each.len());
+    for new in new_on_each {
+        visitor.sees(&format!("${new}.00 {words}"));
+    }
+
+    let asked_for = open - new;
+    for (amount, expected) in [
+        (1_000, [214, open]),
+        (207 + asked_for, [207, asked_for]),
+        (214 + open, [214, open]),
+    ] {
+        visitor.fill("Amount", &amount.to_string());
+        visitor.press(OLDEST).await;
+        assert_eq!(
+            allocated(&visitor),
+            expected.map(|dollars| dollars.to_string())
+        );
+    }
 
     visitor.press(TAKE).await;
     let sent = office.api.took("POST", path::PAYMENTS).json();
-    let applied = sent["allocations"].as_array().unwrap();
-    let applied = applied
-        .iter()
-        .map(|part| (&part["chargeItemId"], &part["amountCents"]));
-    let expected = [(&json!(one), &json!(1_000)), (&json!(other), &json!(500))];
-    assert_eq!(applied.skip(1).collect::<Vec<_>>(), expected);
+    let applied = sent["allocations"].as_array().unwrap().iter().skip(1);
+    let applied = applied.map(|part| {
+        let charge = part["chargeItemId"].as_str().unwrap();
+        (charge.to_owned(), part["amountCents"].as_i64().unwrap())
+    });
+    applied.collect()
+}
+
+const ONE: &str = "019f7285-0000-7000-8000-000000000001";
+const OTHER: &str = "019f7285-0000-7000-8000-000000000002";
+
+/// Somebody has paid 5 dollars too much for one service of a visit, and that is there for the others. Two statements ask for a
+/// different one each. Together they do not ask for more than there is.
+#[tokio::test]
+async fn nobody_is_asked_for_more_than_is_open_on_a_visit() {
+    let first = (1_000, [(ONE, 1_000), (OTHER, 500)]);
+    let second = (1_000, [(OTHER, 1_000), (ONE, 500)]);
+    let paid = paid_for_each([15, 0], [first, second]).await;
+    assert_eq!(paid, [(ONE.to_owned(), 1_000), (OTHER.to_owned(), 500)]);
+}
+
+/// One service costs more than what the first statement asks for. The second one asks for more of it, and nobody has asked for the
+/// rest or for the other service yet. Whoever pays all of it pays for both, and nothing twice.
+#[tokio::test]
+async fn no_service_gets_more_than_is_open_on_it() {
+    let open = [(ONE, 1_700), (OTHER, 500), (ONE, 300)];
+    let (first, second) = ((1_000, open), (1_500, open));
+    for both in [[first, second], [second, first]] {
+        let paid = paid_for_each([25, 10], both).await;
+        assert_eq!(paid, [(ONE.to_owned(), 2_000), (OTHER.to_owned(), 500)]);
+    }
+}
+
+/// They have paid too much for a third service, and each statement takes that off what it asks for itself. So the two can name
+/// different services as the one that is still open. What either of them asks for is asked for.
+#[tokio::test]
+async fn two_statements_can_name_different_services_as_open() {
+    let (first, second) = ((0, [(OTHER, 500)]), (500, [(ONE, 500)]));
+    for both in [[first, second], [second, first]] {
+        let paid = paid_for_each([5, 0], both).await;
+        assert_eq!(paid, [(ONE.to_owned(), 500)]);
+    }
 }
 
 /// Somebody whose statement comes to nothing owes nothing.

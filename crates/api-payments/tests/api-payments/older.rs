@@ -132,7 +132,8 @@ async fn an_older_bill_can_be_about_what_was_there_when_it_was_drafted() {
     ] {
         let demo = clinic_day().await;
         let (like, charge) = twenty_five_dollars(&demo).await;
-        let bill = made_before(&demo, &like, json!({ "status": "DRAFT" })).await;
+        let draft = json!({ "status": "DRAFT", "lastNoticeAt": null });
+        let bill = made_before(&demo, &like, draft).await;
         if paid > 0 {
             pays_apart(&demo, &bill, CHARGE, charge, paid).await;
         }

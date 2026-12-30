@@ -6,8 +6,9 @@ use openrunic_api_core::{
 };
 use openrunic_database::{
     Filter, Order,
-    audit::{GENESIS, verify},
+    audit::{Entry, GENESIS, Outcome, verify},
     tables::{
+        Table,
         care::CareTeam,
         clinical::Encounter,
         financial::{ChargeItem, Payment, PaymentAllocation},
@@ -172,6 +173,30 @@ async fn the_trail_says_what_has_become_of_an_account() {
         let answer = clinician.patch(&address, &change).await;
         assert_eq!(answer.status, 200, "{answer}");
     }
+
+    // An entry that says nothing more, or names a status that this version does not have, is about no move it knows.
+    let practice = demo.open().await.unwrap();
+    for metadata in [None, Some(json!({ "statusFrom": "FORGOTTEN" }))] {
+        let entry = Entry {
+            actor_type: "system".to_owned(),
+            actor_id: "a-test".to_owned(),
+            actor_display: None,
+            action: "charge.updated".to_owned(),
+            target_type: ChargeItem::NAME.to_owned(),
+            target_id: Some(charge.to_string()),
+            patient_id: Some(patient),
+            encounter_id: None,
+            facility_id: None,
+            purpose_of_use: None,
+            breakglass: false,
+            outcome: Outcome::Success,
+            source_ip: None,
+            user_agent: None,
+            metadata: metadata.and_then(|metadata| metadata.as_object().cloned()),
+        };
+        practice.record([&entry]).await.unwrap();
+    }
+    practice.commit().await.unwrap();
 
     let charges = json!([[charge, "OPEN"], [charge, "BILLED"]]);
     let paid = json!([[payments[0], "POSTED"]]);

@@ -30,7 +30,11 @@ use openrunic_api_core::{
 use openrunic_database::{Database, testing};
 use openrunic_schema::Instant;
 use serde_json::{Value, json};
-use tokio::{net::TcpListener, time};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpListener,
+    time,
+};
 use uuid::Uuid;
 
 use crate::tables::{told, with};
@@ -715,6 +719,27 @@ async fn a_provider_that_does_not_answer_is_not_the_fault_of_whoever_signs_in() 
         reason.to_lowercase().contains("connection refused"),
         "{reason}"
     );
+
+    // Half a list is none, also when it was on its way already.
+    let hangs_up = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let address = format!("http://{}/keys", hangs_up.local_addr().unwrap());
+    tokio::spawn(async move {
+        let (mut stream, _) = hangs_up.accept().await.unwrap();
+        assert_ne!(stream.read(&mut [0; 1024]).await.unwrap(), 0);
+        let half = b"HTTP/1.1 200 OK\r\ncontent-length: 1000\r\n\r\n{ \"keys\": [";
+        stream.write_all(half).await.unwrap();
+    });
+    let sign_in = Provider {
+        address: address.clone(),
+        asked: Arc::default(),
+        says: Arc::default(),
+    }
+    .sign_in();
+    let reason = why(&sign_in).await;
+    assert!(
+        reason.starts_with(&format!("JWKS request to {address} failed: ")),
+        "{reason}"
+    );
 }
 
 #[tokio::test]
@@ -765,6 +790,13 @@ async fn a_provider_that_does_not_answer_is_asked_once_for_all_who_are_waiting()
     provider.publishes(&[signer.published("first")]);
     assert!(who(&sign_in, &token).await.is_some());
     assert_eq!(provider.asked(), 2);
+
+    // That there is no such key is one, for both who asked for it.
+    later(10).await;
+    let other = signer.token("RS256", "second", &claims(json!({})));
+    let ask = || who(&sign_in, &other);
+    assert_eq!(tokio::join!(ask(), ask()), (None, None));
+    assert_eq!(provider.asked(), 3);
 }
 
 async fn whoever(caller: &mut Caller) -> Result<Json<Value>, Problem> {

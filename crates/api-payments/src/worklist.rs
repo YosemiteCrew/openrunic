@@ -170,8 +170,8 @@ pub(crate) fn route() -> Route {
             tag: "statements",
             summary: "What needs chasing today.",
             description: "Outstanding balances with their ageing bucket and what the practice policy \
-                says to do with each, oldest debt first. The action is computed on read, so it is \
-                never stale against a payment that has landed.",
+                says to do with each, oldest debt first. The action is worked out on read from what each \
+                statement says by then. A payment changes that when it is recorded with `settles`.",
             answers: &[(200, "The worklist.")],
         },
     )

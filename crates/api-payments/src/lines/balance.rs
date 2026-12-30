@@ -120,30 +120,94 @@ impl Owed {
 
     /// Brings those up to date that asked for a visit that these parts of a payment are for.
     ///
-    /// One in another currency than the payment is refused: nobody here knows how much of its balance that would be.
+    /// One in another currency than the payment is refused: nobody here knows how much of its balance that would be. What an
+    /// older one asked for is kept, also when the payment is not for that. Finding it out means reading the account several
+    /// times, and less can be known about it with every change.
     pub(crate) async fn settle(
         self,
         caller: &mut Caller,
         currency: &str,
         parts: &[PaymentAllocation],
     ) -> Result<(), Problem> {
-        for (statement, mut asked) in self.0 {
-            if !is_for(caller, parts, asked.visits.keys()).await? {
-                continue;
+        for (statement, asked) in self.0 {
+            let mut balance = asked.balance_cents;
+            if is_for(caller, parts, asked.visits.keys()).await? {
+                let asks_for = &statement.currency;
+                if !asks_for.eq_ignore_ascii_case(currency) {
+                    return Err(Problem::conflict(format!(
+                        "A payment in {currency} cannot settle a statement in {asks_for}."
+                    )));
+                }
+                balance = left(caller, &statement, &asked).await?;
             }
-            let asks_for = &statement.currency;
-            if !asks_for.eq_ignore_ascii_case(currency) {
-                return Err(Problem::conflict(format!(
-                    "A payment in {currency} cannot settle a statement in {asks_for}."
-                )));
-            }
-            let scope = Scope::from(&*statement).and(&asked);
-            let balance = Ledger::whole(caller, &scope).await?.left(&asked);
-            // What an older one asked for has to be kept here as well.
             if balance != asked.balance_cents || statement.asked_for().is_none() {
-                asked.balance_cents = balance;
-                let settled = json!({ "balanceCents": balance, "asked": asked });
-                caller.update(statement, &settled).await?;
+                says(caller, statement, asked, balance).await?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// What is left by now of what this statement asked for.
+async fn left(caller: &mut Caller, statement: &Statement, asked: &Asked) -> Result<i64, Problem> {
+    let scope = Scope::from(statement).and(asked);
+    Ok(Ledger::whole(caller, &scope).await?.left(asked))
+}
+
+/// Has it say this balance about the same.
+async fn says(
+    caller: &mut Caller,
+    statement: Held<Statement>,
+    mut asked: Asked,
+    balance: i64,
+) -> Result<(), Problem> {
+    asked.balance_cents = balance;
+    let settled = json!({ "balanceCents": balance, "asked": asked });
+    caller.update(statement, &settled).await?;
+    Ok(())
+}
+
+/// Statements that say just what the patient owes by now for what they asked for.
+///
+/// When a payment comes in while a charge is voided, or costs less, the balance goes on without that. If it was a mistake and
+/// is taken back, the statement has to ask for it again. The next payment would see to that. But none may come, because
+/// nobody is reminded of a statement on which nothing is left to pay.
+pub struct UpToDate(Vec<(Held<Statement>, Asked)>);
+
+impl UpToDate {
+    /// Those that asked for this visit. It has to be asked for before a charge on it changes.
+    ///
+    /// # Errors
+    ///
+    /// 404 when whoever is asking has nothing to do with the patient.
+    pub async fn about(caller: &mut Caller, patient: Uuid, visit: Uuid) -> Result<Self, Problem> {
+        let theirs = Filter::default()
+            .is("patientId", patient)
+            .is_one_of("status", ASKS);
+        let mut up_to_date = Vec::new();
+        for statement in caller.hold_all::<Statement>(&theirs).await? {
+            // No payment has changed the balance of one that does not say what it asked for.
+            let asked = statement.asked_for().cloned();
+            let Some(asked) = asked.filter(|asked| asked.visits.contains_key(&visit)) else {
+                continue;
+            };
+            if left(caller, &statement, &asked).await? == asked.balance_cents {
+                up_to_date.push((statement, asked));
+            }
+        }
+        Ok(Self(up_to_date))
+    }
+
+    /// Asks for what has come back since. What the patient owes less by now waits for a payment, as it always does.
+    ///
+    /// # Errors
+    ///
+    /// When the database does not answer.
+    pub async fn ask_again(self, caller: &mut Caller) -> Result<(), Problem> {
+        for (statement, asked) in self.0 {
+            let balance = left(caller, &statement, &asked).await?;
+            if balance > asked.balance_cents {
+                says(caller, statement, asked, balance).await?;
             }
         }
         Ok(())
@@ -332,6 +396,24 @@ impl Since {
             };
             *paid += amount;
         }
+    }
+
+    /// Asks for what the patient was told about a claim that waits for its insurer, such as the copay, and says how much that
+    /// is altogether.
+    fn asks_ahead(&mut self, shares: &[Share]) -> i64 {
+        let mut ahead = 0;
+        for (number, _) in shares.iter().enumerate().filter(|(_, share)| share.waits) {
+            let place = self.at(number);
+            let more = place.asks().0 - place.asked;
+            if let Some(place) = self.place(number) {
+                place.asked += more;
+            }
+            if let Some(unpaid) = self.unpaid.get_mut(number) {
+                *unpaid += more;
+            }
+            ahead += more;
+        }
+        ahead
     }
 
     /// Counts what the practice has given up for something that was in these places and is gone.
@@ -654,22 +736,16 @@ impl Ledger {
 
     /// What a statement asked for, as far as that is still there. Whatever came in since is as new to the patient as before.
     ///
-    /// What is gone is left out, and what was paid for that has paid for the rest of the visit. So when it is restored after
-    /// they were told this, it is new to them. What has become less, such as with the decision of an insurer, is asked for as it
-    /// is now. So when it costs more again that is new to them as well.
+    /// What is gone is left out, and so is what costs nothing by now. What was paid for either has paid for the rest of the visit.
+    /// So when it is restored after they were told this, or costs something again, it is new to them. What has become less, such
+    /// as with the decision of an insurer, is asked for as it is now. So when it costs more again that is new to them as well.
     fn still(&self, before: &Asked) -> Asked {
         let visits = self.visits.iter().filter_map(|((day, id), charges)| {
             let mut then = before.visits.get(id)?.clone();
             let (line, shares) = self.line(*day, *id, charges);
             let place = |id: &Uuid| self.told_places(*id, &shares).first().copied();
             then.shares.retain(|id, _| place(id).is_some());
-            for (payer, allocation) in self.applied_to(*id) {
-                let (claim, charge) = (allocation.claim_id, allocation.charge_item_id);
-                if *payer == Payer::Patient && self.places(claim, charge, &shares).is_empty() {
-                    then.paid.remove(&allocation.id);
-                    then.for_others.insert(allocation.id);
-                }
-            }
+            self.leaves_out(*id, &mut then, &shares, <[usize]>::is_empty);
 
             let since = self.since(Visit {
                 id: *id,
@@ -697,6 +773,13 @@ impl Ledger {
                 }
             }
             then.shares = asked;
+            let told = then.shares.keys();
+            let told = told.flat_map(|id| self.told_places(*id, &shares));
+            let told: BTreeSet<usize> = told.collect();
+            self.leaves_out(*id, &mut then, &shares, |places| {
+                let was_told = places.iter().any(|place| since.was_told(*place));
+                was_told && !places.iter().any(|place| told.contains(place))
+            });
             Some((*id, then))
         });
         let mut still = Asked {
@@ -707,6 +790,24 @@ impl Ledger {
         let let_off = (before.let_off_cents - self.came_off(before)).max(0);
         still.let_off_cents = before.let_off_cents.min(let_off + self.came_off(&still));
         still
+    }
+
+    /// Counts for the rest of a visit what the patient has paid for anything on it that a statement leaves out from now on. Where
+    /// such a thing is by now says whether it does.
+    fn leaves_out(
+        &self,
+        visit: Uuid,
+        then: &mut AskedForVisit,
+        shares: &[Share],
+        is_left_out: impl Fn(&[usize]) -> bool,
+    ) {
+        for (payer, allocation) in self.applied_to(visit) {
+            let (claim, charge) = (allocation.claim_id, allocation.charge_item_id);
+            if *payer == Payer::Patient && is_left_out(&self.places(claim, charge, shares)) {
+                then.paid.remove(&allocation.id);
+                then.for_others.insert(allocation.id);
+            }
+        }
     }
 
     /// What is left by now of what a statement asked for.
@@ -776,7 +877,10 @@ impl Ledger {
             then: asked.visits.get(&line.encounter_id).unwrap_or(&nothing),
             shares,
         };
-        let since = self.since(visit);
+        let mut since = self.since(visit);
+        let ahead = since.asks_ahead(shares);
+        line.patient_share_cents += ahead;
+        line.outstanding_cents += ahead;
         let mut told: Vec<i64> = since.places.iter().map(Place::open_of_told).collect();
         let (mut first, mut later) = (Vec::new(), Vec::new());
         let mut asks = 0;

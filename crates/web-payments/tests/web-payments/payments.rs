@@ -817,7 +817,7 @@ async fn the_charges_of_a_visit_are_paid_one_after_the_other() {
 
         let mut visitor = office.at(PAYMENTS).await;
         choose(&mut visitor, FAKELEY).await;
-        visitor.sees("Ear wax removal $15.00 is not on the statement yet 48.00 US dollars");
+        visitor.sees("Ear wax removal $15.00 is not on the statement 48.00 US dollars");
         visitor.fill("Amount", dollars);
         visitor.press(OLDEST).await;
         visitor.press(TAKE).await;
@@ -866,6 +866,60 @@ async fn what_a_statement_asks_for_is_paid_on_every_visit_before_the_rest() {
     }
 }
 
+/// A service that a statement asks for goes out on a claim. The insurer has still to decide, and whoever wants to pay what the
+/// statement says can. The receipt names that service, and not what came in since.
+#[tokio::test]
+async fn what_waits_for_an_insurer_can_be_paid_when_a_statement_asks_for_it() {
+    let office = office().await;
+    let statement = office.statement(3_300).await;
+    let [told, _] = office.charges_more_since(&statement).await;
+    let claim = office.claims(&[told]).await;
+    let mut visitor = office.at(PAYMENTS).await;
+    choose(&mut visitor, FAKELEY).await;
+    visitor.sees("$10.00 is not on the statement 43.00 US dollars");
+    visitor.fill("Amount", "33");
+    visitor.press(OLDEST).await;
+    visitor.press(TAKE).await;
+    let receipt = "Applied 12 Jun 2026 Ear wax removal 33.00 US dollars Void";
+    visitor.find(Role::Dialog).says(receipt);
+    assert_eq!(office.now(statement.id).await.balance_cents, 0);
+    let of_it = Filter::default().is("claimId", claim);
+    let applied = office.demo.rows::<PaymentAllocation>(&of_it).await;
+    assert_eq!(applied.unwrap().len(), 1);
+}
+
+/// A statement lets somebody off a part of the older visit, and another one is about the newer visit. Whoever pays what the two
+/// say has settled both. The part that nobody asks for is paid last.
+#[tokio::test]
+async fn what_somebody_was_let_off_is_not_taken_from_another_statement() {
+    let office = office().await;
+    let first = office.statement(31_000).await;
+    let biller = office.demo.signed_in_as("biller");
+    let less = json!({ "balanceCents": 20_000, "periodEnd": "2026-04-14" });
+    let answer = biller.patch(&path::statement(first.id), &less).await;
+    assert_eq!(answer.status, 200, "{answer}");
+    let newer = json!({
+        "patientId": first.patient_id, "balanceCents": 9_600, "status": "SENT",
+        "periodStart": "2026-04-28", "periodEnd": "2026-04-28",
+    });
+    let answer = biller.post(path::STATEMENTS, &newer).await;
+    assert_eq!(answer.status, 201, "{answer}");
+
+    let mut visitor = office.at(PAYMENTS).await;
+    visitor.sees("$14.00 is not on the statement");
+    for (amount, divided) in [("310", ["214", "96"]), ("296", ["200", "96"])] {
+        visitor.fill("Amount", amount);
+        visitor.press(OLDEST).await;
+        assert_eq!(allocated(&visitor), divided);
+    }
+    visitor.press(TAKE).await;
+    visitor.find(Role::Dialog).says("296.00 US dollars");
+    let theirs = office.statements().await.into_iter();
+    let theirs = theirs.filter(|statement| statement.patient_id == first.patient_id);
+    let says: Vec<_> = theirs.map(|statement| statement.balance_cents).collect();
+    assert_eq!(says, [0, 0]);
+}
+
 /// Sends another statement about the same visits as this one. The first of them can begin a day earlier.
 async fn another(office: &Office, statement: &Statement, balance: i32) -> Statement {
     let begins = statement.period_start.unwrap().yesterday().unwrap();
@@ -892,7 +946,7 @@ async fn whoever_pays_the_newer_of_two_statements_has_settled_both() {
     office.charges_more_since(&newer).await;
     let mut visitor = office.at(PAYMENTS).await;
     choose(&mut visitor, "Fakeley, Syntheta $81.00").await;
-    visitor.sees("$15.00 is not on the statement yet");
+    visitor.sees("$15.00 is not on the statement");
     visitor.fill("Amount", "48");
     visitor.press(OLDEST).await;
     visitor.press(TAKE).await;
@@ -920,7 +974,7 @@ async fn of_two_statements_about_a_visit_the_one_that_asks_for_more_counts() {
             [first.value(), visitor.find(SECOND).value()]
         };
         let mut visitor = office.at(PAYMENTS).await;
-        visitor.sees("$15.00 is not on the statement yet");
+        visitor.sees("$15.00 is not on the statement");
         assert_eq!(divided(&mut visitor).await, ["219", "96"]);
 
         let more = path::statement([statement.id, another.id][which]);
@@ -947,7 +1001,7 @@ async fn two_statements_can_ask_for_different_services_of_one_visit() {
     let lines: Value = lines.json().unwrap();
     let there = &lines["data"][1]["open"][0]["chargeItemId"];
     let there = there.as_str().unwrap().parse().unwrap();
-    let claim = office.claims(there).await;
+    let claim = office.claims(&[there]).await;
     office.gives_a_vaccine_too(there, 1_200).await;
     let only_the_second = json!({
         "patientId": first.patient_id, "balanceCents": 1_200, "status": "SENT",
@@ -960,8 +1014,8 @@ async fn two_statements_can_ask_for_different_services_of_one_visit() {
     office.decides(claim, 9_600).await;
 
     let mut visitor = office.at(PAYMENTS).await;
-    visitor.sees("$15.00 is not on the statement yet 229.00 US dollars");
-    visitor.does_not_see("$12.00 is not on the statement yet");
+    visitor.sees("$15.00 is not on the statement 229.00 US dollars");
+    visitor.does_not_see("$12.00 is not on the statement");
     visitor.fill("Amount", "322");
     visitor.press(OLDEST).await;
     let parts = ["13 Apr 2026", "27 Apr 2026"].map(|day| {
@@ -1003,7 +1057,7 @@ async fn paid_for_each<const N: usize>(
         office.api.answers("GET", &path, &lines);
     }
     let mut visitor = office.at(PAYMENTS).await;
-    let words = "is not on the statement yet";
+    let words = "is not on the statement";
     let new_on_each = [14, new].into_iter().filter(|new| *new > 0);
     let new_on_each: Vec<_> = new_on_each.collect();
     assert_eq!(visitor.text().matches(words).count(), new_on_each.len());
@@ -1027,12 +1081,20 @@ async fn paid_for_each<const N: usize>(
 
     visitor.press(TAKE).await;
     let sent = office.api.took("POST", path::PAYMENTS).json();
-    let applied = sent["allocations"].as_array().unwrap().iter().skip(1);
+    let applied = sent["allocations"].as_array().unwrap().iter();
     let applied = applied.map(|part| {
         let charge = part["chargeItemId"].as_str().unwrap();
         (charge.to_owned(), part["amountCents"].as_i64().unwrap())
     });
-    applied.collect()
+    let mut applied: Vec<_> = applied.collect();
+    let all: i64 = applied.iter().map(|(_, cents)| cents).sum();
+    assert_eq!(
+        (all, &sent["amountCents"]),
+        ((214 + open) * 100, &json!(all))
+    );
+    let (_, on_first) = applied.remove(0);
+    assert_eq!(on_first, 21_400);
+    applied
 }
 
 const ONE: &str = "019f7285-0000-7000-8000-000000000001";

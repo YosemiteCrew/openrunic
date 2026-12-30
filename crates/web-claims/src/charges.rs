@@ -315,6 +315,8 @@ async fn carry_out(change: &Change<Sheet>, sheet: &FeeSheet) -> Result<Option<To
                 say!(t, "billing.charges.toast.removedMessage"),
             )
         }
+        // Somebody else can have done that by now, and nothing is left to do.
+        Step::Restore(id) if find(*id, false).is_ok() => return Ok(None),
         Step::Restore(id) => {
             let there = path::restore_charge(find(*id, true)?.id);
             let _: ChargeAnswer = change.post(&there, &()).await?;

@@ -1,8 +1,12 @@
 //! The fee sheet: what was done, what it costs, and what was taken off again.
 
 use openrunic_api_claims::{charges::ChargeAnswer, path};
+use openrunic_api_core::testing::Answered;
+use openrunic_api_payments::path::{PAYMENTS, STATEMENTS};
 use openrunic_database::tables::clinical::{Encounter, EncounterStatus};
-use openrunic_database::tables::financial::{ChargeItem, ChargeItemStatus, ClaimLine, ClaimStatus};
+use openrunic_database::tables::financial::{
+    ChargeItem, ChargeItemStatus, ClaimLine, ClaimStatus, Statement,
+};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -299,6 +303,57 @@ async fn a_charge_that_was_voided_by_mistake_is_the_same_as_before_when_it_is_re
             restored
         );
     }
+}
+
+/// She pays all that is left while a charge is gone, or costs too little. The balance goes on without that, and says it again in
+/// the same step in which it comes back.
+#[tokio::test]
+async fn a_statement_asks_again_for_what_comes_back_on_a_charge() {
+    let office = Office::open_with_payments().await;
+    let biller = office.biller();
+    let mut charges = [Uuid::nil(); 2];
+    for charge in &mut charges {
+        let new: ChargeAnswer = told(&biller.post(path::CHARGES, &office.new_charge()).await, 201);
+        *charge = new.id;
+    }
+    let [stays, goes] = charges;
+    let visit: Encounter = office.row(office.visit).await;
+    let day = visit.started_at.day();
+    let new = json!({
+        "patientId": office.patient, "balanceCents": 25_000, "periodStart": day, "periodEnd": day,
+    });
+    let statement: Value = told(&biller.post(STATEMENTS, &new).await, 201);
+    let statement = statement["id"].as_str().unwrap().parse().unwrap();
+    let pays = async |charge: Uuid, cents: i32| {
+        let part = json!({
+            "patientId": office.patient, "chargeItemId": charge, "amountCents": cents,
+        });
+        let payment = json!({
+            "patientId": office.patient, "source": "PATIENT", "method": "CASH",
+            "status": "POSTED", "amountCents": cents, "allocations": [part], "settles": true,
+        });
+        told::<Value>(&biller.post(PAYMENTS, &payment).await, 201);
+        office.row::<Statement>(statement).await.balance_cents
+    };
+    let says = async |answer: &Answered| {
+        told::<ChargeAnswer>(answer, 200);
+        office.row::<Statement>(statement).await.balance_cents
+    };
+
+    let reason = json!({ "voidReason": "Entered twice." });
+    let voided = biller.post(&path::void_charge(goes), &reason).await;
+    assert_eq!(says(&voided).await, 25_000);
+    assert_eq!(pays(stays, 12_500).await, 0);
+    let restored = just(&biller, &path::restore_charge(goes)).await;
+    assert_eq!(says(&restored).await, 12_500);
+
+    let costs = async |cents: i32| {
+        let price = json!({ "totalPriceCents": cents });
+        biller.patch(&path::charge(goes), &price).await
+    };
+    assert_eq!(says(&costs(2_000).await).await, 12_500);
+    assert_eq!(pays(goes, 2_000).await, 0);
+    assert_eq!(says(&costs(12_500).await).await, 10_500);
 }
 
 /// Nobody has billed it once it is there again, and as long as it is gone nobody has to.

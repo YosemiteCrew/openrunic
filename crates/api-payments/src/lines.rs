@@ -30,6 +30,7 @@ use uuid::Uuid;
 
 use crate::path;
 
+pub use balance::UpToDate;
 use balance::asked_for;
 pub(crate) use balance::{Owed, told, told_again};
 use claims::Claims;
@@ -50,8 +51,8 @@ pub struct StatementLineAnswer {
     pub insurance_paid_cents: i64,
     /// How much of that nobody has to pay.
     pub adjusted_cents: i64,
-    /// How much of that is for the patient to pay. As long as an insurer has not decided about a claim,
-    /// none of it is.
+    /// How much of that is for the patient to pay. As long as an insurer has not decided about a claim, only
+    /// what the statement asks for of it is, such as the copay.
     pub patient_share_cents: i64,
     /// How much of their share the patient has paid.
     pub patient_paid_cents: i64,
@@ -59,8 +60,9 @@ pub struct StatementLineAnswer {
     /// as somebody has who paid before the insurer decided.
     pub outstanding_cents: i64,
     /// How much of what is open the statement asks for. The rest has come in since, or it is what something
-    /// costs more by now than the patient was told. A payment for several visits pays this for each of them
-    /// before anything else, so that whoever pays what a statement says has settled it.
+    /// costs more by now than the patient was told, or what they were let off. All lines together never ask
+    /// for more than the statement says. A payment for several visits pays this for each of them before
+    /// anything else, so that whoever pays what a statement says has settled it.
     pub asked_for_cents: i64,
     /// What a payment for this visit is applied to, one after the other. First comes what the statement
     /// asks for, and then what has come in since.
@@ -69,8 +71,8 @@ pub struct StatementLineAnswer {
     pub open: Vec<OpenPart>,
 }
 
-/// Something for which the patient still owes money: a claim that an insurer has decided about, or a
-/// charge that is on no claim.
+/// Something for which the patient still owes money: a claim that an insurer has decided about or of which
+/// the statement asks for the copay, or a charge that is on no claim.
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OpenPart {
@@ -114,7 +116,8 @@ async fn lines(
     let scope = Scope::from(&statement).and(&asked);
     let charges = caller.all(&scope.charges(), &BY_DAY).await?;
     let ledger = Ledger::of(caller, &scope, charges, Moment::Now).await?;
-    Ok(Json(Page::whole(ledger.lines(&asked), 500)))
+    let lines = ledger.lines(&asked, statement.balance_cents.into());
+    Ok(Json(Page::whole(lines, 500)))
 }
 
 const BY_DAY: [Order; 2] = [Order::Rising("serviceDate"), Order::Rising("id")];
@@ -341,11 +344,16 @@ impl Ledger {
         self.applied.get(&visit).into_iter().flatten()
     }
 
-    /// The lines of a statement that asked for this.
-    fn lines(&self, asked: &Asked) -> Vec<StatementLineAnswer> {
+    /// The lines of a statement that asked for this and says this balance.
+    fn lines(&self, asked: &Asked, balance: i64) -> Vec<StatementLineAnswer> {
+        // The patient can have been let off a part, or have paid too much for one of the visits. Nobody knows which of the
+        // others that is for, so it is what is paid last.
+        let mut left = balance.max(0);
         let visits = self.visits.iter().map(|((day, visit), charges)| {
             let (mut line, shares) = self.line(*day, *visit, charges);
             self.open(asked, &mut line, &shares);
+            line.asked_for_cents = line.asked_for_cents.min(left);
+            left -= line.asked_for_cents;
             line
         });
         visits.collect()

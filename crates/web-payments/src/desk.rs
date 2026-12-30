@@ -826,7 +826,8 @@ fn allocation(t: Language, form: &Form<'_, Tender>, desk: &Desk, currency: &str)
     }
 }
 
-/// What was done on a visit, and how much of what is open on it the patient has not been told yet. That part is paid last.
+/// What was done on a visit, and how much of what is open on it no statement asks for: what has come in since, or what the
+/// patient was let off. That part is paid last.
 fn description(t: Language, visit: &OpenVisit, currency: &str) -> Html {
     let new = visit.outstanding - visit.asked_for();
     let new = (new > 0).then(|| Money::new(t, new, currency).text());

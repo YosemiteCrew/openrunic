@@ -17,11 +17,11 @@ use crate::{
     bills::{
         CHARGE, CLAIM, a_day_with, another, charged_late, figures, gets_back, has_price,
         insurer_pays, is_changed, is_claimed, is_corrected, is_decided, is_generated, is_given_up,
-        is_recorded, is_reminded, is_voided, made_before, pays, says,
+        is_recorded, is_reminded, is_restored, is_voided, made_before, pays, says,
     },
     older::{is_entered, made},
-    parts::takes,
-    support::{Step, alter, becomes, clinic_day, days_ago, lines, paid_towards, row, with},
+    parts::{open, takes},
+    support::{Step, alter, becomes, clinic_day, days_ago, line, lines, paid_towards, row, with},
 };
 
 const DAY: &str = "2026-01-10";
@@ -168,7 +168,7 @@ async fn a_copay_is_a_part_of_what_the_claim_leaves() {
                 let copay = [(claim, 2_500)];
                 if is_paid_first {
                     pays(&demo, &bill, CLAIM, &copay).await;
-                    assert_eq!(figures(&demo, &bill).await, (0, -2_500));
+                    assert_eq!(figures(&demo, &bill).await, (0, 0));
                     is_decided(&demo, claim, left).await;
                 } else {
                     is_decided(&demo, claim, left).await;
@@ -181,6 +181,29 @@ async fn a_copay_is_a_part_of_what_the_claim_leaves() {
             }
         }
     }
+}
+
+/// Whoever is asked for a copay can pay it while the claim waits, also in parts. It is open on the visit like everything else
+/// that the bill asks for. What the claim leaves beyond that has come in since.
+#[tokio::test]
+async fn a_copay_is_open_while_the_claim_waits() {
+    let demo = clinic_day().await;
+    let (about, [charge, besides]) = a_day_with(&demo, DAY, [12_000, 700]).await;
+    let claim = is_claimed(&demo, &[charge]).await;
+    has_copay(&demo, claim, 2_500).await;
+    let bill = another(&demo, &about, 3_200, json!({})).await;
+    let found = line(&demo, &bill).await;
+    assert_eq!(found.patient_share_cents, 3_200);
+    assert_eq!(asks(&demo, &bill).await, (3_200, 3_200));
+    let parts = [(CLAIM, claim, 2_500), (CHARGE, besides, 700)];
+    assert_eq!(open(&demo, &bill).await, parts);
+
+    takes(&demo, &bill, 1_000).await;
+    assert_eq!(figures(&demo, &bill).await, (2_200, 2_200));
+    takes(&demo, &bill, 2_200).await;
+    assert_eq!(figures(&demo, &bill).await, (0, 0));
+    is_decided(&demo, claim, 3_000).await;
+    assert_eq!(asks(&demo, &bill).await, (0, 500));
 }
 
 /// They had paid a part of the copay before the bill went out, or too much for something else on that day. The bill asks for
@@ -475,6 +498,114 @@ async fn no_more_is_given_up_than_they_were_told() {
     }
 }
 
+/// They had paid for one of two services. By the time of a reminder that one costs nothing, because an insurer has decided so or
+/// its price is nothing, so the money has paid for the other one. The first costs something again after that, which the reminder
+/// says nothing about. Whoever pays what it says has settled it.
+#[tokio::test]
+async fn a_reminder_is_not_about_what_costs_nothing_by_then() {
+    for (how, new) in [("void", 4_500), ("decided", 3_800), ("price", 4_500)] {
+        let demo = clinic_day().await;
+        let (about, [first, second]) = a_day_with(&demo, DAY, [1_000, 2_500]).await;
+        let claim = if how == "price" {
+            pays(&demo, &about, CHARGE, &[(first, 1_000)]).await;
+            None
+        } else {
+            has_price(&demo, first, 4_500).await;
+            let claim = is_claimed(&demo, &[first]).await;
+            is_decided(&demo, claim, 1_000).await;
+            pays(&demo, &about, CLAIM, &[(claim, 1_000)]).await;
+            Some(claim)
+        };
+        let bill = another(&demo, &about, 2_500, long_ago()).await;
+        match claim {
+            Some(claim) => is_decided(&demo, claim, 0).await,
+            None => has_price(&demo, first, 0).await,
+        }
+        pays(&demo, &bill, CHARGE, &[(second, 1_250)]).await;
+        assert_eq!(figures(&demo, &bill).await, (250, 250), "{how}");
+        is_reminded(&demo, &bill, json!({})).await;
+        match claim {
+            Some(claim) if how == "void" => is_void(&demo, claim).await,
+            Some(claim) => is_decided(&demo, claim, new).await,
+            None => has_price(&demo, first, new).await,
+        }
+        let open = i64::from(new);
+        assert_eq!(asks(&demo, &bill).await, (250, open + 250), "{how}");
+        takes(&demo, &bill, 250).await;
+        assert_eq!(figures(&demo, &bill).await, (0, open), "{how}");
+    }
+}
+
+/// They have paid a part of something that came in later, and that is still for this when a reminder goes out. So the reminder says
+/// what is left of the bill without the service that is gone, and nobody is asked for that one when it is restored.
+#[tokio::test]
+async fn what_was_paid_for_something_new_is_still_for_that_after_a_reminder() {
+    let demo = clinic_day().await;
+    let (about, [goes, stays]) = a_day_with(&demo, DAY, [1_000, 2_500]).await;
+    let bill = another(&demo, &about, 3_500, long_ago()).await;
+    is_voided(&demo, goes).await;
+    let late = charged_late(&demo, stays, 1_000).await;
+    pays(&demo, &bill, CHARGE, &[(stays, 500), (late, 400)]).await;
+    assert_eq!(figures(&demo, &bill).await, (2_000, 2_600));
+    is_reminded(&demo, &bill, json!({})).await;
+    is_restored(&demo, goes).await;
+    assert_eq!(figures(&demo, &bill).await, (2_000, 3_600));
+    assert_eq!(asks(&demo, &bill).await, (2_000, 3_600));
+}
+
+/// They had paid for the first of two services before the bill. That is still for this one after a reminder, so all that is left to
+/// pay is for the second one.
+#[tokio::test]
+async fn what_was_paid_for_one_service_is_still_for_that_after_a_reminder() {
+    let demo = clinic_day().await;
+    let (about, [first, second]) = a_day_with(&demo, DAY, [1_000, 2_500]).await;
+    pays(&demo, &about, CHARGE, &[(first, 1_000)]).await;
+    let bill = another(&demo, &about, 2_500, long_ago()).await;
+    is_reminded(&demo, &bill, json!({})).await;
+    assert_eq!(open(&demo, &bill).await, [(CHARGE, second, 2_500)]);
+}
+
+/// A claim for two services is voided, and so is one of these two, for which the practice had given up a part. That part is still off
+/// what the bill asks for of the claim when a reminder goes out. So this says the same as the lines, and a service that was gone by
+/// then waits for the next bill when it is restored.
+#[tokio::test]
+async fn what_was_given_up_for_a_service_of_a_claim_is_off_after_a_reminder_as_well() {
+    let demo = clinic_day().await;
+    let prices = [1_000, 2_500, 700];
+    let (about, [given_up, stands, beside]) = a_day_with(&demo, DAY, prices).await;
+    let claim = is_claimed(&demo, &[given_up, stands]).await;
+    is_decided(&demo, claim, 1_500).await;
+    let bill = another(&demo, &about, 2_200, long_ago()).await;
+    is_void(&demo, claim).await;
+    for gone in [given_up, beside] {
+        is_voided(&demo, gone).await;
+    }
+    is_given_up(&demo, &bill, CHARGE, given_up, 500).await;
+    assert_eq!(figures(&demo, &bill).await.0, 1_000);
+    is_reminded(&demo, &bill, json!({})).await;
+    is_restored(&demo, beside).await;
+    assert_eq!(figures(&demo, &bill).await.0, 1_000);
+    assert_eq!(asks(&demo, &bill).await.0, 1_000);
+}
+
+/// A claim for two services is voided, and each of them is on a claim of its own by now that waits for its insurer. What the bill
+/// asks for of the first claim is asked for once.
+#[tokio::test]
+async fn what_is_asked_for_of_one_claim_is_asked_for_once_when_two_wait_for_it() {
+    let demo = clinic_day().await;
+    let (about, both) = a_day_with(&demo, DAY, [1_000, 2_500]).await;
+    let claim = is_claimed(&demo, &both).await;
+    is_decided(&demo, claim, 1_500).await;
+    let bill = another(&demo, &about, 1_500, json!({})).await;
+    is_void(&demo, claim).await;
+    for charge in both {
+        is_claimed(&demo, &[charge]).await;
+    }
+    assert_eq!(figures(&demo, &bill).await, (1_500, 1_500));
+    takes(&demo, &bill, 1_500).await;
+    assert_eq!(figures(&demo, &bill).await, (0, 0));
+}
+
 /// A claim goes out once more, and a service besides it costs less for a while, in which a reminder goes out. What that one
 /// costs more afterwards is not on the reminder, and what was said about the claim stays.
 #[tokio::test]
@@ -487,11 +618,11 @@ async fn a_reminder_that_goes_out_while_a_claim_waits_says_the_same_about_it() {
     becomes(&demo, claim, json!({ "status": "REBILLED" })).await;
     has_price(&demo, besides, 500).await;
     pays(&demo, &bill, CHARGE, &[(besides, 100)]).await;
-    assert_eq!(figures(&demo, &bill).await, (1_900, 400));
+    assert_eq!(figures(&demo, &bill).await, (1_900, 1_900));
     is_reminded(&demo, &bill, json!({})).await;
     has_price(&demo, besides, 1_000).await;
     pays(&demo, &bill, CHARGE, &[(besides, 100)]).await;
-    assert_eq!(figures(&demo, &bill).await, (1_800, 800));
+    assert_eq!(figures(&demo, &bill).await, (1_800, 2_300));
 }
 
 /// The practice gives up all of a service that came in late, and a reminder tells them nothing about it. So when it is asked for

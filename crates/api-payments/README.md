@@ -64,10 +64,12 @@ let found: Page<StatementAnswer> = /* what the server answers to GET address */;
   its amount.
 - **The lines of a statement are worked out when they are read.** What an insurer has decided about says
   how much of it is for the patient, and what is on no claim is for the patient as a whole. A claim that
-  waits for its insurer asks the patient for nothing, and so does one that is to be billed once more. It
+  waits for its insurer asks the patient for nothing but what the statement asks for of it, such as the
+  copay, and so does one that is to be billed once more. That can be paid before the decision. A claim
   stops counting when it is void or another one has taken its place. A payment counts as long as it is
   posted, and only in the currency of the statement: five euros are not five dollars. The balance on the
-  statement stays what the patient was told, until a payment settles it or somebody corrects it.
+  statement stays what the patient was told until a payment settles it, somebody corrects it, or a charge
+  comes back that a payment had left out of it.
 - **A payment brings the balance of its statements up to date.** Whoever records, posts, voids or refunds
   one with `settles` gets both in one step or neither. The balance then says what the patient owes for the
   visits of the statement, without what is still open of anything that came in after it, because nobody told
@@ -79,6 +81,12 @@ let found: Page<StatementAnswer> = /* what the server answers to GET address */;
   has become of that visit. A draft among them moves too, and one that was given up stays as it is. One in
   another currency is refused when the payment is taken. When it is given back that statement is left alone,
   because it never counted the payment.
+- **What comes back is asked for at once.** When a charge is voided or costs less and a payment comes in, the balance goes
+  on without that. Whoever then restores the charge or corrects its price makes the balance go up by as much in the
+  same step (`UpToDate`), as far as the patient was told about it. Otherwise nobody might ask for it any more: a
+  statement on which nothing is left to pay is on no list. That happens only when the balance was just what a payment
+  had left of it, and it never makes the balance less. What costs less waits for the next payment, and so does what an
+  insurer decides anew.
 - **A statement keeps what it asked for,** for every claim and every charge, and which payments had come by
   then. The balance follows from that and from what is owed now, so it is the same in whatever order things
   happen.
@@ -92,8 +100,9 @@ let found: Page<StatementAnswer> = /* what the server answers to GET address */;
 - **Whoever says the balance that a statement has already says nothing new about what it is for,** and neither
   does a reminder, as long as what is left of that comes to that balance. When it does not and what is there now
   explains the balance as well as that did, the statement asks for what is there now. So a wrong code can be corrected
-  before a draft goes out. Either way what was voided by then is no part of it any more, and when it is restored after
-  that it waits for the next statement.
+  before a draft goes out. Either way what was voided or cost nothing by then is no part of it any more, and what was
+  paid for that has paid for the rest of the visit. When it is restored or costs something again after that, it waits for
+  the next statement.
 - **A charge is the service that the patient was told about, and no other one takes its place.** One that was voided by
   mistake and is restored is on the statement as before, and what was paid for it is for it again. One whose code or
   price was wrong is corrected in place, with `PATCH`, and counts up to what they were told. Every other charge is
@@ -109,12 +118,15 @@ let found: Page<StatementAnswer> = /* what the server answers to GET address */;
   and then what has come in since. Something that costs more by now can be there twice. `askedForCents` says how much
   of a line the statement asks for. A payment for several visits pays that on each of them before anything else. So
   whoever pays what the letter says has settled it, and every program that takes a payment can divide it in the same
-  way. A part that the patient was let off is not taken off any line, because nobody knows which visit it was for.
+  way. All lines together never ask for more than the balance. It is less than what is open when the patient was let off
+  a part, or has something to come back for one of the visits. Nobody knows which of the others that is for, so the
+  oldest visits ask first, and that part is paid last.
 - **A statement from before 0.6.0 does not say what it asked for,** and neither does one that was recorded by
-  somebody who may not open the account of the patient. The first payment that settles it works that out, or the next
-  reminder, from what had been entered and paid by the time its balance was said, and keeps it. Nobody can tell any more
-  what was voided before that, or got another price, or was moved to another day. So that stays in the balance until
-  somebody corrects it or writes the statement off, and the page says that the two differ.
+  somebody who may not open the account of the patient. The first payment of the patient with `settles` works that out,
+  whatever it is for, or the next reminder does, from what had been entered and paid by the time its balance was said,
+  and keeps it. Nobody can tell any more what was voided before that, or got another price, or was moved to another day.
+  So that stays in the balance until somebody corrects it or writes the statement off, and the page says that the two
+  differ.
 - **The caller can name a payment.** Under an `id` that is taken nothing is recorded, so a request that is sent
   twice pays once.
 - **Nobody is asked twice for the same money.** What a patient paid for a claim or a charge that is gone

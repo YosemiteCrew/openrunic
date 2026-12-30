@@ -21,7 +21,7 @@ use crate::{
 };
 
 /// What is open on the only visit of a bill, one after the other: what it is, which one, and how much.
-async fn open(demo: &Demo, bill: &Statement) -> Vec<(&'static str, Uuid, i64)> {
+pub async fn open(demo: &Demo, bill: &Statement) -> Vec<(&'static str, Uuid, i64)> {
     let parts = line(demo, bill).await.open.into_iter();
     let named = parts.map(|part| {
         let cents = part.outstanding_cents;
@@ -267,6 +267,30 @@ async fn what_was_paid_for_two_services_is_for_the_one_that_was_asked_for() {
     assert_eq!(figures(&demo, &bill).await, (0, 2_200));
 }
 
+/// A claim for two services is voided, and each of them is on a claim of its own by now. One of these two is decided, and the other
+/// one waits for its insurer. What the bill asks for of the first claim beyond the one that is decided is open on the one that waits.
+#[tokio::test]
+async fn what_is_asked_for_ahead_is_open_on_the_claim_that_waits() {
+    for [decided, waits] in [[0, 1], [1, 0]] {
+        let demo = clinic_day().await;
+        let (about, both) = a_day_with(&demo, "2026-01-10", [1_000, 2_500]).await;
+        let claim = is_claimed(&demo, &both).await;
+        is_decided(&demo, claim, 3_000).await;
+        let bill = another(&demo, &about, 3_000, json!({})).await;
+        becomes(&demo, claim, json!({ "status": "VOID" })).await;
+        let [first, second] = both;
+        let claims = [
+            is_claimed(&demo, &[first]).await,
+            is_claimed(&demo, &[second]).await,
+        ];
+        is_decided(&demo, claims[decided], 800).await;
+        let mut parts = open(&demo, &bill).await;
+        parts.sort_by_key(|part| part.2);
+        let each = [(CLAIM, claims[decided], 800), (CLAIM, claims[waits], 2_200)];
+        assert_eq!(parts, each);
+    }
+}
+
 /// A claim and a service beside it were on the bill. The claim is voided, and what was on it costs more than its insurer had
 /// left to the patient. Only as much as they were told about the claim is paid before the other service.
 #[tokio::test]
@@ -452,6 +476,31 @@ async fn what_went_back_for_a_claim_does_not_make_it_cost_more() {
     assert_eq!(figures(&demo, &bill).await, (0, 300));
 }
 
+/// What a bill says, and for each visit how much it asks for and how much is open.
+async fn each_asks(demo: &Demo, bill: &Statement) -> (i32, Vec<(i64, i64)>) {
+    let lines = lines(&demo.signed_in_as("biller"), bill.id).await;
+    let lines = lines.iter();
+    let asks = lines.map(|line| (line.asked_for_cents, line.outstanding_cents));
+    let asks = asks.collect();
+    (says(demo, bill.id).await, asks)
+}
+
+/// They were let off a part, and nobody has said for which visit. Later they pay too much for one of the visits. The bill asks
+/// for no more than it says, and for the oldest visit first.
+#[tokio::test]
+async fn all_lines_together_ask_for_what_the_bill_says() {
+    let demo = clinic_day().await;
+    let (about, _) = a_day_with(&demo, "2026-01-10", [10_000]).await;
+    let (_, [last]) = a_day_with(&demo, "2026-01-11", [5_000]).await;
+    let two_days = json!({ "periodEnd": "2026-01-11" });
+    let bill = another(&demo, &about, 13_000, two_days).await;
+    let asks = async || each_asks(&demo, &bill).await;
+    let let_off = vec![(10_000, 10_000), (3_000, 5_000)];
+    assert_eq!(asks().await, (13_000, let_off));
+    pays(&demo, &bill, CHARGE, &[(last, 5_600)]).await;
+    assert_eq!(asks().await, (7_400, vec![(7_400, 10_000), (0, -600)]));
+}
+
 /// A bill asks for two visits. On the first one a service comes in late and another costs more. On the second one a service is
 /// gone, and what they had paid for it has paid for the rest. Each line says how much of what is open the bill asks for.
 /// Together that is the balance, so whoever divides a payment over several visits pays this first.
@@ -462,14 +511,7 @@ async fn every_line_says_how_much_of_it_the_bill_asks_for() {
     let [first, second] = one_of_each(&demo, &bill).await;
     let goes = charged_late(&demo, second, 1_000).await;
     is_corrected(&demo, &bill, json!({ "balanceCents": 32_000 })).await;
-    let asks = async || {
-        let lines = lines(&demo.signed_in_as("biller"), bill.id).await;
-        let lines = lines.iter();
-        let asks: Vec<_> = lines
-            .map(|line| (line.asked_for_cents, line.outstanding_cents))
-            .collect();
-        (says(&demo, bill.id).await, asks)
-    };
+    let asks = async || each_asks(&demo, &bill).await;
     assert_eq!(
         asks().await,
         (32_000, vec![(21_400, 21_400), (10_600, 10_600)])
@@ -500,29 +542,35 @@ async fn every_line_says_how_much_of_it_the_bill_asks_for() {
     );
 }
 
-/// An insurer has to decide again about one of two services on the bill. Until then nobody can pay it, and what they had paid
-/// for it is there for whatever else is open.
+/// An insurer has to decide again about one of two services on the bill, and then about both. The bill goes on asking for what
+/// it asked for, and whoever wants to pay that can.
 #[tokio::test]
-async fn a_line_does_not_ask_for_what_cannot_be_paid_yet() {
+async fn a_line_goes_on_asking_for_what_waits_for_an_insurer() {
     let demo = clinic_day().await;
     let bill = owed(&demo, 7_500).await;
     let [first, second] = both_charges(&demo, &bill).await;
     is_from_now(&demo, &bill).await;
-    is_claimed(&demo, &[first]).await;
+    let of_first = is_claimed(&demo, &[first]).await;
     let asks = async || {
         let line = line(&demo, &bill).await;
         (line.asked_for_cents, line.outstanding_cents)
     };
-    assert_eq!(asks().await, (0, -300));
-    assert_eq!(open(&demo, &bill).await, []);
+    assert_eq!(asks().await, (7_500, 7_500));
+    let parts = [(CLAIM, of_first, 5_300), (CHARGE, second, 2_200)];
+    assert_eq!(open(&demo, &bill).await, parts);
 
     let vaccine = json!({ "code": "DEMO-VACCINE-1" });
     let late = also_done(&demo, second, 3_000, vaccine).await;
-    assert_eq!(asks().await, (2_200, 2_700));
-    let parts = [(CHARGE, second, 2_200), (CHARGE, late, 500)];
+    let of_second = is_claimed(&demo, &[second]).await;
+    assert_eq!(asks().await, (7_500, 10_500));
+    let parts = [
+        (CLAIM, of_first, 5_300),
+        (CLAIM, of_second, 2_200),
+        (CHARGE, late, 3_000),
+    ];
     assert_eq!(open(&demo, &bill).await, parts);
-    is_claimed(&demo, &[second]).await;
-    assert_eq!(asks().await, (0, 500));
-    assert_eq!(open(&demo, &bill).await, [(CHARGE, late, 500)]);
     assert_eq!(says(&demo, bill.id).await, 7_500);
+    takes(&demo, &bill, 7_500).await;
+    assert_eq!(says(&demo, bill.id).await, 0);
+    assert_eq!(asks().await, (0, 3_000));
 }

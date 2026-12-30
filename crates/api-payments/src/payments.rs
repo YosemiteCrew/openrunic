@@ -10,7 +10,7 @@ use openrunic_api_core::{
 use openrunic_database::{
     Filter, Order,
     tables::financial::{
-        ChargeItem, ChargeItemStatus, Claim, Payment, PaymentAllocation, PaymentMethod,
+        ChargeItem, ChargeItemStatus, Claim, ClaimLine, Payment, PaymentAllocation, PaymentMethod,
         PaymentSource, PaymentStatus,
     },
 };
@@ -286,7 +286,8 @@ pub struct AllocationAnswer {
     pub encounter_id: Option<Uuid>,
     /// The day of that visit.
     pub service_date: Option<Day>,
-    /// What was done there, in the words of each charge.
+    /// What was done, in the words of each charge that it is for. One that names a claim and no charge is for all that
+    /// is on that claim.
     #[serde(default)]
     pub services: Vec<String>,
     /// How much of the payment. Less than nothing takes something back.
@@ -635,6 +636,7 @@ async fn allocations(
 /// identifiers.
 struct Visits {
     claims: Vec<Claim>,
+    lines: Vec<ClaimLine>,
     charges: Vec<ChargeItem>,
 }
 
@@ -647,6 +649,7 @@ impl Visits {
         let named = applied.iter().filter_map(|part| part.claim_id);
         let named = theirs.clone().is_one_of("id", named);
         let claims: Vec<Claim> = caller.all(&named, &[]).await?;
+        let lines = caller.parts(&claims, &[]).await?;
         let charges = theirs.either([
             Filter::default()
                 .is_one_of("id", applied.iter().filter_map(|part| part.charge_item_id)),
@@ -655,7 +658,20 @@ impl Visits {
         ]);
         let order = [Order::Rising("serviceDate"), Order::Rising("id")];
         let charges = caller.all(&charges, &order).await?;
-        Ok(Self { claims, charges })
+        Ok(Self {
+            claims,
+            lines,
+            charges,
+        })
+    }
+
+    /// Whether this claim is about this charge. An old one can say nothing about what it is about. That is then the whole
+    /// visit.
+    fn is_about(&self, claim: &Claim, charge: &ChargeItem) -> bool {
+        let lines = self.lines.iter().filter(|line| line.claim_id == claim.id);
+        let mut named = lines.map(|line| line.charge_item_id).peekable();
+        claim.encounter_id == charge.encounter_id
+            && (named.peek().is_none() || named.any(|named| named == charge.id))
     }
 
     fn told(&self, mut part: AllocationAnswer) -> AllocationAnswer {
@@ -663,14 +679,16 @@ impl Visits {
         let claim = claims.find(|claim| Some(claim.id) == part.claim_id);
         let is_for = |charge: &&ChargeItem| match part.charge_item_id {
             Some(id) => charge.id == id,
-            None => {
-                charge.status != ChargeItemStatus::Voided
-                    && claim.is_some_and(|claim| claim.encounter_id == charge.encounter_id)
-            }
+            None => claim.is_some_and(|claim| self.is_about(claim, charge)),
         };
         // A payment can be for several patients. Each part says what was done for its own.
         let theirs = |charge: &&ChargeItem| charge.patient_id == part.patient_id;
-        let about: Vec<_> = self.charges.iter().filter(theirs).filter(is_for).collect();
+        let mut about: Vec<_> = self.charges.iter().filter(theirs).filter(is_for).collect();
+        // What was taken off the visit is named only when nothing else is left that it can be for.
+        let stands = |charge: &&ChargeItem| charge.status != ChargeItemStatus::Voided;
+        if about.iter().any(stands) {
+            about.retain(stands);
+        }
         part.encounter_id = about.first().map(|charge| charge.encounter_id);
         part.service_date = about.first().map(|charge| charge.service_date);
         part.services = about.iter().map(|charge| charge.display.clone()).collect();

@@ -224,6 +224,21 @@ async fn an_older_bill_may_be_from_before_the_practice_was_here() {
     assert_eq!(figures(&demo, &bill).await, (1_500, 1_500));
 }
 
+/// A payment is for another visit than the one that an older bill is about. What that bill asked for is known from then on all
+/// the same, and nothing else about it changes.
+#[tokio::test]
+async fn what_an_older_bill_asked_for_is_known_from_any_payment_on() {
+    let demo = clinic_day().await;
+    let (like, _) = twenty_five_dollars(&demo).await;
+    let bill = made_before(&demo, &like, json!({})).await;
+    assert!(bill.asked_for().is_none());
+    let (about, [charge]) = a_day_with(&demo, "2026-01-10", [1_000]).await;
+    pays(&demo, &about, CHARGE, &[(charge, 100)]).await;
+    let now: Statement = row(&demo, bill.id).await;
+    assert_eq!(now.asked_for().unwrap().balance_cents, 2_500);
+    assert_eq!(figures(&demo, &bill).await, (2_500, 2_500));
+}
+
 /// The other program has asked for 10 of the 25 dollars. That is less than half, and still it is for this visit.
 #[tokio::test]
 async fn an_older_bill_from_elsewhere_may_ask_for_less_than_half() {
@@ -255,19 +270,12 @@ async fn an_older_bill_that_another_program_kept_up_goes_on_from_there() {
         let kept_up = json!({ "balanceCents": 7_200, "updatedAt": Instant::now() });
         alter::<Statement>(&demo, &Filter::default().is("id", bill.id), kept_up).await;
 
-        // The insurer has still to decide about 22 dollars.
+        // The insurer has still to decide about 22 dollars, and the bill asks for them.
         let paid = pays(&demo, &bill, CHARGE, &[(open, 5_000)]).await;
-        assert_eq!(
-            figures(&demo, &bill).await,
-            (2_200, 0),
-            "{drafted} {generated}"
-        );
+        let which = format!("{drafted} {generated}");
+        assert_eq!(figures(&demo, &bill).await, (2_200, 2_200), "{which}");
         gets_back(&demo, paid, path::refund_payment).await;
-        assert_eq!(
-            figures(&demo, &bill).await,
-            (7_200, 5_000),
-            "{drafted} {generated}"
-        );
+        assert_eq!(figures(&demo, &bill).await, (7_200, 7_200), "{which}");
     }
 }
 

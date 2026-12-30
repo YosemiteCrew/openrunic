@@ -1,6 +1,6 @@
 //! One payment: its receipt, and taking it back.
 
-use std::mem::swap;
+use std::{collections::BTreeMap, mem::swap};
 
 use maud::{Html, html};
 use openrunic_api_core::{Flag, Page as Rows, PaymentAnswer};
@@ -148,9 +148,14 @@ pub(crate) fn state(t: Language, payment: &PaymentAnswer) -> (BadgeTone, &'stati
 }
 
 pub(crate) fn amount<'a>(t: Language, payment: &'a PaymentAnswer) -> Money<'a> {
+    or_refund(Money::new(t, payment.amount_cents, &payment.currency))
+}
+
+/// The same, where less than nothing is money that was given back.
+const fn or_refund(amount: Money<'_>) -> Money<'_> {
     Money {
         below_zero: BelowZero::Refund,
-        ..Money::new(t, payment.amount_cents, &payment.currency)
+        ..amount
     }
 }
 
@@ -262,9 +267,8 @@ struct Receipt {
 struct Paid {
     visit: Option<Uuid>,
     day: Option<Day>,
-    services: Vec<String>,
-    /// Whether some of it is for a claim. That names everything that was done on the visit.
-    is_for_a_claim: bool,
+    /// What was done, for each claim that some of it is for, and before that the charges that are on none.
+    services: BTreeMap<Option<Uuid>, Vec<String>>,
     cents: i64,
 }
 
@@ -317,43 +321,61 @@ impl Receipt {
     }
 
     /// What each visit got, from the oldest to the newest. A payment that was taken back has an opposite of each part. Those
-    /// are not what it paid, and are left out here.
+    /// are not what it paid, and are left out here. Money that was given back is a payment of less than nothing, and so is
+    /// each part of it.
     fn paid(&self) -> Vec<Paid> {
+        let goes_back = self.payment.amount_cents.is_negative();
         let mut paid: Vec<Paid> = Vec::new();
-        for part in self
-            .parts
-            .iter()
-            .filter(|part| part.amount_cents.is_positive())
-        {
+        for part in &self.parts {
+            if part.amount_cents.is_negative() != goes_back {
+                continue;
+            }
             let same =
                 |known: &&mut Paid| known.visit.is_some() && known.visit == part.encounter_id;
-            let is_for_a_claim = part.claim_id.is_some();
             if let Some(known) = paid.iter_mut().find(same) {
-                known.cents += i64::from(part.amount_cents);
-                let mut more = part.services.clone();
-                if is_for_a_claim {
-                    known.is_for_a_claim = true;
-                    swap(&mut known.services, &mut more);
-                }
-                // Beside a claim, a charge is named already.
-                if known.is_for_a_claim {
-                    more.retain(|service| !known.services.contains(service));
-                }
-                known.services.append(&mut more);
+                known.is_also_for(part);
                 // A visit can go on for several days, and it is the first of those that were paid for.
                 known.day = known.day.into_iter().chain(part.service_date).min();
             } else {
-                paid.push(Paid {
+                let mut new = Paid {
                     visit: part.encounter_id,
                     day: part.service_date,
-                    services: part.services.clone(),
-                    is_for_a_claim,
-                    cents: part.amount_cents.into(),
-                });
+                    services: BTreeMap::new(),
+                    cents: 0,
+                };
+                new.is_also_for(part);
+                paid.push(new);
             }
         }
         paid.sort_by_key(|paid| paid.day);
         paid
+    }
+}
+
+impl Paid {
+    /// Counts this part, and names what it is for. Several parts can be for one claim. One of them that names no charge is for
+    /// all that is on it, and what is on it is named once.
+    fn is_also_for(&mut self, part: &AllocationAnswer) {
+        self.cents += i64::from(part.amount_cents);
+        let named = self.services.entry(part.claim_id).or_default();
+        let mut more = part.services.clone();
+        if part.claim_id.is_some() {
+            if part.charge_item_id.is_none() {
+                swap(named, &mut more);
+            }
+            more.retain(|service| !named.contains(service));
+        }
+        named.append(&mut more);
+    }
+
+    fn names(&self) -> String {
+        let names: Vec<&str> = self
+            .services
+            .values()
+            .flatten()
+            .map(String::as_str)
+            .collect();
+        names.join(", ")
     }
 }
 
@@ -483,13 +505,13 @@ fn what_it_paid(t: Language, receipt: &Receipt) -> Html {
                 },
                 Column {
                     header: say!(t, "billing.receipt.column.description"),
-                    cell: &|paid| html! { (paid.services.join(", ")) },
+                    cell: &|paid| html! { (paid.names()) },
                     ..Column::default()
                 },
                 Column {
                     header: say!(t, "billing.receipt.column.applied"),
                     numeric: true,
-                    cell: &|paid| html! { (Money::new(t, paid.cents, currency)) },
+                    cell: &|paid| html! { (or_refund(Money::new(t, paid.cents, currency))) },
                     ..Column::default()
                 },
             ],

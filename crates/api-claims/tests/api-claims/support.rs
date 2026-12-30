@@ -2,7 +2,7 @@
 
 use openrunic_api_claims::routes;
 use openrunic_api_core::{
-    Method, Principal, ProblemDocument,
+    Method, Principal, ProblemDocument, Route,
     axum::{body::Body, extract::Request},
     testing::{Answered, Demo, Person},
 };
@@ -46,7 +46,18 @@ pub struct Office {
 impl Office {
     /// A new one for a test.
     pub async fn open() -> Self {
-        let demo = Demo::new(routes()).await.unwrap();
+        Self::which_answers(routes()).await
+    }
+
+    /// One where patients pay as well. What changes on a fee sheet can change what a statement says.
+    pub async fn open_with_payments() -> Self {
+        let mut both = routes();
+        both.extend(openrunic_api_payments::routes());
+        Self::which_answers(both).await
+    }
+
+    async fn which_answers(routes: Vec<Route>) -> Self {
+        let demo = Demo::new(routes).await.unwrap();
         let patient = demo.id_of::<Patient>("mrn", "OR-100482").await.unwrap();
         let of_hers = Filter::default().is("patientId", patient);
         let charge = demo.rows::<ChargeItem>(&of_hers).await.unwrap().remove(0);

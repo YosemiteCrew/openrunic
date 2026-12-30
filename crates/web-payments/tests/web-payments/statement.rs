@@ -51,6 +51,20 @@ async fn a_statement_is_read_the_way_the_patient_reads_it() {
     assert_eq!(visitor.address(), STATEMENTS);
 }
 
+/// The service on it goes out on a claim. Until the insurer has decided the statement says what it said.
+#[tokio::test]
+async fn a_statement_goes_on_asking_for_what_waits_for_an_insurer() {
+    let office = office().await;
+    let statement = office.statement(3_300).await;
+    let [told, _] = office.charges_more_since(&statement).await;
+    office.claims(&[told]).await;
+    let visitor = reading(&office, &statement).await;
+    let read = visitor.find(Role::Dialog);
+    // The vaccine for 10 dollars came in later.
+    read.says("Your share is $88.00.");
+    read.says("You have paid 45.00 US dollars Balance due 33.00 US dollars");
+}
+
 #[tokio::test]
 async fn sending_a_statement_records_how_the_patient_gets_it() {
     let office = office_today().await;

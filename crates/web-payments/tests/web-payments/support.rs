@@ -157,9 +157,9 @@ impl Office {
         self.adds::<ChargeItem>(json!(charge), own).await.id
     }
 
-    /// Puts a charge on a claim about which an insurer has still to decide.
-    pub async fn claims(&self, charge: Uuid) -> Uuid {
-        let charge: ChargeItem = self.row(charge).await;
+    /// Puts charges of a visit on a claim about which an insurer has still to decide.
+    pub async fn claims(&self, charges: &[Uuid]) -> Uuid {
+        let charge: ChargeItem = self.row(charges[0]).await;
         let every = Filter::default();
         let line = self.demo.rows::<ClaimLine>(&every).await.unwrap().remove(0);
         let claim: Claim = self.row(line.claim_id).await;
@@ -169,8 +169,13 @@ impl Office {
             "patientResponsibilityCents": 0, "createdAt": Instant::now(),
         });
         let claim = self.adds::<Claim>(json!(claim), own).await.id;
-        let own = json!({ "id": Uuid::now_v7(), "claimId": claim, "chargeItemId": charge.id });
-        self.adds::<ClaimLine>(json!(line), own).await;
+        for (sequence, charge) in (1..).zip(charges) {
+            let own = json!({
+                "id": Uuid::now_v7(), "claimId": claim, "chargeItemId": charge,
+                "sequence": sequence,
+            });
+            self.adds::<ClaimLine>(json!(line), own).await;
+        }
         claim
     }
 

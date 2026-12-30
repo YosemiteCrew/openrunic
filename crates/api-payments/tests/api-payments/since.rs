@@ -445,7 +445,7 @@ async fn what_was_taken_off_a_charge_stays_off_it_on_a_claim() {
     assert_eq!(figures(&demo, &bill).await, (1_500, 1_500));
     let claim = is_claimed(&demo, &[charge]).await;
     pays(&demo, &bill, CHARGE, &[(charge, 300)]).await;
-    assert_eq!(figures(&demo, &bill).await, (1_200, -2_300));
+    assert_eq!(figures(&demo, &bill).await, (1_200, 1_200));
     is_decided(&demo, claim, 4_200).await;
     pays(&demo, &bill, CLAIM, &[(claim, 200)]).await;
     assert_eq!(figures(&demo, &bill).await, (1_000, 1_700));
@@ -461,7 +461,7 @@ async fn what_was_taken_off_a_charge_stays_off_it_on_a_claim() {
     assert_eq!(figures(&demo, &bill).await, (2_500, 4_200));
     is_claimed(&demo, &[charge, late]).await;
     pays(&demo, &bill, CHARGE, &[(charge, 300)]).await;
-    assert_eq!(figures(&demo, &bill).await, (2_200, -2_300));
+    assert_eq!(figures(&demo, &bill).await, (2_200, 2_200));
 }
 
 /// An insurer pays its part of a claim after the bill has gone out. What the claim leaves to the patient says that already, so
@@ -799,9 +799,9 @@ async fn while_an_insurer_decides_once_more_a_bill_asks_for_what_it_asked_for() 
                 claimed_again(&demo, &first, json!({ "status": "DRAFT" })).await
             }
         };
-        assert_eq!(figures(&demo, &bill).await, (3_800, 0));
+        assert_eq!(figures(&demo, &bill).await, (3_800, 3_800), "{how}");
         let paid = pays(&demo, &bill, CLAIM, &[(claim, 1_000)]).await;
-        assert_eq!(figures(&demo, &bill).await, (2_800, -1_000), "{how}");
+        assert_eq!(figures(&demo, &bill).await, (2_800, 2_800), "{how}");
 
         is_decided(&demo, claim, 1_500).await;
         gets_back(&demo, paid, path::refund_payment).await;
@@ -842,11 +842,11 @@ async fn what_was_on_one_claim_stays_together_when_it_goes_out_on_two() {
     assert_eq!(figures(&demo, &bill).await, (400, 7_400));
     let first = is_claimed(&demo, &[open]).await;
     pays(&demo, &bill, CHARGE, &[(other, 100)]).await;
-    assert_eq!(figures(&demo, &bill).await, (300, -500));
+    assert_eq!(figures(&demo, &bill).await, (300, 300));
     let second = is_claimed(&demo, &[other]).await;
     is_decided(&demo, first, 2_000).await;
     pays(&demo, &bill, CLAIM, &[(first, 100)]).await;
-    assert_eq!(figures(&demo, &bill).await, (200, -800));
+    assert_eq!(figures(&demo, &bill).await, (200, 200));
     is_decided(&demo, second, 1_000).await;
     pays(&demo, &bill, CLAIM, &[(second, 100)]).await;
     assert_eq!(figures(&demo, &bill).await, (100, 100));

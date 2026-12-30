@@ -3,8 +3,11 @@
 use openrunic_api_payments::path;
 use openrunic_app_core::testing::{Role, Visitor};
 use openrunic_database::Filter;
-use openrunic_database::tables::financial::{PaymentAllocation, PaymentSource, PaymentStatus};
-use serde_json::json;
+use openrunic_database::tables::financial::{
+    PaymentAllocation, PaymentSource, PaymentStatus, Statement,
+};
+use serde_json::{Value, json};
+use uuid::Uuid;
 
 use crate::support::{NOBODY, Office, markup, office, page, print_button, stand_in};
 
@@ -577,18 +580,20 @@ async fn a_reason_has_the_room_that_the_note_leaves() {
     visitor.sees("$45.00 voided");
 }
 
-/// What is paid for a claim is for the whole visit, and names all that was done there. What is paid beside it for a charge has
-/// been named then, whichever of the two comes first. Without a claim each charge is named, also when it is the same service.
+/// What is paid for a claim names what is on that claim. What is paid beside it for a charge is named as well, and before that.
+/// Without a claim each charge is named, also when it is the same service.
 #[tokio::test]
 async fn a_receipt_names_each_service_of_a_visit_once() {
-    const ALL: &str = "Giving a vaccine, Ear wax removal";
+    const VACCINE_FIRST: &str = "Giving a vaccine, Ear wax removal";
+    const EAR_FIRST: &str = "Ear wax removal, Giving a vaccine";
     const EACH: &str = "Ear wax removal, Giving a vaccine, Giving a vaccine";
-    for (on_a_claim, says) in [(Some(0), ALL), (Some(1), ALL), (None, EACH)] {
+    let on_a_claim = [(Some(0), VACCINE_FIRST), (Some(1), EAR_FIRST), (None, EACH)];
+    for (on_a_claim, says) in on_a_claim {
         let office = office().await;
         let statement = office.statement(3_300).await;
         let charges = office.charges_more_since(&statement).await;
         if let Some(place) = on_a_claim {
-            let claim = office.claims(charges[place]).await;
+            let claim = office.claims(&[charges[place]]).await;
             office.decides(claim, [8_300, 1_000][place]).await;
         } else {
             office.gives_a_vaccine_too(charges[0], 500).await;
@@ -603,6 +608,64 @@ async fn a_receipt_names_each_service_of_a_visit_once() {
         let receipt = format!("Applied 11 Jun 2026 {says} {open}.00 US dollars Void");
         visitor.find(Role::Dialog).says(&receipt);
     }
+}
+
+/// Money that was given back is recorded as a payment of less than nothing, and the receipt says for what it went back. A program
+/// can take something back for one service with a payment for another, or say that nothing was paid for one. The receipt names what
+/// was paid.
+#[tokio::test]
+async fn a_receipt_says_for_what_money_came_or_went_back() {
+    let office = office().await;
+    let statement = office.statement(3_300).await;
+    let [told, vaccine] = office.charges_more_since(&statement).await;
+    let part = |charge, cents| json!({ "chargeItemId": charge, "amountCents": cents });
+    let given_back = vec![part(told, -2_000)];
+    let taken_from_the_other = vec![part(told, 2_500), part(vaccine, -500)];
+    for (parts, says) in [
+        (given_back, "20.00 US dollars refund"),
+        (taken_from_the_other, "25.00 US dollars Void"),
+    ] {
+        let visitor = from_a_program(&office, &statement, parts).await;
+        let receipt = visitor.find(Role::Dialog);
+        receipt.says(&format!("Applied 12 Jun 2026 Ear wax removal {says}"));
+    }
+}
+
+/// A program can say of a part of a payment which claim it is for and which service on that. All the same the receipt names what is
+/// on the claim once, and that is twice for a service that is on it twice.
+#[tokio::test]
+async fn a_receipt_names_what_is_on_a_claim_once_whatever_the_parts_say() {
+    let office = office().await;
+    let statement = office.statement(3_300).await;
+    let [told, vaccine] = office.charges_more_since(&statement).await;
+    let other = office.gives_a_vaccine_too(told, 500).await;
+    let claim = office.claims(&[vaccine, other]).await;
+    office.decides(claim, 1_500).await;
+    let whole = json!({ "claimId": claim, "amountCents": 100 });
+    let one = json!({ "claimId": claim, "chargeItemId": vaccine, "amountCents": 200 });
+    for parts in [vec![whole.clone(), one.clone()], vec![one, whole]] {
+        let visitor = from_a_program(&office, &statement, parts).await;
+        let receipt = visitor.find(Role::Dialog);
+        receipt.says("Applied 11 Jun 2026 Giving a vaccine, Giving a vaccine 3.00 US dollars Void");
+    }
+}
+
+/// Has another program record a payment of the patient on this statement, in these parts, and opens its receipt.
+async fn from_a_program(office: &Office, statement: &Statement, mut parts: Vec<Value>) -> Visitor {
+    let id = Uuid::now_v7();
+    for part in &mut parts {
+        part["patientId"] = json!(statement.patient_id);
+    }
+    let cents = parts.iter().map(|part| part["amountCents"].as_i64());
+    let payment = json!({
+        "id": id, "patientId": statement.patient_id, "source": "PATIENT", "method": "CASH",
+        "status": "POSTED", "amountCents": cents.sum::<Option<i64>>(), "allocations": parts,
+        "settles": true,
+    });
+    let biller = office.demo.signed_in_as("biller");
+    let answer = biller.post(path::PAYMENTS, &payment).await;
+    assert_eq!(answer.status, 201, "{answer}");
+    office.at(&format!("{PAYMENTS}?receipt={id}")).await
 }
 
 /// Otherwise nobody could take the payment back, because the API has room for one note.

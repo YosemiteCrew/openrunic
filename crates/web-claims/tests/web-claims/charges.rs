@@ -477,6 +477,21 @@ async fn a_removed_charge_stays_on_the_sheet_without_its_money_and_can_come_back
     );
 }
 
+/// Two people have the sheet open, and both restore the same charge. Whoever is second sees that it is there.
+#[tokio::test]
+async fn a_charge_that_somebody_else_has_restored_is_there() {
+    let office = office().await;
+    let mut first = office.biller(CHARGES).await;
+    first.press("Remove DEMO-ECG-1").await;
+    let mut second = office.biller(CHARGES).await;
+    first.press("Restore DEMO-ECG-1").await;
+    second.press("Restore DEMO-ECG-1").await;
+    assert_eq!(second.status(), 200);
+    assert_eq!(sums(&second), [30_000, 3_000, 27_000]);
+    second.find("Remove DEMO-ECG-1");
+    second.finds_no("Restore DEMO-ECG-1");
+}
+
 /// A service that was removed can be done after all, and somebody enters it anew instead of restoring it. Then both lines are
 /// there, and only the new one costs something.
 #[tokio::test]

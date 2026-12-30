@@ -174,14 +174,19 @@ pub async fn is_voided(demo: &Demo, charge: Uuid) {
     is_changed(demo, charge, json!({ "status": "VOIDED" })).await;
 }
 
-/// Takes that back. It is the same charge as before.
+/// Takes that back on the fee sheet. It is the same charge as before.
 pub async fn is_restored(demo: &Demo, charge: Uuid) {
-    is_changed(demo, charge, json!({ "status": "OPEN" })).await;
+    let address = openrunic_api_claims::path::restore_charge(charge);
+    let answer = demo.signed_in_as("biller").post(&address, &json!({})).await;
+    assert_eq!(answer.status, 200, "{answer}");
 }
 
 /// Corrects the price of a charge in its place.
 pub async fn has_price(demo: &Demo, charge: Uuid, cents: i32) {
-    is_changed(demo, charge, json!({ "totalPriceCents": cents })).await;
+    let address = openrunic_api_claims::path::charge(charge);
+    let price = json!({ "totalPriceCents": cents });
+    let answer = demo.signed_in_as("biller").patch(&address, &price).await;
+    assert_eq!(answer.status, 200, "{answer}");
 }
 
 /// A visit on this day with a service for each of these prices, and nothing else. It comes with what a bill about that day

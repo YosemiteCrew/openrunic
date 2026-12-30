@@ -25,10 +25,10 @@ app does not work the balance out itself: a visit at a site that the reader has 
 balance from another program has no visits at all. What came in after the statement is open on its lines and not in its
 balance, so the two can differ, and the page of a statement says so.
 
-**What a statement asks for is paid before anything else.** The page divides a payment over the visits, and on each of
-them that part comes first, the older visit before the newer one. Then comes what has come in since, and the page says
-how much of a visit that is. Within a visit the money goes to one part after the other, in the order in which the API
-lists them. So whoever pays what the statement says has settled it.
+**What a statement asks for is paid before anything else.** The page divides a payment over the visits, and on each
+of them that part comes first, the older visit before the newer one. Then comes what has come in since or what
+somebody was let off, and the page says how much of a visit that is. Within a visit the money goes to one part after
+the other, in the order in which the API lists them. So whoever pays what the statement says has settled it.
 
 **The form knows what it was filled in for.** Two hidden fields say whose visits were on the page and how much was
 open on them when somebody began. When that has changed nothing is recorded, and the page comes back with what is open

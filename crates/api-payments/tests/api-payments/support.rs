@@ -237,9 +237,12 @@ pub fn refusal(answer: &Answered) -> (u16, String, Vec<(String, String)>) {
     (answer.status, problem.detail, issues.collect())
 }
 
-/// The demo practice in the middle of a clinic day. Its patients have had bills for a while then.
+/// The demo practice in the middle of a clinic day. Its patients have had bills for a while then. Its fee sheet is there as
+/// well, because what somebody changes on it can change what a bill says.
 pub async fn clinic_day() -> Demo {
-    Demo::on(Instant::now().day(), routes()).await.unwrap()
+    let mut both = routes();
+    both.extend(openrunic_api_claims::routes());
+    Demo::on(Instant::now().day(), both).await.unwrap()
 }
 
 /// What a statement is made of, as this person sees it.

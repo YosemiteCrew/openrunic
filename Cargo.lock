@@ -1457,6 +1457,7 @@ name = "openrunic-api-claims"
 version = "0.5.0"
 dependencies = [
  "openrunic-api-core",
+ "openrunic-api-payments",
  "openrunic-database",
  "openrunic-schema",
  "schemars",
@@ -1628,6 +1629,7 @@ name = "openrunic-api-payments"
 version = "0.5.0"
 dependencies = [
  "jiff",
+ "openrunic-api-claims",
  "openrunic-api-core",
  "openrunic-collections",
  "openrunic-database",

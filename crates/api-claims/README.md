@@ -46,8 +46,13 @@ Payments that patients make, statements and collections are in
 - **A policy that was entered by mistake is not answered about.** To say that it does not cover the day would
   mean that somebody had looked at it.
 - **A charge that was voided by mistake is restored, and not recorded once more.** Payments, claims and statements name
-  the charge. So only the same one has what was paid for it and is on the statement as before, and another one like it
-  is another service. It is OPEN afterwards, also when it was BILLED before: its claims say whether it was billed.
+  the charge. So only the same one has what was paid for it, and another one like it is another service. It is OPEN
+  afterwards, also when it was BILLED before: its claims say whether it was billed. One that was billed to the patient
+  without a claim is among what nobody has billed then.
+- **What comes back on a charge is on its statements at once.** A payment can come in while a charge is voided or costs too
+  little, and the balance goes on without that. Whoever restores the charge or corrects its price brings the balance up to
+  date in the same step. [`openrunic-api-payments`](../api-payments/README.md) has the rule, and says when a restored
+  charge waits for the next statement instead.
 - **A claim that is a draft here is checked before it is submitted.** So SUBMITTED means that somebody has looked at it.
   Whoever records a claim that began somewhere else says themselves how far it is.
 - **There is one way from one state of a claim to the next,** for a button and for a message from a payer. A

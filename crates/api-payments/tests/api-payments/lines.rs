@@ -12,7 +12,7 @@ use openrunic_database::{
     Filter,
     tables::{
         clinical::Encounter,
-        financial::{ChargeItem, ClaimLine, PaymentAllocation, Statement, StatementStatus},
+        financial::{ChargeItem, Claim, ClaimLine, PaymentAllocation, Statement, StatementStatus},
         practice::Facility,
     },
 };
@@ -20,6 +20,9 @@ use openrunic_schema::Day;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::bills::{
+    CLAIM, a_day_with, also_done, another, is_changed, is_claimed, is_from_now, is_voided, pays,
+};
 use crate::support::{
     alter, becomes, biller_at, charges_of, claim_of, claimed_again, clinic_day, days_ago, entries,
     fifty_dollars, in_the_portal, line, lines, owed, paid_towards, payment, row, statement,
@@ -195,33 +198,42 @@ async fn an_insurer_says_what_is_left_for_the_patient() {
     assert_eq!(line(&demo, &bill).await.open, [open_claim(claim.id, 2_300)]);
 }
 
-/// The figures of an earlier decision stay on a claim that goes out once more. They do not count until
-/// the insurer has decided again.
+/// The figures of an earlier decision stay on a claim that goes out once more. They do not count until the insurer has decided
+/// again. A bill that asked for something of the claim goes on asking for that, and for no more.
 #[tokio::test]
-async fn as_long_as_an_insurer_has_not_decided_the_patient_is_asked_for_nothing() {
+async fn as_long_as_an_insurer_has_not_decided_the_patient_is_asked_for_nothing_new() {
     let demo = clinic_day().await;
     let bill = owed(&demo, 3_800).await;
     let claim = claim_of(&demo, &bill).await.id;
-    for (status, share) in [
-        ("DRAFT", 0),
-        ("SCRUBBED", 0),
-        ("SUBMITTED", 0),
-        ("ACKNOWLEDGED", 0),
-        ("REJECTED", 0),
-        ("REBILLED", 0),
-        ("DENIED", 3_800),
-        ("PARTIAL", 3_800),
-        ("PAID", 3_800),
+    is_from_now(&demo, &bill).await;
+    becomes(&demo, claim, json!({ "status": "SUBMITTED" })).await;
+    let nothing = another(&demo, &bill, 0, json!({})).await;
+    let more = json!({ "patientResponsibilityCents": 4_000 });
+    becomes(&demo, claim, more).await;
+    for (status, is_decided) in [
+        ("DRAFT", false),
+        ("SCRUBBED", false),
+        ("SUBMITTED", false),
+        ("ACKNOWLEDGED", false),
+        ("REJECTED", false),
+        ("REBILLED", false),
+        ("DENIED", true),
+        ("PARTIAL", true),
+        ("PAID", true),
     ] {
         becomes(&demo, claim, json!({ "status": status })).await;
-        let found = line(&demo, &bill).await;
-        let expected = [18_600, 14_200, 600, share, 0, share];
-        assert_eq!(sums(&found), expected, "{status}");
-        let open: Vec<_> = (share > 0)
-            .then(|| open_claim(claim, share))
-            .into_iter()
-            .collect();
-        assert_eq!(found.open, open, "{status}");
+        for (asks, bill) in [(3_800, &bill), (0, &nothing)] {
+            let share = if is_decided { 4_000 } else { asks };
+            let found = line(&demo, bill).await;
+            let expected = [18_600, 14_200, 600, share, 0, share];
+            assert_eq!(sums(&found), expected, "{status} {asks}");
+            assert_eq!(found.asked_for_cents, asks, "{status} {asks}");
+            let open: Vec<_> = (share > 0)
+                .then(|| open_claim(claim, share))
+                .into_iter()
+                .collect();
+            assert_eq!(found.open, open, "{status} {asks}");
+        }
     }
 }
 
@@ -615,6 +627,51 @@ async fn a_part_of_a_payment_says_which_visit_it_was_for() {
         assert_eq!(part.encounter_id.zip(part.service_date), visit);
         assert_eq!(part.services, services);
     }
+}
+
+/// A payment for a claim says what is on that claim, and not what came in late beside it. What was taken off the visit since is
+/// named only when nothing else is left. An old claim can say nothing about what it is about, and that is its whole visit then, and
+/// no other one that the payment is for as well.
+#[tokio::test]
+async fn a_payment_for_a_claim_says_what_is_on_it() {
+    let demo = clinic_day().await;
+    let (about, [first, second]) = a_day_with(&demo, "2026-01-10", [2_000, 1_000]).await;
+    let (_, [elsewhere]) = a_day_with(&demo, "2026-01-12", [700]).await;
+    for (charge, name) in [
+        (first, "Heart tracing"),
+        (second, "Blood count"),
+        (elsewhere, "Stitches"),
+    ] {
+        is_changed(&demo, charge, json!({ "display": name })).await;
+    }
+    let vaccine = json!({ "display": "Vaccine" });
+    also_done(&demo, first, 500, vaccine).await;
+    let claim = is_claimed(&demo, &[first, second]).await;
+    let old = json!({ "id": Uuid::now_v7() });
+    let old = with(json!(row::<Claim>(&demo, claim).await), &old);
+    let old = demo.insert::<Claim>(&old).await.unwrap().id;
+    let other = is_claimed(&demo, &[elsewhere]).await;
+    let parts = [(claim, 300), (old, 200), (other, 100)];
+    let paid = pays(&demo, &about, CLAIM, &parts).await;
+    let named = async || {
+        let biller = demo.signed_in_as("biller");
+        let answer = biller.get(&path::allocations(paid)).await;
+        let mut parts = answer.json::<Page<AllocationAnswer>>().unwrap().data;
+        assert!(parts.iter().all(|part| part.encounter_id.is_some()));
+        parts.sort_by_key(|part| part.amount_cents);
+        let named = parts.iter().map(|part| part.services.join(", "));
+        named.collect::<Vec<_>>()
+    };
+    let (both, all) = (
+        "Heart tracing, Blood count",
+        "Heart tracing, Blood count, Vaccine",
+    );
+    assert_eq!(named().await, ["Stitches", all, both]);
+    is_voided(&demo, first).await;
+    let (all, one) = ("Blood count, Vaccine", "Blood count");
+    assert_eq!(named().await, ["Stitches", all, one]);
+    is_voided(&demo, second).await;
+    assert_eq!(named().await, ["Stitches", "Vaccine", both]);
 }
 
 /// Five euros are five of something, and the bill is in dollars. So they neither pay for the visit nor leave less open on

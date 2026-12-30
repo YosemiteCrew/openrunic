@@ -4,6 +4,7 @@ use openrunic_api_core::{
     About, Body, Caller, Change, Created, Direction, Flag, Id, Json, MaybeBody, Method, Page,
     Paging, Permission, Problem, Query, Resource, Route, needs, transition,
 };
+use openrunic_api_payments::lines::UpToDate;
 use openrunic_database::{
     Filter,
     tables::{
@@ -306,7 +307,11 @@ pub(crate) fn routes() -> Vec<Route> {
         ),
         CHARGES.create(record),
         CHARGES.read(read),
-        CHARGES.update(change),
+        CHARGES.update(change).describe(
+            "Corrects the charge in its place. When it costs more again, a statement that a payment has \
+             brought up to date in the meantime asks for that in the same step, up to what the patient was \
+             told.",
+        ),
         Route::new(
             Method::POST,
             path::void_charge("{id}"),
@@ -333,8 +338,9 @@ pub(crate) fn routes() -> Vec<Route> {
                 summary: "Restore a voided charge.",
                 description: "A VOIDED charge becomes OPEN, and is the same charge as before. What was \
                               paid for it is for it again, and a statement that asked for it does so \
-                              again. Whoever records a charge like it instead has a second service: it \
-                              waits for the next statement.",
+                              again in the same step. Only when a reminder went out without the charge \
+                              does it wait for the next statement. Whoever records a charge like it \
+                              instead has a second service, which waits for the next statement as well.",
                 answers: &[(200, "The restored charge.")],
             },
         )
@@ -407,7 +413,10 @@ async fn change(
     Change(change): Change<ChargeChange>,
 ) -> Result<Json<ChargeAnswer>, Problem> {
     let charge = caller.hold::<ChargeItem>(id).await?;
-    Ok(Json(caller.update(charge, &change).await?.into()))
+    let statements = UpToDate::about(caller, charge.patient_id, charge.encounter_id).await?;
+    let changed = caller.update(charge, &change).await?;
+    statements.ask_again(caller).await?;
+    Ok(Json(changed.into()))
 }
 
 /// Takes a charge off the bill, and says why and by whom. It stays on the fee sheet.
@@ -433,13 +442,15 @@ async fn restore(caller: &mut Caller, Id(id): Id) -> Result<Json<ChargeAnswer>, 
     let charge = caller.hold::<ChargeItem>(id).await?;
     let to = ChargeItemStatus::Open;
     transition("charge", charge.status, to, next(charge.status))?;
+    let statements = UpToDate::about(caller, charge.patient_id, charge.encounter_id).await?;
     let charge = charge.emptying("voidReason").emptying("voidedById");
-    let restored = json!({ "status": to });
-    Ok(Json(caller.update(charge, &restored).await?.into()))
+    let restored = caller.update(charge, &json!({ "status": to })).await?;
+    statements.ask_again(caller).await?;
+    Ok(Json(restored.into()))
 }
 
-/// Where a charge can go from here. Whether it was billed before it was voided does not matter afterwards: a claim says
-/// which charges it is about, and nobody has billed one that is in no claim that stands.
+/// Where a charge can go from here. Whether it was billed before it was voided is not kept, because a claim says which charges
+/// it is about. One that was billed to the patient without a claim counts as not billed yet when it is restored.
 fn next(from: ChargeItemStatus) -> &'static [ChargeItemStatus] {
     match from {
         ChargeItemStatus::Open | ChargeItemStatus::Billed => &[ChargeItemStatus::Voided],

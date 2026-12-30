@@ -7,7 +7,7 @@ use openrunic_api_payments::path;
 use openrunic_app_core::testing::{Role, Visitor};
 use openrunic_database::Filter;
 use openrunic_database::tables::financial::{
-    Claim, PaymentAllocation, PaymentMethod, PaymentSource, PaymentStatus, Statement,
+    ChargeItem, Claim, PaymentAllocation, PaymentMethod, PaymentSource, PaymentStatus, Statement,
 };
 use openrunic_database::tables::registration::Coverage;
 use serde_json::{Value, json};
@@ -558,6 +558,30 @@ async fn two_people_who_press_at_the_same_moment_do_not_take_the_same_money_twic
     refused.sees("Balance $96.00");
     assert_eq!(refused.find(SECOND).value(), "0");
     refused.finds_no(FIRST);
+}
+
+#[tokio::test]
+async fn as_much_for_other_visits_is_shown_before_it_is_paid() {
+    let office = office().await;
+    let mut visitor = office.at(PAYMENTS).await;
+    visitor.fill("Amount", "50");
+    visitor.press(OLDEST).await;
+    // One visit costs less by now, and the other one as much more.
+    let lines = office.lines(&office.statement(31_000).await).await;
+    for (line, cents) in lines.iter().zip([20_400, 10_600]) {
+        let charge = line.open[0].charge_item_id.unwrap();
+        let price = json!({ "totalPriceCents": cents });
+        office.changes::<ChargeItem>(charge, &price).await;
+    }
+    let before = office.payments().await.len();
+    visitor.press(TAKE).await;
+    assert_eq!(visitor.status(), 422);
+    visitor.sees("What Dummonde Stubbins owes has changed since this page was opened.");
+    assert_eq!(office.payments().await.len(), before);
+    visitor.sees("Deep cleaning of a wound 204.00 US dollars");
+    visitor.sees("Heart tracing with report 106.00 US dollars");
+    visitor.press(TAKE).await;
+    visitor.find(Role::Dialog).says("50.00 US dollars");
 }
 
 /// The page looks over the form whenever somebody leaves a field. It must not take what has changed for granted then.

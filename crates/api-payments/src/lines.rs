@@ -75,12 +75,15 @@ pub struct StatementLineAnswer {
 
 /// Something for which the patient still owes money: a claim that an insurer has decided about or of which
 /// the statement asks for a part ahead, such as the copay, or a charge that is on no claim.
-#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Hash, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OpenPart {
+    // A payment can say what was open, and gives this back as it was read. So null is right there too.
     /// The claim, when it is one.
+    #[schemars(extend("x-null" = true))]
     pub claim_id: Option<Uuid>,
     /// The charge, when it is one.
+    #[schemars(extend("x-null" = true))]
     pub charge_item_id: Option<Uuid>,
     /// Whether an insurer has still to decide about the claim. Until then only what this statement asks for
     /// of it is open, and another statement can ask for something else of it, or for nothing.
@@ -142,13 +145,25 @@ async fn lines_on(
 }
 
 /// What was open on a statement when somebody looked at it.
-#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Hash, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StillOpen {
     /// The statement.
     pub statement_id: Uuid,
-    /// What was open on all its lines together.
-    pub outstanding_cents: i64,
+    /// The `open` of all its lines, one after the other as they were read.
+    pub open: Vec<OpenPart>,
+}
+
+impl StillOpen {
+    /// What is open on a statement that has these lines.
+    #[must_use]
+    pub fn on(statement_id: Uuid, lines: &[StatementLineAnswer]) -> Self {
+        let open = lines.iter().flat_map(|line| line.open.clone());
+        Self {
+            statement_id,
+            open: open.collect(),
+        }
+    }
 }
 
 const BY_DAY: [Order; 2] = [Order::Rising("serviceDate"), Order::Rising("id")];

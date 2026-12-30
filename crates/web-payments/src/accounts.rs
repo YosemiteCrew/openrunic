@@ -251,10 +251,7 @@ pub(crate) async fn open_visits(
     let mut open = Vec::new();
     for statement in statements {
         let lines = lines(visit, statement.statement_id).await?;
-        open.push(StillOpen {
-            statement_id: statement.statement_id,
-            outstanding_cents: outstanding(&lines),
-        });
+        open.push(StillOpen::on(statement.statement_id, &lines));
         let lines = lines.into_iter();
         for line in lines.filter(|line| line.outstanding_cents > 0) {
             match visits

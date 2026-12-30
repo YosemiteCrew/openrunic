@@ -140,9 +140,9 @@ pub struct NewPayment {
     /// are unless this is said. For a payment that is still pending it is said when it is posted.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub settles: Option<bool>,
-    /// What was open on the statements that it is for when the amount was agreed on, as their lines say it. The answer is a
-    /// 409 and nothing is recorded when that is something else by now, such as when somebody else has just taken a payment.
-    /// Without it nothing is compared. Only a posted payment that settles can say it.
+    /// What was open on the statements that it is for when the amount was agreed on. The answer is a 409 and nothing is
+    /// recorded when something else is open by now, such as when somebody else has just taken a payment. Without it nothing is
+    /// compared. Only a posted payment that settles can say it.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(max = 500))]
     pub still_open: Option<Vec<StillOpen>>,

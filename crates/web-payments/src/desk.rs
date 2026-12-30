@@ -2,6 +2,7 @@
 
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use maud::{Html, html};
 use openrunic_api_core::{Direction, Flag, Page as Rows, Paging, PaymentAnswer};
@@ -62,7 +63,7 @@ pub(crate) struct Tender {
     account: String,
     /// The account that everything below was typed for.
     typed_for: String,
-    /// What was open on its visits when somebody began with it, in cents and in which currency.
+    /// Stands for what was open on its visits when somebody began with it.
     seen: String,
     amount: String,
     method: String,
@@ -398,11 +399,13 @@ impl Desk {
         })
     }
 
-    /// What is open on all visits together, and in which currency. Somebody can owe as much in another one.
+    /// Stands for all that is open, part by part. It is another one as soon as something else is, also when that comes to as
+    /// much, such as in another currency. A newer version of this app may say it in another way, and then the page is only
+    /// shown once more.
     fn outstanding(&self) -> String {
-        let cents: i64 = self.visits.iter().map(|visit| visit.outstanding).sum();
-        let currency = self.account.as_ref().map_or("", Account::currency);
-        format!("{cents} {currency}")
+        let mut open = DefaultHasher::new();
+        self.still_open.hash(&mut open);
+        format!("{:x}", open.finish())
     }
 
     /// Everybody who can be chosen, with whoever owes the most first.

@@ -83,10 +83,11 @@ let found: Page<StatementAnswer> = /* what the server answers to GET address */;
   another currency is refused when the payment is taken. When it is given back that statement is left alone,
   because it never counted the payment.
 - **A payment can say what was open when its amount was agreed on.** Two people can take the same money at the same
-  moment, when neither has seen the payment of the other one yet. So `stillOpen` names the statements and what was open
-  on the lines of each. That is compared while nobody else can take a payment for them. When it is something else by
-  now, or one of them was given up, the answer is a 409 and nothing is recorded. Without it nothing is compared,
-  because more than is open can be meant that way, such as what somebody pays ahead.
+  moment, when neither has seen the payment of the other one yet. So `stillOpen` names the statements and gives the
+  `open` of their lines back as it was read. That is compared while nobody else can take a payment for them. When
+  something else is open by now, also when it comes to as much, or when one of them was given up, the answer is a 409
+  and nothing is recorded. Without it nothing is compared, because more than is open can be meant that way, such as
+  what somebody pays ahead.
 - **What comes back is asked for at once.** When a charge is voided or costs less and a payment comes in, the balance goes
   on without that. Whoever then restores the charge or corrects its price makes the balance go up by as much in the
   same step (`LeftBefore`), as far as the patient was told about it. Otherwise nobody might ask for it any more: nobody

@@ -143,7 +143,8 @@ impl Owed {
         Ok(Self(statements))
     }
 
-    /// Refuses when something else is open by now on one of the statements that somebody has looked at.
+    /// Refuses when something else is open by now on one of the statements that somebody has looked at, also when it comes to
+    /// as much as before.
     ///
     /// Nobody else can take a payment for these, so this stays true until the one that is being recorded is there. One that is
     /// not among them asks for nothing any more.
@@ -154,14 +155,14 @@ impl Owed {
     ) -> Result<(), Problem> {
         let caller = &mut caller.unseen();
         for then in open {
-            let mut now = None;
+            let mut is_still = false;
             for (statement, asked) in &self.0 {
                 if statement.id == then.statement_id {
                     let lines = lines_on(caller, statement, asked).await?;
-                    now = Some(lines.iter().map(|line| line.outstanding_cents).sum());
+                    is_still = StillOpen::on(statement.id, &lines) == *then;
                 }
             }
-            if now != Some(then.outstanding_cents) {
+            if !is_still {
                 return Err(Problem::conflict(
                     "Something else is open on a statement by now. Read its lines again.",
                 ));

@@ -5,8 +5,11 @@
 
 use std::time::Duration;
 
-use openrunic_api_core::PaymentAnswer;
-use openrunic_api_payments::{lines::StatementLineAnswer, path};
+use openrunic_api_core::{PaymentAnswer, testing::Demo};
+use openrunic_api_payments::{
+    lines::{StatementLineAnswer, StillOpen},
+    path,
+};
 use openrunic_database::{
     Filter,
     tables::{
@@ -21,8 +24,8 @@ use uuid::Uuid;
 use crate::{
     bills::{
         CHARGE, CLAIM, also_done, another, another_visit, charged_late, figures, gets_back,
-        is_changed, is_corrected, is_decided, is_from_now, is_generated, is_gone, is_recorded,
-        is_reminded, is_voided, made_before, one_of_each, pays, pays_apart, says,
+        has_price, is_changed, is_corrected, is_decided, is_from_now, is_generated, is_gone,
+        is_recorded, is_reminded, is_voided, made_before, one_of_each, pays, pays_apart, says,
     },
     support::{
         alter, becomes, biller_at, charges_of, claim_of, clinic_day, days_ago, line, lines, owed,
@@ -549,9 +552,14 @@ async fn two_people_who_take_a_payment_at_the_same_moment_are_both_on_the_statem
     assert_eq!(figures(&demo, &bill).await, (1_800, 1_800));
 }
 
-/// A payment in cash for a charge that goes by this being open on the statement.
-fn agreed_on(bill: &Statement, charge: Uuid, cents: i32, open: i64) -> Value {
-    let open = json!([{ "statementId": bill.id, "outstandingCents": open }]);
+/// What somebody who takes a payment sees now, to be said with the payment later.
+async fn is_open(demo: &Demo, bill: &Statement) -> Value {
+    let lines = lines(&demo.signed_in_as("biller"), bill.id).await;
+    json!([StillOpen::on(bill.id, &lines)])
+}
+
+/// A payment in cash for a charge that goes by this being open.
+fn agreed_on(bill: &Statement, charge: Uuid, cents: i32, open: &Value) -> Value {
     paid_towards(bill, charge, cents, &json!({ "stillOpen": open }))
 }
 
@@ -560,7 +568,8 @@ async fn of_two_people_who_take_the_same_money_at_the_same_moment_one_is_told() 
     let demo = clinic_day().await;
     let (bill, charge) = twenty_five_dollars(&demo).await;
     let (one, other) = (demo.signed_in_as("biller"), demo.signed_in_as("biller"));
-    let pays = || agreed_on(&bill, charge, 2_500, 2_500);
+    let open = is_open(&demo, &bill).await;
+    let pays = || agreed_on(&bill, charge, 2_500, &open);
     let (first, second) = (pays(), pays());
     let practice = demo.open().await.unwrap();
     let this = Filter::default().is("id", bill.id);
@@ -589,29 +598,35 @@ async fn a_payment_can_go_by_what_was_open_when_it_was_agreed_on() {
     let demo = clinic_day().await;
     let (bill, charge) = twenty_five_dollars(&demo).await;
     let biller = demo.signed_in_as("biller");
-    for (open, status, left) in [
-        (2_400, 409, 2_500),
-        (2_500, 201, 2_000),
-        (2_500, 409, 2_000),
-        (2_000, 201, 1_500),
-    ] {
+    let takes = async |open: &Value| {
         let payment = agreed_on(&bill, charge, 500, open);
         let answer = biller.post(path::PAYMENTS, &payment).await;
-        assert_eq!(answer.status, status, "{answer}");
-        assert_eq!(figures(&demo, &bill).await, (left, left.into()));
         // Of one that is refused nothing stays behind.
         let address = path::payment(payment["id"].as_str().unwrap());
         let is_there = biller.get(&address).await.status == 200;
-        assert_eq!(is_there, status == 201);
-    }
-    // What was done since is open as well, although the balance does not ask for it.
-    charged_late(&demo, charge, 1_000).await;
+        assert_eq!(is_there, answer.status == 201, "{answer}");
+        answer.status
+    };
+    let before = is_open(&demo, &bill).await;
+    assert_eq!(takes(&before).await, 201);
+    assert_eq!(takes(&before).await, 409);
+    assert_eq!(figures(&demo, &bill).await, (2_000, 2_000));
+
+    // What is done later is open as well, although the balance does not ask for it.
+    let before = is_open(&demo, &bill).await;
+    let late = charged_late(&demo, charge, 1_000).await;
+    assert_eq!(takes(&before).await, 409);
+    let before = is_open(&demo, &bill).await;
+    assert_eq!(takes(&before).await, 201);
     assert_eq!(figures(&demo, &bill).await, (1_500, 2_500));
-    for (open, status) in [(1_500, 409), (2_500, 201)] {
-        let payment = agreed_on(&bill, charge, 500, open);
-        let answer = biller.post(path::PAYMENTS, &payment).await;
-        assert_eq!(answer.status, status, "{answer}");
-    }
+
+    // One costs less by now and the other as much more. Nobody has agreed on that either.
+    let before = is_open(&demo, &bill).await;
+    has_price(&demo, charge, 4_000).await;
+    has_price(&demo, late, 1_500).await;
+    assert_eq!(figures(&demo, &bill).await.1, 2_500);
+    assert_eq!(takes(&before).await, 409);
+    assert_eq!(takes(&is_open(&demo, &bill).await).await, 201);
 }
 
 #[tokio::test]
@@ -619,8 +634,9 @@ async fn only_a_posted_payment_that_settles_goes_by_what_was_open() {
     let demo = clinic_day().await;
     let (bill, charge) = twenty_five_dollars(&demo).await;
     let biller = demo.signed_in_as("biller");
+    let open = is_open(&demo, &bill).await;
     for except in [json!({ "settles": false }), json!({ "status": "PENDING" })] {
-        let payment = with(agreed_on(&bill, charge, 500, 2_500), &except);
+        let payment = with(agreed_on(&bill, charge, 500, &open), &except);
         let answer = biller.post(path::PAYMENTS, &payment).await;
         assert_eq!(answer.status, 422, "{answer}");
         assert!(answer.to_string().contains("stillOpen"), "{answer}");
@@ -632,9 +648,10 @@ async fn only_a_posted_payment_that_settles_goes_by_what_was_open() {
 async fn nobody_pays_for_a_statement_that_has_been_given_up_since() {
     let demo = clinic_day().await;
     let (bill, charge) = twenty_five_dollars(&demo).await;
+    let open = is_open(&demo, &bill).await;
     let given_up = json!({ "status": "WRITTEN_OFF" });
     alter::<Statement>(&demo, &Filter::default().is("id", bill.id), given_up).await;
-    let payment = agreed_on(&bill, charge, 500, 2_500);
+    let payment = agreed_on(&bill, charge, 500, &open);
     let answer = demo
         .signed_in_as("biller")
         .post(path::PAYMENTS, &payment)

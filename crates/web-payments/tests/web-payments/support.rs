@@ -129,8 +129,7 @@ impl Office {
     /// the answer, with the vaccine at the end.
     pub async fn charges_more_since(&self, statement: &Statement) -> [Uuid; 2] {
         let biller = self.demo.signed_in_as("biller");
-        let lines = biller.get(&statement_lines(statement.id)).await;
-        let lines = lines.json::<Page<StatementLineAnswer>>().unwrap().data;
+        let lines = self.lines(statement).await;
         let open: i64 = lines.iter().map(|line| line.outstanding_cents).sum();
         // A statement of the demo practice says what it asked for once somebody has said another balance.
         for cents in [open + 1, open] {
@@ -143,6 +142,12 @@ impl Office {
         let dearer = json!({ "totalPriceCents": charge.total_price_cents + 500 });
         self.changes::<ChargeItem>(told, &dearer).await;
         [told, self.gives_a_vaccine_too(told, 1_000).await]
+    }
+
+    pub async fn lines(&self, statement: &Statement) -> Vec<StatementLineAnswer> {
+        let biller = self.demo.signed_in_as("biller");
+        let lines = biller.get(&statement_lines(statement.id)).await;
+        lines.json::<Page<_>>().unwrap().data
     }
 
     /// Has a vaccine for so much come in now, for the visit of this charge and the day before it.

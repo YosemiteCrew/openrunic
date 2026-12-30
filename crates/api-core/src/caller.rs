@@ -21,6 +21,7 @@ use openrunic_database::{
     audit::{Entry, Outcome},
     tables::{
         Table,
+        financial::Statement,
         practice::{User, UserFacility},
         records::AuditEvent,
         registration::Patient,
@@ -199,9 +200,8 @@ fn fields<T: Table>(row: Map<String, Value>) -> Vec<String> {
     names.filter(|name| !own.contains(&name.as_str())).collect()
 }
 
-/// How the entry about a row ends that is new, and about one that was changed.
+/// How the entry about a row ends that is new.
 const CREATED: &str = ".created";
-const UPDATED: &str = ".updated";
 
 /// For how long something is tried again that has to be written down, see [`Caller::insist`]. A database that
 /// is started anew is back by then.
@@ -668,25 +668,29 @@ impl Caller {
         }
     }
 
-    /// When rows of this table in the chart of a patient went from one status to another after this moment, the first move
-    /// first. It is for working out how things were by then. `updatedAt` of a row does not say it, because that is new with
-    /// every change, whatever it is about.
+    /// When these rows of a table went from one status to another after this moment, the first move first. They are rows
+    /// that the account of this patient rests on, such as the visits that were charged for, and this is for working out how
+    /// the account was by then. `updatedAt` of a row does not say it, because that is new with every change, whatever it is
+    /// about.
     ///
     /// The audit trail does. Nobody is shown an entry of it here, so this does not take the permission to read it. What
     /// some other program has changed in the database by itself is not in there.
     ///
     /// # Errors
     ///
-    /// 404 when whoever is asking has nothing to do with the patient.
+    /// 404 when whoever is asking may not open the account of the patient.
     pub async fn moves<T: Kept, S: DeserializeOwned>(
         &mut self,
         patient: Uuid,
+        rows: impl IntoIterator<Item = Uuid>,
         after: Instant,
     ) -> Result<Vec<Moved<S>>, Problem> {
-        let theirs = Filter::default().is("patientId", patient);
-        self.may_ask_about::<T>(&theirs).await?;
-        let changed = theirs
-            .is("action", T::LIMITS.action.to_owned() + UPDATED)
+        let account = Filter::default().is("patientId", patient);
+        self.may_ask_about::<Statement>(&account).await?;
+        // An entry can name another patient, because one payment can be for a whole family.
+        let changed = Filter::default()
+            .is("targetType", T::NAME)
+            .is_one_of("targetId", rows)
             .after("occurredAt", after);
         let practice = self.practice().await?;
         let in_order = [Order::Rising("seq")];
@@ -1540,7 +1544,11 @@ impl Caller {
             metadata,
         };
         let mut entry = self.asked.entry(event, Outcome::Success);
-        entry.action += if before.is_some() { UPDATED } else { CREATED };
+        entry.action += if before.is_some() {
+            ".updated"
+        } else {
+            CREATED
+        };
         entry.encounter_id = place.encounter;
         self.written.push(Written {
             entry,

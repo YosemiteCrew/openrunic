@@ -8,14 +8,18 @@
 use std::collections::BTreeMap;
 
 use openrunic_api_core::{Caller, Moved, Problem};
-use openrunic_database::tables::{
-    clinical::{Encounter, EncounterStatus},
-    financial::{ChargeItem, ChargeItemStatus, Payment, PaymentStatus},
+use openrunic_database::{
+    Filter,
+    tables::{
+        clinical::{Encounter, EncounterStatus},
+        financial::{ChargeItem, ChargeItemStatus, Payment, PaymentAllocation, PaymentStatus},
+    },
 };
 use openrunic_schema::Instant;
 use uuid::Uuid;
 
-/// Every move of the charges, visits and payments of a patient from one status to another, since some moment.
+/// Every move from one status to another, since some moment, of the charges of a patient, of the visits that these are for, and of
+/// the payments of which a part is for them.
 pub(super) struct Moves {
     charges: Vec<Moved<ChargeItemStatus>>,
     visits: Vec<Moved<EncounterStatus>>,
@@ -28,10 +32,22 @@ impl Moves {
         patient: Uuid,
         moment: Instant,
     ) -> Result<Self, Problem> {
+        let theirs = Filter::default().is("patientId", patient);
+        let charges: Vec<ChargeItem> = caller.across_sites(&theirs, &[]).await?;
+        let parts: Vec<PaymentAllocation> = caller.across_sites(&theirs, &[]).await?;
+        let visits = charges.iter().map(|charge| charge.encounter_id);
+        let charges = charges.iter().map(|charge| charge.id);
+        let payments = parts.iter().map(|part| part.payment_id);
         Ok(Self {
-            charges: caller.moves::<ChargeItem, _>(patient, moment).await?,
-            visits: caller.moves::<Encounter, _>(patient, moment).await?,
-            payments: caller.moves::<Payment, _>(patient, moment).await?,
+            charges: caller
+                .moves::<ChargeItem, _>(patient, charges, moment)
+                .await?,
+            visits: caller
+                .moves::<Encounter, _>(patient, visits, moment)
+                .await?,
+            payments: caller
+                .moves::<Payment, _>(patient, payments, moment)
+                .await?,
         })
     }
 

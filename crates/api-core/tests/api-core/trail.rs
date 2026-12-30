@@ -1,8 +1,8 @@
 //! What is written down about a request: who did what, to whose record, and whether they were let.
 
 use openrunic_api_core::{
-    Actor, Caller, Event, Id, Json, Method, Page, Paging, Permission, Principal, Problem, Purpose,
-    Query, Route, needs, signed_in, testing::Demo,
+    Actor, AnyJson, Caller, Event, Id, Json, Method, Page, Paging, Permission, Principal, Problem,
+    Purpose, Query, Route, needs, signed_in, testing::Demo,
 };
 use openrunic_database::{
     Filter, Order,
@@ -71,14 +71,23 @@ async fn counted(caller: &mut Caller, Id(id): Id) -> Result<Json<usize>, Problem
     Ok(Json(every.len()))
 }
 
-/// What the visits of a patient were before each of their moves, and before those after the first one.
-async fn moved(caller: &mut Caller, Id(patient): Id) -> Result<Json<Value>, Problem> {
+/// What the visits among these rows were before each of their moves, and before those after the first one. The account of this
+/// patient rests on them.
+async fn moved(
+    caller: &mut Caller,
+    Id(patient): Id,
+    AnyJson(rows): AnyJson,
+) -> Result<Json<Value>, Problem> {
+    let rows: Vec<Uuid> = serde_json::from_value(rows).map_err(Problem::internal)?;
     let mut after = "2026-01-01T00:00:00.000Z"
         .parse()
         .map_err(Problem::internal)?;
     let mut told = Vec::new();
     for _ in 0..2 {
-        let moves = caller.moves::<Encounter, Value>(patient, after).await?;
+        let these = rows.iter().copied();
+        let moves = caller
+            .moves::<Encounter, Value>(patient, these, after)
+            .await?;
         after = moves.first().map_or(after, |moved| moved.at);
         let moves = moves.into_iter().map(|moved| (moved.id, moved.from));
         told.push(moves.collect::<Vec<_>>());
@@ -87,10 +96,10 @@ async fn moved(caller: &mut Caller, Id(patient): Id) -> Result<Json<Value>, Prob
 }
 
 /// A visit that was planned begins and ends, and somebody corrects the reason for it in between. That is no move, and neither
-/// is anything that happens to another table or to somebody else.
+/// is anything that happens to a row of another table or to one that nobody has asked about.
 #[tokio::test]
 async fn the_trail_says_what_status_something_had_before() {
-    let moves = Route::unlisted(Method::GET, "/moved/{id}", signed_in(moved));
+    let moves = Route::unlisted(Method::POST, "/moved/{id}", signed_in(moved));
     let mut routes = over::<Encounter>();
     routes.extend(over::<Appointment>());
     routes.push(moves);
@@ -131,23 +140,30 @@ async fn the_trail_says_what_status_something_had_before() {
         assert_eq!(answer.status, 200, "{answer}");
     }
 
-    let before = demo.trail().await.unwrap().len();
-    let address = format!("/moved/{patient}");
-    let answer = clinician.get(&address).await;
-    assert_eq!(
-        answer.json::<Value>().unwrap(),
-        json!([
-            [[visits[0], "PLANNED"], [visits[0], "IN_PROGRESS"]],
-            [[visits[0], "IN_PROGRESS"]],
-        ])
-    );
-    // They have opened the chart, and have not seen an entry of the trail.
-    assert_eq!(actions(&trail_since(&demo, before).await), ["chart.access"]);
-
+    // One of them has not been here for years, so their account is all that is open. The others are of somebody else.
     let practice = demo.open().await.unwrap();
-    let stranger = newcomer(&practice).await;
+    let [long_ago, stranger] = [newcomer(&practice).await, newcomer(&practice).await];
+    let visit = Somewhere::of(&demo).await.visit(long_ago);
+    let years_ago = json!({ "startedAt": "2015-01-01T00:00:00.000Z" });
+    let visit = with(visit, years_ago);
+    practice.insert::<Encounter>(&visit).await.unwrap();
     practice.commit().await.unwrap();
-    let refused = clinician.get(&format!("/moved/{stranger}")).await;
+
+    let these = json!([visits[0], booking]);
+    for patient in [patient, long_ago] {
+        let before = demo.trail().await.unwrap().len();
+        let answer = clinician.post(&format!("/moved/{patient}"), &these).await;
+        assert_eq!(
+            answer.json::<Value>().unwrap(),
+            json!([
+                [[visits[0], "PLANNED"], [visits[0], "IN_PROGRESS"]],
+                [[visits[0], "IN_PROGRESS"]],
+            ])
+        );
+        // They have opened the account, and have not seen an entry of the trail.
+        assert_eq!(actions(&trail_since(&demo, before).await), ["chart.access"]);
+    }
+    let refused = clinician.post(&format!("/moved/{stranger}"), &these).await;
     assert_eq!(refused.status, 404, "{refused}");
 }
 

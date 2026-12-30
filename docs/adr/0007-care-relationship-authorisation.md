@@ -285,8 +285,8 @@ visit are read. None of them is in the answer. An entry that named them would sa
 had seen them. So `Caller::unseen` leaves them out. Opening the chart still has its `chart.access` event, and
 the statement that has changed has one of its own. The same goes for the trail itself. What a statement from an
 earlier release asked for depends on what was voided, cancelled or paid back since, and only the trail says when
-that was. `Caller::moves` gives the moments and the statuses and nothing else of an entry, so it needs the
-relationship to the patient and not the permission to read the trail.
+that was. `Caller::moves` gives the moments and the statuses and nothing else of an entry, so whoever may open
+the account of the patient needs no permission to read the trail for it.
 
 **A task is evidence only when somebody else produced it.**
 The ADR's table lists `Task.assigneeUserId` and says nothing about who wrote the row, which reads

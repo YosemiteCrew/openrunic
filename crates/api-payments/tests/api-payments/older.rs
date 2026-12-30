@@ -11,7 +11,9 @@ use openrunic_database::{
     audit::Entry,
     tables::{
         clinical::Encounter,
-        financial::{ChargeItem, ClaimStatusHistory, Payment, PaymentAllocation, Statement},
+        financial::{
+            ChargeItem, ClaimStatusHistory, Payment, PaymentAllocation, Remittance, Statement,
+        },
         registration::Coverage,
     },
 };
@@ -378,6 +380,71 @@ async fn what_was_given_back_before_an_older_bill_had_paid_for_nothing() {
         pays_apart(&demo, &bill, CHARGE, service, 500).await;
         pays(&demo, &bill, CHARGE, &[(service, 1_500)]).await;
         assert_eq!(figures(&demo, &bill).await, (1_000, 1_000));
+    }
+}
+
+/// One payment can be for several people. From a mother it is in her own name, and from an insurer in that of nobody. Once it is
+/// taken back, what it was for is owed again as well.
+#[tokio::test]
+async fn what_was_paid_for_several_people_counted_for_an_older_bill() {
+    for (is_from_an_insurer, by_an_earlier_release) in
+        [(false, true), (false, false), (true, true), (true, false)]
+    {
+        let demo = clinic_day().await;
+        let (like, [service]) = a_day_with(&demo, "2026-01-10", [3_000]).await;
+        let mother = owed(&demo, 7_500).await;
+        let [hers, _] = both_charges(&demo, &mother).await;
+        let parts = json!([
+            { "patientId": like.patient_id, CHARGE: service, "amountCents": 1_000 },
+            { "patientId": mother.patient_id, CHARGE: hers, "amountCents": 200 },
+        ]);
+        let mut paid = paid_towards(&mother, hers, 1_200, &json!({ "allocations": parts }));
+        if is_from_an_insurer {
+            let advice: Vec<Remittance> = demo.rows(&Filter::default()).await.unwrap();
+            paid["source"] = json!("PAYER_ERA");
+            paid["remittanceId"] = json!(advice[0].id);
+            paid["payerId"] = json!(advice[0].payer_id);
+            paid.as_object_mut().unwrap().remove("patientId");
+        }
+        let first = is_recorded(&demo, &paid).await;
+
+        let bill = made_before(&demo, &like, json!({ "balanceCents": 2_000 })).await;
+        is_taken_back(&demo, first, by_an_earlier_release).await;
+        pays(&demo, &bill, CHARGE, &[(service, 500)]).await;
+        assert_eq!(figures(&demo, &bill).await, (2_500, 2_500));
+    }
+}
+
+/// Somebody was here for the last time years ago. Their chart is closed by now, and their account is not: an older bill can be read
+/// and paid, and they can be reminded of it.
+#[tokio::test]
+async fn an_older_bill_can_be_paid_years_after_the_visit() {
+    for is_reminded_first in [false, true] {
+        let demo = clinic_day().await;
+        let who = stranger(&demo).await;
+        let (like, [service]) = a_day_with(&demo, "2024-10-10", [7_500]).await;
+        let visit = row::<ChargeItem>(&demo, service).await.encounter_id;
+        let visit = with(
+            json!(row::<Encounter>(&demo, visit).await),
+            &json!({
+                "id": Uuid::now_v7(), "patientId": who, "startedAt": days_ago(800),
+            }),
+        );
+        let visit = demo.insert::<Encounter>(&visit).await.unwrap().id;
+        let theirs = json!({ "patientId": who, "encounterId": visit });
+        is_changed(&demo, service, theirs).await;
+        let due = json!({
+            "patientId": who, "balanceCents": 7_500, "dunningCycle": 1, "lastNoticeAt": days_ago(90),
+        });
+        let bill = made_before(&demo, &like, due).await;
+
+        if is_reminded_first {
+            is_reminded(&demo, &bill, json!({})).await;
+        }
+        assert_eq!(figures(&demo, &bill).await, (7_500, 7_500));
+        pays(&demo, &bill, CHARGE, &[(service, 2_500)]).await;
+        assert_eq!(figures(&demo, &bill).await, (5_000, 5_000));
+        assert!(entries(&demo, "chart.access.denied").await.is_empty());
     }
 }
 

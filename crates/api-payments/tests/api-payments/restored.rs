@@ -1,9 +1,15 @@
 //! A service is taken off a visit after the patient was told what it costs. When it is restored it is the same as before then,
 //! and so is the statement. Everything else that comes in is new to them, also the same service once more.
 
+use std::time::Duration;
+
 use openrunic_api_payments::path;
-use openrunic_database::tables::financial::Statement;
+use openrunic_database::{
+    Filter,
+    tables::financial::{ChargeItem, Statement},
+};
 use serde_json::json;
+use tokio::time::sleep;
 
 use crate::{
     bills::{
@@ -12,7 +18,9 @@ use crate::{
         is_reminded, is_restored, is_voided, pays, says,
     },
     parts::takes,
-    support::{Step, becomes, clinic_day, days_ago, owed, row, twenty_five_dollars},
+    support::{
+        Step, becomes, clinic_day, days_ago, entries, noted, owed, row, twenty_five_dollars,
+    },
 };
 
 /// Another service comes in late, before the one is taken off or after that. It was never on the bill, so nobody is asked for
@@ -397,4 +405,75 @@ async fn a_late_service_that_is_entered_again_brings_no_other_one_onto_a_bill() 
     let second = charged_late(&demo, wrong, 3_000).await;
     pays(&demo, &bill, CHARGE, &[(second, 100)]).await;
     assert_eq!(figures(&demo, &bill).await, (0, 2_900));
+}
+
+/// Somebody takes a payment for a service while somebody else changes it. A payment holds the statements first and names the
+/// service after that. Whoever changes the service does it in the same order, so neither has what the other one waits for.
+#[tokio::test]
+async fn whoever_changes_a_service_is_not_in_the_way_of_a_payment_for_it() {
+    for is_gone in [false, true] {
+        let demo = clinic_day().await;
+        let bill = owed(&demo, 7_500).await;
+        is_from_now(&demo, &bill).await;
+        let [_, changes] = both_charges(&demo, &bill).await;
+        if is_gone {
+            is_voided(&demo, changes).await;
+        }
+        let payment = demo.open().await.unwrap();
+        let theirs = Filter::default().is("id", bill.id);
+        assert!(payment.hold::<Statement>(&theirs).await.unwrap().is_some());
+        let changed = async {
+            if is_gone {
+                is_restored(&demo, changes).await;
+            } else {
+                has_price(&demo, changes, 2_300).await;
+            }
+        };
+        tokio::join!(changed, async {
+            // Whoever changes it has found the statement by then and waits.
+            sleep(Duration::from_millis(500)).await;
+            let service = Filter::default().is("id", changes);
+            let held = payment.hold::<ChargeItem>(&service).await;
+            assert!(held.unwrap().is_some(), "{is_gone}");
+            payment.commit().await.unwrap();
+        });
+    }
+}
+
+/// What a statement asks for is worked out from the whole account. Nobody is shown that, so nobody is said to have read it.
+#[tokio::test]
+async fn whoever_changes_a_balance_has_not_read_the_whole_account() {
+    let demo = clinic_day().await;
+    let bill = owed(&demo, 7_500).await;
+    let [stays, goes] = both_charges(&demo, &bill).await;
+    let read = async || {
+        let entries = entries(&demo, "phi.read").await;
+        let mut read = Vec::new();
+        for entry in &entries {
+            for target in noted(entry)["targets"].as_array().unwrap() {
+                read.push(target["type"].as_str().unwrap().to_owned());
+            }
+        }
+        read
+    };
+    let mut before = read().await.len();
+    let mut news = async || {
+        let news = read().await.split_off(before);
+        before += news.len();
+        news
+    };
+
+    for cents in [7_400, 7_500, 7_500] {
+        is_corrected(&demo, &bill, json!({ "balanceCents": cents })).await;
+        assert_eq!(news().await, ["Statement"]);
+    }
+    let paid = pays(&demo, &bill, CHARGE, &[(stays, 300)]).await;
+    assert_eq!(news().await, [""; 0]);
+    has_price(&demo, goes, 2_300).await;
+    assert_eq!(news().await, ["ChargeItem"]);
+    is_voided(&demo, goes).await;
+    is_restored(&demo, goes).await;
+    assert_eq!(news().await, ["ChargeItem"]);
+    gets_back(&demo, paid, path::refund_payment).await;
+    assert_eq!(news().await, ["Payment", "PaymentAllocation"]);
 }

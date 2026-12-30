@@ -75,7 +75,8 @@ let found: Page<StatementAnswer> = /* what the server answers to GET address */;
   visits of the statement, without what is still open of anything that came in after it, because nobody told
   them about that. So whoever pays for what the letter asked for has paid the letter, whatever else is open
   by then, and nobody is asked again for what was cancelled and paid back. What the letter asked for and what
-  waits for an insurer by now stays in the balance until that has decided. Visits at every site count, also
+  waits for an insurer by now stays in the balance until that has decided. What was paid ahead for a claim of
+  which the letter asks for nothing is off the balance until then. Visits at every site count, also
   at one that is closed to whoever takes the payment: the patient owes the same whoever is at the desk, and
   nobody is shown those visits. A payment is about the statements that asked for a visit it is for, whatever
   has become of that visit. A draft among them moves too, and one that was given up stays as it is. One in
@@ -83,10 +84,10 @@ let found: Page<StatementAnswer> = /* what the server answers to GET address */;
   because it never counted the payment.
 - **What comes back is asked for at once.** When a charge is voided or costs less and a payment comes in, the balance goes
   on without that. Whoever then restores the charge or corrects its price makes the balance go up by as much in the
-  same step (`UpToDate`), as far as the patient was told about it. Otherwise nobody might ask for it any more: a
-  statement on which nothing is left to pay is on no list. That happens only when the balance was just what a payment
-  had left of it, and it never makes the balance less. What costs less waits for the next payment, and so does what an
-  insurer decides anew.
+  same step (`UpToDate`), as far as the patient was told about it. Otherwise nobody might ask for it any more: nobody
+  is reminded of a statement on which nothing is left to pay, and the page for payments does not show it. That happens
+  only when the balance was just what a payment had left of it, and it never makes the balance less. What costs less
+  waits for the next payment, and so does what an insurer decides anew.
 - **A statement keeps what it asked for,** for every claim and every charge, and which payments had come by
   then. The balance follows from that and from what is owed now, so it is the same in whatever order things
   happen.

@@ -6,8 +6,9 @@ use openrunic_api_payments::path;
 use openrunic_app_core::testing::{Role, Visitor};
 use openrunic_database::Filter;
 use openrunic_database::tables::financial::{
-    PaymentAllocation, PaymentMethod, PaymentSource, PaymentStatus, Statement,
+    Claim, PaymentAllocation, PaymentMethod, PaymentSource, PaymentStatus, Statement,
 };
+use openrunic_database::tables::registration::Coverage;
 use serde_json::{Value, json};
 
 use crate::support::{Office, office, print_button, stand_in};
@@ -1047,7 +1048,10 @@ async fn paid_for_each<const N: usize>(
     lines["data"][0]["askedForCents"] = json!(20_000);
     for (statement, (asked_for, open_for)) in [first.id, another.id].into_iter().zip(asked) {
         let open_for = open_for.map(|(charge, cents)| {
-            json!({ "claimId": null, "chargeItemId": charge, "outstandingCents": cents })
+            json!({
+                "claimId": null, "chargeItemId": charge, "awaitsInsurer": false,
+                "outstandingCents": cents,
+            })
         });
         let line = &mut lines["data"][1];
         line["outstandingCents"] = json!(open * 100);
@@ -1130,6 +1134,84 @@ async fn two_statements_can_name_different_services_as_open() {
     for both in [[first, second], [second, first]] {
         let paid = paid_for_each([5, 0], both).await;
         assert_eq!(paid, [(ONE.to_owned(), 500)]);
+    }
+}
+
+/// An insurer still has to decide about a service. The newer of two statements asks for the copay of it ahead, and the older one
+/// does not. Whoever pays what the newer one says owes nothing on either. On the older one that is 4 dollars too much until the
+/// insurer has decided.
+#[tokio::test]
+async fn a_copay_is_open_when_one_of_two_statements_asks_for_it() {
+    let office = office().await;
+    let first = office.statement(3_300).await;
+    let [_, vaccine] = office.charges_more_since(&first).await;
+    let claim = office.claims(&[vaccine]).await;
+    let plan = office.row::<Claim>(claim).await.coverage_id;
+    let copay = json!({ "copayCents": 400 });
+    office.changes::<Coverage>(plan, &copay).await;
+    let newer = another(&office, &first, 4_200).await;
+
+    let mut visitor = office.at(PAYMENTS).await;
+    choose(&mut visitor, "Fakeley, Syntheta $75.00").await;
+    visitor.does_not_see("is not on the statement");
+    visitor.fill("Amount", "42");
+    visitor.press(OLDEST).await;
+    visitor.press(TAKE).await;
+    visitor.find(Role::Dialog).says("42.00 US dollars");
+    for (statement, says) in [(first, -400), (newer, 0)] {
+        assert_eq!(office.now(statement.id).await.balance_cents, says);
+    }
+}
+
+/// Two statements ask for something ahead of claims that wait for an insurer. Of the same claim the larger amount is open and not
+/// both, and of another one what the only statement asks for that names it. What a statement was let off is open as well, and is
+/// paid last.
+#[tokio::test]
+async fn what_two_statements_ask_for_ahead_is_open_once() {
+    let one = (0, vec![(ONE, 400)]);
+    let other = |let_off| (let_off, vec![(ONE, 300), (OTHER, 500)]);
+    let (other, less) = (other(0), other(600));
+    for ahead in [[&one, &other], [&other, &one], [&one, &less], [&less, &one]] {
+        let office = office().await;
+        let first = office.statement(31_000).await;
+        let biller = office.demo.signed_in_as("biller");
+        let lines = biller.get(&path::statement_lines(first.id)).await;
+        let lines: Value = lines.json().unwrap();
+        let another = another(&office, &first, 31_000).await;
+        for (statement, (let_off, ahead)) in [first.id, another.id].into_iter().zip(ahead) {
+            let mut lines = lines.clone();
+            let line = &mut lines["data"][1];
+            let mut open = line["outstandingCents"].as_i64().unwrap();
+            for (claim, cents) in ahead {
+                open += cents;
+                line["open"].as_array_mut().unwrap().push(json!({
+                    "claimId": claim, "chargeItemId": null, "awaitsInsurer": true,
+                    "outstandingCents": cents,
+                }));
+            }
+            line["outstandingCents"] = json!(open);
+            line["askedForCents"] = json!(open - let_off);
+            let path = path::statement_lines(statement);
+            office.api.answers("GET", &path, &lines);
+        }
+
+        let mut visitor = office.at(PAYMENTS).await;
+        let is_let_off = ahead.contains(&&less);
+        let says = visitor.text().contains("$5.00 is not on the statement");
+        assert_eq!(says, is_let_off);
+        visitor.fill("Amount", "319");
+        visitor.press(OLDEST).await;
+        assert_eq!(allocated(&visitor), ["214", "105"]);
+        visitor.press(TAKE).await;
+        let sent = office.api.took("POST", path::PAYMENTS).json();
+        let applied = sent["allocations"].as_array().unwrap().iter();
+        let to_claims = applied.filter(|part| part["claimId"].is_string());
+        let mut to_claims: Vec<_> = to_claims
+            .map(|part| (part["claimId"].clone(), part["amountCents"].clone()))
+            .collect();
+        to_claims.sort_by_key(|(claim, _)| claim.to_string());
+        let expected = [(json!(ONE), json!(400)), (json!(OTHER), json!(500))];
+        assert_eq!(to_claims, expected);
     }
 }
 

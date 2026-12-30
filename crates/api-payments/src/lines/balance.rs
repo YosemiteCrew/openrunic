@@ -45,6 +45,7 @@ pub(crate) async fn told(
     scope: &Scope,
     balance: i32,
 ) -> Result<Asked, Problem> {
+    let caller = &mut caller.unseen();
     let balance = balance.into();
     let ledger = Ledger::whole(caller, scope).await?;
     let asked = ledger.told(caller, balance).await?;
@@ -77,6 +78,7 @@ pub(crate) async fn told_again(
     scope: Scope,
     statement: &Statement,
 ) -> Result<Option<Asked>, Problem> {
+    let caller = &mut caller.unseen();
     let before = asked_for(caller, statement).await?;
     let ledger = Ledger::whole(caller, &scope.and(&before)).await?;
     let balance = statement.balance_cents.into();
@@ -106,6 +108,7 @@ impl Owed {
         which: Filter,
         patients: impl Iterator<Item = Uuid>,
     ) -> Result<Self, Problem> {
+        let caller = &mut caller.unseen();
         let patients = patients.filter(|_| settles == Some(true));
         let theirs = which
             .is_one_of("patientId", patients)
@@ -129,6 +132,7 @@ impl Owed {
         currency: &str,
         parts: &[PaymentAllocation],
     ) -> Result<(), Problem> {
+        let caller = &mut caller.unseen();
         for (statement, asked) in self.0 {
             let mut balance = asked.balance_cents;
             if is_for(caller, parts, asked.visits.keys()).await? {
@@ -175,27 +179,38 @@ async fn says(
 pub struct UpToDate(Vec<(Held<Statement>, Asked)>);
 
 impl UpToDate {
-    /// Those that asked for this visit. It has to be asked for before a charge on it changes.
+    /// A charge that is about to change, and those of the statements that asked for its visit.
+    ///
+    /// Nobody else can change any of them meanwhile. The statements are held first, as they are for a payment, which is
+    /// applied to the charge after that. Otherwise somebody who takes one could wait for this request, and this for them.
     ///
     /// # Errors
     ///
-    /// 404 when whoever is asking has nothing to do with the patient.
-    pub async fn about(caller: &mut Caller, patient: Uuid, visit: Uuid) -> Result<Self, Problem> {
+    /// Like [`Caller::hold`].
+    pub async fn before(
+        caller: &mut Caller,
+        charge: Uuid,
+    ) -> Result<(Self, Held<ChargeItem>), Problem> {
+        let theirs = caller.unseen().read::<ChargeItem>(charge).await?.patient_id;
         let theirs = Filter::default()
-            .is("patientId", patient)
+            .is("patientId", theirs)
             .is_one_of("status", ASKS);
+        let statements = caller.unseen().hold_all::<Statement>(&theirs).await?;
+        let charge = caller.hold::<ChargeItem>(charge).await?;
+        let caller = &mut caller.unseen();
         let mut up_to_date = Vec::new();
-        for statement in caller.hold_all::<Statement>(&theirs).await? {
+        for statement in statements {
             // No payment has changed the balance of one that does not say what it asked for.
             let asked = statement.asked_for().cloned();
-            let Some(asked) = asked.filter(|asked| asked.visits.contains_key(&visit)) else {
+            let is_about_it = |asked: &Asked| asked.visits.contains_key(&charge.encounter_id);
+            let Some(asked) = asked.filter(is_about_it) else {
                 continue;
             };
             if left(caller, &statement, &asked).await? == asked.balance_cents {
                 up_to_date.push((statement, asked));
             }
         }
-        Ok(Self(up_to_date))
+        Ok((Self(up_to_date), charge))
     }
 
     /// Asks for what has come back since. What the patient owes less by now waits for a payment, as it always does.
@@ -204,6 +219,7 @@ impl UpToDate {
     ///
     /// When the database does not answer.
     pub async fn ask_again(self, caller: &mut Caller) -> Result<(), Problem> {
+        let caller = &mut caller.unseen();
         for (statement, asked) in self.0 {
             let balance = left(caller, &statement, &asked).await?;
             if balance > asked.balance_cents {
@@ -885,15 +901,21 @@ impl Ledger {
         let (mut first, mut later) = (Vec::new(), Vec::new());
         let mut asks = 0;
         for ((share, unpaid), place) in shares.iter().zip(since.unpaid).zip(since.firsts) {
-            let names = share.of.names();
+            let (claim_id, charge_item_id) = share.of.names();
+            let part = |outstanding_cents| OpenPart {
+                claim_id,
+                charge_item_id,
+                awaits_insurer: share.waits,
+                outstanding_cents,
+            };
             let mut asked_for = 0;
             if let Some(told) = told.get_mut(place) {
                 asked_for = unpaid.clamp(0, *told);
                 *told -= asked_for;
                 asks += asked_for;
             }
-            first.push((names, asked_for));
-            later.push((names, unpaid - asked_for));
+            first.push(part(asked_for));
+            later.push(part(unpaid - asked_for));
         }
 
         // Less is left to ask for when they have paid for something that is gone by now.
@@ -901,21 +923,17 @@ impl Ledger {
         let mut open = line.outstanding_cents.max(0);
         line.asked_for_cents = asks.clamp(0, open);
         // Too much for one thing is there for the others, so nobody is asked for more than they owe.
-        for (names, cents) in first.into_iter().chain(later) {
-            let cents = cents.min(open);
-            if cents <= 0 {
+        for mut part in first.into_iter().chain(later) {
+            part.outstanding_cents = part.outstanding_cents.min(open);
+            if part.outstanding_cents <= 0 {
                 continue;
             }
-            open -= cents;
+            open -= part.outstanding_cents;
             match line.open.last_mut() {
-                Some(last) if (last.claim_id, last.charge_item_id) == names => {
-                    last.outstanding_cents += cents;
+                Some(last) if last.is_for_the_same_as(&part) => {
+                    last.outstanding_cents += part.outstanding_cents;
                 }
-                _ => line.open.push(OpenPart {
-                    claim_id: names.0,
-                    charge_item_id: names.1,
-                    outstanding_cents: cents,
-                }),
+                _ => line.open.push(part),
             }
         }
     }

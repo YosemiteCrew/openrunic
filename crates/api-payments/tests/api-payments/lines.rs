@@ -21,7 +21,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::bills::{
-    CLAIM, a_day_with, also_done, another, is_changed, is_claimed, is_from_now, is_voided, pays,
+    CLAIM, a_day_with, also_done, another, is_changed, is_claimed, is_from_now, is_recorded,
+    is_voided, pays,
 };
 use crate::support::{
     alter, becomes, biller_at, charges_of, claim_of, claimed_again, clinic_day, days_ago, entries,
@@ -56,6 +57,7 @@ const fn open_claim(claim: Uuid, cents: i64) -> OpenPart {
     OpenPart {
         claim_id: Some(claim),
         charge_item_id: None,
+        awaits_insurer: false,
         outstanding_cents: cents,
     }
 }
@@ -64,6 +66,7 @@ const fn open_charge(charge: Uuid, cents: i64) -> OpenPart {
     OpenPart {
         claim_id: None,
         charge_item_id: Some(charge),
+        awaits_insurer: false,
         outstanding_cents: cents,
     }
 }
@@ -228,10 +231,11 @@ async fn as_long_as_an_insurer_has_not_decided_the_patient_is_asked_for_nothing_
             let expected = [18_600, 14_200, 600, share, 0, share];
             assert_eq!(sums(&found), expected, "{status} {asks}");
             assert_eq!(found.asked_for_cents, asks, "{status} {asks}");
-            let open: Vec<_> = (share > 0)
-                .then(|| open_claim(claim, share))
-                .into_iter()
-                .collect();
+            let open = OpenPart {
+                awaits_insurer: !is_decided,
+                ..open_claim(claim, share)
+            };
+            let open: Vec<_> = (share > 0).then_some(open).into_iter().collect();
             assert_eq!(found.open, open, "{status} {asks}");
         }
     }
@@ -683,6 +687,43 @@ async fn a_payment_for_a_claim_says_what_is_on_it() {
     assert_eq!(named().await, ["Stitches", all, one]);
     is_voided(&demo, second).await;
     assert_eq!(named().await, ["Stitches", "Vaccine", both]);
+}
+
+/// A line of a claim says which claim and which charge it is about. So money for one is for that service on that visit, also when
+/// the claim is named as well. A charge that is named besides the line goes before the one on it, as it does when a statement
+/// counts the money.
+#[tokio::test]
+async fn a_payment_for_a_line_of_a_claim_says_what_is_on_that_line() {
+    let demo = clinic_day().await;
+    let (about, charges) = a_day_with(&demo, "2026-01-10", [2_000, 1_000]).await;
+    let visit = row::<ChargeItem>(&demo, charges[0]).await.encounter_id;
+    let claim = is_claimed(&demo, &charges).await;
+    let on_it = Filter::default().is("claimId", claim);
+    for line in demo.rows::<ClaimLine>(&on_it).await.unwrap() {
+        let other = charges.into_iter().find(|id| *id != line.charge_item_id);
+        for (besides, service) in [
+            (json!({}), Some(line.charge_item_id)),
+            (json!({ "claimId": claim }), Some(line.charge_item_id)),
+            (json!({ "chargeItemId": other }), other),
+        ] {
+            let part = json!({
+                "patientId": about.patient_id, "claimLineId": line.id, "amountCents": 300,
+            });
+            let parts = json!({ "allocations": [with(part, &besides)] });
+            let paid = paid_towards(&about, Uuid::nil(), 300, &parts);
+            let paid = path::allocations(is_recorded(&demo, &paid).await);
+            let answer = demo.signed_in_as("biller").get(&paid).await;
+            let parts = answer.json::<Page<AllocationAnswer>>().unwrap().data;
+            let part = &parts[0];
+            let day = part.service_date.map(|day| day.to_string());
+            assert_eq!(
+                (part.encounter_id, day.as_deref()),
+                (Some(visit), Some("2026-01-10"))
+            );
+            let named = part.services.iter().map(|done| Some(done.charge_item_id));
+            assert_eq!(named.collect::<Vec<_>>(), [service]);
+        }
+    }
 }
 
 /// Five euros are five of something, and the bill is in dollars. So they neither pay for the visit nor leave less open on

@@ -325,8 +325,11 @@ impl Receipt {
     /// money that was given back is a payment that does nothing else. What was taken back has a line of its own, so all of them
     /// together come to what was applied.
     fn paid(&self) -> Vec<Paid> {
+        // What takes back another part, because all of it was voided or refunded, is not what the payment paid.
+        let parts = self.parts.iter();
+        let own = parts.filter(|part| part.reverses_allocation_id.is_none());
         let mut paid: Vec<Paid> = Vec::new();
-        for part in self.own_parts() {
+        for part in own {
             let goes_back = part.amount_cents.is_negative();
             let same = |known: &&mut Paid| {
                 known.visit.is_some()
@@ -349,30 +352,6 @@ impl Receipt {
         }
         paid.sort_by_key(|paid| paid.day);
         paid
-    }
-
-    /// The parts of the payment itself, from the first to the last. When one is taken back, an opposite of each part is written
-    /// after them, and those are not what it paid. Release 0.5.0 wrote none, so they are left out only when they are there.
-    fn own_parts(&self) -> Vec<&AllocationAnswer> {
-        let mut parts: Vec<_> = self.parts.iter().collect();
-        parts.sort_by_key(|part| part.created_at);
-        let half = parts.len() / 2;
-        let told = |parts: &[&AllocationAnswer], sign: i64| {
-            let told = parts.iter().map(|part| {
-                let of = (part.claim_id, part.claim_line_id, part.charge_item_id);
-                (of, sign * i64::from(part.amount_cents))
-            });
-            let mut told: Vec<_> = told.collect();
-            told.sort_unstable();
-            told
-        };
-        let undone = [Undo::Void, Undo::Refund].map(Undo::status);
-        let is_undone = undone.contains(&self.payment.status);
-        let (own, after) = parts.split_at(half);
-        if is_undone && told(own, -1) == told(after, 1) {
-            parts.truncate(half);
-        }
-        parts
     }
 }
 

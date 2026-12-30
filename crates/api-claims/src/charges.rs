@@ -338,9 +338,11 @@ pub(crate) fn routes() -> Vec<Route> {
                 summary: "Restore a voided charge.",
                 description: "A VOIDED charge becomes OPEN, and is the same charge as before. What was \
                               paid for it is for it again, and a statement that asked for it does so \
-                              again in the same step. Only when a reminder went out without the charge \
-                              does it wait for the next statement. Whoever records a charge like it \
-                              instead has a second service, which waits for the next statement as well.",
+                              again. When a payment has brought its balance up to date meanwhile, the \
+                              balance goes up in the same step. When somebody has said its balance \
+                              anew without the charge, such as with a reminder, the charge waits for \
+                              the next statement. Whoever records a charge like it instead has a \
+                              second service, which waits for the next statement as well.",
                 answers: &[(200, "The restored charge.")],
             },
         )
@@ -412,8 +414,7 @@ async fn change(
     Id(id): Id,
     Change(change): Change<ChargeChange>,
 ) -> Result<Json<ChargeAnswer>, Problem> {
-    let charge = caller.hold::<ChargeItem>(id).await?;
-    let statements = UpToDate::about(caller, charge.patient_id, charge.encounter_id).await?;
+    let (statements, charge) = UpToDate::before(caller, id).await?;
     let changed = caller.update(charge, &change).await?;
     statements.ask_again(caller).await?;
     Ok(Json(changed.into()))
@@ -439,10 +440,9 @@ async fn void(
 /// Takes that back. It is the same charge as before, so what was paid for it and what a statement says about it is about it
 /// again. Another charge like it would be another service to both. Who had voided it is in the trail.
 async fn restore(caller: &mut Caller, Id(id): Id) -> Result<Json<ChargeAnswer>, Problem> {
-    let charge = caller.hold::<ChargeItem>(id).await?;
+    let (statements, charge) = UpToDate::before(caller, id).await?;
     let to = ChargeItemStatus::Open;
     transition("charge", charge.status, to, next(charge.status))?;
-    let statements = UpToDate::about(caller, charge.patient_id, charge.encounter_id).await?;
     let charge = charge.emptying("voidReason").emptying("voidedById");
     let restored = caller.update(charge, &json!({ "status": to })).await?;
     statements.ask_again(caller).await?;

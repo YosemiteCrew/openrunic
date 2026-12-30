@@ -279,6 +279,12 @@ nobody asked for. The check now runs with read-recording suppressed; the access 
 own `chart.access` event instead. This corrected the FHIR boundary too, where the same pollution had
 shipped untested.
 
+**What is only read to work something out is not audited as read either.**
+A payment brings the balance of a statement up to date, and for that all claims, charges and payments of the
+visit are read. None of them is in the answer. An entry that named them would say that whoever took the payment
+had seen them. So `Caller::unseen` leaves them out. Opening the chart still has its `chart.access` event, and
+the statement that has changed has one of its own.
+
 **A task is evidence only when somebody else produced it.**
 The ADR's table lists `Task.assigneeUserId` and says nothing about who wrote the row, which reads
 as an oversight only once you notice that the row is the evidence. Every role that can read a chart

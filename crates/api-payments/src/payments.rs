@@ -256,8 +256,8 @@ pub struct PaymentMove {
     pub note: Option<String>,
     /// Whether the balances of the statements that asked for a visit it is for are brought up to date. They stay as they
     /// are unless this is said. Nobody is asked again for something that is gone, such as a visit that was cancelled or a
-    /// charge that was voided. Only what was gone before this version took a payment for a statement that does not say what
-    /// it asked for, such as one from before 0.6.0, or sent it out again, stays in its balance.
+    /// charge that was voided. A statement from before 0.6.0 does not say what it asked for. What was gone before the first
+    /// payment of the patient with `settles`, whatever that is for, or before it was sent out again, stays in its balance.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub settles: Option<bool>,
 }
@@ -280,13 +280,13 @@ pub struct AllocationAnswer {
     pub claim_line_id: Option<Uuid>,
     /// The charge it pays.
     pub charge_item_id: Option<Uuid>,
-    /// The visit that was for. There is none when the allocation names neither a claim nor a charge of
-    /// this patient, when every charge of the claim was voided, and when the visit was at a site without
-    /// a grant.
+    /// The visit that was for. There is none when the allocation names neither a claim, a line of one nor a
+    /// charge of this patient, and when the visit was at a site without a grant.
     pub encounter_id: Option<Uuid>,
     /// The day of that visit.
     pub service_date: Option<Day>,
-    /// What was done. One that names a claim and no charge is for all that is on that claim.
+    /// What was done. One that names the line of a claim and no charge is for the charge on that line, and one that
+    /// names only a claim for all that is on it.
     #[serde(default)]
     pub services: Vec<PaidService>,
     /// How much of the payment. Less than nothing takes something back.
@@ -299,6 +299,9 @@ pub struct AllocationAnswer {
     pub applied_at: Instant,
     /// Anything else there is to say about it.
     pub note: Option<String>,
+    /// The part of the same payment that this one takes back. Each part is taken back by another one when the payment is
+    /// voided or refunded, so together they come to nothing. Release 0.5.0 left the parts of such a payment as they were.
+    pub reverses_allocation_id: Option<Uuid>,
     /// When it was recorded.
     pub created_at: Instant,
     /// When anything about it was changed last.
@@ -341,6 +344,7 @@ impl From<PaymentAllocation> for AllocationAnswer {
             adjustment_reason_code: row.adjustment_reason_code,
             applied_at: row.applied_at,
             note: row.note,
+            reverses_allocation_id: row.reverses_allocation_id,
             created_at: row.created_at,
             updated_at: row.updated_at,
         }
@@ -596,6 +600,7 @@ async fn undo(
             "adjustmentReasonCode": part.adjustment_reason_code,
             "appliedAt": caller.now(),
             "note": said.note,
+            "reversesAllocationId": part.id,
         });
         caller.insert::<PaymentAllocation>(&counterpart).await?;
     }
@@ -664,8 +669,11 @@ impl Visits {
         // after this patient.
         let theirs =
             Filter::default().is_one_of("patientId", applied.iter().map(|part| part.patient_id));
+        // A part can name nothing but a line of a claim. That line says which claim it is.
+        let on_a_claim: Vec<ClaimLine> = caller.unseen().named_by(applied).await?;
+        let on_a_claim = on_a_claim.iter().map(|line| line.claim_id);
         let named = applied.iter().filter_map(|part| part.claim_id);
-        let named = theirs.clone().is_one_of("id", named);
+        let named = theirs.clone().is_one_of("id", named.chain(on_a_claim));
         let claims: Vec<Claim> = caller.all(&named, &[]).await?;
         let lines = caller.parts(&claims, &[]).await?;
         let charges = theirs.either([
@@ -695,7 +703,10 @@ impl Visits {
     fn told(&self, mut part: AllocationAnswer) -> AllocationAnswer {
         let mut claims = self.claims.iter();
         let claim = claims.find(|claim| Some(claim.id) == part.claim_id);
-        let is_for = |charge: &&ChargeItem| match part.charge_item_id {
+        let mut lines = self.lines.iter();
+        let line = lines.find(|line| Some(line.id) == part.claim_line_id);
+        let its_charge = line.map(|line| line.charge_item_id);
+        let is_for = |charge: &&ChargeItem| match part.charge_item_id.or(its_charge) {
             Some(id) => charge.id == id,
             None => claim.is_some_and(|claim| self.is_about(claim, charge)),
         };

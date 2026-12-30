@@ -43,8 +43,8 @@ saved until the button is pressed again.
 and that could be the one that removes a charge. `shared::enter` puts a button there that changes nothing.
 
 **A removed charge stays on the sheet,** struck through and without its money, and it can be restored there. It is
-the same charge then, with what was paid for it, and a statement that asked for it does so again, unless a reminder
-went out without it. Whoever adds the code once more instead has another line. That is another service, which the
+the same charge then, with what was paid for it, and a statement that asked for it does so again, unless it went out
+again or was corrected without it. Whoever adds the code once more instead has another line. That is another service, which the
 patient hears of with the next statement.
 
 **A sheet is locked while a claim of it stands.** The claim has a copy of the charges, and changing them afterwards

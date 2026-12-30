@@ -549,14 +549,16 @@ jobs:
       - name: Somebody can work with the release before
         uses: ./.github/actions/sign-in
 
-      # Without these two migrations the database is what 0.5.0 leaves. Nothing builds on them, so they can be
+      # Without these three migrations the database is what 0.5.0 leaves. Nothing builds on them, so they can be
       # taken out by themselves, also when there are later ones.
       - name: Go on with what an earlier release has left
         run: |
           docker compose exec -T postgres psql -U openrunic -d openrunic -v ON_ERROR_STOP=1 <<'SQL'
           ALTER TABLE "Statement" DROP COLUMN "asked";
+          ALTER TABLE "PaymentAllocation" DROP COLUMN "reversesAllocationId";
           DELETE FROM "_prisma_migrations"
-           WHERE "migration_name" IN ('20261227120000_fill_in_old_rows', '20261229220000_statement_asked');
+           WHERE "migration_name" IN ('20261227120000_fill_in_old_rows', '20261229220000_statement_asked',
+                                      '20261230140000_allocation_reversals');
           SQL
           cargo ops backup
           cargo ops verify-backup

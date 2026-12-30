@@ -197,6 +197,11 @@ async fn a_copay_is_open_while_the_claim_waits() {
     assert_eq!(asks(&demo, &bill).await, (3_200, 3_200));
     let parts = [(CLAIM, claim, 2_500), (CHARGE, besides, 700)];
     assert_eq!(open(&demo, &bill).await, parts);
+    let waits = async || {
+        let open = line(&demo, &bill).await.open.into_iter();
+        open.map(|part| part.awaits_insurer).collect::<Vec<_>>()
+    };
+    assert_eq!(waits().await, [true, false]);
 
     takes(&demo, &bill, 1_000).await;
     assert_eq!(figures(&demo, &bill).await, (2_200, 2_200));
@@ -204,6 +209,7 @@ async fn a_copay_is_open_while_the_claim_waits() {
     assert_eq!(figures(&demo, &bill).await, (0, 0));
     is_decided(&demo, claim, 3_000).await;
     assert_eq!(asks(&demo, &bill).await, (0, 500));
+    assert_eq!(waits().await, [false]);
 }
 
 /// They had paid a part of the copay before the bill went out, or too much for something else on that day. The bill asks for

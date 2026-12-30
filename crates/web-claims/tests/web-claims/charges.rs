@@ -187,6 +187,35 @@ async fn a_copay_that_was_paid_online_is_collected() {
     }
 }
 
+/// A program can say which line of a claim a payment is for, and nothing else. That is money for the visit as well.
+#[tokio::test]
+async fn what_was_paid_for_a_line_of_a_claim_is_collected() {
+    let office = office().await;
+    let mut visitor = office.biller(CHARGES).await;
+    visitor.press(LINK).await;
+    visitor.press(READY).await;
+    visitor.press("Mark ready").await;
+    let visit = visit_of(&office, "Patientsson").await;
+    let there = format!("{CHARGES}?visit={}&correct=true", visit.id);
+    visitor.open(&there).await;
+    assert_eq!(sums(&visitor), [30_000, 3_000, 27_000]);
+
+    let claim: Claim = office.rows("encounterId", visit.id).await.remove(0);
+    let line: ClaimLine = office.rows("claimId", claim.id).await.remove(0);
+    let payment = json!({
+        "patientId": visit.patient_id, "source": "ADAPTER", "method": "CARD", "status": "POSTED",
+        "amountCents": 1_000, "receivedAt": visit.started_at, "postedAt": visit.started_at,
+    });
+    let payment: Payment = office.demo.insert(&payment).await.unwrap();
+    let part = json!({
+        "paymentId": payment.id, "patientId": visit.patient_id, "claimLineId": line.id,
+        "amountCents": 1_000,
+    });
+    let _: PaymentAllocation = office.demo.insert(&part).await.unwrap();
+    visitor.reload().await;
+    assert_eq!(sums(&visitor), [30_000, 4_000, 26_000]);
+}
+
 #[tokio::test]
 async fn one_charge_locks_and_no_charge_is_an_error() {
     let office = office().await;

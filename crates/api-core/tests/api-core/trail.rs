@@ -56,6 +56,49 @@ async fn give_up(caller: &mut Caller, Id(id): Id) -> Result<Json<Value>, Problem
     Err(Problem::conflict("There is nothing to be done here."))
 }
 
+/// Shows one care team and its patient, and looks at all of them in between to say how many there are.
+async fn counted(caller: &mut Caller, Id(id): Id) -> Result<Json<usize>, Problem> {
+    let shown = caller.hold::<CareTeam>(id).await?;
+    let every = {
+        let caller = &mut caller.unseen();
+        caller.read::<Patient>(shown.patient_id).await?;
+        let every = Filter::default();
+        caller.all::<CareTeam>(&every, &[]).await?;
+        caller.hold_all::<CareTeam>(&every).await?
+    };
+    caller.read::<Patient>(shown.patient_id).await?;
+    Ok(Json(every.len()))
+}
+
+/// They were read for a number, and nobody has seen them. Opening the charts they are in is written down all the same.
+#[tokio::test]
+async fn what_nobody_is_shown_is_not_said_to_have_been_read() {
+    let mut routes = over::<CareTeam>();
+    let counted = Route::unlisted(Method::POST, "/CareTeam/{id}/counted", signed_in(counted));
+    routes.push(counted);
+    let demo = Demo::new(routes).await.unwrap();
+    let [first, second] = known(&demo).await;
+    let mut teams = Vec::new();
+    for patient in [first, second, second] {
+        let team = json!({ "patientId": patient });
+        teams.push(demo.insert::<CareTeam>(&team).await.unwrap().id);
+    }
+    let before = demo.trail().await.unwrap().len();
+    let clinician = demo.signed_in_as("clinician");
+    let counted = format!("{}/counted", one::<CareTeam>(teams[0]));
+    let answer = clinician.post(&counted, &()).await;
+    assert_eq!(answer.json::<usize>().unwrap(), 3, "{answer}");
+
+    let entries = trail_since(&demo, before).await;
+    let expected = ["chart.access", "chart.access", "phi.read"];
+    assert_eq!(actions(&entries), expected);
+    let shown = json!([
+        { "type": "CareTeam", "id": teams[0], "patientId": first },
+        { "type": "Patient", "id": first, "patientId": first },
+    ]);
+    assert_eq!(noted(&entries[2], "targets"), &shown);
+}
+
 #[tokio::test]
 async fn one_entry_says_everything_that_a_request_was_shown() {
     let mut routes = over::<CareTeam>();

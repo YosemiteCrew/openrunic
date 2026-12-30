@@ -8,7 +8,9 @@ use openrunic_api_payments::{
 use openrunic_database::{
     Filter,
     tables::{
-        financial::{ChargeItem, Claim, Payment, PaymentAllocation, PaymentStatus, Remittance},
+        financial::{
+            ChargeItem, Claim, ClaimLine, Payment, PaymentAllocation, PaymentStatus, Remittance,
+        },
         practice::Facility,
         registration::Payer,
     },
@@ -673,20 +675,26 @@ async fn whoever_gives_money_back_takes_back_everything_it_was_applied_to() {
             );
             (cents, target, code)
         };
-        let mut given: Vec<_> = kept
-            .iter()
-            .map(|part| what(part, part.amount_cents))
-            .collect();
-        let mut taken: Vec<_> = back
-            .iter()
-            .map(|part| what(part, -part.amount_cents))
-            .collect();
-        given.sort_by_key(|part| part.0);
-        taken.sort_by_key(|part| part.0);
-        assert_eq!(taken, given);
-        for part in back {
+        for given in kept {
+            assert_eq!(given.reverses_allocation_id, None);
+            let takes_it_back =
+                |part: &&AllocationAnswer| part.reverses_allocation_id == Some(given.id);
+            let taken: Vec<_> = back.iter().filter(takes_it_back).collect();
+            let [part] = taken[..] else {
+                panic!("{given:?} is taken back by {taken:?}");
+            };
+            assert_eq!(
+                what(part, -part.amount_cents),
+                what(given, given.amount_cents)
+            );
             assert_eq!(part.note.as_deref(), Some("Paid twice"));
             assert!(just_now(part.applied_at));
+
+            // The table has room for one of them, whoever writes it.
+            let once_more: PaymentAllocation = row(&demo, part.id).await;
+            let once_more = with(json!(once_more), &json!({ "id": Uuid::now_v7() }));
+            let refused = demo.insert::<PaymentAllocation>(&once_more).await;
+            assert!(refused.is_err(), "{refused:?}");
         }
 
         let entries = entries(&demo, "paymentAllocation.created").await;
@@ -822,7 +830,7 @@ async fn a_payer_who_paid_for_a_stranger_does_not_open_their_chart() {
 }
 
 /// Whoever may see payments at all sees one that is in nobody's chart, and may deal with it. That ends
-/// where the practice ends. An old part can name the claim of somebody else. Who that is,
+/// where the practice ends. An old part can name the claim of somebody else, or a line of it. Who that is,
 /// and what was done for them, is only for people who look after them, and nobody has to for a list of
 /// what this patient paid.
 #[tokio::test]
@@ -833,30 +841,49 @@ async fn a_part_that_names_somebody_elses_claim_tells_nothing_about_them() {
     book(&demo, theirs, "RIV").await;
     let payment = payment(&demo, theirs, json!({})).await.id;
     let claim = claim_about(&demo, closed).await;
-    let part = json!({
-        "paymentId": payment, "patientId": theirs, "claimId": claim, "amountCents": 700,
-    });
-    demo.insert::<PaymentAllocation>(&part).await.unwrap();
-    let answer = near.get(&path::allocations(payment)).await;
-    assert_eq!(answer.status, 200, "{answer}");
-    let parts = answer.json::<Page<AllocationAnswer>>().unwrap().data;
-    let part = &parts[0];
-    assert_eq!((parts.len(), part.claim_id), (1, Some(claim)));
-    assert_eq!((part.encounter_id, part.service_date), (None, None));
-    assert!(part.services.is_empty());
-    let denied = entries(&demo, "chart.access.denied").await;
-    assert_eq!(denied.len(), 0);
-
-    // Nor does it for somebody who looks after both, when another part is for the other patient.
     let visit = row::<Claim>(&demo, claim).await.encounter_id;
     let done: ChargeItem = row(&demo, charge(&demo).await).await;
     let near_by = demo.id_of::<Facility>("code", "RIV").await.unwrap();
     let own = json!({
         "id": Uuid::now_v7(), "patientId": closed, "encounterId": visit, "facilityId": near_by,
     });
-    demo.insert::<ChargeItem>(&with(json!(done), &own))
-        .await
-        .unwrap();
+    let done: ChargeItem = demo.insert(&with(json!(done), &own)).await.unwrap();
+    let line: ClaimLine = row(&demo, claim_line(&demo).await).await;
+    let own = json!({ "id": Uuid::now_v7(), "claimId": claim, "chargeItemId": done.id });
+    let line: ClaimLine = demo.insert(&with(json!(line), &own)).await.unwrap();
+    for named in [
+        json!({ "claimId": claim }),
+        json!({ "claimLineId": line.id }),
+    ] {
+        let part = json!({ "paymentId": payment, "patientId": theirs, "amountCents": 700 });
+        demo.insert::<PaymentAllocation>(&with(part, &named))
+            .await
+            .unwrap();
+    }
+    let answer = near.get(&path::allocations(payment)).await;
+    assert_eq!(answer.status, 200, "{answer}");
+    let parts = answer.json::<Page<AllocationAnswer>>().unwrap().data;
+    let mut named: Vec<_> = parts
+        .iter()
+        .map(|part| (part.claim_id, part.claim_line_id))
+        .collect();
+    named.sort_unstable();
+    assert_eq!(named, [(None, Some(line.id)), (Some(claim), None)]);
+    for part in &parts {
+        assert_eq!((part.encounter_id, part.service_date), (None, None));
+        assert!(part.services.is_empty());
+    }
+    let denied = entries(&demo, "chart.access.denied").await;
+    assert_eq!(denied.len(), 0);
+    // So nothing of it was read by anybody.
+    for entry in entries(&demo, "phi.read").await {
+        let read = noted(&entry).to_string();
+        for id in [closed, claim, line.id, done.id] {
+            assert!(!read.contains(&id.to_string()), "{read}");
+        }
+    }
+
+    // Nor does it for somebody who looks after both, when another part is for the other patient.
     let other = json!({
         "paymentId": payment, "patientId": closed, "claimId": claim, "amountCents": 300,
     });
@@ -869,7 +896,7 @@ async fn a_part_that_names_somebody_elses_claim_tells_nothing_about_them() {
         .map(|part| (part.amount_cents, part.encounter_id))
         .collect();
     visits.sort_unstable();
-    assert_eq!(visits, [(300, Some(visit)), (700, None)]);
+    assert_eq!(visits, [(300, Some(visit)), (700, None), (700, None)]);
 }
 
 #[tokio::test]

@@ -185,7 +185,7 @@ impl Office {
         self.changes::<Claim>(claim, &decided).await;
     }
 
-    async fn row<T: Table>(&self, id: Uuid) -> T {
+    pub async fn row<T: Table>(&self, id: Uuid) -> T {
         let this = Filter::default().is("id", id);
         self.demo.rows::<T>(&this).await.unwrap().remove(0)
     }

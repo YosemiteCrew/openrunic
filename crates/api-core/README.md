@@ -30,7 +30,10 @@ A group is a crate, `openrunic-api-<group>`. It has
 - a function `routes()` that gives all of its routes.
 
 It depends on this crate, on `openrunic-database`, `openrunic-schema` and the crates that know the
-subject, and never on another group. What two groups need goes into the crate of the subject, or here.
+subject, and not on another group. What two groups need goes into the crate of the subject, or here. There
+is one exception: `openrunic-api-claims` depends on `openrunic-api-payments`. When a charge is restored or costs more
+again, a statement that asked for it goes up in the same step, and what a statement asks for is worked out there from
+payments, claims and charges together.
 
 Both apps are written in Rust and use the types and addresses of these crates to ask and to read the
 answer. There is no second description of either. So everything in a request or an answer is public,
@@ -198,6 +201,7 @@ pub struct AppointmentQuery {
 | The same without those in closed charts   | `caller.all_open::<T>(&filter, &order, leave_out_closed)`        |
 | Whether a closed site has more of them    | `caller.leaves_out::<T>(&filter)`                                |
 | What somebody owes, at whichever site     | `caller.across_sites::<T>(&filter, &order)`                      |
+| What nobody is shown, only worked with    | `caller.unseen()`, then any of these: it is not noted as read    |
 | What belongs to them: lines of a claim    | `caller.parts(&claims, &order)`                                  |
 | One page of that: the addenda of a note   | `caller.page_of_parts(&note, &order, paging)`                    |
 | Those whose own patient is not closed     | `caller.open_parts::<_, T, Claim>(&remittance, column, &order)`  |

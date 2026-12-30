@@ -196,7 +196,7 @@ pub trait PartOf<Whole: Kept>: Table + Serialize + Send + Sync {
 }
 
 /// A table with rows that rows of another one name, and that belong to what those say: the product and the
-/// lot of a line in the stock ledger.
+/// lot of a line in the stock ledger, and the line of a claim that a part of a payment is for.
 ///
 /// What the practice has on its shelves is for its staff, and a lot belongs to a site. But whoever may see
 /// that a medicine was handed to a patient may see which one it was, or a recall never reaches them.
@@ -669,6 +669,13 @@ impl NamedBy<StockMovement> for StockItem {
 
 impl NamedBy<StockMovement> for StockLot {
     const COLUMN: &str = "lotId";
+}
+
+/// It says which claim that is. Whoever may not see that claim is told nothing about it, see [`Caller::unseen`].
+///
+/// [`Caller::unseen`]: crate::Caller::unseen
+impl NamedBy<PaymentAllocation> for ClaimLine {
+    const COLUMN: &str = "claimLineId";
 }
 
 impl PartOf<StockPosting> for PrescriptionFill {

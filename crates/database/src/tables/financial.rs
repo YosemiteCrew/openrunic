@@ -238,6 +238,8 @@ pub struct PaymentAllocation {
     pub adjustment_reason_code: Option<String>,
     pub applied_at: Instant,
     pub note: Option<String>,
+    /// The allocation of the same payment that this one takes back.
+    pub reverses_allocation_id: Option<Uuid>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, JsonSchema, PartialEq, Serialize)]

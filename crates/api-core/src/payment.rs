@@ -1,7 +1,7 @@
 //! What two groups of routes say about money that came in.
 //!
 //! Payments have a group of their own, and posting a remittance makes one too and answers with it. An
-//! answer is described once, and no group depends on another, so it is described here.
+//! answer is described once, so it is described here.
 
 use openrunic_database::tables::financial::{Payment, PaymentMethod, PaymentSource, PaymentStatus};
 use openrunic_schema::Instant;

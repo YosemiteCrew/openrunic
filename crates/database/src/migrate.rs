@@ -45,6 +45,7 @@ pub(crate) const MIGRATIONS: &[(&str, &str)] = &[
     migration!("20260918000000_message_patient_compartment"),
     migration!("20261227120000_fill_in_old_rows"),
     migration!("20261229220000_statement_asked"),
+    migration!("20261230140000_allocation_reversals"),
 ];
 
 /// The number of the lock that a migration holds, so that two never run at once. It is the one

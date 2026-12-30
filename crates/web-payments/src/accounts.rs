@@ -169,10 +169,21 @@ impl OpenVisit {
 
     /// Another statement is about this visit as well. It can ask for something else on it, or for more of the same.
     fn is_also_on(&mut self, line: StatementLineAnswer) {
+        // Everything else is as open on the one as on the other. Of a claim that waits for its insurer only what a statement
+        // asks for ahead is open on it.
+        for ahead in line.open.iter().filter(|part| part.awaits_insurer) {
+            let known = self.told.iter().chain(&self.since);
+            let known = known.filter(|part| part.is_for_the_same_as(ahead));
+            let known: i64 = known.map(|part| part.outstanding_cents).sum();
+            let more = (ahead.outstanding_cents - known).max(0);
+            self.outstanding += more;
+            self.since.push(OpenPart {
+                outstanding_cents: more,
+                ..ahead.clone()
+            });
+        }
         for also in told_and_since(line).0 {
-            let is_it = |part: &&mut OpenPart| {
-                (part.claim_id, part.charge_item_id) == (also.claim_id, also.charge_item_id)
-            };
+            let is_it = |part: &&mut OpenPart| part.is_for_the_same_as(&also);
             let known = self.told.iter_mut().find(is_it);
             let told = known.as_ref().map_or(0, |known| known.outstanding_cents);
             let mut more = (also.outstanding_cents - told).max(0);

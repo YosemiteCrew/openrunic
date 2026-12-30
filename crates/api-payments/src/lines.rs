@@ -72,7 +72,7 @@ pub struct StatementLineAnswer {
 }
 
 /// Something for which the patient still owes money: a claim that an insurer has decided about or of which
-/// the statement asks for the copay, or a charge that is on no claim.
+/// the statement asks for a part ahead, such as the copay, or a charge that is on no claim.
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OpenPart {
@@ -80,8 +80,19 @@ pub struct OpenPart {
     pub claim_id: Option<Uuid>,
     /// The charge, when it is one.
     pub charge_item_id: Option<Uuid>,
+    /// Whether an insurer has still to decide about the claim. Until then only what this statement asks for
+    /// of it is open, and another statement can ask for something else of it, or for nothing.
+    pub awaits_insurer: bool,
     /// How much of it is open.
     pub outstanding_cents: i64,
+}
+
+impl OpenPart {
+    /// Whether the other one is about the same claim or the same charge.
+    #[must_use]
+    pub fn is_for_the_same_as(&self, other: &Self) -> bool {
+        (self.claim_id, self.charge_item_id) == (other.claim_id, other.charge_item_id)
+    }
 }
 
 pub(crate) fn route() -> Route {
@@ -476,7 +487,8 @@ fn sum<T>(rows: &[T], cents: impl Fn(&T) -> i32) -> i64 {
 /// What the patient is asked for one thing.
 struct Share {
     of: Part,
-    /// Whether an insurer still has to decide about it. Nothing is asked for it until then.
+    /// Whether an insurer still has to decide about it. Until then nothing is asked for it here, and a statement can ask for a
+    /// part of it ahead.
     waits: bool,
     price: i64,
     /// What was taken off that.

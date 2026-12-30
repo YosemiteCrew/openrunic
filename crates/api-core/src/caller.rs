@@ -5,12 +5,13 @@
 //! chart somebody may be confined to, and to patients they look after. What it writes is checked
 //! against the same limits. Both leave their entry in the audit trail, in the same transaction as the
 //! change they are about. None of that can be asked for, forgotten or turned off in a route; which
-//! table has which limits is written down once, in [`limits`](crate::limits).
+//! table has which limits is written down once, in [`limits`](crate::limits). Only rows that nobody is
+//! shown, because something is worked out from them, are not noted as read: see [`Caller::unseen`].
 
 use std::{
     collections::{BTreeSet, HashSet},
     error::Error as _,
-    ops::{Deref, Range},
+    ops::{Deref, DerefMut, Range},
     sync::Arc,
     time::Duration,
 };
@@ -653,6 +654,16 @@ impl Caller {
             Ok(rows)
         } else {
             Err(no_patient())
+        }
+    }
+
+    /// Reads and holds rows that nobody is shown, to work something out, such as what a statement still asks for after a
+    /// payment. They are not among what this request is said to have read. Whoever is asking has to look after the patient
+    /// all the same, and that has its entry as ever. So has every change.
+    pub fn unseen(&mut self) -> Unseen<'_> {
+        Unseen {
+            shown: self.shown.len(),
+            caller: self,
         }
     }
 
@@ -1552,6 +1563,33 @@ impl Caller {
             (self.asked.log)(&format!("{id} what was read was not written down: {why}"));
         }
         outcome
+    }
+}
+
+/// Somebody who is shown nothing of what is read, see [`Caller::unseen`].
+pub struct Unseen<'a> {
+    caller: &'a mut Caller,
+    /// How many rows they had been shown before.
+    shown: usize,
+}
+
+impl Deref for Unseen<'_> {
+    type Target = Caller;
+
+    fn deref(&self) -> &Caller {
+        self.caller
+    }
+}
+
+impl DerefMut for Unseen<'_> {
+    fn deref_mut(&mut self) -> &mut Caller {
+        self.caller
+    }
+}
+
+impl Drop for Unseen<'_> {
+    fn drop(&mut self) {
+        self.caller.shown.truncate(self.shown);
     }
 }
 

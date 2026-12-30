@@ -611,7 +611,8 @@ async fn a_receipt_names_each_service_of_a_visit_once() {
 
 /// Money that was given back is recorded as a payment of less than nothing, and a payment for one service can take something back for
 /// another. The receipt has all of it, so its lines come to what was paid. They still say so when the payment is taken back, for
-/// which the API writes an opposite of each part. Release 0.5.0 wrote none.
+/// which the API writes an opposite of each part. Release 0.5.0 wrote none, so nothing of such a payment is left out, also when
+/// its own parts come to nothing.
 #[tokio::test]
 async fn a_receipt_says_for_what_money_came_and_for_what_it_went_back() {
     const EAR: &str = "12 Jun 2026|Ear wax removal";
@@ -672,6 +673,7 @@ async fn a_receipt_says_for_what_money_came_and_for_what_it_went_back() {
     let on_them = [on_them[0].id, on_them[1].id];
     for (of, [one, other], back) in [
         ("chargeItemId", [ear, vaccine], 500),
+        ("chargeItemId", [ear, ear], 500),
         ("chargeItemId", [ear, ear], 300),
         ("claimId", claims, 500),
         ("claimLineId", on_them, 500),
@@ -681,6 +683,8 @@ async fn a_receipt_says_for_what_money_came_and_for_what_it_went_back() {
         let id = from_a_program(&office, &statement, parts).await;
         let lines = what_it_paid(&office, id).await;
         assert_eq!(lines.len(), 2, "{lines:?}");
+        let is_named = |line: &String| [EAR, VACCINE].iter().any(|name| line.starts_with(name));
+        assert!(lines.iter().all(is_named), "{lines:?}");
         for status in ["VOIDED", "REFUNDED"] {
             let as_in_0_5_0 = json!({ "status": status });
             office.changes::<Payment>(id, &as_in_0_5_0).await;

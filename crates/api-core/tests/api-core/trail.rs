@@ -1,8 +1,8 @@
 //! What is written down about a request: who did what, to whose record, and whether they were let.
 
 use openrunic_api_core::{
-    Actor, AnyJson, Caller, Event, Id, Json, Method, Page, Paging, Permission, Principal, Problem,
-    Purpose, Query, Route, needs, signed_in, testing::Demo,
+    AccountMoves, Actor, Caller, Event, Id, Json, Method, Moved, Page, Paging, Permission,
+    Principal, Problem, Purpose, Query, Route, needs, signed_in, testing::Demo,
 };
 use openrunic_database::{
     Filter, Order,
@@ -10,13 +10,14 @@ use openrunic_database::{
     tables::{
         care::CareTeam,
         clinical::Encounter,
+        financial::{ChargeItem, Payment, PaymentAllocation},
         practice::Facility,
         records::AuditEvent,
         registration::{Document, Patient},
-        scheduling::Appointment,
     },
     testing,
 };
+use serde::Serialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -71,99 +72,119 @@ async fn counted(caller: &mut Caller, Id(id): Id) -> Result<Json<usize>, Problem
     Ok(Json(every.len()))
 }
 
-/// What the visits among these rows were before each of their moves, and before those after the first one. The account of this
-/// patient rests on them.
-async fn moved(
-    caller: &mut Caller,
-    Id(patient): Id,
-    AnyJson(rows): AnyJson,
-) -> Result<Json<Value>, Problem> {
-    let rows: Vec<Uuid> = serde_json::from_value(rows).map_err(Problem::internal)?;
+/// What the charges, visits and payments behind an account were before each of their moves, and before those after the first move
+/// of a visit.
+async fn moved(caller: &mut Caller, Id(patient): Id) -> Result<Json<Value>, Problem> {
+    fn before(moves: &[Moved<impl Serialize>]) -> Value {
+        let moves = moves.iter().map(|moved| (moved.id, &moved.from));
+        json!(moves.collect::<Vec<_>>())
+    }
+
     let mut after = "2026-01-01T00:00:00.000Z"
         .parse()
         .map_err(Problem::internal)?;
     let mut told = Vec::new();
     for _ in 0..2 {
-        let these = rows.iter().copied();
-        let moves = caller
-            .moves::<Encounter, Value>(patient, these, after)
-            .await?;
-        after = moves.first().map_or(after, |moved| moved.at);
-        let moves = moves.into_iter().map(|moved| (moved.id, moved.from));
-        told.push(moves.collect::<Vec<_>>());
+        let AccountMoves {
+            charges,
+            visits,
+            payments,
+        } = caller.account_moves(patient, after).await?;
+        after = visits.first().map_or(after, |moved| moved.at);
+        told.push([before(&charges), before(&visits), before(&payments)]);
     }
     Ok(Json(json!(told)))
 }
 
-/// A visit that was planned begins and ends, and somebody corrects the reason for it in between. That is no move, and neither
-/// is anything that happens to a row of another table or to one that nobody has asked about.
+/// Two people had a visit that was charged for, and one payment is for both of them. A third was here years ago, so their account
+/// is all that is still open.
 #[tokio::test]
-async fn the_trail_says_what_status_something_had_before() {
-    let moves = Route::unlisted(Method::POST, "/moved/{id}", signed_in(moved));
+async fn the_trail_says_what_has_become_of_an_account() {
     let mut routes = over::<Encounter>();
-    routes.extend(over::<Appointment>());
+    routes.extend(over::<ChargeItem>());
+    routes.extend(over::<Payment>());
+    let moves = Route::unlisted(Method::GET, "/moved/{id}", signed_in(moved));
     routes.push(moves);
     let demo = Demo::new(routes).await.unwrap();
-    let [patient, other] = known(&demo).await;
-    let clinician = demo.signed_in_as("clinician");
-    let mut visits = Vec::new();
-    for whose in [patient, other] {
-        let theirs = Filter::default().is("patientId", whose);
-        visits.push(demo.rows::<Encounter>(&theirs).await.unwrap()[0].id);
+    let there = Somewhere::of(&demo).await;
+    let practice = demo.open().await.unwrap();
+    let mut people = Vec::new();
+    for when in [
+        json!({}),
+        json!({}),
+        json!({ "startedAt": "2015-01-01T00:00:00.000Z" }),
+    ] {
+        let patient = newcomer(&practice).await;
+        let visit = with(there.visit(patient), when);
+        let visit: Encounter = practice.insert(&visit).await.unwrap();
+        let charge = json!({
+            "facilityId": visit.facility_id, "encounterId": visit.id, "patientId": patient,
+            "code": "99213", "display": "Office visit", "unitPriceCents": 500,
+            "totalPriceCents": 500, "renderingProviderId": there.colleague,
+            "serviceDate": "2026-12-27",
+        });
+        let charge: ChargeItem = practice.insert(&charge).await.unwrap();
+        people.push((patient, visit.id, charge.id));
     }
-    let booking = Somewhere::of(&demo).await.booking(Some(patient));
-    let booking = demo.insert::<Appointment>(&booking).await.unwrap().id;
+    let [
+        (patient, visit, charge),
+        (other, theirs, another),
+        (long_ago, _, old),
+    ] = people[..]
+    else {
+        panic!("three people");
+    };
+    let mut payments = Vec::new();
+    for whose in [vec![other, patient], vec![other]] {
+        let payment = json!({
+            "patientId": other, "source": "PATIENT", "method": "CASH", "status": "POSTED",
+            "amountCents": 200, "receivedAt": "2026-12-27T09:00:00.000Z",
+        });
+        let payment: Payment = practice.insert(&payment).await.unwrap();
+        for patient in whose {
+            let part = json!({ "paymentId": payment.id, "patientId": patient, "amountCents": 100 });
+            practice.insert::<PaymentAllocation>(&part).await.unwrap();
+        }
+        payments.push(payment.id);
+    }
+    let stranger = newcomer(&practice).await;
+    practice.commit().await.unwrap();
+
+    // To write down another reason for a visit is no move.
+    let clinician = demo.signed_in_as("clinician");
     for (address, change) in [
-        (
-            one::<Encounter>(visits[0]),
-            json!({ "reasonText": "A cough" }),
-        ),
-        (
-            one::<Encounter>(visits[0]),
-            json!({ "status": "IN_PROGRESS" }),
-        ),
-        (one::<Appointment>(booking), json!({ "status": "ARRIVED" })),
-        (
-            one::<Encounter>(visits[1]),
-            json!({ "status": "CANCELLED" }),
-        ),
-        (
-            one::<Encounter>(visits[0]),
-            json!({ "reasonText": "A cold" }),
-        ),
-        (
-            one::<Encounter>(visits[0]),
-            json!({ "status": "COMPLETED" }),
-        ),
+        (one::<Encounter>(visit), json!({ "reasonText": "A cough" })),
+        (one::<Encounter>(visit), json!({ "status": "IN_PROGRESS" })),
+        (one::<Encounter>(theirs), json!({ "status": "CANCELLED" })),
+        (one::<ChargeItem>(another), json!({ "status": "BILLED" })),
+        (one::<Payment>(payments[1]), json!({ "status": "VOIDED" })),
+        (one::<Payment>(payments[0]), json!({ "status": "VOIDED" })),
+        (one::<ChargeItem>(charge), json!({ "status": "BILLED" })),
+        (one::<ChargeItem>(old), json!({ "status": "VOIDED" })),
+        (one::<Encounter>(visit), json!({ "reasonText": "A cold" })),
+        (one::<Encounter>(visit), json!({ "status": "COMPLETED" })),
+        (one::<ChargeItem>(charge), json!({ "status": "VOIDED" })),
     ] {
         let answer = clinician.patch(&address, &change).await;
         assert_eq!(answer.status, 200, "{answer}");
     }
 
-    // One of them has not been here for years, so their account is all that is open. The others are of somebody else.
-    let practice = demo.open().await.unwrap();
-    let [long_ago, stranger] = [newcomer(&practice).await, newcomer(&practice).await];
-    let visit = Somewhere::of(&demo).await.visit(long_ago);
-    let years_ago = json!({ "startedAt": "2015-01-01T00:00:00.000Z" });
-    let visit = with(visit, years_ago);
-    practice.insert::<Encounter>(&visit).await.unwrap();
-    practice.commit().await.unwrap();
-
-    let these = json!([visits[0], booking]);
-    for patient in [patient, long_ago] {
+    let charges = json!([[charge, "OPEN"], [charge, "BILLED"]]);
+    let paid = json!([[payments[0], "POSTED"]]);
+    let first = json!([charges, [[visit, "PLANNED"], [visit, "IN_PROGRESS"]], paid]);
+    let then = json!([charges, [[visit, "IN_PROGRESS"]], paid]);
+    let of_old = json!([[[old, "OPEN"]], [], []]);
+    for (patient, expected) in [
+        (patient, [first, then]),
+        (long_ago, [of_old.clone(), of_old]),
+    ] {
         let before = demo.trail().await.unwrap().len();
-        let answer = clinician.post(&format!("/moved/{patient}"), &these).await;
-        assert_eq!(
-            answer.json::<Value>().unwrap(),
-            json!([
-                [[visits[0], "PLANNED"], [visits[0], "IN_PROGRESS"]],
-                [[visits[0], "IN_PROGRESS"]],
-            ])
-        );
+        let answer = clinician.get(&format!("/moved/{patient}")).await;
+        assert_eq!(answer.json::<Value>().unwrap(), json!(expected));
         // They have opened the account, and have not seen an entry of the trail.
         assert_eq!(actions(&trail_since(&demo, before).await), ["chart.access"]);
     }
-    let refused = clinician.post(&format!("/moved/{stranger}"), &these).await;
+    let refused = clinician.get(&format!("/moved/{stranger}")).await;
     assert_eq!(refused.status, 404, "{refused}");
 }
 

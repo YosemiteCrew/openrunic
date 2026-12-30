@@ -28,8 +28,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::{
-    BY_DAY, Claims, Ledger, OpenPart, Payer, Scope, Share, StatementLineAnswer,
-    past::{Moves, Past},
+    BY_DAY, Claims, Ledger, OpenPart, Payer, Scope, Share, StatementLineAnswer, past::Past,
 };
 
 /// The states in which a statement asks for money, or will once it is generated.
@@ -308,8 +307,8 @@ async fn asked_before(caller: &mut Caller, statement: &Statement) -> Result<Aske
     let said = said.into_iter().flatten().chain([statement.updated_at]);
     let said = said.map(|then| (then, false)).chain([(generated, true)]);
     // One that came from another program can be older than anything that was entered here.
-    let moves = Moves::since(caller, statement.patient_id, drafted).await?;
-    let said = said.map(|(then, paid_since)| (moves.until(then.max(drafted)), paid_since));
+    let moves = caller.account_moves(statement.patient_id, drafted).await?;
+    let said = said.map(|(then, paid_since)| (Past::at(then.max(drafted), &moves), paid_since));
     let said: Vec<_> = said.collect();
     let balance = statement.balance_cents.into();
 

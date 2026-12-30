@@ -192,26 +192,26 @@ pub struct AppointmentQuery {
 
 ## Reach rows
 
-| Question                                  | Way                                                               |
-| ----------------------------------------- | ----------------------------------------------------------------- |
-| This one                                  | `caller.read::<T>(id)`, a 404 with a sentence when there is none  |
-| This one, if there is one                 | `caller.find::<T>(id)`                                            |
-| One page of those that match              | `caller.list::<T>(&filter, &order, paging)`                       |
-| All of them, when they are few            | `caller.all::<T>(&filter, &order)`, `caller.first`                |
-| The same without those in closed charts   | `caller.all_open::<T>(&filter, &order, leave_out_closed)`         |
-| Whether a closed site has more of them    | `caller.leaves_out::<T>(&filter)`                                 |
-| What somebody owes, at whichever site     | `caller.across_sites::<T>(&filter, &order)`                       |
-| What nobody is shown, only worked with    | `caller.unseen()`, then any of these: it is not noted as read     |
-| What status they had at an earlier moment | `caller.moves::<T, _>(patient, ids, after)`, from the audit trail |
-| What belongs to them: lines of a claim    | `caller.parts(&claims, &order)`                                   |
-| One page of that: the addenda of a note   | `caller.page_of_parts(&note, &order, paging)`                     |
-| Those whose own patient is not closed     | `caller.open_parts::<_, T, Claim>(&remittance, column, &order)`   |
-| What they name: the product of a movement | `caller.named_by(&movements)`                                     |
-| This one, to change it                    | `caller.hold::<T>(id)`                                            |
-| All of those that match, to change them   | `caller.hold_all::<T>(&filter)`                                   |
-| A list of people nobody has to look after | `caller.every_chart(purpose)?`, then `list`, `all` or `find`      |
-| How many there are of those               | the same, then `count`                                            |
-| The audit trail itself                    | `caller.audit_log()?`                                             |
+| Question                                  | Way                                                              |
+| ----------------------------------------- | ---------------------------------------------------------------- |
+| This one                                  | `caller.read::<T>(id)`, a 404 with a sentence when there is none |
+| This one, if there is one                 | `caller.find::<T>(id)`                                           |
+| One page of those that match              | `caller.list::<T>(&filter, &order, paging)`                      |
+| All of them, when they are few            | `caller.all::<T>(&filter, &order)`, `caller.first`               |
+| The same without those in closed charts   | `caller.all_open::<T>(&filter, &order, leave_out_closed)`        |
+| Whether a closed site has more of them    | `caller.leaves_out::<T>(&filter)`                                |
+| What somebody owes, at whichever site     | `caller.across_sites::<T>(&filter, &order)`                      |
+| What nobody is shown, only worked with    | `caller.unseen()`, then any of these: it is not noted as read    |
+| What has become of an account since then  | `caller.account_moves(patient, after)`, from the audit trail     |
+| What belongs to them: lines of a claim    | `caller.parts(&claims, &order)`                                  |
+| One page of that: the addenda of a note   | `caller.page_of_parts(&note, &order, paging)`                    |
+| Those whose own patient is not closed     | `caller.open_parts::<_, T, Claim>(&remittance, column, &order)`  |
+| What they name: the product of a movement | `caller.named_by(&movements)`                                    |
+| This one, to change it                    | `caller.hold::<T>(id)`                                           |
+| All of those that match, to change them   | `caller.hold_all::<T>(&filter)`                                  |
+| A list of people nobody has to look after | `caller.every_chart(purpose)?`, then `list`, `all` or `find`     |
+| How many there are of those               | the same, then `count`                                           |
+| The audit trail itself                    | `caller.audit_log()?`                                            |
 
 ```rust
     let filter = Filter::default()

@@ -21,7 +21,10 @@ use openrunic_database::{
     audit::{Entry, Outcome},
     tables::{
         Table,
-        financial::Statement,
+        clinical::{Encounter, EncounterStatus},
+        financial::{
+            ChargeItem, ChargeItemStatus, Payment, PaymentAllocation, PaymentStatus, Statement,
+        },
         practice::{User, UserFacility},
         records::AuditEvent,
         registration::Patient,
@@ -125,7 +128,7 @@ pub struct Held<T> {
     filing: bool,
 }
 
-/// That a row went from one status to another, see [`Caller::moves`].
+/// That a row went from one status to another.
 pub struct Moved<S> {
     /// The row.
     pub id: Uuid,
@@ -133,6 +136,16 @@ pub struct Moved<S> {
     pub at: Instant,
     /// The status that it had until then.
     pub from: S,
+}
+
+/// What became of everything that the account of a patient rests on, see [`Caller::account_moves`].
+pub struct AccountMoves {
+    /// Of the charges of the patient.
+    pub charges: Vec<Moved<ChargeItemStatus>>,
+    /// Of the visits that these charges are for.
+    pub visits: Vec<Moved<EncounterStatus>>,
+    /// Of the payments of which a part is for the patient, whoever made them.
+    pub payments: Vec<Moved<PaymentStatus>>,
 }
 
 impl<T> Held<T> {
@@ -668,26 +681,44 @@ impl Caller {
         }
     }
 
-    /// When these rows of a table went from one status to another after this moment, the first move first. They are rows
-    /// that the account of this patient rests on, such as the visits that were charged for, and this is for working out how
-    /// the account was by then. `updatedAt` of a row does not say it, because that is new with every change, whatever it is
-    /// about.
+    /// When what the account of a patient rests on went from one status to another after this moment, the first move first.
+    /// It is for working out how the account was by then. `updatedAt` of a row does not say it, because that is new with
+    /// every change, whatever it is about.
     ///
-    /// The audit trail does. Nobody is shown an entry of it here, so this does not take the permission to read it. What
+    /// The audit trail does. Nobody is shown an entry of it here, so this does not take the permission to read it. Which
+    /// rows it looks for comes from the account itself and cannot be handed in, so nothing comes out about any other. What
     /// some other program has changed in the database by itself is not in there.
     ///
     /// # Errors
     ///
     /// 404 when whoever is asking may not open the account of the patient.
-    pub async fn moves<T: Kept, S: DeserializeOwned>(
+    pub async fn account_moves(
         &mut self,
         patient: Uuid,
+        after: Instant,
+    ) -> Result<AccountMoves, Problem> {
+        let theirs = Filter::default().is("patientId", patient);
+        self.may_ask_about::<Statement>(&theirs).await?;
+        let charges: Vec<ChargeItem> = self.across_sites(&theirs, &[]).await?;
+        let parts: Vec<PaymentAllocation> = self.across_sites(&theirs, &[]).await?;
+        let visits = charges.iter().map(|charge| charge.encounter_id);
+        let charges = charges.iter().map(|charge| charge.id);
+        // One payment can be for several people, and then it names another of them or nobody.
+        let payments = parts.iter().map(|part| part.payment_id);
+        Ok(AccountMoves {
+            charges: self.moves::<ChargeItem, _>(charges, after).await?,
+            visits: self.moves::<Encounter, _>(visits, after).await?,
+            payments: self.moves::<Payment, _>(payments, after).await?,
+        })
+    }
+
+    /// When these rows of a table went from one status to another after this moment. Whoever is asking must have been let
+    /// see what these are taken from.
+    async fn moves<T: Kept, S: DeserializeOwned>(
+        &mut self,
         rows: impl IntoIterator<Item = Uuid>,
         after: Instant,
     ) -> Result<Vec<Moved<S>>, Problem> {
-        let account = Filter::default().is("patientId", patient);
-        self.may_ask_about::<Statement>(&account).await?;
-        // An entry can name another patient, because one payment can be for a whole family.
         let changed = Filter::default()
             .is("targetType", T::NAME)
             .is_one_of("targetId", rows)

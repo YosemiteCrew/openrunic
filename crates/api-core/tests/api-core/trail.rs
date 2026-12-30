@@ -97,7 +97,7 @@ async fn moved(caller: &mut Caller, Id(patient): Id) -> Result<Json<Value>, Prob
 }
 
 /// Two people had a visit that was charged for, and one payment is for both of them. A third was here years ago, so their account
-/// is all that is still open.
+/// is all that is still open. Nobody has charged a fourth for anything yet.
 #[tokio::test]
 async fn the_trail_says_what_has_become_of_an_account() {
     let mut routes = over::<Encounter>();
@@ -151,8 +151,12 @@ async fn the_trail_says_what_has_become_of_an_account() {
     practice.commit().await.unwrap();
 
     // To write down another reason for a visit is no move.
+    let [uncharged] = known(&demo).await;
+    let free = Filter::default().is("patientId", uncharged);
+    let free = demo.rows::<Encounter>(&free).await.unwrap()[0].id;
     let clinician = demo.signed_in_as("clinician");
     for (address, change) in [
+        (one::<Encounter>(free), json!({ "status": "CANCELLED" })),
         (one::<Encounter>(visit), json!({ "reasonText": "A cough" })),
         (one::<Encounter>(visit), json!({ "status": "IN_PROGRESS" })),
         (one::<Encounter>(theirs), json!({ "status": "CANCELLED" })),
@@ -174,9 +178,11 @@ async fn the_trail_says_what_has_become_of_an_account() {
     let first = json!([charges, [[visit, "PLANNED"], [visit, "IN_PROGRESS"]], paid]);
     let then = json!([charges, [[visit, "IN_PROGRESS"]], paid]);
     let of_old = json!([[[old, "OPEN"]], [], []]);
+    let nothing = json!([[], [], []]);
     for (patient, expected) in [
         (patient, [first, then]),
         (long_ago, [of_old.clone(), of_old]),
+        (uncharged, [nothing.clone(), nothing]),
     ] {
         let before = demo.trail().await.unwrap().len();
         let answer = clinician.get(&format!("/moved/{patient}")).await;

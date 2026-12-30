@@ -664,6 +664,29 @@ async fn whoever_changes_a_service_is_not_in_the_way_of_a_payment_for_it() {
     }
 }
 
+/// They paid too much for the only service of a visit, which is taken off then. The practice says once more how much it owes them,
+/// and gives a part of it back. The bill knows what that was for, so it does not go on saying the same.
+#[tokio::test]
+async fn a_bill_knows_what_a_credit_was_for_when_nothing_is_left_of_the_visit() {
+    for is_said_again in [false, true] {
+        let demo = clinic_day().await;
+        let (like, [service]) = a_day_with(&demo, DAY, [1_000]).await;
+        is_recorded(&demo, &paid_towards(&like, service, 1_000, &json!({}))).await;
+        let bill = another(&demo, &like, 0, json!({})).await;
+        let too_much = pays(&demo, &bill, CHARGE, &[(service, 200)]).await;
+        is_voided(&demo, service).await;
+        if is_said_again {
+            is_corrected(&demo, &bill, json!({ "balanceCents": -200 })).await;
+        }
+        assert_eq!(figures(&demo, &bill).await, (-200, 0));
+        gets_back(&demo, too_much, path::refund_payment).await;
+        assert_eq!(figures(&demo, &bill).await, (0, 0));
+        // It was taken off by mistake, so all is as before.
+        is_restored(&demo, service).await;
+        assert_eq!(figures(&demo, &bill).await, (0, 0));
+    }
+}
+
 /// What a statement asks for is worked out from the whole account. Nobody is shown that, so nobody is said to have read it.
 #[tokio::test]
 async fn whoever_changes_a_balance_has_not_read_the_whole_account() {

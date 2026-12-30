@@ -28,7 +28,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::{
-    BY_DAY, Claims, Ledger, OpenPart, Payer, Scope, Share, StatementLineAnswer, past::Past,
+    BY_DAY, Claims, Ledger, OpenPart, Payer, Scope, Share, StatementLineAnswer, past::Past, stands,
 };
 
 /// The states in which a statement asks for money, or will once it is generated.
@@ -85,7 +85,8 @@ pub(crate) async fn told_again(
 ) -> Result<Option<Asked>, Problem> {
     let caller = &mut caller.unseen();
     let before = asked_for(caller, statement).await?;
-    let ledger = Ledger::whole(caller, &scope.and(&before)).await?;
+    let scope = scope.and(&before);
+    let ledger = Ledger::whole(caller, &scope).await?;
     let balance = statement.balance_cents.into();
     let still = ledger.still(&before);
     // Only the balance says whether what they had paid too much for something that is gone was taken off the rest.
@@ -107,7 +108,8 @@ pub(crate) async fn told_again(
             now
         } else {
             let still = that_leaves(ledger.left(&before));
-            let has_it_all = balance >= ledger.with_all_told(&before).left(&before);
+            let all_told = Ledger::with_all_told(caller, &scope, &before).await?;
+            let has_it_all = balance >= all_told.left(&before);
             still.filter(|_| !has_it_all).unwrap_or(before)
         }
     };
@@ -628,34 +630,48 @@ impl Ledger {
         Ok(ledger)
     }
 
-    /// The same account if everything that a statement asked for were there, and for no less than the patient was told.
-    fn with_all_told(mut self, asked: &Asked) -> Self {
+    /// The ledger if everything that a statement asked for were there, and for no less than the patient was told. A visit of
+    /// which every charge was voided is there as well.
+    async fn with_all_told(
+        caller: &mut Caller,
+        scope: &Scope,
+        asked: &Asked,
+    ) -> Result<Self, Problem> {
+        let mut charges: Vec<ChargeItem> =
+            caller.across_sites(&scope.charges(None), &BY_DAY).await?;
+        let mut voided = BTreeSet::new();
+        for charge in charges.iter_mut().filter(|charge| !stands(charge)) {
+            voided.insert(charge.id);
+            charge.status = ChargeItemStatus::Open;
+        }
+        let mut ledger = Self::of(caller, scope, charges, None).await?;
+
         let no_less = |cents: &mut i32, told: &AskedForShare| {
             let told = i32::try_from(told.cents + told.taken_off_cents);
             *cents = told.unwrap_or_default().max(*cents);
         };
-        let mut visits = take(&mut self.visits);
+        let mut visits = take(&mut ledger.visits);
         for ((_, visit), charges) in &mut visits {
             let Some(then) = asked.visits.get(visit) else {
                 continue;
             };
             for charge in charges {
-                if !self.is_new(then, Some(charge.id)) {
-                    charge.status = ChargeItemStatus::Open;
+                if voided.contains(&charge.id) && ledger.is_new(then, Some(charge.id)) {
+                    charge.status = ChargeItemStatus::Voided;
                 }
                 if let Some(told) = then.shares.get(&charge.id) {
                     no_less(&mut charge.total_price_cents, told);
                 }
             }
         }
-        self.visits = visits;
-        for claim in &mut self.claims.all {
+        ledger.visits = visits;
+        for claim in &mut ledger.claims.all {
             let then = asked.visits.get(&claim.encounter_id);
             if let Some(told) = then.and_then(|then| then.shares.get(&claim.id)) {
                 no_less(&mut claim.patient_responsibility_cents, told);
             }
         }
-        self
+        Ok(ledger)
     }
 
     /// Forgets the claims that were made after this moment, and what has become of the others since. What was entered counts

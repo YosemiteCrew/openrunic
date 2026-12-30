@@ -51,7 +51,9 @@ impl Column {
             "jsonb" if self.name == "asked" => {
                 let id = "01920000-0000-7000-8000-000000000001";
                 let share = json!({ "cents": 2_500, "takenOffCents": 400 });
-                let visit = json!({ "shares": { id: share }, "paid": [id], "paidForOthers": [id] });
+                let visit = json!({
+                    "shares": { id: share }, "paid": [id], "paidForOthers": [id], "charges": [id],
+                });
                 json!({
                     "balanceCents": 1_300, "visits": { id: visit },
                     "besidesCents": -700, "letOffCents": 500, "takesOffCredits": true,

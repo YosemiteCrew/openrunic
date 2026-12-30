@@ -14,15 +14,15 @@ use openrunic_database::{
         practice::Facility,
     },
 };
-use openrunic_schema::Instant;
+use openrunic_schema::{Day, Instant};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::{
     bills::{
-        CHARGE, CLAIM, another, charged_late, figures, gets_back, is_corrected, is_decided,
-        is_from_now, is_generated, is_gone, is_recorded, is_reminded, is_voided, made_before, pays,
-        pays_apart, says,
+        CHARGE, CLAIM, also_done, another, another_visit, charged_late, figures, gets_back,
+        is_changed, is_corrected, is_decided, is_from_now, is_generated, is_gone, is_recorded,
+        is_reminded, is_voided, made_before, pays, pays_apart, says,
     },
     support::{
         alter, becomes, biller_at, charges_of, claim_of, clinic_day, days_ago, line, lines, owed,
@@ -297,6 +297,84 @@ async fn whoever_says_again_what_a_bill_says_changes_nothing_about_it() {
         is_decided(&demo, claim, 3_800).await;
         pays(&demo, second, CLAIM, &[(claim, 3_800)]).await;
         assert_eq!(figures(&demo, second).await, (0, 0), "{how}");
+    }
+}
+
+/// A visit that a bill asks for begins on another day by now, and one that costs as much has come in on the day of the bill.
+/// Whoever sends the bill again with the balance that it has still means the first.
+#[tokio::test]
+async fn a_bill_that_goes_out_again_is_still_about_a_visit_that_has_moved() {
+    for is_older in [false, true] {
+        let demo = clinic_day().await;
+        let (like, told) = twenty_five_dollars(&demo).await;
+        let visit = line(&demo, &like).await;
+        let day = visit.service_date;
+        let before = json!({ "serviceDate": Day::from(day.yesterday().unwrap()) });
+        let that_day = json!({ "periodStart": day, "periodEnd": day });
+        let mut open = 5_000;
+        let bill = if is_older {
+            let then = json!({ "createdAt": days_ago(1), "generatedAt": days_ago(1) });
+            let bill = made_before(&demo, &like, with(that_day, &then)).await;
+            let of_the_day_before = charged_late(&demo, told, 1_000).await;
+            is_changed(&demo, of_the_day_before, before).await;
+            open += 1_000;
+            bill
+        } else {
+            let bill = another(&demo, &like, 2_500, that_day).await;
+            is_changed(&demo, told, before).await;
+            bill
+        };
+        let other = charged_late(&demo, told, 2_500).await;
+        let on_another = another_visit(&demo, visit.encounter_id).await;
+        let on_another = json!({ "encounterId": on_another, "serviceDate": day });
+        is_changed(&demo, other, on_another).await;
+
+        is_corrected(&demo, &bill, json!({ "balanceCents": 2_500 })).await;
+        pays(&demo, &bill, CHARGE, &[(other, 1_000)]).await;
+        let now = figures(&demo, &bill).await;
+        assert_eq!(now, (2_500, open - 1_000), "{is_older}");
+        pays(&demo, &bill, CHARGE, &[(told, 500)]).await;
+        let now = figures(&demo, &bill).await;
+        assert_eq!(now, (2_000, open - 1_500), "{is_older}");
+    }
+}
+
+/// A wrong code is taken off a visit and the right one is entered, before a bill goes out. When both cost the same, the balance
+/// that it has is about the right one, whether somebody says it again or not. At another price it is not, and nobody is told
+/// about that one until somebody says what it comes to.
+#[tokio::test]
+async fn a_bill_that_goes_out_asks_for_what_is_on_it_by_then() {
+    for how in [
+        "draft",
+        "same draft",
+        "reminder",
+        "same reminder",
+        "balance",
+    ] {
+        for (price, after) in [(4_500, (1_500, 1_500)), (5_000, (0, 2_000))] {
+            let demo = clinic_day().await;
+            let (like, wrong) = twenty_five_dollars(&demo).await;
+            let own = if how.ends_with("draft") {
+                json!({ "status": "DRAFT" })
+            } else {
+                json!({ "dunningCycle": 1, "lastNoticeAt": days_ago(90) })
+            };
+            let bill = another(&demo, &like, 2_500, own).await;
+            is_voided(&demo, wrong).await;
+            let right = also_done(&demo, wrong, price, json!({ "code": "DEMO-FORM-2" })).await;
+
+            let balance = json!({ "balanceCents": 2_500 });
+            match how {
+                "draft" => is_generated(&demo, bill.id, json!({})).await,
+                "same draft" => is_generated(&demo, bill.id, balance).await,
+                "reminder" => is_reminded(&demo, &bill, json!({})).await,
+                "same reminder" => is_reminded(&demo, &bill, balance).await,
+                _ => is_corrected(&demo, &bill, balance).await,
+            }
+            assert_eq!(says(&demo, bill.id).await, 2_500);
+            pays(&demo, &bill, CHARGE, &[(right, 1_000)]).await;
+            assert_eq!(figures(&demo, &bill).await, after, "{how}: {price}");
+        }
     }
 }
 

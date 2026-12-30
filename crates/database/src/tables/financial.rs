@@ -356,6 +356,8 @@ pub struct AskedForVisit {
     pub paid: BTreeSet<Uuid>,
     /// Those for something else, such as for a claim that nobody had decided yet.
     pub paid_for_others: BTreeSet<Uuid>,
+    /// The charges that the visit had by then, whether it asked for them or not.
+    pub charges: BTreeSet<Uuid>,
 }
 
 /// What a statement asked for, for one claim or one charge.

@@ -5,14 +5,17 @@ use jiff::SignedDuration;
 use jiff::civil::Date;
 use jiff::tz::Offset;
 use openrunic_api_core::testing::Demo;
-use openrunic_api_core::{Principal, Route};
-use openrunic_api_payments::path::{PAYMENTS, WORKLIST};
+use openrunic_api_core::{Page, Principal, Route};
+use openrunic_api_payments::lines::StatementLineAnswer;
+use openrunic_api_payments::path::{
+    PAYMENTS, WORKLIST, statement as statement_of, statement_lines,
+};
 use openrunic_app_core::testing::{self, Server, StandIn, Visitor};
 use openrunic_database::Filter;
-use openrunic_database::tables::financial::{Payment, Statement};
+use openrunic_database::tables::financial::{ChargeItem, Payment, Statement};
 use openrunic_database::tables::practice::Facility;
 use openrunic_database::tables::registration::Patient;
-use openrunic_schema::Instant;
+use openrunic_schema::{Day, Instant};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -118,6 +121,46 @@ impl Office {
         let change = json!({ "currency": currency });
         practice.update::<Statement>(&this, &change).await.unwrap();
         practice.commit().await.unwrap();
+    }
+
+    /// Has the first visit of a statement cost more than the statement says, which asks for all that was open until now: a
+    /// vaccine for 10 dollars has come in for the day before, and the service that was there costs 5 dollars more. These two are
+    /// the answer, with the vaccine at the end.
+    pub async fn charges_more_since(&self, statement: &Statement) -> [Uuid; 2] {
+        let biller = self.demo.signed_in_as("biller");
+        let lines = biller.get(&statement_lines(statement.id)).await;
+        let lines = lines.json::<Page<StatementLineAnswer>>().unwrap().data;
+        let open: i64 = lines.iter().map(|line| line.outstanding_cents).sum();
+        // A statement of the demo practice says what it asked for once somebody has said another balance.
+        for cents in [open + 1, open] {
+            let balance = json!({ "balanceCents": cents });
+            let answer = biller.patch(&statement_of(statement.id), &balance).await;
+            assert_eq!(answer.status, 200, "{answer}");
+        }
+        let told = lines[0].open[0].charge_item_id.unwrap();
+
+        let this = Filter::default().is("id", told);
+        let charge = self.demo.rows::<ChargeItem>(&this).await.unwrap().remove(0);
+        let practice = self.demo.open().await.unwrap();
+        let dearer = json!({ "totalPriceCents": charge.total_price_cents + 500 });
+        practice.update::<ChargeItem>(&this, &dearer).await.unwrap();
+        let mut late = json!(charge);
+        let day_before = Day::from(charge.service_date.yesterday().unwrap());
+        let now = Instant::now();
+        for (field, value) in [
+            ("id", json!(Uuid::now_v7())),
+            ("code", json!("DEMO-VACCINE-1")),
+            ("display", json!("Giving a vaccine")),
+            ("totalPriceCents", json!(1_000)),
+            ("serviceDate", json!(day_before)),
+            ("createdAt", json!(now)),
+            ("updatedAt", json!(now)),
+        ] {
+            late[field] = value;
+        }
+        let late: ChargeItem = practice.insert(&late).await.unwrap();
+        practice.commit().await.unwrap();
+        [told, late.id]
     }
 
     /// The payments of the practice, with the one that was recorded last at the end.

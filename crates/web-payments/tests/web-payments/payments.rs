@@ -6,7 +6,7 @@ use openrunic_api_payments::path;
 use openrunic_app_core::testing::{Role, Visitor};
 use openrunic_database::Filter;
 use openrunic_database::tables::financial::{
-    PaymentAllocation, PaymentMethod, PaymentSource, PaymentStatus,
+    PaymentAllocation, PaymentMethod, PaymentSource, PaymentStatus, Statement,
 };
 use serde_json::{Value, json};
 
@@ -799,33 +799,139 @@ async fn an_older_receipt_opens_over_the_method_that_was_chosen() {
     assert!(visitor.find("Cash").is_on());
 }
 
-/// A visit can have several charges. None of them gets more than is open on it, and the receipt has the visit once.
+/// Another service comes in late on the visit of a statement, for the day before. The one that the statement asked for costs 5
+/// dollars more by now. Whoever pays what the statement says has settled it. The rest goes to what came in since. None of the
+/// services gets more than is open on it, and the receipt has each of them once.
 #[tokio::test]
 async fn the_charges_of_a_visit_are_paid_one_after_the_other() {
-    let office = office().await;
-    let lines = path::statement_lines(office.statement(31_000).await.id);
-    let there = office.demo.signed_in_as("biller").get(&lines).await.text();
-    let mut there: Value = serde_json::from_str(&there).unwrap();
-    let open = there.pointer_mut("/data/0/open").unwrap();
-    let mut parts = [open[0].clone(), open[0].clone()];
-    parts[0]["outstandingCents"] = json!(10_000);
-    parts[1]["outstandingCents"] = json!(11_400);
-    *open = json!(parts);
-    office.api.answers("GET", &lines, &there);
+    const EAR: &str = "Ear wax removal";
+    const BOTH: &str = "Ear wax removal, Giving a vaccine";
+    for (dollars, day, services, parts) in [
+        ("33", 12, EAR, [Some(3_300), None]),
+        ("40", 11, BOTH, [Some(3_300), Some(700)]),
+        ("48", 11, BOTH, [Some(3_800), Some(1_000)]),
+    ] {
+        let office = office().await;
+        let statement = office.statement(3_300).await;
+        let [told, late] = office.charges_more_since(&statement).await;
 
+        let mut visitor = office.at(PAYMENTS).await;
+        choose(&mut visitor, FAKELEY).await;
+        visitor.sees("Ear wax removal $15.00 is not on the statement yet 48.00 US dollars");
+        visitor.fill("Amount", dollars);
+        visitor.press(OLDEST).await;
+        visitor.press(TAKE).await;
+        let receipt = format!("Applied {day} Jun 2026 {services} {dollars}.00 US dollars Void");
+        visitor.find(Role::Dialog).says(&receipt);
+        assert_eq!(office.now(statement.id).await.balance_cents, 0);
+
+        let payment = office.payments().await.pop().unwrap();
+        let of_it = Filter::default().is("paymentId", payment.id);
+        let applied = office.demo.rows::<PaymentAllocation>(&of_it).await;
+        let applied = applied.unwrap();
+        let to = |charge| {
+            let mut to_it = applied
+                .iter()
+                .filter(|part| part.charge_item_id == Some(charge));
+            let cents = to_it.next().map(|part| part.amount_cents);
+            assert!(to_it.next().is_none(), "{applied:?}");
+            cents
+        };
+        assert_eq!([to(told), to(late)], parts, "{dollars}");
+    }
+}
+
+/// A statement asks for two visits, and the older one costs more by now. Whoever pays what the statement says has settled it,
+/// because that is paid on both visits before the rest of the first one.
+#[tokio::test]
+async fn what_a_statement_asks_for_is_paid_on_every_visit_before_the_rest() {
+    for (dollars, parts, left) in [
+        ("170", ["170", "0"], 14_000),
+        ("310", ["214", "96"], 0),
+        ("320", ["224", "96"], 0),
+    ] {
+        let office = office().await;
+        let statement = office.statement(31_000).await;
+        office.charges_more_since(&statement).await;
+        let mut visitor = office.at(PAYMENTS).await;
+        visitor.fill("Amount", dollars);
+        visitor.press(OLDEST).await;
+        let first = visitor.find("Amount allocated to the visit on 13 Apr 2026");
+        assert_eq!([first.value(), visitor.find(SECOND).value()], parts);
+        visitor.press(TAKE).await;
+        visitor
+            .find(Role::Dialog)
+            .says(&format!("{dollars}.00 US dollars"));
+        assert_eq!(office.now(statement.id).await.balance_cents, left);
+    }
+}
+
+/// Sends another statement about the same visits as this one. The first of them can begin a day earlier.
+async fn another(office: &Office, statement: &Statement, balance: i32) -> Statement {
+    let begins = statement.period_start.unwrap().yesterday().unwrap();
+    let another = json!({
+        "patientId": statement.patient_id, "balanceCents": balance, "status": "SENT",
+        "periodStart": begins.to_string(), "periodEnd": statement.period_end,
+    });
+    let biller = office.demo.signed_in_as("biller");
+    let answer = biller.post(path::STATEMENTS, &another).await;
+    assert_eq!(answer.status, 201, "{answer}");
+    let another: Value = answer.json().unwrap();
+    let id = another["id"].as_str().unwrap().parse().unwrap();
+    office.now(id).await
+}
+
+/// A statement asks for one service, and a newer one also for what has come in since. Then more comes in, for the day before.
+/// Whoever pays what the newer statement says has settled both of them.
+#[tokio::test]
+async fn whoever_pays_the_newer_of_two_statements_has_settled_both() {
+    let office = office().await;
+    let first = office.statement(3_300).await;
+    office.charges_more_since(&first).await;
+    let newer = another(&office, &first, 4_800).await;
+    office.charges_more_since(&newer).await;
     let mut visitor = office.at(PAYMENTS).await;
-    visitor.fill("Amount", "150");
+    choose(&mut visitor, "Fakeley, Syntheta $81.00").await;
+    visitor.sees("$15.00 is not on the statement yet");
+    visitor.fill("Amount", "48");
     visitor.press(OLDEST).await;
     visitor.press(TAKE).await;
-    let done = "Deep cleaning of a wound, Deep cleaning of a wound";
-    let once = format!("Applied 14 Apr 2026 {done} 150.00 US dollars Void");
-    visitor.find(Role::Dialog).says(&once);
-    let payment = office.payments().await.pop().unwrap();
-    let parts = Filter::default().is("paymentId", payment.id);
-    let parts = office.demo.rows::<PaymentAllocation>(&parts).await.unwrap();
-    let mut cents: Vec<_> = parts.iter().map(|part| part.amount_cents).collect();
-    cents.sort_unstable();
-    assert_eq!(cents, [5_000, 10_000]);
+    visitor.find(Role::Dialog).says("48.00 US dollars");
+    for statement in [first, newer] {
+        assert_eq!(office.now(statement.id).await.balance_cents, 0);
+    }
+}
+
+/// Two statements are about the same visits, and the first visit has got dearer since. Neither asks for that until somebody says
+/// a new balance for one of them. Then it counts as asked for, whichever of the two says so.
+#[tokio::test]
+async fn of_two_statements_about_a_visit_the_one_that_asks_for_more_counts() {
+    for which in 0..2 {
+        let office = office().await;
+        let statement = office.statement(31_000).await;
+        let another = another(&office, &statement, 31_000).await;
+        let biller = office.demo.signed_in_as("biller");
+        office.charges_more_since(&statement).await;
+
+        let divided = async |visitor: &mut Visitor| {
+            visitor.fill("Amount", "315");
+            visitor.press(OLDEST).await;
+            let first = visitor.find("Amount allocated to the visit on 13 Apr 2026");
+            [first.value(), visitor.find(SECOND).value()]
+        };
+        let mut visitor = office.at(PAYMENTS).await;
+        visitor.sees("$15.00 is not on the statement yet");
+        assert_eq!(divided(&mut visitor).await, ["219", "96"]);
+
+        let more = path::statement([statement.id, another.id][which]);
+        let answer = biller
+            .patch(&more, &json!({ "balanceCents": 32_500 }))
+            .await;
+        assert_eq!(answer.status, 200, "{answer}");
+        let mut visitor = office.at(PAYMENTS).await;
+        visitor.does_not_see("is not on the statement");
+        assert_eq!(divided(&mut visitor).await, ["229", "86"]);
+    }
 }
 
 /// Somebody whose statement comes to nothing owes nothing.

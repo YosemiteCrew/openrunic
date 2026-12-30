@@ -130,31 +130,42 @@ pub(crate) struct OpenVisit {
     pub(crate) day: Day,
     pub(crate) services: String,
     pub(crate) outstanding: i64,
+    /// How much of that the patient has been told on a statement.
+    pub(crate) asked_for: i64,
     parts: Vec<OpenPart>,
 }
 
 impl OpenVisit {
     /// What so much of a payment is applied to. A visit can have several charges, and the money goes to one after the
-    /// other, so that none of them gets more than is open on it.
+    /// other, so that none of them gets more than is open on it. One that is among them twice gets it all at once, and is on
+    /// the receipt once.
     pub(crate) fn apply(&self, patient: Uuid, cents: i32) -> Vec<NewAllocation> {
         let mut left = cents;
-        let mut applied = Vec::new();
+        let mut applied: Vec<NewAllocation> = Vec::new();
         for part in &self.parts {
             let open = i32::try_from(part.outstanding_cents).map_or(left, |open| open.min(left));
-            if open > 0 {
-                left -= open;
-                applied.push(NewAllocation {
-                    patient_id: patient,
-                    claim_id: part.claim_id,
-                    claim_line_id: None,
-                    charge_item_id: part.charge_item_id,
-                    amount_cents: open,
-                    adjustment_group_code: None,
-                    adjustment_reason_code: None,
-                    applied_at: None,
-                    note: None,
-                });
+            if open <= 0 {
+                continue;
             }
+            left -= open;
+            let is_the_same = |known: &&mut NewAllocation| {
+                (known.claim_id, known.charge_item_id) == (part.claim_id, part.charge_item_id)
+            };
+            if let Some(known) = applied.iter_mut().find(is_the_same) {
+                known.amount_cents += open;
+                continue;
+            }
+            applied.push(NewAllocation {
+                patient_id: patient,
+                claim_id: part.claim_id,
+                claim_line_id: None,
+                charge_item_id: part.charge_item_id,
+                amount_cents: open,
+                adjustment_group_code: None,
+                adjustment_reason_code: None,
+                applied_at: None,
+                note: None,
+            });
         }
         applied
     }
@@ -169,15 +180,24 @@ pub(crate) async fn open_visits(
     for statement in statements {
         let lines = lines(visit, statement.statement_id).await?.into_iter();
         for line in lines.filter(|line| line.outstanding_cents > 0) {
-            if visits.iter().all(|known| known.id != line.encounter_id) {
-                visits.push(OpenVisit {
-                    id: line.encounter_id,
-                    day: line.service_date,
-                    services: line.services.join(", "),
-                    outstanding: line.outstanding_cents,
-                    parts: line.open,
-                });
+            let is_known = |known: &&mut OpenVisit| known.id == line.encounter_id;
+            if let Some(known) = visits.iter_mut().find(is_known) {
+                // One of two statements about a visit can have been made later, and ask for more of it. Only in its own order
+                // does all of that come before what neither of them asks for.
+                if known.asked_for < line.asked_for_cents {
+                    known.asked_for = line.asked_for_cents;
+                    known.parts = line.open;
+                }
+                continue;
             }
+            visits.push(OpenVisit {
+                id: line.encounter_id,
+                day: line.service_date,
+                services: line.services.join(", "),
+                outstanding: line.outstanding_cents,
+                asked_for: line.asked_for_cents,
+                parts: line.open,
+            });
         }
     }
     visits.sort_by_key(|visit| visit.day);

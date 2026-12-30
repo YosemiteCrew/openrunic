@@ -333,7 +333,9 @@ async fn what_somebody_paid_is_not_lost_with_the_charge_they_paid_for() {
     let right = demo.insert::<ChargeItem>(&right).await.unwrap().id;
     let found = line(&demo, &bill).await;
     assert_eq!(sums(&found), [7_200, 0, 0, 7_200, 2_500, 4_700]);
-    assert_eq!(found.open, [open_charge(right, 4_700)]);
+    let other = charges_of(&demo, visit).await[1].id;
+    let open = [open_charge(other, 2_200), open_charge(right, 2_500)];
+    assert_eq!(found.open, open);
 }
 
 #[tokio::test]

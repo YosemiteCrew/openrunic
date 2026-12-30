@@ -6,18 +6,18 @@ use openrunic_database::{
     Filter,
     tables::{
         clinical::Encounter,
-        financial::{ChargeItem, ClaimLine, Remittance, Statement},
+        financial::{ChargeItem, ClaimLine, Statement},
     },
 };
 use openrunic_schema::{Day, Instant};
 use serde_json::json;
-use uuid::Uuid;
 
 use crate::{
     bills::{
-        CHARGE, CLAIM, GONE, another, both_charges, charged_late, figures, gets_back, has_price,
-        is_changed, is_claimed, is_corrected, is_decided, is_from_now, is_generated, is_given_up,
-        is_gone, is_recorded, is_voided, made_before, one_of_each, pays, says,
+        CHARGE, CLAIM, GONE, another, another_visit, both_charges, charged_late, figures,
+        gets_back, has_price, insurer_pays, is_changed, is_claimed, is_corrected, is_decided,
+        is_from_now, is_generated, is_given_up, is_gone, is_recorded, is_voided, made_before,
+        one_of_each, pays, says,
     },
     support::{
         Step, alter, becomes, claim_of, claimed_again, clinic_day, days_ago, line, lines, owed,
@@ -446,9 +446,7 @@ async fn what_was_taken_off_a_charge_stays_off_it_on_a_claim() {
     // An insurer has paid 10 dollars for it without a claim.
     let demo = clinic_day().await;
     let (like, charge) = twenty_five_dollars(&demo).await;
-    let remittances = demo.rows::<Remittance>(&Filter::default()).await.unwrap();
-    let by_insurer = json!({ "source": "PAYER_ERA", "remittanceId": remittances[0].id });
-    let paid = is_recorded(&demo, &paid_towards(&like, charge, 1_000, &by_insurer)).await;
+    let paid = insurer_pays(&demo, &like, CHARGE, charge, 1_000).await;
     let bill = another(&demo, &like, 1_500, json!({})).await;
     assert_eq!(figures(&demo, &bill).await, (1_500, 1_500));
     let claim = is_claimed(&demo, &[charge]).await;
@@ -479,13 +477,7 @@ async fn what_an_insurer_pays_for_a_claim_is_not_taken_off_a_bill() {
     let demo = clinic_day().await;
     let bill = owed(&demo, 3_800).await;
     let claim = claim_of(&demo, &bill).await;
-    let remittances = demo.rows::<Remittance>(&Filter::default()).await.unwrap();
-    let by_insurer = json!({
-        "source": "PAYER_ERA", "remittanceId": remittances[0].id,
-        "allocations": [{ "patientId": bill.patient_id, "claimId": claim.id, "amountCents": 10_000 }],
-    });
-    let payment = paid_towards(&bill, Uuid::nil(), 10_000, &by_insurer);
-    let paid = is_recorded(&demo, &payment).await;
+    let paid = insurer_pays(&demo, &bill, CLAIM, claim.id, 10_000).await;
     assert_eq!(figures(&demo, &bill).await, (3_800, 3_800));
     pays(&demo, &bill, CLAIM, &[(claim.id, 800)]).await;
     assert_eq!(figures(&demo, &bill).await, (3_000, 3_000));
@@ -567,21 +559,35 @@ async fn what_was_paid_for_a_late_charge_is_for_it_on_a_claim_as_well() {
     }
 }
 
-/// Somebody gets 3 dollars back, and they are written down for a late charge that nobody has paid. So they came from what was
-/// paid for the bill, whether or not something was paid for another late charge.
+/// Somebody gets 3 dollars back, and they are written down for a late charge that nobody has paid, or for the claim that it is
+/// on. So they came from what was paid for the bill, whether or not something was paid for another late charge.
 #[tokio::test]
 async fn money_that_goes_back_for_what_nobody_has_paid_is_asked_for_again() {
-    for is_paid in [false, true] {
+    for (what, is_paid) in [
+        (CHARGE, false),
+        (CHARGE, true),
+        (CLAIM, false),
+        (CLAIM, true),
+    ] {
         let demo = clinic_day().await;
         let (bill, charge) = twenty_five_dollars(&demo).await;
         is_from_now(&demo, &bill).await;
-        let late = charged_late(&demo, charge, 1_000).await;
+        let mut late = charged_late(&demo, charge, 1_000).await;
         let other = charged_late(&demo, charge, 1_000).await;
         if is_paid {
             pays(&demo, &bill, CHARGE, &[(other, 500)]).await;
         }
-        pays(&demo, &bill, CHARGE, &[(late, -300)]).await;
-        assert_eq!(says(&demo, bill.id).await, 2_800, "{is_paid}");
+        if what == CLAIM {
+            late = is_claimed(&demo, &[late]).await;
+            is_decided(&demo, late, 1_000).await;
+        }
+        pays(&demo, &bill, what, &[(late, -300)]).await;
+        assert_eq!(says(&demo, bill.id).await, 2_800, "{what}: {is_paid}");
+        let line = line(&demo, &bill).await;
+        assert_eq!(line.asked_for_cents, 2_800, "{what}: {is_paid}");
+        let first = &line.open[0];
+        let first = (first.charge_item_id, first.outstanding_cents);
+        assert_eq!(first, (Some(charge), 2_800), "{what}: {is_paid}");
     }
 }
 
@@ -672,8 +678,9 @@ async fn a_visit_stays_on_a_bill_when_it_begins_on_another_day_by_now() {
                 bill
             }
         };
-        let paid = pays(&demo, &bill, CHARGE, &[(charge, 1_000)]).await;
         let open = i64::from(told) + late;
+        assert_eq!(figures(&demo, &bill).await, (told, open), "{how}");
+        let paid = pays(&demo, &bill, CHARGE, &[(charge, 1_000)]).await;
         assert_eq!(
             figures(&demo, &bill).await,
             (told - 1_000, open - 1_000),
@@ -711,10 +718,7 @@ async fn a_visit_that_was_added_since_is_not_on_a_bill() {
             is_from_now(&demo, &bill).await;
         }
         let visit = line(&demo, &bill).await.encounter_id;
-        let visit = json!(row::<Encounter>(&demo, visit).await);
-        let own = json!({ "id": Uuid::now_v7(), "appointmentId": null });
-        let visit: Encounter = demo.insert(&with(visit, &own)).await.unwrap();
-        let there = json!({ "encounterId": visit.id });
+        let there = json!({ "encounterId": another_visit(&demo, visit).await });
         let late = [1_000, 600];
         let [late, other] = [
             charged_late(&demo, told, late[0]).await,
@@ -921,10 +925,10 @@ async fn what_was_paid_for_a_claim_stays_with_everything_that_was_on_it() {
 
 /// The patient has paid too much, and the bill says what they have to come back. A higher price for the same service takes
 /// nothing of that, in its place or as another charge, because nobody has told them about it. Once they have it back, what
-/// they pay for the difference has paid for all of that.
+/// they pay for the difference has paid for all of that. That is so as well when it was written down for something else.
 #[tokio::test]
 async fn a_credit_stays_on_a_bill_when_the_service_costs_more_by_now() {
-    for is_replaced in [false, true] {
+    for (is_replaced, is_for_it) in [(false, true), (true, true), (false, false)] {
         let demo = clinic_day().await;
         let (like, charge) = twenty_five_dollars(&demo).await;
         pays(&demo, &like, CHARGE, &[(charge, 2_600)]).await;
@@ -933,7 +937,12 @@ async fn a_credit_stays_on_a_bill_when_the_service_costs_more_by_now() {
         pays(&demo, &bill, CHARGE, &[(new, 200)]).await;
         assert_eq!(figures(&demo, &bill).await, (-100, 200));
 
-        pays(&demo, &bill, CHARGE, &[(charge, -100)]).await;
+        let mut goes_back_for = charge;
+        if !is_for_it {
+            goes_back_for = charged_late(&demo, charge, 1_000).await;
+            is_voided(&demo, goes_back_for).await;
+        }
+        pays(&demo, &bill, CHARGE, &[(goes_back_for, -100)]).await;
         assert_eq!(figures(&demo, &bill).await, (0, 300));
         pays(&demo, &bill, CHARGE, &[(new, 300)]).await;
         assert_eq!(figures(&demo, &bill).await, (0, 0));

@@ -25,7 +25,7 @@ use crate::{
 };
 
 /// A bill that an earlier release has made so many days ago. Nobody has been reminded of it.
-async fn made(demo: &Demo, like: &Statement, days: i64, except: Value) -> Statement {
+pub async fn made(demo: &Demo, like: &Statement, days: i64, except: Value) -> Statement {
     let then = days_ago(days);
     let own = json!({
         "createdAt": then, "updatedAt": then, "generatedAt": then, "lastNoticeAt": null,
@@ -55,7 +55,7 @@ async fn is_taken_back(demo: &Demo, payment: Uuid, is_earlier_release: bool) {
 }
 
 /// Writes down that a claim has this state: it was entered so many days ago, and happened so many days ago.
-async fn is_entered(demo: &Demo, claim: Uuid, status: &str, entered: i64, happened: i64) {
+pub async fn is_entered(demo: &Demo, claim: Uuid, status: &str, entered: i64, happened: i64) {
     let entry = json!({
         "claimId": claim, "status": status, "source": "277", "createdAt": days_ago(entered),
         "occurredAt": days_ago(happened),
@@ -485,19 +485,35 @@ async fn an_older_bill_that_says_again_what_it_said_is_for_the_same() {
     }
 }
 
-/// What an older bill asked for is worked out with the first payment for one of its visits. It is known from then on, also
-/// when that payment was for something that the bill did not ask for.
+/// What an older bill asked for is worked out with the first payment for one of its visits, or when it goes out again. It is
+/// known from then on, also when that payment was for something that the bill did not ask for.
 #[tokio::test]
-async fn what_an_older_bill_asked_for_is_known_from_its_first_payment_on() {
-    let demo = clinic_day().await;
-    let bill = owed(&demo, 7_500).await;
-    let [open, other] = both_charges(&demo, &bill).await;
-    let late = charged_late(&demo, open, 1_000).await;
-    pays(&demo, &bill, CHARGE, &[(late, 1_000)]).await;
-    assert_eq!(figures(&demo, &bill).await, (7_500, 7_500));
-    is_voided(&demo, other).await;
-    pays(&demo, &bill, CHARGE, &[(open, 5_300)]).await;
-    assert_eq!(figures(&demo, &bill).await, (0, 0));
+async fn what_an_older_bill_asked_for_is_known_from_its_first_payment_or_reminder_on() {
+    for how in ["payment", "reminder", "balance", "draft"] {
+        let demo = clinic_day().await;
+        let like = owed(&demo, 7_500).await;
+        let own = match how {
+            "draft" => json!({ "status": "DRAFT" }),
+            _ => json!({ "dunningCycle": 1, "lastNoticeAt": days_ago(70) }),
+        };
+        let bill = made(&demo, &like, 7, own).await;
+        let [open, other] = both_charges(&demo, &bill).await;
+        let late = charged_late(&demo, open, 1_000).await;
+        match how {
+            "payment" => drop(pays(&demo, &bill, CHARGE, &[(late, 1_000)]).await),
+            "reminder" => is_reminded(&demo, &bill, json!({})).await,
+            "balance" => is_corrected(&demo, &bill, json!({ "balanceCents": 7_500 })).await,
+            _ => is_generated(&demo, bill.id, json!({})).await,
+        }
+        let of_the_late_one = if how == "payment" { 0 } else { 1_000 };
+        assert_eq!(
+            figures(&demo, &bill).await,
+            (7_500, 7_500 + of_the_late_one)
+        );
+        is_voided(&demo, other).await;
+        pays(&demo, &bill, CHARGE, &[(open, 5_300)]).await;
+        assert_eq!(figures(&demo, &bill).await, (0, of_the_late_one), "{how}");
+    }
 }
 
 /// A practice goes back to release 0.5.0 for a while, and somebody says another balance there. That release knows nothing of

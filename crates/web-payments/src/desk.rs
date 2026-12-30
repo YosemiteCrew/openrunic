@@ -88,7 +88,7 @@ enum Step {
     /// Look over what is there. Nothing is recorded, so it is also what happens when no button was pressed.
     #[default]
     Look,
-    /// The whole amount goes to the visits, and the oldest one is paid first.
+    /// The whole amount goes to the visits. What their statements ask for is paid first, and of two visits the older one.
     Oldest,
     /// Nothing is for any visit any more.
     Clear,
@@ -212,13 +212,23 @@ impl Tender {
         }
     }
 
-    /// Divides what is being paid over the visits. No visit gets more than is open on it, and all of them together no more
-    /// than there is.
+    /// Divides what is being paid over the visits. What a statement asks for comes first, on every visit, and then what has
+    /// come in since. So whoever pays what the statement says has settled it. No visit gets more than is open on it, and all
+    /// of them together no more than there is.
     fn oldest_first(&mut self, visits: &[OpenVisit]) {
         let mut left = self.takes();
-        for (line, visit) in self.lines.iter_mut().zip(visits) {
-            let part = left.min(visit.outstanding);
-            left -= part;
+        let mut parts = vec![0; visits.len()];
+        for most in [
+            |visit: &OpenVisit| visit.asked_for,
+            |visit: &OpenVisit| visit.outstanding,
+        ] {
+            for (part, visit) in parts.iter_mut().zip(visits) {
+                let more = left.min(most(visit) - *part);
+                left -= more;
+                *part += more;
+            }
+        }
+        for (line, part) in self.lines.iter_mut().zip(parts) {
             line.amount = typed(part);
         }
     }
@@ -798,7 +808,7 @@ fn allocation(t: Language, form: &Form<'_, Tender>, desk: &Desk, currency: &str)
                 },
                 Column {
                     header: say!(t, "billing.allocation.column.description"),
-                    cell: &|(_, visit)| html! { (visit.services) },
+                    cell: &|(_, visit)| description(t, visit, currency),
                     ..Column::default()
                 },
                 Column {
@@ -816,6 +826,18 @@ fn allocation(t: Language, form: &Form<'_, Tender>, desk: &Desk, currency: &str)
             ],
             ..Table::default()
         })
+    }
+}
+
+/// What was done on a visit, and how much of what is open on it the patient has not been told yet. That part is paid last.
+fn description(t: Language, visit: &OpenVisit, currency: &str) -> Html {
+    let new = visit.outstanding - visit.asked_for;
+    let new = (new > 0).then(|| Money::new(t, new, currency).text());
+    html! {
+        (visit.services)
+        @if let Some(new) = new {
+            p class="or-caption" { (say!(t, "billing.allocation.notOnStatement", amount = new)) }
+        }
     }
 }
 

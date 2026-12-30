@@ -326,6 +326,8 @@ impl Receipt {
             if let Some(known) = paid.iter_mut().find(same) {
                 known.cents += i64::from(part.amount_cents);
                 known.services.extend(part.services.iter().cloned());
+                // A visit can go on for several days, and it is the first of those that were paid for.
+                known.day = known.day.into_iter().chain(part.service_date).min();
             } else {
                 paid.push(Paid {
                     visit: part.encounter_id,

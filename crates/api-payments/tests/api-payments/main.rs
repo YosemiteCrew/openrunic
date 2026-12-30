@@ -7,9 +7,13 @@ mod bills;
 #[cfg(test)]
 mod doors;
 #[cfg(test)]
+mod instead;
+#[cfg(test)]
 mod lines;
 #[cfg(test)]
 mod older;
+#[cfg(test)]
+mod parts;
 #[cfg(test)]
 mod payments;
 #[cfg(test)]

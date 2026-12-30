@@ -32,7 +32,8 @@ use uuid::Uuid;
 
 use crate::path;
 
-pub(crate) use balance::{Owed, told};
+use balance::asked_for;
+pub(crate) use balance::{Owed, told, told_again};
 
 /// What a patient owes for one visit.
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
@@ -58,8 +59,14 @@ pub struct StatementLineAnswer {
     /// How much of it is still open. It is less than nothing when they have paid more than their share,
     /// as somebody has who paid before the insurer decided.
     pub outstanding_cents: i64,
-    /// What a payment for this visit is applied to. Together it comes to what is still open, and there
-    /// is none when nothing is.
+    /// How much of what is open the statement asks for. The rest has come in since. A payment for several
+    /// visits pays this for each of them before anything else, so that whoever pays what a statement says
+    /// has settled it.
+    pub asked_for_cents: i64,
+    /// What a payment for this visit is applied to, one after the other. First comes what the statement
+    /// asks for, and then what has come in since.
+    /// Something that costs more by now can be there twice. Together it comes to what is still open, and
+    /// there is none when nothing is.
     pub open: Vec<OpenPart>,
 }
 
@@ -103,10 +110,11 @@ async fn lines(
     Id(id): Id,
 ) -> Result<Json<Page<StatementLineAnswer>>, Problem> {
     let statement: Statement = caller.read(id).await?;
-    let scope = Scope::from(&statement);
+    let asked = asked_for(caller, &statement).await?;
+    let scope = Scope::from(&statement).and(&asked);
     let charges = caller.all(&scope.charges(), &BY_DAY).await?;
     let ledger = Ledger::of(caller, &scope, charges, Moment::Now).await?;
-    Ok(Json(Page::whole(ledger.lines(), 500)))
+    Ok(Json(Page::whole(ledger.lines(&asked), 500)))
 }
 
 const BY_DAY: [Order; 2] = [Order::Rising("serviceDate"), Order::Rising("id")];
@@ -320,14 +328,17 @@ impl Ledger {
         self.applied.get(&visit).into_iter().flatten()
     }
 
-    fn lines(&self) -> Vec<StatementLineAnswer> {
-        let visits = self.visits.iter();
-        visits
-            .map(|((day, visit), charges)| self.line(*day, *visit, charges).0)
-            .collect()
+    /// The lines of a statement that asked for this.
+    fn lines(&self, asked: &Asked) -> Vec<StatementLineAnswer> {
+        let visits = self.visits.iter().map(|((day, visit), charges)| {
+            let (mut line, shares) = self.line(*day, *visit, charges);
+            self.open(asked, &mut line, charges, &shares);
+            line
+        });
+        visits.collect()
     }
 
-    /// The line of a visit, and what it is made of.
+    /// The line of a visit without what is open on it and asked for, and what the visit is made of.
     fn line(
         &self,
         day: Day,
@@ -352,21 +363,24 @@ impl Ledger {
             patient_share_cents: 0,
             patient_paid_cents: 0,
             outstanding_cents: 0,
+            asked_for_cents: 0,
             open: Vec::new(),
         };
         let mut shares = self.shares(&claims, &charges);
         for (payer, allocation) in self.applied_to(visit) {
-            let named = self.place(allocation.claim_id, allocation.charge_item_id, &shares);
+            let amount = i64::from(allocation.amount_cents);
             // What the patient paid for something that is gone has paid for the rest of the visit.
             // Everything else is gone with it.
-            let place = named.or((*payer == Payer::Patient).then_some(0));
-            let Some(share) = place.and_then(|place| shares.get_mut(place)) else {
+            if *payer == Payer::Patient {
+                line.patient_paid_cents += amount;
+                continue;
+            }
+            let named = self.place(allocation.claim_id, allocation.charge_item_id, &shares);
+            let Some(share) = named.and_then(|place| shares.get_mut(place)) else {
                 continue;
             };
-            let amount = i64::from(allocation.amount_cents);
             let pays = allocation.adjustment_group_code.is_none();
             match (payer, share.of) {
-                (Payer::Patient, _) => share.paid += amount,
                 // The claim says it already.
                 (Payer::Insurer, Part::Claim(_)) => {}
                 (Payer::Insurer, Part::Charge(_)) if pays => {
@@ -383,18 +397,8 @@ impl Ledger {
             // More can be taken off a price than there is of it. That is no money of the patient.
             share.asked = (share.price - share.less).max(0);
             line.patient_share_cents += share.asked;
-            line.patient_paid_cents += share.paid;
         }
         line.outstanding_cents = line.patient_share_cents - line.patient_paid_cents;
-        // Too much for one thing is there for the others, so nobody is asked for more than they owe.
-        let mut left = line.outstanding_cents;
-        for share in &shares {
-            let open = left.min(share.asked - share.paid);
-            if open > 0 {
-                left -= open;
-                line.open.push(share.of.open(open));
-            }
-        }
         (line, shares)
     }
 
@@ -416,7 +420,6 @@ impl Ledger {
             price: price.unwrap_or_default().into(),
             less: 0,
             asked: 0,
-            paid: 0,
         });
         shares.collect()
     }
@@ -493,7 +496,7 @@ fn sum<T>(rows: &[T], cents: impl Fn(&T) -> i32) -> i64 {
     rows.iter().map(|row| i64::from(cents(row))).sum()
 }
 
-/// What the patient is asked for one thing, and what they paid for it.
+/// What the patient is asked for one thing.
 struct Share {
     of: Part,
     /// Whether an insurer still has to decide about it. Nothing is asked for it until then.
@@ -503,7 +506,6 @@ struct Share {
     less: i64,
     /// What is left of it.
     asked: i64,
-    paid: i64,
 }
 
 /// What the patient owes something for.
@@ -520,15 +522,11 @@ impl Part {
         }
     }
 
-    const fn open(self, outstanding_cents: i64) -> OpenPart {
-        let (claim_id, charge_item_id) = match self {
+    /// The claim or the charge that a payment for it names.
+    const fn names(self) -> (Option<Uuid>, Option<Uuid>) {
+        match self {
             Self::Claim(id) => (Some(id), None),
             Self::Charge(id) => (None, Some(id)),
-        };
-        OpenPart {
-            claim_id,
-            charge_item_id,
-            outstanding_cents,
         }
     }
 }

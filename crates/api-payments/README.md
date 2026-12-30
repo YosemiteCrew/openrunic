@@ -80,21 +80,39 @@ let found: Page<StatementAnswer> = /* what the server answers to GET address */;
   because it never counted the payment.
 - **A statement keeps what it asked for,** for every claim and every charge, and which payments had come by
   then. The balance follows from that and from what is owed now, so it is the same in whatever order things
-  happen. Whoever says the balance that a statement has already says nothing new about what it is for.
-  Something in the place of what is gone, such as a charge at a corrected price, counts up to what that was.
-  What was on one claim stays together when the claim is voided, also when it goes out on several, because
-  nobody can tell which part of what the patient was told or has paid was for which charge. What else was in
-  the balance stays there, such as an older debt, or a part that the patient was let off.
+  happen. What else was in the balance stays there, such as an older debt, or a part that the patient was let off.
+- **Whoever says the balance that a statement has already says nothing new about what it is for,** and neither
+  does a reminder, as long as what it asked for still comes to that balance. When it does not and what is there now
+  does, the statement asks for that. So a wrong code can be corrected before a draft goes out.
+- **A service that is entered again takes the place of the one that was voided.** It is the same service on the
+  same visit, by its code, and it came in after the patient was told. The fee sheet restores what was removed in
+  that way. However often it is entered, all of it together counts up to what they were told about whatever was voided
+  of it, like a price that is corrected in place. A charge does not say which other one it replaces, so nothing else
+  counts as that: any other service that comes in late is new to the patient and waits for the next statement,
+  whatever was voided. So a wrong code is best corrected in place, with `PATCH`.
+- **What was on one claim stays together** when the claim is voided, also when it goes out on several, if the
+  patient was told about the claim. Nobody can tell which part of that was for which charge. What they paid for any
+  other claim pays first for those services on it that the statement asks for, and then for the rest of them. In the same
+  way a payment for a late service that was entered again as several is for all of these.
+- **The open parts of a line are in the order in which they are paid.** First comes what the statement asks for,
+  and then what has come in since. Something that costs more by now can be there twice. `askedForCents` says how much
+  of a line the statement asks for. A payment for several visits pays that on each of them before anything else. So
+  whoever pays what the letter says has settled it, and every program that takes a payment can divide it in the same
+  way. A part that the patient was let off is not taken off any line, because nobody knows which visit it was for.
 - **A statement from before 0.6.0 does not say what it asked for,** and neither does one that was recorded by
-  somebody who may not open the account of the patient. The first payment that settles it works that out, from what
-  had been entered and paid by the time its balance was said, and keeps it. Nobody can tell any more what was voided
-  before that, or got another price, or was moved to another day. So that stays in the balance until somebody corrects
-  it or writes the statement off, and the page says that the two differ.
+  somebody who may not open the account of the patient. The first payment that settles it works that out, or the next
+  reminder, from what had been entered and paid by the time its balance was said, and keeps it. Nobody can tell any more
+  what was voided before that, or got another price, or was moved to another day. So that stays in the balance until
+  somebody corrects it or writes the statement off, and the page says that the two differ.
 - **The caller can name a payment.** Under an `id` that is taken nothing is recorded, so a request that is sent
   twice pays once.
 - **Nobody is asked twice for the same money.** What a patient paid for a claim or a charge that is gone
   by now has paid for the rest of that visit, and too much for one charge is there for the others. An
   insurer gets back what it paid for a claim that is void, so that counts for nothing.
+- **Nobody gets back more for something than they have paid for it.** What is more than that had been paid for
+  something else, so it is owed again for the first thing that the statement asked for.
+- **What the practice has given up stays off the balance** when the charge or the claim is voided, although the lines
+  ask for it again. When it is given up once more for what is in the place of that one, only the larger amount counts.
 - **The lines leave out visits at a site that the reader has no grant for,** like every list. So they can
   come to less than the balance. A visit of which every charge was voided is not there either, nor is one
   that was cancelled or entered in error, and what was paid for it has to be given back.

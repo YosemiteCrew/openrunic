@@ -6,7 +6,7 @@ use openrunic_database::{
     Filter,
     tables::{
         clinical::Encounter,
-        financial::{ChargeItem, Claim, ClaimLine, Statement},
+        financial::{ChargeItem, Claim, ClaimLine, Remittance, Statement},
     },
 };
 use openrunic_schema::Instant;
@@ -109,6 +109,16 @@ pub async fn pays_apart(demo: &Demo, bill: &Statement, what: &str, id: Uuid, cen
     is_recorded(demo, &paid_towards(bill, id, cents, &apart)).await
 }
 
+/// An insurer pays so much for a charge or a claim.
+pub async fn insurer_pays(demo: &Demo, bill: &Statement, what: &str, id: Uuid, cents: i32) -> Uuid {
+    let advice = demo.rows::<Remittance>(&Filter::default()).await.unwrap();
+    let part = json!([{ "patientId": bill.patient_id, what: id, "amountCents": cents }]);
+    let from_it = json!({
+        "source": "PAYER_ERA", "remittanceId": advice[0].id, "allocations": part,
+    });
+    is_recorded(demo, &paid_towards(bill, Uuid::nil(), cents, &from_it)).await
+}
+
 /// The practice asks for so much less for a charge or a claim.
 pub async fn is_given_up(demo: &Demo, bill: &Statement, what: &str, id: Uuid, cents: i32) -> Uuid {
     let part = json!([{
@@ -126,6 +136,14 @@ pub async fn gets_back(demo: &Demo, payment: Uuid, how: Step) {
     assert_eq!(answer.status, 200, "{answer}");
 }
 
+/// Another visit like this one, with nothing on it yet.
+pub async fn another_visit(demo: &Demo, like: Uuid) -> Uuid {
+    let visit = json!(row::<Encounter>(demo, like).await);
+    let own = json!({ "id": Uuid::now_v7(), "appointmentId": null });
+    let visit: Encounter = demo.insert(&with(visit, &own)).await.unwrap();
+    visit.id
+}
+
 /// Another charge like this one. It comes in now and costs so much.
 pub async fn charged_late(demo: &Demo, like: Uuid, cents: i32) -> Uuid {
     let now = Instant::now();
@@ -135,6 +153,13 @@ pub async fn charged_late(demo: &Demo, like: Uuid, cents: i32) -> Uuid {
     });
     let late = with(json!(row::<ChargeItem>(demo, like).await), &late);
     demo.insert::<ChargeItem>(&late).await.unwrap().id
+}
+
+/// Another service on the same visit, which this says about it. It comes in now and costs so much.
+pub async fn also_done(demo: &Demo, like: Uuid, cents: i32, service: Value) -> Uuid {
+    let late = charged_late(demo, like, cents).await;
+    is_changed(demo, late, service).await;
+    late
 }
 
 /// Changes one charge behind the back of the API.

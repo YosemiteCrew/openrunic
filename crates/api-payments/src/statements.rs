@@ -16,7 +16,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::{
-    lines::{Scope, told},
+    lines::{Scope, told, told_again},
     path,
 };
 
@@ -502,18 +502,17 @@ async fn record(
     Ok(Created::at(path::statement(statement.id), statement.into()))
 }
 
-/// What a statement asks for from now on, when its balance is said. Whoever says the one again that it has says nothing new
-/// about what it is for.
+/// What a statement asks for from now on, when its balance is said. There is none when it goes on asking for the same.
 async fn told_anew(
     caller: &mut Caller,
     statement: &Statement,
     scope: Scope,
-    balance: Option<i32>,
+    balance: i32,
 ) -> Result<Option<Asked>, Problem> {
-    match balance.filter(|balance| *balance != statement.balance_cents) {
-        Some(balance) => Ok(Some(told(caller, &scope, balance).await?)),
-        None => Ok(None),
+    if balance == statement.balance_cents {
+        return told_again(caller, scope, statement).await;
     }
+    Ok(Some(told(caller, &scope, balance).await?))
 }
 
 /// What the table has for a statement that names no currency.
@@ -539,14 +538,11 @@ async fn correct(
         let (patient, currency) = (statement.patient_id, &statement.currency);
         let scope = Scope::new(patient, (start, end), statement.generated_at, currency);
         Some(told(caller, &scope, balance).await?)
+    } else if let Some(balance) = change.balance_cents {
+        let scope = Scope::from(&*statement);
+        told_anew(caller, &statement, scope, balance).await?
     } else {
-        told_anew(
-            caller,
-            &statement,
-            Scope::from(&*statement),
-            change.balance_cents,
-        )
-        .await?
+        None
     };
     let written = Told {
         said: change,
@@ -591,7 +587,8 @@ async fn generate(
         ..Statement::clone(&statement)
     };
     let scope = Scope::from(&until_now);
-    let asked = told_anew(caller, &statement, scope, said.balance_cents).await?;
+    let balance = said.balance_cents.unwrap_or(statement.balance_cents);
+    let asked = told_anew(caller, &statement, scope, balance).await?;
     let generated = json!({
         "status": StatementStatus::Generated,
         "generatedAt": now,
@@ -632,11 +629,12 @@ async fn notice(
         return Err(refused(&statement, "is not on a dunning schedule"));
     }
     let now = caller.now();
+    let says = said.balance_cents.unwrap_or(statement.balance_cents);
     let mut state = balance(&statement);
-    state.balance_cents = said.balance_cents.map_or(state.balance_cents, i64::from);
+    state.balance_cents = says.into();
     let cycle = due(next_action(&state, &policy(), *now))?;
     let scope = Scope::from(&*statement);
-    let asked = told_anew(caller, &statement, scope, said.balance_cents).await?;
+    let asked = told_anew(caller, &statement, scope, says).await?;
     let sent = json!({
         "status": StatementStatus::Sent,
         "dunningCycle": cycle,

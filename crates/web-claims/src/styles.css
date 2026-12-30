@@ -74,6 +74,12 @@
   margin-bottom: var(--space-4);
 }
 
+/* A label that is longer than a phone is wide goes on a second line. */
+.or-field-row > .or-btn {
+  max-width: 100%;
+  white-space: normal;
+}
+
 .or-row-actions {
   display: inline-flex;
   flex-wrap: wrap;

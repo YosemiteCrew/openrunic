@@ -112,6 +112,13 @@
   gap: var(--space-3);
 }
 
+/* A label that is longer than a phone is wide goes on a second line. */
+.or-app__actions > .or-btn {
+  max-width: 100%;
+  text-align: center;
+  white-space: normal;
+}
+
 .or-app__content {
   display: flex;
   flex-direction: column;

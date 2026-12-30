@@ -158,8 +158,6 @@ fn the_clinician_opens_the_chart(page: &mut Page<'_>, stage: &Stage<'_>) -> Resu
             let drug = selector(".or-table__row .or-table__td")
                 .first()
                 .inside(&table);
-            let place = page.area_of(&table)?;
-            page.sees(&drug)?;
 
             // How far it has been moved, and how far that is possible.
             let moved = |page: &mut Page<'_>| -> Result<(f64, f64), Failure> {
@@ -169,18 +167,13 @@ fn the_clinician_opens_the_chart(page: &mut Page<'_>, stage: &Stage<'_>) -> Resu
                 let hidden = length("scrollWidth")? - length("clientWidth")?;
                 Ok((length("scrollLeft")?, hidden))
             };
-            // A table that fits says nothing about what happens when it is moved.
-            if moved(page)?.1 <= 0.0 {
-                return Err(Failure::Found(
-                    "the table of medications fits, so nothing moves".into(),
-                ));
-            }
-            // The letters of a page can come after its words, and with them the table has another width.
+            // A table that fits says nothing about what happens when it is moved. The letters of a page can
+            // come after its words, and with them the table has another width.
             let mut last = (0.0, 0.0);
             let went = page.wait_until("have moved the table to its end", |page| {
                 last = moved(page)?;
                 let (done, hidden) = last;
-                if done >= hidden - 1.0 {
+                if hidden > 0.0 && done >= hidden - 1.0 {
                     return Ok(true);
                 }
                 page.scroll(&table, hidden - done, 0.0)?;
@@ -194,6 +187,7 @@ fn the_clinician_opens_the_chart(page: &mut Page<'_>, stage: &Stage<'_>) -> Resu
                 other => other,
             })?;
             // How wide anything is may change. The name of the drug stays at the edge whatever that is.
+            let place = page.area_of(&table)?;
             let after = page.area_of(&drug)?;
             page.sees(&drug)?;
             match (after.left - place.left).abs() < 2.0 {

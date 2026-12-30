@@ -26,6 +26,10 @@ const FIELDS: &[&str] = &[
     "ColorWell",
 ];
 
+/// Whether a page has all of its markup, which names its stylesheets, and all of these.
+const IS_DRAWN: &str = "document.readyState!=='loading'&&\
+     [...document.querySelectorAll('link[rel=stylesheet]')].every(link=>link.sheet)";
+
 /// How many of the things that did not fit are named when none did.
 const NAMED: usize = 40;
 
@@ -69,7 +73,11 @@ impl Page<'_> {
 
     /// How many things like this can be seen right now.
     pub fn count(&mut self, what: &Find) -> Result<usize, Failure> {
-        Ok(self.visible(what)?.len())
+        self.until(&format!("count {what}"), |page| {
+            let snapshot = page.snapshot()?;
+            let fits = page.look(&snapshot, what)?.fits.into_iter();
+            Ok(fits.filter(|seen| snapshot.shows(seen.node)).count())
+        })
     }
 
     /// Waits until this is written in something, whatever else is.
@@ -173,7 +181,7 @@ impl Page<'_> {
 
     /// Everything that is written on the page, as it is shown.
     pub fn words(&mut self) -> Result<String, Failure> {
-        Ok(self.snapshot()?.words())
+        self.until("read the page", |page| Ok(page.snapshot()?.words()))
     }
 
     /// The one thing that is meant, if it can be seen.
@@ -189,13 +197,6 @@ impl Page<'_> {
             true => Ok(node),
             false => Err(Trouble::NotYet("it is there and cannot be seen".to_owned())),
         }
-    }
-
-    fn visible(&mut self, what: &Find) -> Result<Vec<i64>, Trouble> {
-        let snapshot = self.snapshot()?;
-        let fits = self.look(&snapshot, what)?.fits;
-        let nodes = fits.iter().map(|seen| seen.node);
-        Ok(nodes.filter(|&node| snapshot.shows(node)).collect())
     }
 
     /// Everything like this, in the order it is read.
@@ -314,10 +315,18 @@ impl Page<'_> {
         Ok(at(&document, "/root").clone())
     }
 
+    /// What is on the page now. A browser draws nothing of a page before its stylesheets have come, but it
+    /// tells where everything would be without them, which is not where anybody will see it.
     pub(crate) fn snapshot(&mut self) -> Result<Snapshot, Trouble> {
+        let is_drawn = self.ask("Runtime.evaluate", json!({ "expression": IS_DRAWN }))?;
+        let document = self.hearing.document.clone();
         let styles = json!({ "computedStyles": Snapshot::STYLES });
         let told = self.ask("DOMSnapshot.captureSnapshot", styles)?;
-        Ok(Snapshot::read(&told))
+        // What was asked first may have been about the page before this one.
+        match *at(&is_drawn, "/result/value") == true && self.hearing.document == document {
+            true => Ok(Snapshot::read(&told)),
+            false => Err(Trouble::NotYet("the page is not drawn yet".to_owned())),
+        }
     }
 
     /// What a screen reader knows about an element.

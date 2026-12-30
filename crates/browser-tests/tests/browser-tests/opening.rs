@@ -58,6 +58,65 @@ fn a_page_is_there_once_everything_it_loads_is() {
     });
 }
 
+/// A page with this markup that leads to one about drugs. That one has this before it names a stylesheet that takes its time.
+fn before_a_slow_one(markup: &'static str, first: &'static str) -> StandIn {
+    let slowly = |kind: &str, body: &str| {
+        thread::sleep(Duration::from_millis(500));
+        Answer::Gives {
+            status: 200,
+            kind: kind.to_owned(),
+            body: body.to_owned(),
+        }
+    };
+    let answer = move |request: &Request| match request.address.as_str() {
+        "/" => page(markup),
+        "/drugs" => page(&format!(
+            "{first}<link rel=stylesheet href=/slow.css><p>Ibuprofen</p><p hidden>Old</p>"
+        )),
+        "/slow.js" => slowly("text/javascript", ""),
+        _ => slowly("text/css", "p{width:2000px}[hidden]{display:block}"),
+    };
+    StandIn::start(answer).unwrap()
+}
+
+#[test]
+fn nothing_of_a_page_is_there_before_its_stylesheet_has_come() {
+    let looks: [fn(&mut Page<'_>) -> bool; 3] = [
+        |page| page.area_of(&selector("p").first()).unwrap().width == 2000.0,
+        |page| page.words().unwrap().ends_with("Ibuprofen Old"),
+        |page| page.count(&selector("p[hidden]")).unwrap() == 1,
+    ];
+    // While a page waits for a program it has not come to its stylesheet yet.
+    for first in ["", "<p>Soon</p><script src=/slow.js></script>"] {
+        for looks_right in looks {
+            let server = before_a_slow_one("<a href=/drugs>Drugs</a>", first);
+            on_server(&server, Situation::default(), |page| {
+                page.open("/").unwrap();
+                // Whoever presses something does not wait until what it leads to has loaded.
+                page.press(&link("Drugs")).unwrap();
+                page.arrives_at("/drugs").unwrap();
+                assert!(looks_right(page), "{:?}", page.steps());
+            });
+        }
+    }
+}
+
+#[test]
+fn a_page_that_leaves_while_it_is_looked_at_does_not_speak_for_the_next_one() {
+    // It leaves when it is asked whether it is drawn, and answers once the next page is on its way.
+    let markup = "<script>document.querySelectorAll=()=>{location='/drugs';\
+        for(const end=Date.now()+300;Date.now()<end;);return []}</script>";
+    on_server(
+        &before_a_slow_one(markup, ""),
+        Situation::default(),
+        |page| {
+            page.open("/").unwrap();
+            let drug = page.area_of(&selector("p").first()).unwrap();
+            assert_eq!(drug.width, 2000.0);
+        },
+    );
+}
+
 #[test]
 fn a_page_that_cannot_be_opened_is_a_failure() {
     let nobody = StandIn::start(|_| Answer::BreaksOff).unwrap().address();

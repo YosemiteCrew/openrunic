@@ -53,7 +53,8 @@ OPENRUNIC_E2E_GALLERY_URL="file://$PWD/target/gallery/index.html" \
 
 A test reads like somebody telling what they do. Elements are found the way people and their screen readers find
 them, by role and name, by label or by text; a class is the last resort. Every step waits until it can be done,
-and says what was there instead when it cannot.
+and says what was there instead when it cannot. Nothing of a page is looked at before its stylesheets have come,
+because a browser does not draw it before that either.
 
 ```rust
 page.press(&button("Find available"))?;

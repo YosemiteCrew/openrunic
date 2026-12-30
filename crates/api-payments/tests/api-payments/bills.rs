@@ -1,0 +1,212 @@
+//! What happens to a bill in the tests: it is made and corrected, somebody pays it, and what it asked for changes.
+
+use openrunic_api_core::{PaymentAnswer, testing::Demo};
+use openrunic_api_payments::{path, statements::StatementAnswer};
+use openrunic_database::{
+    Filter,
+    tables::{
+        clinical::Encounter,
+        financial::{ChargeItem, Claim, ClaimLine, Statement},
+    },
+};
+use openrunic_schema::Instant;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::support::{Step, alter, becomes, line, lines, paid_towards, row, with};
+
+/// What a bill says.
+pub async fn says(demo: &Demo, bill: Uuid) -> i32 {
+    row::<Statement>(demo, bill).await.balance_cents
+}
+
+/// What a bill says, and what its lines come to.
+pub async fn figures(demo: &Demo, bill: &Statement) -> (i32, i64) {
+    let lines = lines(&demo.signed_in_as("biller"), bill.id).await;
+    let open = lines.iter().map(|line| line.outstanding_cents).sum();
+    (says(demo, bill.id).await, open)
+}
+
+/// Somebody corrects what a bill asks for, or the days it is about.
+pub async fn is_corrected(demo: &Demo, bill: &Statement, change: Value) {
+    let address = path::statement(bill.id);
+    let answer = demo.signed_in_as("biller").patch(&address, &change).await;
+    assert_eq!(answer.status, 200, "{answer}");
+}
+
+/// Lets a bill say what it asks for, as one does that was made here. Its balance is the same as before, but whoever says that
+/// again says nothing new, so it has another one in between.
+pub async fn is_from_now(demo: &Demo, bill: &Statement) {
+    for balance in [bill.balance_cents + 1, bill.balance_cents] {
+        is_corrected(demo, bill, json!({ "balanceCents": balance })).await;
+    }
+}
+
+/// Another bill about the same days, made here.
+pub async fn another(demo: &Demo, like: &Statement, balance: i32, except: Value) -> Statement {
+    let bill = json!({
+        "patientId": like.patient_id, "balanceCents": balance, "status": "SENT",
+        "periodStart": like.period_start, "periodEnd": like.period_end,
+    });
+    let mut bill = with(bill, &except);
+    // Whoever has nothing to say about something leaves it out.
+    let said = bill.as_object_mut().unwrap();
+    said.retain(|_, value| !value.is_null());
+    let biller = demo.signed_in_as("biller");
+    let answer = biller.post(path::STATEMENTS, &bill).await;
+    assert_eq!(answer.status, 201, "{answer}");
+    let bill = answer.json::<StatementAnswer>().unwrap().id;
+    row(demo, bill).await
+}
+
+/// Another bill, as an earlier release has made it just now.
+pub async fn made_before(demo: &Demo, like: &Statement, except: Value) -> Statement {
+    let now = Instant::now();
+    let own = json!({ "id": Uuid::now_v7(), "createdAt": now, "generatedAt": now });
+    let bill = with(json!(like), &with(own, &except));
+    demo.insert(&bill).await.unwrap()
+}
+
+/// Makes a bill of a draft.
+pub async fn is_generated(demo: &Demo, draft: Uuid, said: Value) {
+    let address = path::generate_statement(draft);
+    let answer = demo.signed_in_as("biller").post(&address, &said).await;
+    assert_eq!(answer.status, 200, "{answer}");
+}
+
+/// Sends a reminder about a bill by mail, which says this besides.
+pub async fn is_reminded(demo: &Demo, bill: &Statement, said: Value) {
+    let by_mail = with(said, &json!({ "deliveredVia": "PRINT" }));
+    let address = path::send_notice(bill.id);
+    let answer = demo.signed_in_as("biller").post(&address, &by_mail).await;
+    assert_eq!(answer.status, 200, "{answer}");
+}
+
+pub const CHARGE: &str = "chargeItemId";
+pub const CLAIM: &str = "claimId";
+
+/// Pays so much for each of these charges or claims, as the desk does.
+pub async fn pays(demo: &Demo, bill: &Statement, what: &str, parts: &[(Uuid, i32)]) -> Uuid {
+    let amount = parts.iter().map(|(_, cents)| cents).sum();
+    let parts = parts
+        .iter()
+        .map(|(id, cents)| json!({ "patientId": bill.patient_id, what: id, "amountCents": cents }));
+    let parts = json!({ "allocations": parts.collect::<Vec<_>>() });
+    is_recorded(demo, &paid_towards(bill, Uuid::nil(), amount, &parts)).await
+}
+
+pub async fn is_recorded(demo: &Demo, payment: &Value) -> Uuid {
+    let biller = demo.signed_in_as("biller");
+    let answer = biller.post(path::PAYMENTS, payment).await;
+    assert_eq!(answer.status, 201, "{answer}");
+    answer.json::<PaymentAnswer>().unwrap().id
+}
+
+/// Pays as with an earlier release: no bill hears of it.
+pub async fn pays_apart(demo: &Demo, bill: &Statement, what: &str, id: Uuid, cents: i32) -> Uuid {
+    let part = json!({ "patientId": bill.patient_id, what: id, "amountCents": cents });
+    let apart = json!({ "settles": false, "allocations": [part] });
+    is_recorded(demo, &paid_towards(bill, id, cents, &apart)).await
+}
+
+/// The practice asks for so much less for a charge or a claim.
+pub async fn is_given_up(demo: &Demo, bill: &Statement, what: &str, id: Uuid, cents: i32) -> Uuid {
+    let part = json!([{
+        "patientId": bill.patient_id, what: id, "amountCents": cents, "adjustmentGroupCode": "CO",
+    }]);
+    let adjustment = json!({ "source": "ADJUSTMENT", "allocations": part });
+    is_recorded(demo, &paid_towards(bill, Uuid::nil(), cents, &adjustment)).await
+}
+
+/// Gives a payment back, as the receipt does.
+pub async fn gets_back(demo: &Demo, payment: Uuid, how: Step) {
+    let settles = json!({ "settles": true });
+    let biller = demo.signed_in_as("biller");
+    let answer = biller.post(&how(payment), &settles).await;
+    assert_eq!(answer.status, 200, "{answer}");
+}
+
+/// Another charge like this one. It comes in now and costs so much.
+pub async fn charged_late(demo: &Demo, like: Uuid, cents: i32) -> Uuid {
+    let now = Instant::now();
+    let late = json!({
+        "id": Uuid::now_v7(), "createdAt": now, "updatedAt": now, "status": "OPEN",
+        "totalPriceCents": cents,
+    });
+    let late = with(json!(row::<ChargeItem>(demo, like).await), &late);
+    demo.insert::<ChargeItem>(&late).await.unwrap().id
+}
+
+/// Changes one charge behind the back of the API.
+pub async fn is_changed(demo: &Demo, charge: Uuid, change: Value) {
+    alter::<ChargeItem>(demo, &Filter::default().is("id", charge), change).await;
+}
+
+/// Takes a charge off the visit, as somebody does on the fee sheet.
+pub async fn is_voided(demo: &Demo, charge: Uuid) {
+    is_changed(demo, charge, json!({ "status": "VOIDED" })).await;
+}
+
+/// Corrects the price of a charge: in its place, or by taking it off and entering another one, as on the fee sheet.
+pub async fn has_price(demo: &Demo, charge: Uuid, cents: i32, is_replaced: bool) -> Uuid {
+    if is_replaced {
+        is_voided(demo, charge).await;
+        charged_late(demo, charge, cents).await
+    } else {
+        is_changed(demo, charge, json!({ "totalPriceCents": cents })).await;
+        charge
+    }
+}
+
+/// The two charges that are open on the only visit of a bill.
+pub async fn both_charges(demo: &Demo, bill: &Statement) -> [Uuid; 2] {
+    let open = line(demo, bill).await.open;
+    [0, 1].map(|place| open[place].charge_item_id.unwrap())
+}
+
+/// The charge that is open on each of the two visits of a bill.
+pub async fn one_of_each(demo: &Demo, bill: &Statement) -> [Uuid; 2] {
+    let visits = lines(&demo.signed_in_as("biller"), bill.id).await;
+    [0, 1].map(|place| visits[place].open[0].charge_item_id.unwrap())
+}
+
+/// Puts charges of a visit on a claim about which an insurer has still to decide.
+pub async fn is_claimed(demo: &Demo, charges: &[Uuid]) -> Uuid {
+    let first: ChargeItem = row(demo, charges[0]).await;
+    let like = demo.rows::<ClaimLine>(&Filter::default()).await.unwrap();
+    let claim: Claim = row(demo, like[0].claim_id).await;
+    let own = json!({
+        "id": Uuid::now_v7(), "patientId": first.patient_id, "encounterId": first.encounter_id,
+        "status": "SUBMITTED", "priorClaimId": null, "secondaryOfId": null, "totalPaidCents": 0,
+        "totalAdjustedCents": 0, "patientResponsibilityCents": 0, "createdAt": Instant::now(),
+    });
+    let claim: Claim = demo.insert(&with(json!(claim), &own)).await.unwrap();
+    for (sequence, charge) in (1..).zip(charges) {
+        let own = json!({
+            "id": Uuid::now_v7(), "claimId": claim.id, "chargeItemId": charge,
+            "sequence": sequence,
+        });
+        let line = with(json!(like[0]), &own);
+        demo.insert::<ClaimLine>(&line).await.unwrap();
+    }
+    claim.id
+}
+
+/// An insurer has decided that so much of a claim is for the patient.
+pub async fn is_decided(demo: &Demo, claim: Uuid, cents: i32) {
+    let decided = json!({ "status": "PAID", "patientResponsibilityCents": cents });
+    becomes(demo, claim, decided).await;
+}
+
+/// What makes a visit one that nobody owes anything for.
+pub async fn is_gone(demo: &Demo, visit: Uuid, how: &str) {
+    if how == "VOIDED" {
+        let charges = Filter::default().is("encounterId", visit);
+        alter::<ChargeItem>(demo, &charges, json!({ "status": how })).await;
+    } else {
+        let visit = Filter::default().is("id", visit);
+        alter::<Encounter>(demo, &visit, json!({ "status": how })).await;
+    }
+}
+
+pub const GONE: [&str; 3] = ["CANCELLED", "ENTERED_IN_ERROR", "VOIDED"];

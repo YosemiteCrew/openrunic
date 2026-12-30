@@ -50,8 +50,12 @@ impl Column {
             // The one that has a struct of its own. Everywhere else it is whatever somebody has put there.
             "jsonb" if self.name == "asked" => {
                 let id = "01920000-0000-7000-8000-000000000001";
-                let visit = json!({ "shares": { id: { "cents": 2_500, "lessCents": 400 } }, "paidForOthersCents": 300, "creditCents": 200 });
-                json!({ "visits": { id: visit }, "besidesCents": -700, "lessCents": 500 })
+                let share = json!({ "cents": 2_500, "takenOffCents": 400 });
+                let visit = json!({ "shares": { id: share }, "paid": [id], "paidForOthers": [id] });
+                json!({
+                    "balanceCents": 1_300, "visits": { id: visit },
+                    "besidesCents": -700, "letOffCents": 500, "takesOffCredits": true,
+                })
             }
             "jsonb" => json!({ "any": ["thing", null] }),
             "text[]" => json!(["one", "two"]),

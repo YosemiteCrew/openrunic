@@ -2,24 +2,25 @@
 //!
 //! The balance is what the patient was told, and it does not change by itself. A payment that settles brings it up to
 //! date. It says what they owe for its visits then, without what is still open of what came in later, because nobody
-//! told them about that. So a statement keeps what it asked for, for every claim and every charge. The balance depends on
-//! nothing else, so it is the same in whatever order things happen, and a payment that is given back leaves it as it was.
+//! told them about that. So a statement keeps what it asked for, for every claim and every charge, and what had been paid by
+//! then. The balance depends on that and on how things are now. So it is the same in whatever order they happen, and a
+//! payment that is given back leaves it as it was.
 
-use std::{collections::BTreeMap, mem::take};
+use std::{collections::BTreeSet, mem::take};
 
 use openrunic_api_core::{Caller, Held, Problem};
 use openrunic_database::{
     Filter, Order,
     tables::financial::{
-        Asked, AskedForShare, AskedForVisit, ChargeItem, Claim, ClaimLine, ClaimStatusHistory,
-        PaymentAllocation, Statement, StatementStatus,
+        Asked, AskedForShare, AskedForVisit, ChargeItem, Claim, ClaimLine, ClaimStatus,
+        ClaimStatusHistory, PaymentAllocation, Statement, StatementStatus,
     },
 };
 use openrunic_schema::Instant;
 use serde_json::json;
 use uuid::Uuid;
 
-use super::{BY_DAY, Ledger, Scope, Share, stands};
+use super::{BY_DAY, Ledger, Moment, Payer, Scope, Share};
 
 /// The states in which a statement asks for money, or will once it is generated.
 const ASKS: [StatementStatus; 3] = [
@@ -28,14 +29,14 @@ const ASKS: [StatementStatus; 3] = [
     StatementStatus::Sent,
 ];
 
-/// What a statement about this asks for from now on, when this is its balance.
-pub(crate) async fn asked(
+/// What a statement about this asks for from now on, when somebody says that this is its balance.
+pub(crate) async fn told(
     caller: &mut Caller,
     scope: &Scope,
     balance: i32,
 ) -> Result<Asked, Problem> {
-    let ledger = Ledger::whole(caller, scope, None).await?;
-    Ok(ledger.asked(balance.into()))
+    let ledger = Ledger::whole(caller, scope).await?;
+    Ok(ledger.told(balance.into()))
 }
 
 /// Statements that ask for money, each with what it asked for. Nobody else can change one of them until this request is
@@ -55,15 +56,9 @@ impl Owed {
         let theirs = which
             .is_one_of("patientId", patients)
             .is_one_of("status", ASKS);
-        // Everybody takes them in the same order. So of two payments for one patient one waits, and never both.
-        let found: Vec<Statement> = caller.all(&theirs, &[Order::Rising("id")]).await?;
         let mut statements = Vec::new();
-        for statement in found {
-            let statement = caller.hold::<Statement>(statement.id).await?;
-            if !ASKS.contains(&statement.status) {
-                continue;
-            }
-            let asked = match &statement.asked {
+        for statement in caller.hold_all::<Statement>(&theirs).await? {
+            let asked = match statement.asked_for() {
                 Some(asked) => asked.clone(),
                 None => asked_before(caller, &statement).await?,
             };
@@ -72,7 +67,7 @@ impl Owed {
         Ok(Self(statements))
     }
 
-    /// Brings those up to date that these parts of a payment are about.
+    /// Brings those up to date that asked for a visit that these parts of a payment are for.
     ///
     /// One in another currency than the payment is refused: nobody here knows how much of its balance that would be.
     pub(crate) async fn settle(
@@ -81,8 +76,7 @@ impl Owed {
         currency: &str,
         parts: &[PaymentAllocation],
     ) -> Result<(), Problem> {
-        for (statement, asked) in self.0 {
-            let ledger = Ledger::whole(caller, &Scope::from(&*statement), None).await?;
+        for (statement, mut asked) in self.0 {
             if !is_for(caller, parts, asked.visits.keys()).await? {
                 continue;
             }
@@ -92,8 +86,11 @@ impl Owed {
                     "A payment in {currency} cannot settle a statement in {asks_for}."
                 )));
             }
-            let balance = ledger.left(&asked);
-            if balance != i64::from(statement.balance_cents) {
+            let scope = Scope::from(&*statement).and(&asked);
+            let balance = Ledger::whole(caller, &scope).await?.left(&asked);
+            // What an older one asked for has to be kept as well, because later on less can be known about it.
+            if balance != asked.balance_cents || statement.asked_for().is_none() {
+                asked.balance_cents = balance;
                 let settled = json!({ "balanceCents": balance, "asked": asked });
                 caller.update(statement, &settled).await?;
             }
@@ -124,66 +121,112 @@ async fn is_for(
     Ok(!found.is_empty())
 }
 
-/// What a statement from before 0.6.0 asked for. It does not say, so this goes by what was there at the time: the charges
-/// and claims that had been entered, in the state that each claim had, and what had been paid. Nobody can tell any more
-/// what was voided or got another price since, so whatever the balance says besides that stays in it.
+/// What a statement asked for that does not say it, such as one from before 0.6.0.
 ///
-/// The balance may be from the moment when it was generated, or still from the one when it was drafted. No release before
-/// 0.6.0 took a payment off it. Another program may have done that, with everything that was paid until now. What counts is
-/// the one of these that explains most of the balance.
+/// This goes by what had been entered at the time: the charges and claims, the state that each claim had, and what had been
+/// paid. Nobody can tell any more what was voided or got another price since, so whatever the balance says besides that
+/// stays in it.
+///
+/// The balance may be from the moment when it was generated, or still from the one when it was drafted. Somebody may have
+/// said it with a reminder, or corrected it. No release before 0.6.0 took a payment off it, but another program may have
+/// done that, with everything that was paid until now. What counts is the first of these that explains most of the balance.
 async fn asked_before(caller: &mut Caller, statement: &Statement) -> Result<Asked, Problem> {
     let scope = Scope::from(statement);
-    let balance = i64::from(statement.balance_cents);
     let drafted = statement.created_at;
-    let generated = drafted.max(statement.generated_at);
-    let unexplained = |asked: &Asked| asked.besides_cents.abs() + asked.less_cents;
-    let mut found = Vec::new();
-    for (then, paid_until) in [
-        (generated, Some(generated)),
-        (drafted, Some(drafted)),
-        (generated, None),
-    ] {
-        let mut ledger = Ledger::whole(caller, &scope, paid_until).await?;
-        let oldest = [Order::Rising("occurredAt")];
-        let history: Vec<ClaimStatusHistory> = caller.parts(&ledger.claims, &oldest).await?;
-        ledger.forget_after(then, &history);
-        let asked = ledger.asked(balance);
+    let generated = statement.generated_at;
+    let said = [Some(generated), Some(drafted), statement.last_notice_at];
+    let said = said.into_iter().flatten().chain([statement.updated_at]);
+    // One that came from another program can be older than anything that was entered here.
+    let said = said.map(|then| then.max(drafted));
+    let said = said.map(|then| (then, Moment::Then(then)));
+
+    let unexplained = |asked: &Asked| asked.besides_cents.abs() + asked.let_off_cents;
+    let mut found: Option<Asked> = None;
+    for (then, paid) in said.chain([(generated.max(drafted), Moment::Now)]) {
+        let ledger = Ledger::before(caller, &scope, then, paid).await?;
+        let asked = ledger.told(statement.balance_cents.into());
         if unexplained(&asked) == 0 {
             return Ok(asked);
         }
-        found.push(asked);
+        let best = found.as_ref().map(unexplained);
+        if best.is_none_or(|best| unexplained(&asked) < best) {
+            found = Some(asked);
+        }
     }
-    Ok(found
-        .into_iter()
-        .min_by_key(unexplained)
-        .unwrap_or_default())
+    Ok(found.unwrap_or_default())
+}
+
+/// What has become of a visit since a statement asked for it.
+#[derive(Default)]
+struct Since {
+    /// The claims and charges, in the order of what is asked for now. What was on one claim that was voided is all with the
+    /// first of it.
+    places: Vec<Place>,
+    /// What the patient was told about something that is gone, and what they have paid for it.
+    gone: i64,
+    paid_for_gone: i64,
+    /// All that they have paid, and what they had paid by then.
+    paid: i64,
+    paid_by_then: i64,
+}
+
+/// The same for a claim or a charge, or for all that was on one claim that was voided. Nothing was told about one that the
+/// statement did not ask for.
+#[derive(Clone, Copy, Default)]
+struct Place {
+    /// Whether an insurer still has to decide about any of it, and what is asked for the rest.
+    waits: bool,
+    asked: i64,
+    /// What the patient was told about it, and what had been taken off it by then.
+    told: i64,
+    /// What is taken off that by now.
+    less: i64,
+    /// What they have paid for it, and what they had paid for it by then.
+    paid: i64,
+    paid_by_then: i64,
+    /// What they have paid for something that is on it by now, and that the statement did not ask for.
+    paid_for_new: i64,
 }
 
 impl Ledger {
     /// The ledger with what was charged at every site. Somebody at another one can take a payment for it, and the patient
     /// owes that much less then.
-    async fn whole(
-        caller: &mut Caller,
-        scope: &Scope,
-        until: Option<Instant>,
-    ) -> Result<Self, Problem> {
+    async fn whole(caller: &mut Caller, scope: &Scope) -> Result<Self, Problem> {
         let charges = caller.across_sites(&scope.charges(), &BY_DAY).await?;
-        Self::of(caller, scope, charges, until).await
+        Self::of(caller, scope, charges, Moment::Now).await
     }
 
-    /// Forgets the charges and claims that came in after this moment, what was paid for them, and what has become of the
-    /// other claims since.
-    fn forget_after(&mut self, then: Instant, history: &[ClaimStatusHistory]) {
-        for charges in self.visits.values_mut() {
-            charges.retain(|charge| charge.created_at <= then);
-        }
-        self.visits.retain(|_, charges| charges.iter().any(stands));
+    /// The same as it was at this moment, as far as anything still says that.
+    async fn before(
+        caller: &mut Caller,
+        scope: &Scope,
+        then: Instant,
+        paid: Moment,
+    ) -> Result<Self, Problem> {
+        let charges = caller.across_sites(&scope.charges(), &BY_DAY).await?;
+        let there = charges
+            .into_iter()
+            .filter(|charge: &ChargeItem| charge.created_at <= then);
+        let mut ledger = Self::of(caller, scope, there.collect(), paid).await?;
+        let oldest = [Order::Rising("createdAt")];
+        let history = caller.parts(&ledger.claims, &oldest).await?;
+        ledger.go_back(then, &history);
+        Ok(ledger)
+    }
+
+    /// Forgets the claims that were made after this moment, and what has become of the others since. What was entered counts
+    /// from when it was entered. The day on which an insurer has decided can be long before that.
+    fn go_back(&mut self, then: Instant, history: &[ClaimStatusHistory]) {
         self.claims.retain(|claim| claim.created_at <= then);
         for claim in &mut self.claims {
             let mut states = history.iter().filter(|entry| entry.claim_id == claim.id);
-            if let Some(last) = states.rfind(|entry| entry.occurred_at <= then) {
-                claim.status = last.status;
-            }
+            let last = states.clone().rfind(|entry| entry.created_at <= then);
+            claim.status = match (last, states.next()) {
+                (Some(last), _) => last.status,
+                // It is entered when a claim leaves its first state, and not that it was a draft before.
+                (None, Some(_)) => ClaimStatus::Draft,
+                (None, None) => claim.status,
+            };
         }
         for (payer, mut allocation) in take(&mut self.applied).into_values().flatten() {
             let its_claim = |claim: &Claim| Some(claim.id) == allocation.claim_id;
@@ -198,100 +241,223 @@ impl Ledger {
 
     /// One of these charges that is on this claim.
     fn charge_on(&self, claim: Option<Uuid>) -> Option<Uuid> {
-        let lines = self.claim_lines.iter();
-        let lines = lines.filter(|line| Some(line.claim_id) == claim);
-        let on_it: Vec<_> = lines.map(|line| line.charge_item_id).collect();
+        let on_it: BTreeSet<_> = self.on(claim).collect();
         let mut charges = self.visits.values().flatten();
         let charge = charges.find(|charge| on_it.contains(&charge.id));
         charge.map(|charge| charge.id)
     }
 
+    /// The charges on a claim.
+    fn on(&self, claim: Option<Uuid>) -> impl Iterator<Item = Uuid> {
+        let lines = self.claim_lines.iter();
+        let lines = lines.filter(move |line| Some(line.claim_id) == claim);
+        lines.map(|line| line.charge_item_id)
+    }
+
     /// What a statement asks for that says this balance now.
-    fn asked(&self, balance: i64) -> Asked {
-        let mut asked = Asked::default();
+    fn told(&self, balance: i64) -> Asked {
+        let mut asked = Asked {
+            balance_cents: balance,
+            ..Asked::default()
+        };
         let mut open = 0;
         for ((day, visit), charges) in &self.visits {
             let (line, shares) = self.line(*day, *visit, charges);
-            let mut told = AskedForVisit {
-                shares: BTreeMap::new(),
-                paid_for_others_cents: line.patient_paid_cents,
-                credit_cents: (-line.outstanding_cents).max(0),
-            };
-            for share in shares {
-                if share.asked > 0 || share.less > 0 {
-                    let asks = AskedForShare {
-                        cents: share.asked,
-                        less_cents: share.less,
-                    };
-                    told.shares.insert(share.of.id(), asks);
-                    told.paid_for_others_cents -= share.named;
-                }
-            }
-            asked.visits.insert(*visit, told);
             open += line.outstanding_cents.max(0);
+            asked
+                .visits
+                .insert(*visit, self.told_about(*visit, &shares));
         }
         // Only the balance says whether what was paid too much for one visit was taken off the others.
-        if balance < open {
-            for visit in asked.visits.values_mut() {
-                visit.credit_cents = 0;
-            }
-        }
+        asked.takes_off_credits = balance < open;
         // Whoever is told that the practice owes them money has something to come from elsewhere. Everybody else who is asked
         // for less than the visits come to was let off the rest.
         if balance >= 0 {
-            asked.less_cents = (self.left(&asked) - balance).max(0);
+            asked.let_off_cents = (self.left(&asked) - balance).max(0);
         }
         asked.besides_cents = balance - self.left(&asked);
         asked
+    }
+
+    /// The same for one visit: what is for the patient by now, and what they have paid.
+    fn told_about(&self, visit: Uuid, shares: &[Share]) -> AskedForVisit {
+        let mut told = AskedForVisit::default();
+        // Nobody is told about a claim that nobody has decided yet, or that leaves nothing to them.
+        for share in shares.iter().filter(|share| share.price > 0) {
+            let asks = AskedForShare {
+                cents: share.asked,
+                taken_off_cents: share.price - share.asked,
+            };
+            told.shares.insert(share.of.id(), asks);
+        }
+        for (payer, allocation) in self.applied_to(visit) {
+            let place = self.place(allocation.claim_id, allocation.charge_item_id, shares);
+            let share = place.and_then(|place| shares.get(place));
+            let was_told = share.is_some_and(|share| told.shares.contains_key(&share.of.id()));
+            match payer {
+                Payer::Patient if was_told => told.paid.insert(allocation.id),
+                Payer::Patient => told.paid_for_others.insert(allocation.id),
+                Payer::Insurer | Payer::Practice => continue,
+            };
+        }
+        told
     }
 
     /// What is left by now of what a statement asked for.
     fn left(&self, asked: &Asked) -> i64 {
         let visits = self.visits.iter().filter_map(|((day, visit), charges)| {
             let told = asked.visits.get(visit)?;
-            Some(self.left_of(told, &self.line(*day, *visit, charges).1))
+            let (_, shares) = self.line(*day, *visit, charges);
+            Some(self.left_of(*visit, told, &shares, asked.takes_off_credits))
         });
         let visits: i64 = visits.sum();
         // Whoever was let off a part and pays all of it nevertheless has paid nothing too much.
-        let less = asked.less_cents.min(visits.max(0));
+        let less = asked.let_off_cents.min(visits.max(0));
         visits - less + asked.besides_cents
     }
 
     /// The same for one visit: what the patient owes for it now, without what is still open of what came in later.
-    fn left_of(&self, then: &AskedForVisit, shares: &[Share]) -> i64 {
-        let mut told_about: BTreeMap<usize, i64> = BTreeMap::new();
-        let mut gone = 0;
-        for (id, asked) in &then.shares {
-            match self.place(Some(*id), Some(*id), shares) {
-                Some(place) => {
-                    *told_about.entry(place).or_default() += asked.cents + asked.less_cents;
-                }
-                None => gone += asked.cents,
+    fn left_of(
+        &self,
+        visit: Uuid,
+        then: &AskedForVisit,
+        shares: &[Share],
+        takes_off_credits: bool,
+    ) -> i64 {
+        let since = self.since(visit, then, shares);
+        let (mut asked, mut new, mut paid_for_new) = (0, 0, 0);
+        for place in &since.places {
+            let told = (place.told - place.less).max(0);
+            // Until its insurer has decided it stays what they were told.
+            let asks = if place.waits {
+                place.asked.max(told)
+            } else {
+                place.asked
+            };
+            let known = told.min(asks);
+            let more = asks - known;
+            asked += asks;
+            new += more;
+            // What they had paid by then was for what they were told, also when it was too much.
+            let paid_since = (place.paid - known.max(place.paid_by_then)).max(0);
+            paid_for_new += (place.paid_for_new + paid_since).clamp(0, more);
+        }
+        // Something new may have come in the place of something that is gone. Up to what that was they were told about it. What
+        // they had paid for that has paid for it, and what they pay for something new pays for the rest of it first.
+        let instead = since.gone.min(new);
+        let new = new - instead;
+        let paid_for_new = paid_for_new - (instead - since.paid_for_gone).max(0);
+        let new_and_open = new - paid_for_new.clamp(0, new);
+
+        let left = asked - since.paid - new_and_open;
+        // What they have paid too much since is there for what is new. What they had paid too much by then is not: when it was
+        // taken off the balance it is spent, and when it was not, the balance goes on without it.
+        let told: i64 = then.shares.values().map(|share| share.cents).sum();
+        let too_much = (-left).max(0);
+        let by_then = (since.paid_by_then - told).clamp(0, too_much);
+        let spent = if takes_off_credits { by_then } else { 0 };
+        left.max(0) - spent - (too_much - by_then - new_and_open).max(0)
+    }
+
+    fn since(&self, visit: Uuid, then: &AskedForVisit, shares: &[Share]) -> Since {
+        let mut since = Since {
+            places: vec![Place::default(); shares.len()],
+            ..Since::default()
+        };
+        let firsts = self.together(shares);
+        for (share, first) in shares.iter().zip(&firsts) {
+            if let Some(place) = since.places.get_mut(*first) {
+                place.waits |= share.waits;
+                place.asked += share.asked;
             }
         }
-        let (mut asked, mut known, mut paid) = (0, 0, 0);
-        let mut paid_for_others = -then.paid_for_others_cents;
-        for (place, share) in shares.iter().enumerate() {
-            // What was taken off it since is not asked for any more, and what was taken off it then may be back.
-            let told = told_about.get(&place);
-            let told = told.map(|cents| (cents - share.less).max(0));
-            // Until its insurer has decided it stays what they were told.
-            let asks = if share.waits {
-                told.unwrap_or(0)
-            } else {
-                share.asked
-            };
-            asked += asks;
-            known += told.unwrap_or(0).min(asks);
-            paid += share.paid;
-            paid_for_others += share.paid - if told.is_some() { share.named } else { 0 };
+        let first_of = |claim, charge| {
+            let places = self.places(claim, charge, shares);
+            places.first().and_then(|place| firsts.get(*place).copied())
+        };
+        for (id, told) in &then.shares {
+            let place = first_of(Some(*id), Some(*id));
+            match place.and_then(|place| since.places.get_mut(place)) {
+                Some(place) => place.told += told.cents + told.taken_off_cents,
+                None => since.gone += told.cents,
+            }
         }
-        // Something new may have come in the place of something that is gone. Up to what that was they were told about it,
-        // and up to there what they paid for it is off the balance.
-        let new = (asked - known - gone).max(0);
-        let new_and_open = new - (paid_for_others - gone).clamp(0, new);
-        let owed = asked - paid;
-        let left = owed - new_and_open + then.credit_cents;
-        owed.clamp(left.min(0), left.max(0))
+        for (payer, allocation) in self.applied_to(visit) {
+            let amount = i64::from(allocation.amount_cents);
+            let place = first_of(allocation.claim_id, allocation.charge_item_id);
+            let place = place.and_then(|place| since.places.get_mut(place));
+            let is_new = self.is_new(allocation, then);
+            match payer {
+                Payer::Patient => {
+                    since.paid += amount;
+                    let was_for_others = then.paid_for_others.contains(&allocation.id);
+                    let was_paid = then.paid.contains(&allocation.id);
+                    if was_for_others || was_paid {
+                        since.paid_by_then += amount;
+                    }
+                    match place {
+                        // It was off the balance from the beginning, whatever it turns out to be for.
+                        _ if was_for_others => {}
+                        None => since.paid_for_gone += amount,
+                        Some(place) if is_new => place.paid_for_new += amount,
+                        Some(place) => {
+                            place.paid += amount;
+                            // Money can also go back as a payment of less than nothing.
+                            if was_paid || amount < 0 {
+                                place.paid_by_then += amount;
+                            }
+                        }
+                    }
+                }
+                // What an insurer has paid for a claim is in the share that it leaves to the patient.
+                Payer::Insurer if allocation.claim_id.is_some() => {}
+                Payer::Insurer | Payer::Practice => {
+                    if let Some(place) = place.filter(|_| !is_new) {
+                        place.less += amount;
+                    }
+                }
+            }
+        }
+        since
+    }
+
+    /// Whether this is about a charge that a statement did not ask for, by itself or on a claim.
+    fn is_new(&self, allocation: &PaymentAllocation, then: &AskedForVisit) -> bool {
+        allocation.charge_item_id.is_some_and(|charge| {
+            let was_told = |claim: &Uuid| {
+                then.shares.contains_key(claim) && self.on(Some(*claim)).any(|on| on == charge)
+            };
+            !then.shares.contains_key(&charge) && !then.shares.keys().any(was_told)
+        })
+    }
+
+    /// Where something is by now that was for this claim or this charge. When a claim is voided and there is no other in its
+    /// place, that is wherever its charges are: by themselves, or on other claims that say nothing about the first.
+    fn places(&self, claim: Option<Uuid>, charge: Option<Uuid>, shares: &[Share]) -> Vec<usize> {
+        self.place(claim, charge, shares).map_or_else(
+            || {
+                let were_on_it = self.on(claim);
+                let places = were_on_it.filter_map(|charge| self.place(None, Some(charge), shares));
+                places.collect()
+            },
+            |place| vec![place],
+        )
+    }
+
+    /// For every claim and charge the first of those that it belongs together with. The patient was told about a claim, and
+    /// paid for it, and nobody can tell which part of that was for which of its charges. So they stay together when it is
+    /// voided.
+    fn together(&self, shares: &[Share]) -> Vec<usize> {
+        let mut firsts: Vec<usize> = (0..shares.len()).collect();
+        for claim in &self.claims {
+            let places = self.places(Some(claim.id), None, shares);
+            let these = places.iter().filter_map(|place| firsts.get(*place));
+            let these: BTreeSet<usize> = these.copied().collect();
+            if let Some(one) = these.first() {
+                let all = firsts.iter_mut().filter(|first| these.contains(first));
+                all.for_each(|first| *first = *one);
+            }
+        }
+        firsts
     }
 }

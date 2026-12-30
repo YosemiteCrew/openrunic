@@ -91,7 +91,7 @@ async fn a_payment_that_never_arrived_is_owed_again() {
     visitor.press("Void payment").await;
     let question = visitor.find(Role::AlertDialog.named("Void this payment?"));
     question.says(
-        "The $45.00 it paid is outstanding again, except for what was cancelled or voided since.",
+        "What the $45.00 paid is outstanding again, except for what was cancelled or voided since or costs less by now.",
     );
     // The question has an address, and the way back is the receipt.
     assert!(
@@ -114,7 +114,7 @@ async fn a_payment_that_never_arrived_is_owed_again() {
     visitor.finds_no(Role::Dialog);
     visitor.sees("$45.00 voided");
     visitor.sees(
-        "Syntheta Fakeley owes it again on the visits it paid, except for what was cancelled or voided since.",
+        "Syntheta Fakeley owes it again on the visits it paid, except for what was cancelled or voided since or costs less by now.",
     );
     visitor.sees("Balance $78.00");
     let receipts = visitor.all(Role::Link);

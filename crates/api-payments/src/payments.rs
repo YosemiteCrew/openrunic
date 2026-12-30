@@ -133,7 +133,7 @@ pub struct NewPayment {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(max = 500))]
     pub allocations: Option<Vec<NewAllocation>>,
-    /// Whether the balances of the statements that asked for what it pays are brought up to date. They stay as they
+    /// Whether the balances of the statements that asked for a visit it is for are brought up to date. They stay as they
     /// are unless this is said. For a payment that is still pending it is said when it is posted.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub settles: Option<bool>,
@@ -254,9 +254,10 @@ pub struct PaymentMove {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1, max = 256))]
     pub note: Option<String>,
-    /// Whether the balances of the statements that asked for what it paid are brought up to date. They stay as they are
-    /// unless this is said. Nobody is asked again for something that is gone, such as a visit that was cancelled or a
-    /// charge that was voided.
+    /// Whether the balances of the statements that asked for a visit it is for are brought up to date. They stay as they
+    /// are unless this is said. Nobody is asked again for something that is gone, such as a visit that was cancelled or a
+    /// charge that was voided. Only what was gone before the first payment of a statement that does not say what it asked
+    /// for, such as one from before 0.6.0, stays in its balance.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub settles: Option<bool>,
 }
@@ -348,7 +349,10 @@ pub(crate) fn routes() -> Vec<Route> {
         ),
         PAYMENTS
             .create(record)
-            .says(409, "It settles a statement in another currency."),
+            .says(
+                409,
+                "There is a payment with this `id` already, or it settles a statement in another currency.",
+            ),
         PAYMENTS.read(read),
         PAYMENTS.update(correct),
         Route::new(
@@ -407,8 +411,17 @@ pub(crate) fn routes() -> Vec<Route> {
             },
         ),
     ];
-    let not_now = "The record is not in a state that allows this.";
-    routes.extend(steps.map(|step| step.id_is(which).says(409, not_now)));
+    let not_now = "The record is not in a state that allows this";
+    let [post, void, refund] = steps.map(|step| step.id_is(which));
+    // Whoever gives money back is not refused for the currency of a statement.
+    routes.extend([
+        post.says(
+            409,
+            &format!("{not_now}, or it settles a statement in another currency."),
+        ),
+        void.says(409, &format!("{not_now}.")),
+        refund.says(409, &format!("{not_now}.")),
+    ]);
     routes
 }
 

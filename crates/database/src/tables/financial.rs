@@ -1,6 +1,6 @@
 //! From a charge to a payment.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use openrunic_schema::{Day, Instant};
 use schemars::JsonSchema;
@@ -333,12 +333,17 @@ pub enum StatementDelivery {
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Asked {
+    /// The balance that this is about. Release 0.5.0 knows nothing of all this, and a practice may have gone back to it for a
+    /// while. When the statement has another balance by now, that was said there, and this says nothing about it.
+    pub balance_cents: i64,
     /// For each visit that was on it.
     pub visits: BTreeMap<Uuid, AskedForVisit>,
     /// Besides these visits, such as an older debt. Less than nothing is what the practice owed the patient.
     pub besides_cents: i64,
     /// How much less it asked for than the visits came to.
-    pub less_cents: i64,
+    pub let_off_cents: i64,
+    /// Whether what the patient had paid too much for one visit was taken off the others.
+    pub takes_off_credits: bool,
 }
 
 /// What a statement asked for, for one visit.
@@ -347,10 +352,10 @@ pub struct Asked {
 pub struct AskedForVisit {
     /// For each claim that was decided, and for each charge that was on none.
     pub shares: BTreeMap<Uuid, AskedForShare>,
-    /// What the patient had paid by then for none of these, such as for a claim that nobody had decided yet.
-    pub paid_for_others_cents: i64,
-    /// How much too much had been paid for the visit, when the balance did not count that.
-    pub credit_cents: i64,
+    /// The allocations with which the patient had paid for these by then.
+    pub paid: BTreeSet<Uuid>,
+    /// Those for something else, such as for a claim that nobody had decided yet.
+    pub paid_for_others: BTreeSet<Uuid>,
 }
 
 /// What a statement asked for, for one claim or one charge.
@@ -360,7 +365,7 @@ pub struct AskedForShare {
     /// The patient's share of it, whether they had paid that or not.
     pub cents: i64,
     /// What had been taken off it by then, such as by an adjustment. It is asked for again when that is taken back.
-    pub less_cents: i64,
+    pub taken_off_cents: i64,
 }
 
 /// A patient statement, including its text-to-pay link token.
@@ -374,7 +379,8 @@ pub struct Statement {
     pub patient_id: Uuid,
     pub status: StatementStatus,
     pub balance_cents: i32,
-    /// Statements from before 0.6.0 do not say it.
+    /// Statements from before 0.6.0 do not say it, and neither does one that was recorded by somebody who may not open the
+    /// account of the patient. Whoever wants to know asks [`asked_for`](Self::asked_for).
     pub asked: Option<Asked>,
     /// ISO 4217 currency for every amount on this statement.
     pub currency: String,
@@ -397,4 +403,13 @@ pub struct Statement {
     pub pay_link_token: Option<String>,
     pub pay_link_expires_at: Option<Instant>,
     pub paid_at: Option<Instant>,
+}
+
+impl Statement {
+    /// What it asked for, when it says that about the balance that it has.
+    #[must_use]
+    pub fn asked_for(&self) -> Option<&Asked> {
+        let asked = self.asked.as_ref();
+        asked.filter(|asked| asked.balance_cents == i64::from(self.balance_cents))
+    }
 }

@@ -1,13 +1,16 @@
 //! What a statement is made of: visit by visit what was charged, what insurers have paid of it, and what
 //! the patient still owes.
 //!
-//! None of it is kept. It is worked out from the charges, the claims and the payments whenever somebody
-//! asks, so what the patient paid a moment ago is in it. What an insurer paid for a claim is in it once
-//! the claim says so.
+//! These lines are not kept. They are worked out from the charges, the claims and the payments whenever
+//! somebody asks, so what the patient paid a moment ago is in them. What an insurer paid for a claim is in
+//! them once the claim says so. What a statement keeps is what it asked for: see `lines/balance.rs`.
 
 mod balance;
 
-use std::{collections::BTreeMap, iter::successors};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    iter::successors,
+};
 
 use openrunic_api_core::{
     About, Caller, Id, Json, Method, Page, Permission, Problem, Route, needs,
@@ -17,7 +20,7 @@ use openrunic_database::{
     tables::{
         clinical::{Encounter, EncounterStatus},
         financial::{
-            ChargeItem, ChargeItemStatus, Claim, ClaimLine, ClaimStatus, Payment,
+            Asked, ChargeItem, ChargeItemStatus, Claim, ClaimLine, ClaimStatus, Payment,
             PaymentAllocation, PaymentSource, PaymentStatus, Statement,
         },
     },
@@ -29,7 +32,7 @@ use uuid::Uuid;
 
 use crate::path;
 
-pub(crate) use balance::{Owed, asked};
+pub(crate) use balance::{Owed, told};
 
 /// What a patient owes for one visit.
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
@@ -83,7 +86,8 @@ pub(crate) fn route() -> Route {
             tag: "statements",
             summary: "List what a statement is made of.",
             description: "One line for each visit in its period, oldest first, with what was charged, \
-                what insurers paid, and what the patient still owes. Computed on read, so what the \
+                what insurers paid, and what the patient still owes. A visit that its balance asked for \
+                stays among them when it begins on another day by now. Computed on read, so what the \
                 patient paid counts as soon as the payment is posted, if it is in the currency of the \
                 statement. What an insurer decided counts once its claim says so. Visits at a site \
                 without a grant are not among the lines, and neither are visits that were CANCELLED \
@@ -101,7 +105,7 @@ async fn lines(
     let statement: Statement = caller.read(id).await?;
     let scope = Scope::from(&statement);
     let charges = caller.all(&scope.charges(), &BY_DAY).await?;
-    let ledger = Ledger::of(caller, &scope, charges, None).await?;
+    let ledger = Ledger::of(caller, &scope, charges, Moment::Now).await?;
     Ok(Json(Page::whole(ledger.lines(), 500)))
 }
 
@@ -113,6 +117,9 @@ pub(crate) struct Scope {
     /// The first day, or none when it is about everything until the last one.
     from: Option<Day>,
     until: Day,
+    /// The visits that it asked for already. The first day of a visit can move, such as with a charge that comes in late. A
+    /// visit is none the less on the statement for that.
+    asked_for: BTreeSet<Uuid>,
     currency: String,
 }
 
@@ -128,8 +135,15 @@ impl Scope {
             patient,
             from,
             until: until.unwrap_or_else(|| generated_at.day()),
+            asked_for: BTreeSet::new(),
             currency: currency.to_owned(),
         }
+    }
+
+    /// The same, and the visits that were asked for here.
+    fn and(mut self, asked: &Asked) -> Self {
+        self.asked_for.extend(asked.visits.keys());
+        self
     }
 
     /// What was charged to the patient. Nobody owes anything for a visit that did not take place, whatever was charged for
@@ -141,8 +155,8 @@ impl Scope {
             .whose::<Encounter>("encounterId", took_place)
     }
 
-    /// The visits in the period. One of several days belongs to the period in which it began, so no two statements ask for
-    /// the same money. One of which every charge was voided is no longer there.
+    /// The visits in the period, and those that were asked for. One of several days belongs to the period in which it began,
+    /// so no two statements ask for the same money. One of which every charge was voided is no longer there.
     fn visits(&self, charges: Vec<ChargeItem>) -> BTreeMap<(Day, Uuid), Vec<ChargeItem>> {
         let mut visits: BTreeMap<Uuid, Vec<ChargeItem>> = BTreeMap::new();
         for charge in charges {
@@ -152,7 +166,8 @@ impl Scope {
         let dated = visits.into_iter().filter_map(|(visit, charges)| {
             let standing = charges.iter().filter(|charge| stands(charge));
             let day = standing.map(|charge| charge.service_date).min()?;
-            covers(day).then_some(((day, visit), charges))
+            let is_on_it = covers(day) || self.asked_for.contains(&visit);
+            is_on_it.then_some(((day, visit), charges))
         });
         dated.collect()
     }
@@ -162,13 +177,27 @@ impl From<&Statement> for Scope {
     fn from(statement: &Statement) -> Self {
         let period = (statement.period_start, statement.period_end);
         let generated_at = statement.generated_at;
-        Self::new(
+        let scope = Self::new(
             statement.patient_id,
             period,
             generated_at,
             &statement.currency,
-        )
+        );
+        match statement.asked_for() {
+            Some(asked) => scope.and(asked),
+            None => scope,
+        }
     }
+}
+
+/// Which payments count.
+#[derive(Clone, Copy)]
+enum Moment {
+    /// Those that are posted now. One that was taken back is not, and one that is pending may still fail.
+    Now,
+    /// Those that were posted by then, also when they were taken back since. A payment says when somebody has changed it
+    /// last, and nothing else says when it was taken back: release 0.5.0 wrote down no counterpart.
+    Then(Instant),
 }
 
 /// Whose money an allocation is about.
@@ -195,12 +224,12 @@ struct Ledger {
 }
 
 impl Ledger {
-    /// The ledger of a statement about this, from these charges and from what was paid until this moment, or until now.
+    /// The ledger of a statement about this, from these charges.
     async fn of(
         caller: &mut Caller,
         scope: &Scope,
         charges: Vec<ChargeItem>,
-        until: Option<Instant>,
+        paid: Moment,
     ) -> Result<Self, Problem> {
         let theirs = Filter::default().is("patientId", scope.patient);
         let visits = scope.visits(charges);
@@ -230,15 +259,28 @@ impl Ledger {
             ),
             (Payer::Practice, vec![PaymentSource::Adjustment]),
         ] {
-            // A payment that was taken back has counterparts that come to nothing with it, and one that
-            // is pending may still fail. So only what is posted counts. Five euros are not five dollars, and
-            // the three letters may be written in capitals or not.
-            let posted = Filter::default()
-                .is("status", PaymentStatus::Posted)
+            // Five euros are not five dollars, and the three letters may be written in capitals or not.
+            let these = Filter::default()
                 .is_one_of("source", sources)
-                .within("postedAt", None::<Instant>, until)
                 .starts_with("currency", &scope.currency);
-            let towards = towards.clone().whose::<Payment>("paymentId", posted);
+            let towards = match paid {
+                Moment::Now => {
+                    let posted = these.is("status", PaymentStatus::Posted);
+                    towards.clone().whose::<Payment>("paymentId", posted)
+                }
+                Moment::Then(then) => {
+                    let still_there = Filter::default().is("status", PaymentStatus::Posted);
+                    let changed_since =
+                        Filter::default().within("updatedAt", Some(then), None::<Instant>);
+                    let posted = these
+                        .within("postedAt", None::<Instant>, Some(then))
+                        .either([still_there, changed_since]);
+                    let entered = towards
+                        .clone()
+                        .within("createdAt", None::<Instant>, Some(then));
+                    entered.whose::<Payment>("paymentId", posted)
+                }
+            };
             for allocation in caller.all(&towards, &[]).await? {
                 ledger.book(payer, allocation);
             }
@@ -248,7 +290,7 @@ impl Ledger {
 
     /// Puts an allocation where its visit is. It may name a claim, a line of one, a charge, or all of
     /// them, and is counted once.
-    fn book(&mut self, payer: Payer, mut allocation: PaymentAllocation) {
+    fn book(&mut self, mut payer: Payer, mut allocation: PaymentAllocation) {
         let mut lines = self.claim_lines.iter();
         let line = lines.find(|line| Some(line.id) == allocation.claim_line_id);
         allocation.claim_id = allocation.claim_id.or(line.map(|line| line.claim_id));
@@ -259,10 +301,23 @@ impl Ledger {
         let visit = claim
             .map(|claim| claim.encounter_id)
             .or(charge.map(|charge| charge.encounter_id));
+        // An insurer pays for a claim. When that is void it gets the money back, and has paid nothing for the charge.
+        if payer == Payer::Insurer && claim.is_some() {
+            allocation.charge_item_id = None;
+        }
+        // What is taken off a price is no money of the patient, also when it came with some.
+        if payer == Payer::Patient && allocation.adjustment_group_code.is_some() {
+            payer = Payer::Practice;
+        }
         if let Some(visit) = visit {
             let visit = self.applied.entry(visit).or_default();
             visit.push((payer, allocation));
         }
+    }
+
+    /// What was applied to this visit.
+    fn applied_to(&self, visit: Uuid) -> impl Iterator<Item = &(Payer, PaymentAllocation)> {
+        self.applied.get(&visit).into_iter().flatten()
     }
 
     fn lines(&self) -> Vec<StatementLineAnswer> {
@@ -300,22 +355,18 @@ impl Ledger {
             open: Vec::new(),
         };
         let mut shares = self.shares(&claims, &charges);
-        for (payer, allocation) in self.applied.get(&visit).into_iter().flatten() {
-            let pays = allocation.adjustment_group_code.is_none();
-            let theirs = pays && *payer == Payer::Patient;
+        for (payer, allocation) in self.applied_to(visit) {
             let named = self.place(allocation.claim_id, allocation.charge_item_id, &shares);
             // What the patient paid for something that is gone has paid for the rest of the visit.
             // Everything else is gone with it.
-            let place = named.or(theirs.then_some(0));
+            let place = named.or((*payer == Payer::Patient).then_some(0));
             let Some(share) = place.and_then(|place| shares.get_mut(place)) else {
                 continue;
             };
             let amount = i64::from(allocation.amount_cents);
+            let pays = allocation.adjustment_group_code.is_none();
             match (payer, share.of) {
-                (Payer::Patient, _) if pays => {
-                    share.paid += amount;
-                    share.named += if named.is_some() { amount } else { 0 };
-                }
+                (Payer::Patient, _) => share.paid += amount,
                 // The claim says it already.
                 (Payer::Insurer, Part::Claim(_)) => {}
                 (Payer::Insurer, Part::Charge(_)) if pays => {
@@ -330,7 +381,7 @@ impl Ledger {
         }
         for share in &mut shares {
             // More can be taken off a price than there is of it. That is no money of the patient.
-            share.asked = (share.asked - share.less).max(0);
+            share.asked = (share.price - share.less).max(0);
             line.patient_share_cents += share.asked;
             line.patient_paid_cents += share.paid;
         }
@@ -359,13 +410,13 @@ impl Ledger {
             .iter()
             .filter(|charge| self.claim_with(charge.id).is_none())
             .map(|charge| (Part::Charge(charge.id), Some(charge.total_price_cents)));
-        let shares = decided.chain(alone).map(|(of, asked)| Share {
+        let shares = decided.chain(alone).map(|(of, price)| Share {
             of,
-            waits: asked.is_none(),
-            asked: asked.unwrap_or_default().into(),
+            waits: price.is_none(),
+            price: price.unwrap_or_default().into(),
             less: 0,
+            asked: 0,
             paid: 0,
-            named: 0,
         });
         shares.collect()
     }
@@ -447,12 +498,12 @@ struct Share {
     of: Part,
     /// Whether an insurer still has to decide about it. Nothing is asked for it until then.
     waits: bool,
-    asked: i64,
-    /// What was taken off it, which is no longer in `asked`.
+    price: i64,
+    /// What was taken off that.
     less: i64,
+    /// What is left of it.
+    asked: i64,
     paid: i64,
-    /// How much of that was paid for this. The rest was paid for something that is gone.
-    named: i64,
 }
 
 /// What the patient owes something for.

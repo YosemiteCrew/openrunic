@@ -428,6 +428,30 @@ async fn what_an_insurer_paid_for_a_claim_is_counted_once() {
     assert_eq!(found.open, [open_claim(claim, 3_000)]);
 }
 
+/// A claim is voided when its insurer has paid it already, so the insurer gets the money back. The charge is open again, also
+/// when the payment had named it besides the claim.
+#[tokio::test]
+async fn what_an_insurer_paid_for_a_claim_is_gone_with_the_claim() {
+    let demo = clinic_day().await;
+    let bill = owed(&demo, 3_800).await;
+    let claim = claim_of(&demo, &bill).await.id;
+    let on_it = Filter::default().is("claimId", claim);
+    let on_it = demo.rows::<ClaimLine>(&on_it).await.unwrap().remove(0);
+    let charge = on_it.charge_item_id;
+    let applied = json!({
+        "claimId": claim, "claimLineId": on_it.id, "chargeItemId": charge, "amountCents": 14_200,
+    });
+    let from_it = json!({ "source": "PAYER_ERA" });
+    pay(&demo, bill.patient_id, from_it, applied).await;
+    let found = line(&demo, &bill).await;
+    assert_eq!(found.open, [open_claim(claim, 3_800)]);
+
+    becomes(&demo, claim, json!({ "status": "VOID" })).await;
+    let found = line(&demo, &bill).await;
+    assert_eq!(sums(&found), [18_600, 0, 0, 18_600, 0, 18_600]);
+    assert_eq!(found.open, [open_charge(charge, 18_600)]);
+}
+
 /// Too much for one thing is there for the others of the same visit, so what is open is never more than
 /// what is owed.
 #[tokio::test]

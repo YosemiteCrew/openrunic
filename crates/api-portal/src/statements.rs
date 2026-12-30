@@ -26,7 +26,7 @@ pub struct StatementAnswer {
     pub due_on: Option<Day>,
     /// Whether anything is owed.
     pub status: Owed,
-    /// What everything on it came to. A statement keeps only what is left of that.
+    /// What everything on it came to. Nothing is said about that yet.
     pub total: Option<Money>,
     /// What is left to pay. Below zero, the practice owes it to the patient.
     pub balance: Money,

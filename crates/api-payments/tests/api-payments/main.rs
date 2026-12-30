@@ -3,13 +3,19 @@
 #[cfg(test)]
 mod balance;
 #[cfg(test)]
+mod bills;
+#[cfg(test)]
 mod doors;
 #[cfg(test)]
 mod lines;
 #[cfg(test)]
+mod older;
+#[cfg(test)]
 mod payments;
 #[cfg(test)]
 mod published;
+#[cfg(test)]
+mod since;
 #[cfg(test)]
 mod statements;
 #[cfg(test)]

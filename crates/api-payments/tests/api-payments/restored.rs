@@ -677,7 +677,7 @@ async fn a_bill_knows_what_a_credit_was_for_when_nothing_is_left_of_the_visit() 
         Some(vec![follows]),
         Some(vec![corrects, follows]),
     ] {
-        for is_said_again in [false, true] {
+        for (is_said_again, all_go) in [(false, false), (true, false), (true, true)] {
             let demo = clinic_day().await;
             let (like, [service]) = a_day_with(&demo, DAY, [1_000]).await;
             let mut claims = Vec::new();
@@ -704,8 +704,13 @@ async fn a_bill_knows_what_a_credit_was_for_when_nothing_is_left_of_the_visit() 
             pays(&demo, &bill, CHARGE, &[(service, asks)]).await;
             let too_much = pays(&demo, &bill, CHARGE, &[(service, 200)]).await;
 
-            if let Some(last) = claims.pop() {
-                is_void(&demo, last).await;
+            let stay = if all_go {
+                0
+            } else {
+                claims.len().saturating_sub(1)
+            };
+            for gone in claims.split_off(stay) {
+                is_void(&demo, gone).await;
             }
             is_voided(&demo, service).await;
             if is_said_again {

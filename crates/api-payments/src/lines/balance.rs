@@ -485,11 +485,18 @@ impl Since {
                     left -= same;
                 }
             }
-            for number in places {
-                if let Some(place) = self.places.get_mut(number) {
-                    let part = left.clamp(0, (place.told - place.taken_off()).max(0));
-                    place.less_for_gone += part;
-                    left -= part;
+            // First it is for what is still to be paid. Otherwise whoever has paid for one of these is asked for it with another.
+            for is_paid_too in [false, true] {
+                for number in &places {
+                    if let Some(place) = self.places.get_mut(*number) {
+                        let mut rest = place.told - place.taken_off();
+                        if !is_paid_too {
+                            rest = rest.min(place.open_of_told());
+                        }
+                        let part = left.clamp(0, rest.max(0));
+                        place.less_for_gone += part;
+                        left -= part;
+                    }
                 }
             }
         }

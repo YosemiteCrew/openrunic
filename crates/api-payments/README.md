@@ -141,7 +141,9 @@ let found: Page<StatementAnswer> = /* what the server answers to GET address */;
 - **Nobody gets back more for something that has come in since than they have paid for it.** What is more than that had
   been paid for something else, so it is owed again for the first thing that the statement asked for.
 - **What the practice has given up on a claim stays off the balance** when the claim is voided, although the lines ask
-  for it again. It is divided over what was on that claim, and takes no more off any of it than the patient was told.
+  for it again. It is divided over what was on that claim, first over what is still to be paid, and takes no more off
+  any of it than the patient was told. When more is given up than that, it is no credit once the claim is void: what
+  they have paid is for what the lines ask for again.
   When it is given up once more for one of these, that is once. What was given up on a claim that was void before the
   statement never comes off it, because the balance goes on without that.
 - **The lines leave out visits at a site that the reader has no grant for,** like every list. So they can

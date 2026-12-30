@@ -10,6 +10,7 @@ use openrunic_database::tables::financial::{
 };
 use openrunic_database::tables::registration::Coverage;
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use crate::support::{Office, office, print_button, stand_in};
 
@@ -272,6 +273,37 @@ async fn what_somebody_owes_in_two_currencies_is_paid_one_after_the_other() {
     visitor.find(Role::Dialog).says("38.00 euros");
     assert_eq!(office.payments().await.last().unwrap().currency, "EUR");
     assert_eq!(office.now(euros.id).await.balance_cents, 0);
+}
+
+/// Somebody owes as much for one visit in euros as in dollars. While a payment of the euros is being typed, somebody else gives
+/// these up. What was typed is not taken in dollars for that.
+#[tokio::test]
+async fn what_was_typed_in_one_currency_is_not_taken_in_another() {
+    let office = office().await;
+    let given_up = json!({ "status": "WRITTEN_OFF" });
+    let other = office.statement(8_450).await;
+    office.changes::<Statement>(other.id, &given_up).await;
+    let dollars = office.statement(3_800).await;
+    let mut euros = json!(dollars);
+    euros["id"] = json!(Uuid::now_v7());
+    euros["currency"] = json!("EUR");
+    let euros: Statement = office.demo.insert(&euros).await.unwrap();
+
+    let mut visitor = office.at(PAYMENTS).await;
+    choose(&mut visitor, "Patientsson, Tess €38.00").await;
+    visitor.fill("Amount", "38");
+    visitor.press(OLDEST).await;
+    office.changes::<Statement>(euros.id, &given_up).await;
+    let before = office.payments().await.len();
+    visitor.press(TAKE).await;
+    assert_eq!(visitor.status(), 422);
+    visitor.sees("What Tess Patientsson owes has changed since this page was opened.");
+    visitor.sees("Balance $38.00");
+    assert_eq!(office.payments().await.len(), before);
+
+    visitor.press(TAKE).await;
+    visitor.find(Role::Dialog).says("38.00 US dollars");
+    assert_eq!(office.now(dollars.id).await.balance_cents, 0);
 }
 
 #[tokio::test]

@@ -61,7 +61,7 @@ pub(crate) struct Tender {
     account: String,
     /// The account that everything below was typed for.
     typed_for: String,
-    /// What was open on its visits when somebody began with it, in cents.
+    /// What was open on its visits when somebody began with it, in cents and in which currency.
     seen: String,
     amount: String,
     method: String,
@@ -208,7 +208,7 @@ impl Tender {
             .map_or_else(String::new, |account| account.patient.to_string());
         if self.typed_for != self.account {
             self.typed_for.clone_from(&self.account);
-            self.seen = desk.outstanding().to_string();
+            self.seen = desk.outstanding();
         }
     }
 
@@ -247,7 +247,7 @@ impl Tender {
             return Err(mistakes);
         };
         let money = |cents: i64| Money::new(t, cents, account.currency()).text();
-        if self.seen != desk.outstanding().to_string() {
+        if self.seen != desk.outstanding() {
             let name = desk.people.full(t, account.patient);
             mistakes.at("", say!(t, "billing.payments.mistake.changed", name = name));
         }
@@ -393,9 +393,11 @@ impl Desk {
         })
     }
 
-    /// What is open on all visits together.
-    fn outstanding(&self) -> i64 {
-        self.visits.iter().map(|visit| visit.outstanding).sum()
+    /// What is open on all visits together, and in which currency. Somebody can owe as much in another one.
+    fn outstanding(&self) -> String {
+        let cents: i64 = self.visits.iter().map(|visit| visit.outstanding).sum();
+        let currency = self.account.as_ref().map_or("", Account::currency);
+        format!("{cents} {currency}")
     }
 
     /// Everybody who can be chosen, with whoever owes the most first.
@@ -494,7 +496,7 @@ pub(crate) async fn act(mut change: Change<Tender>) -> Answer<Reply> {
         }
         Err(mistakes) => {
             // Whoever presses once more has seen what is open now.
-            change.values.seen = desk.outstanding().to_string();
+            change.values.seen = desk.outstanding();
             let form = change.form(&mistakes).named(FORM);
             let page = page(&change, &form, Ok(desk), Html::default()).await?;
             change.again(&mistakes, page)

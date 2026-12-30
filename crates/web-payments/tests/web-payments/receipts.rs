@@ -4,7 +4,7 @@ use openrunic_api_payments::path;
 use openrunic_app_core::testing::{Role, Visitor};
 use openrunic_database::Filter;
 use openrunic_database::tables::financial::{
-    PaymentAllocation, PaymentSource, PaymentStatus, Statement,
+    ClaimLine, Payment, PaymentAllocation, PaymentSource, PaymentStatus, Statement,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -580,14 +580,13 @@ async fn a_reason_has_the_room_that_the_note_leaves() {
     visitor.sees("$45.00 voided");
 }
 
-/// What is paid for a claim names what is on that claim. What is paid beside it for a charge is named as well, and before that.
-/// Without a claim each charge is named, also when it is the same service.
+/// What is paid for a claim names what is on that claim. What is paid beside it for a charge is named as well, and all of it in the
+/// order in which it was paid. Without a claim each charge is named, also when it is the same service.
 #[tokio::test]
 async fn a_receipt_names_each_service_of_a_visit_once() {
-    const VACCINE_FIRST: &str = "Giving a vaccine, Ear wax removal";
-    const EAR_FIRST: &str = "Ear wax removal, Giving a vaccine";
+    const BOTH: &str = "Ear wax removal, Giving a vaccine";
     const EACH: &str = "Ear wax removal, Giving a vaccine, Giving a vaccine";
-    let on_a_claim = [(Some(0), VACCINE_FIRST), (Some(1), EAR_FIRST), (None, EACH)];
+    let on_a_claim = [(Some(0), BOTH), (Some(1), BOTH), (None, EACH)];
     for (on_a_claim, says) in on_a_claim {
         let office = office().await;
         let statement = office.statement(3_300).await;
@@ -610,48 +609,117 @@ async fn a_receipt_names_each_service_of_a_visit_once() {
     }
 }
 
-/// Money that was given back is recorded as a payment of less than nothing, and the receipt says for what it went back. A program
-/// can take something back for one service with a payment for another, or say that nothing was paid for one. The receipt names what
-/// was paid.
+/// Money that was given back is recorded as a payment of less than nothing, and a payment for one service can take something back for
+/// another. The receipt has all of it, so its lines come to what was paid. They still say so when the payment is taken back, for
+/// which the API writes an opposite of each part. Release 0.5.0 wrote none.
 #[tokio::test]
-async fn a_receipt_says_for_what_money_came_or_went_back() {
+async fn a_receipt_says_for_what_money_came_and_for_what_it_went_back() {
+    const EAR: &str = "12 Jun 2026|Ear wax removal";
+    const VACCINE: &str = "11 Jun 2026|Giving a vaccine";
     let office = office().await;
     let statement = office.statement(3_300).await;
-    let [told, vaccine] = office.charges_more_since(&statement).await;
+    let [ear, vaccine] = office.charges_more_since(&statement).await;
     let part = |charge, cents| json!({ "chargeItemId": charge, "amountCents": cents });
-    let given_back = vec![part(told, -2_000)];
-    let taken_from_the_other = vec![part(told, 2_500), part(vaccine, -500)];
-    for (parts, says) in [
-        (given_back, "20.00 US dollars refund"),
-        (taken_from_the_other, "25.00 US dollars Void"),
+    // A program can say when a part was applied. That can be before the one it says first, and after all of it was taken back.
+    let at = |mut part: Value, instant| {
+        part["appliedAt"] = json!(instant);
+        part
+    };
+    for (parts, lines) in [
+        (
+            vec![part(ear, -2_000)],
+            vec![format!("{EAR}|20.00 US dollars refund")],
+        ),
+        (
+            vec![
+                at(part(ear, 2_500), "2027-01-05T08:00:00Z"),
+                at(part(vaccine, -500), "2026-12-20T08:00:00Z"),
+            ],
+            vec![
+                format!("{VACCINE}|5.00 US dollars refund"),
+                format!("{EAR}|25.00 US dollars"),
+            ],
+        ),
+        // Nothing came in all, only from one service to the other.
+        (
+            vec![part(vaccine, 500), part(ear, -500)],
+            vec![
+                format!("{VACCINE}|5.00 US dollars"),
+                format!("{EAR}|5.00 US dollars refund"),
+            ],
+        ),
+        // Corrected in the same payment.
+        (
+            vec![part(ear, 500), part(ear, -500)],
+            vec![
+                format!("{EAR}|5.00 US dollars"),
+                format!("{EAR}|5.00 US dollars refund"),
+            ],
+        ),
     ] {
-        let visitor = from_a_program(&office, &statement, parts).await;
-        let receipt = visitor.find(Role::Dialog);
-        receipt.says(&format!("Applied 12 Jun 2026 Ear wax removal {says}"));
+        let biller = office.demo.signed_in_as("biller");
+        for back in [path::void_payment, path::refund_payment] {
+            let id = from_a_program(&office, &statement, parts.clone()).await;
+            assert_eq!(what_it_paid(&office, id).await, lines);
+            let answer = biller.post(&back(id), &json!({ "settles": true })).await;
+            assert_eq!(answer.status, 200, "{answer}");
+            assert_eq!(what_it_paid(&office, id).await, lines);
+        }
+    }
+    let claims = [office.claims(&[ear]).await, office.claims(&[vaccine]).await];
+    let on_them = Filter::default().is_one_of("claimId", claims);
+    let on_them = office.demo.rows::<ClaimLine>(&on_them).await.unwrap();
+    let on_them = [on_them[0].id, on_them[1].id];
+    for (of, [one, other], back) in [
+        ("chargeItemId", [ear, vaccine], 500),
+        ("chargeItemId", [ear, ear], 300),
+        ("claimId", claims, 500),
+        ("claimLineId", on_them, 500),
+    ] {
+        let part = |id, cents| json!({ of: id, "amountCents": cents });
+        let parts = vec![part(one, 500), part(other, -back)];
+        let id = from_a_program(&office, &statement, parts).await;
+        let lines = what_it_paid(&office, id).await;
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        for status in ["VOIDED", "REFUNDED"] {
+            let as_in_0_5_0 = json!({ "status": status });
+            office.changes::<Payment>(id, &as_in_0_5_0).await;
+            assert_eq!(what_it_paid(&office, id).await, lines);
+        }
     }
 }
 
-/// A program can say of a part of a payment which claim it is for and which service on that. All the same the receipt names what is
-/// on the claim once, and that is twice for a service that is on it twice.
+/// A program can say of a part of a payment which claim it is for, and which service on that. The receipt names each service that
+/// was paid for, and each of them once. Another one can have the same name.
 #[tokio::test]
-async fn a_receipt_names_what_is_on_a_claim_once_whatever_the_parts_say() {
+async fn a_receipt_names_each_service_on_a_claim_once_whatever_the_parts_say() {
+    const ONE: &str = "Giving a vaccine";
+    const BOTH: &str = "Giving a vaccine, Giving a vaccine";
     let office = office().await;
     let statement = office.statement(3_300).await;
     let [told, vaccine] = office.charges_more_since(&statement).await;
     let other = office.gives_a_vaccine_too(told, 500).await;
     let claim = office.claims(&[vaccine, other]).await;
     office.decides(claim, 1_500).await;
-    let whole = json!({ "claimId": claim, "amountCents": 100 });
-    let one = json!({ "claimId": claim, "chargeItemId": vaccine, "amountCents": 200 });
-    for parts in [vec![whole.clone(), one.clone()], vec![one, whole]] {
-        let visitor = from_a_program(&office, &statement, parts).await;
-        let receipt = visitor.find(Role::Dialog);
-        receipt.says("Applied 11 Jun 2026 Giving a vaccine, Giving a vaccine 3.00 US dollars Void");
+    let whole = |cents| json!({ "claimId": claim, "amountCents": cents });
+    let part = |charge| json!({ "claimId": claim, "chargeItemId": charge, "amountCents": 200 });
+    for (parts, names) in [
+        ([whole(100), part(vaccine)], BOTH),
+        ([part(vaccine), whole(100)], BOTH),
+        ([part(vaccine), part(other)], BOTH),
+        ([part(vaccine), part(vaccine)], ONE),
+    ] {
+        let id = from_a_program(&office, &statement, parts.to_vec()).await;
+        let lines = what_it_paid(&office, id).await;
+        let [line] = &lines[..] else {
+            panic!("{lines:?}");
+        };
+        assert!(line.starts_with(&format!("11 Jun 2026|{names}|")), "{line}");
     }
 }
 
-/// Has another program record a payment of the patient on this statement, in these parts, and opens its receipt.
-async fn from_a_program(office: &Office, statement: &Statement, mut parts: Vec<Value>) -> Visitor {
+/// Has another program record a payment of the patient on this statement, in these parts.
+async fn from_a_program(office: &Office, statement: &Statement, mut parts: Vec<Value>) -> Uuid {
     let id = Uuid::now_v7();
     for part in &mut parts {
         part["patientId"] = json!(statement.patient_id);
@@ -665,7 +733,15 @@ async fn from_a_program(office: &Office, statement: &Statement, mut parts: Vec<V
     let biller = office.demo.signed_in_as("biller");
     let answer = biller.post(path::PAYMENTS, &payment).await;
     assert_eq!(answer.status, 201, "{answer}");
-    office.at(&format!("{PAYMENTS}?receipt={id}")).await
+    id
+}
+
+/// The lines of its receipt.
+async fn what_it_paid(office: &Office, payment: Uuid) -> Vec<String> {
+    let visitor = office.at(&format!("{PAYMENTS}?receipt={payment}")).await;
+    let table = visitor.find(Role::Table.named("What this payment paid"));
+    let rows = table.rows();
+    rows.iter().map(|row| row.join("|")).collect()
 }
 
 /// Otherwise nobody could take the payment back, because the API has room for one note.

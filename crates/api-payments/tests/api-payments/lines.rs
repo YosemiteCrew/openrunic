@@ -601,17 +601,21 @@ async fn a_part_of_a_payment_says_which_visit_it_was_for() {
     let bill = owed(&demo, 3_800).await;
     let claim = claim_of(&demo, &bill).await;
     let whole = line(&demo, &bill).await;
-    let mut charges = charges_of(&demo, claim.encounter_id).await;
+    let charges = charges_of(&demo, claim.encounter_id).await;
     // What was voided was not done, whatever the claim says that was sent before.
     let mut voided = json!(charges[0]);
     voided["id"] = json!(Uuid::now_v7());
     voided["status"] = json!("VOIDED");
     demo.insert::<ChargeItem>(&voided).await.unwrap();
-    let charge = charges.remove(0);
+    let all: Vec<_> = charges
+        .iter()
+        .map(|done| (done.id, &done.display))
+        .collect();
+    assert!(whole.services.iter().eq(all.iter().map(|(_, name)| *name)));
     for (to, services) in [
-        (json!({ "claimId": claim.id }), whole.services),
-        (json!({ "chargeItemId": charge.id }), vec![charge.display]),
-        (json!({}), vec![]),
+        (json!({ "claimId": claim.id }), &all[..]),
+        (json!({ "chargeItemId": charges[0].id }), &all[..1]),
+        (json!({}), &[]),
     ] {
         let payment = payment(&demo, bill.patient_id, json!({})).await.id;
         let part = json!({ "paymentId": payment, "patientId": bill.patient_id, "amountCents": 5 });
@@ -625,7 +629,11 @@ async fn a_part_of_a_payment_says_which_visit_it_was_for() {
         let visit = (!services.is_empty()).then_some((claim.encounter_id, whole.service_date));
         let part = &parts[0];
         assert_eq!(part.encounter_id.zip(part.service_date), visit);
-        assert_eq!(part.services, services);
+        let told = part.services.iter();
+        let told: Vec<_> = told
+            .map(|done| (done.charge_item_id, &done.display))
+            .collect();
+        assert_eq!(told, services);
     }
 }
 
@@ -659,7 +667,10 @@ async fn a_payment_for_a_claim_says_what_is_on_it() {
         let mut parts = answer.json::<Page<AllocationAnswer>>().unwrap().data;
         assert!(parts.iter().all(|part| part.encounter_id.is_some()));
         parts.sort_by_key(|part| part.amount_cents);
-        let named = parts.iter().map(|part| part.services.join(", "));
+        let named = parts.iter().map(|part| {
+            let names = part.services.iter().map(|done| done.display.as_str());
+            names.collect::<Vec<_>>().join(", ")
+        });
         named.collect::<Vec<_>>()
     };
     let (both, all) = (

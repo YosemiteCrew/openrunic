@@ -286,10 +286,9 @@ pub struct AllocationAnswer {
     pub encounter_id: Option<Uuid>,
     /// The day of that visit.
     pub service_date: Option<Day>,
-    /// What was done, in the words of each charge that it is for. One that names a claim and no charge is for all that
-    /// is on that claim.
+    /// What was done. One that names a claim and no charge is for all that is on that claim.
     #[serde(default)]
-    pub services: Vec<String>,
+    pub services: Vec<PaidService>,
     /// How much of the payment. Less than nothing takes something back.
     pub amount_cents: i32,
     /// Who bears it, when it is an adjustment and not money.
@@ -304,6 +303,25 @@ pub struct AllocationAnswer {
     pub created_at: Instant,
     /// When anything about it was changed last.
     pub updated_at: Instant,
+}
+
+/// Something that was done, and that a part of a payment is for.
+#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PaidService {
+    /// The charge for it. That tells two of them apart that are called the same.
+    pub charge_item_id: Uuid,
+    /// The words of that charge.
+    pub display: String,
+}
+
+impl From<ChargeItem> for PaidService {
+    fn from(charge: ChargeItem) -> Self {
+        Self {
+            charge_item_id: charge.id,
+            display: charge.display,
+        }
+    }
 }
 
 impl From<PaymentAllocation> for AllocationAnswer {
@@ -691,7 +709,7 @@ impl Visits {
         }
         part.encounter_id = about.first().map(|charge| charge.encounter_id);
         part.service_date = about.first().map(|charge| charge.service_date);
-        part.services = about.iter().map(|charge| charge.display.clone()).collect();
+        part.services = about.into_iter().cloned().map(PaidService::from).collect();
         part
     }
 }

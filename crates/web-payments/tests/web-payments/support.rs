@@ -190,7 +190,7 @@ impl Office {
         self.demo.rows::<T>(&this).await.unwrap().remove(0)
     }
 
-    async fn changes<T: Table>(&self, id: Uuid, change: &Value) {
+    pub async fn changes<T: Table>(&self, id: Uuid, change: &Value) {
         let practice = self.demo.open().await.unwrap();
         let this = Filter::default().is("id", id);
         practice.update::<T>(&this, change).await.unwrap();

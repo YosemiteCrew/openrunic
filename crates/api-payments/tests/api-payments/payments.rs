@@ -843,7 +843,7 @@ async fn a_part_that_names_somebody_elses_claim_tells_nothing_about_them() {
     let part = &parts[0];
     assert_eq!((parts.len(), part.claim_id), (1, Some(claim)));
     assert_eq!((part.encounter_id, part.service_date), (None, None));
-    assert_eq!(part.services, Vec::<String>::new());
+    assert!(part.services.is_empty());
     let denied = entries(&demo, "chart.access.denied").await;
     assert_eq!(denied.len(), 0);
 

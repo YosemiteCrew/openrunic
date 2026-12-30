@@ -64,6 +64,10 @@ each: `sums` in `openrunic_app_core::format`.
 numbers out. A payment that came along with a number keeps it, because the patient has it on paper. The
 `reference` of a new payment is the number of the check.
 
+**The lines of a receipt come to what was applied.** A payment for one service can take something back for another, and what it
+took back has a line of its own. When the payment is voided or refunded, the API writes an opposite of each part. Those are not
+what it paid, so the receipt leaves them out.
+
 **A reason is added to the note.** The API has one note for a payment, and replaces it when the payment is voided
 or refunded.
 

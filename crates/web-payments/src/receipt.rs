@@ -1,11 +1,11 @@
 //! One payment: its receipt, and taking it back.
 
-use std::{collections::BTreeMap, mem::swap};
-
 use maud::{Html, html};
 use openrunic_api_core::{Flag, Page as Rows, PaymentAnswer};
 use openrunic_api_payments::path;
-use openrunic_api_payments::payments::{AllocationAnswer, AllocationQuery, PaymentMove};
+use openrunic_api_payments::payments::{
+    AllocationAnswer, AllocationQuery, PaidService, PaymentMove,
+};
 use openrunic_api_platform::path::user;
 use openrunic_api_platform::users::UserAnswer;
 use openrunic_app_core::format::{self, BelowZero, Money};
@@ -263,12 +263,13 @@ struct Receipt {
     by: Option<String>,
 }
 
-/// What one visit got of a payment.
+/// What one visit got of a payment, or what the payment took back for it.
+#[derive(Default)]
 struct Paid {
     visit: Option<Uuid>,
     day: Option<Day>,
-    /// What was done, for each claim that some of it is for, and before that the charges that are on none.
-    services: BTreeMap<Option<Uuid>, Vec<String>>,
+    /// What was done, and each of it once. Several parts can be for the same one, and two of them can be called the same.
+    services: Vec<PaidService>,
     cents: i64,
 }
 
@@ -320,18 +321,18 @@ impl Receipt {
         }
     }
 
-    /// What each visit got, from the oldest to the newest. A payment that was taken back has an opposite of each part. Those
-    /// are not what it paid, and are left out here. Money that was given back is a payment of less than nothing, and so is
-    /// each part of it.
+    /// What each visit got, from the oldest to the newest. A payment for one thing can take something back for another, and
+    /// money that was given back is a payment that does nothing else. What was taken back has a line of its own, so all of them
+    /// together come to what was applied.
     fn paid(&self) -> Vec<Paid> {
-        let goes_back = self.payment.amount_cents.is_negative();
         let mut paid: Vec<Paid> = Vec::new();
-        for part in &self.parts {
-            if part.amount_cents.is_negative() != goes_back {
-                continue;
-            }
-            let same =
-                |known: &&mut Paid| known.visit.is_some() && known.visit == part.encounter_id;
+        for part in self.own_parts() {
+            let goes_back = part.amount_cents.is_negative();
+            let same = |known: &&mut Paid| {
+                known.visit.is_some()
+                    && known.visit == part.encounter_id
+                    && known.cents.is_negative() == goes_back
+            };
             if let Some(known) = paid.iter_mut().find(same) {
                 known.is_also_for(part);
                 // A visit can go on for several days, and it is the first of those that were paid for.
@@ -340,8 +341,7 @@ impl Receipt {
                 let mut new = Paid {
                     visit: part.encounter_id,
                     day: part.service_date,
-                    services: BTreeMap::new(),
-                    cents: 0,
+                    ..Paid::default()
                 };
                 new.is_also_for(part);
                 paid.push(new);
@@ -350,32 +350,45 @@ impl Receipt {
         paid.sort_by_key(|paid| paid.day);
         paid
     }
+
+    /// The parts of the payment itself, from the first to the last. When one is taken back, an opposite of each part is written
+    /// after them, and those are not what it paid. Release 0.5.0 wrote none, so they are left out only when they are there.
+    fn own_parts(&self) -> Vec<&AllocationAnswer> {
+        let mut parts: Vec<_> = self.parts.iter().collect();
+        parts.sort_by_key(|part| part.created_at);
+        let half = parts.len() / 2;
+        let told = |parts: &[&AllocationAnswer], sign: i64| {
+            let told = parts.iter().map(|part| {
+                let of = (part.claim_id, part.claim_line_id, part.charge_item_id);
+                (of, sign * i64::from(part.amount_cents))
+            });
+            let mut told: Vec<_> = told.collect();
+            told.sort_unstable();
+            told
+        };
+        let undone = [Undo::Void, Undo::Refund].map(Undo::status);
+        let is_undone = undone.contains(&self.payment.status);
+        let (own, after) = parts.split_at(half);
+        if is_undone && told(own, -1) == told(after, 1) {
+            parts.truncate(half);
+        }
+        parts
+    }
 }
 
 impl Paid {
-    /// Counts this part, and names what it is for. Several parts can be for one claim. One of them that names no charge is for
-    /// all that is on it, and what is on it is named once.
     fn is_also_for(&mut self, part: &AllocationAnswer) {
         self.cents += i64::from(part.amount_cents);
-        let named = self.services.entry(part.claim_id).or_default();
-        let mut more = part.services.clone();
-        if part.claim_id.is_some() {
-            if part.charge_item_id.is_none() {
-                swap(named, &mut more);
+        for service in &part.services {
+            if !self.services.contains(service) {
+                self.services.push(service.clone());
             }
-            more.retain(|service| !named.contains(service));
         }
-        named.append(&mut more);
     }
 
     fn names(&self) -> String {
-        let names: Vec<&str> = self
-            .services
-            .values()
-            .flatten()
-            .map(String::as_str)
-            .collect();
-        names.join(", ")
+        let names = self.services.iter().map(|service| service.display.as_str());
+        names.collect::<Vec<_>>().join(", ")
     }
 }
 

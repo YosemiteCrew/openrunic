@@ -75,6 +75,19 @@ impl Running {
         assert!(told.unwrap().success());
     }
 
+    /// Waits until it listens there. When it does not, this says how it ended and what it said.
+    fn listens_at(mut self, port: u16) -> Self {
+        let begun = Instant::now();
+        while TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_err() {
+            if self.0.try_wait().unwrap().is_some() || begun.elapsed() > PATIENCE {
+                self.0.kill().unwrap();
+                panic!("it does not listen: {:?}", self.ended());
+            }
+            sleep(Duration::from_millis(50));
+        }
+        self
+    }
+
     /// Waits for the end. Then it says how it ended, and what there was on its two outputs.
     fn ended(mut self) -> (Option<i32>, String, String) {
         let begun = Instant::now();
@@ -85,38 +98,25 @@ impl Running {
             assert!(begun.elapsed() < PATIENCE, "it does not end");
             sleep(Duration::from_millis(20));
         };
-        let (mut said, mut complained) = (String::new(), String::new());
-        self.0
-            .stdout
-            .take()
-            .unwrap()
-            .read_to_string(&mut said)
-            .unwrap();
-        self.0
-            .stderr
-            .take()
-            .unwrap()
-            .read_to_string(&mut complained)
-            .unwrap();
-        (status.code(), said, complained)
+        let (said, complained) = (self.0.stdout.take(), self.0.stderr.take());
+        (status.code(), all_of(said), all_of(complained))
     }
+}
+
+/// Everything that there was on an output, when somebody listened to it.
+fn all_of(output: Option<impl Read>) -> String {
+    let mut said = String::new();
+    if let Some(mut output) = output {
+        output.read_to_string(&mut said).unwrap();
+    }
+    said
 }
 
 /// A server with these settings, at a place of its own.
 fn server(settings: &[(&str, &str)]) -> (Running, u16) {
     let port = free_port();
     let running = Running::start(program(settings).env("PORT", port.to_string()));
-    wait_for(port);
-    (running, port)
-}
-
-/// Waits until somebody listens there.
-fn wait_for(port: u16) {
-    let begun = Instant::now();
-    while TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_err() {
-        assert!(begun.elapsed() < PATIENCE, "it does not listen");
-        sleep(Duration::from_millis(50));
-    }
+    (running.listens_at(port), port)
 }
 
 /// Asks the server something, without waiting for the answer.
@@ -274,10 +274,10 @@ async fn whoever_stops_it_before_it_is_ready_is_heard_too() {
         ("PORT", &port.to_string()),
     ];
     let mut program = program(&settings);
-    let mut running = Running(program.stdout(OwnedFd::from(full)).spawn().unwrap());
+    let running = Running(program.stdout(OwnedFd::from(full)).spawn().unwrap());
     // Otherwise there is no end to what it says.
     drop(program);
-    wait_for(port);
+    let mut running = running.listens_at(port);
     running.stop();
 
     let mut said = String::new();

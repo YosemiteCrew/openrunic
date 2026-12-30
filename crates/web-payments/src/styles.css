@@ -65,6 +65,8 @@
 .or-remainder__mistake {
   margin: var(--space-1) 0 0;
   color: var(--status-danger);
+  /* It stands below the amount in a table, whose cells keep to one line. The amount would be pushed out of sight. */
+  white-space: normal;
 }
 
 /* What is for the office and not for whoever gets the paper: why a balance is on hold, or what somebody noted

@@ -342,12 +342,29 @@ fn the_biller_takes_a_payment(page: &mut Page<'_>, stage: &Stage<'_>) -> Result<
     let practice = stage.practice(page, "biller")?;
     practice.act(page, "11. Take a payment", |page| {
         visit(page, "/billing/payments", "Payments", stage.rules)?;
+        types_too_much_for_a_visit(page)?;
         // It opens on whoever owes the most.
         page.fill(&field(exactly("Amount")), "38.00")?;
         page.press(&button("Allocate oldest first"))?;
         page.press(&button("Take payment"))?;
         page.sees(&dialog(matching("^Receipt RCP-")))
     })
+}
+
+/// What is said about an amount stands below it, and must not push it out of sight.
+fn types_too_much_for_a_visit(page: &mut Page<'_>) -> Result<(), Failure> {
+    let table = selector(".or-table__scroll").first();
+    let before = page.property_of(&table, "scrollWidth")?;
+    let amount = field(matching("^Amount allocated to the visit")).first();
+    page.fill(&amount, "999")?;
+    page.press_key("Tab")?;
+    page.sees(&text(matching("is outstanding on this visit")).inside(&table))?;
+    let after = page.property_of(&table, "scrollWidth")?;
+    if after == before {
+        return Ok(());
+    }
+    let what = format!("the table was {before} pixels wide and is {after} with a mistake in it");
+    Err(Failure::Found(what))
 }
 
 fn the_record_of_who_did_what_carries_the_day(

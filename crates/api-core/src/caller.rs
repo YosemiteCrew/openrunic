@@ -28,7 +28,7 @@ use openrunic_database::{
     },
 };
 use openrunic_schema::{Instant, Issue};
-use serde::Serialize;
+use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use tokio::time::{Instant as Tick, sleep};
 use uuid::Uuid;
@@ -124,6 +124,16 @@ pub struct Held<T> {
     filing: bool,
 }
 
+/// That a row went from one status to another, see [`Caller::moves`].
+pub struct Moved<S> {
+    /// The row.
+    pub id: Uuid,
+    /// When it did.
+    pub at: Instant,
+    /// The status that it had until then.
+    pub from: S,
+}
+
 impl<T> Held<T> {
     /// Also empties this column when the row is changed.
     ///
@@ -189,8 +199,9 @@ fn fields<T: Table>(row: Map<String, Value>) -> Vec<String> {
     names.filter(|name| !own.contains(&name.as_str())).collect()
 }
 
-/// How the entry about a row ends that is new.
+/// How the entry about a row ends that is new, and about one that was changed.
 const CREATED: &str = ".created";
+const UPDATED: &str = ".updated";
 
 /// For how long something is tried again that has to be written down, see [`Caller::insist`]. A database that
 /// is started anew is back by then.
@@ -655,6 +666,41 @@ impl Caller {
         } else {
             Err(no_patient())
         }
+    }
+
+    /// When rows of this table in the chart of a patient went from one status to another after this moment, the first move
+    /// first. It is for working out how things were by then. `updatedAt` of a row does not say it, because that is new with
+    /// every change, whatever it is about.
+    ///
+    /// The audit trail does. Nobody is shown an entry of it here, so this does not take the permission to read it. What
+    /// some other program has changed in the database by itself is not in there.
+    ///
+    /// # Errors
+    ///
+    /// 404 when whoever is asking has nothing to do with the patient.
+    pub async fn moves<T: Kept, S: DeserializeOwned>(
+        &mut self,
+        patient: Uuid,
+        after: Instant,
+    ) -> Result<Vec<Moved<S>>, Problem> {
+        let theirs = Filter::default().is("patientId", patient);
+        self.may_ask_about::<T>(&theirs).await?;
+        let changed = theirs
+            .is("action", T::LIMITS.action.to_owned() + UPDATED)
+            .after("occurredAt", after);
+        let practice = self.practice().await?;
+        let in_order = [Order::Rising("seq")];
+        let entries: Vec<AuditEvent> = practice.list(&changed, &in_order, 0..u32::MAX).await?;
+        let moves = entries.into_iter().filter_map(|entry| {
+            // Only an entry about another status says what it was before.
+            let from = entry.metadata?.get("statusFrom")?.clone();
+            Some(Moved {
+                id: entry.target_id?.parse().ok()?,
+                at: entry.occurred_at,
+                from: serde_json::from_value(from).ok()?,
+            })
+        });
+        Ok(moves.collect())
     }
 
     /// Reads and holds rows that nobody is shown, to work something out, such as what a statement still asks for after a
@@ -1494,11 +1540,7 @@ impl Caller {
             metadata,
         };
         let mut entry = self.asked.entry(event, Outcome::Success);
-        entry.action += if before.is_some() {
-            ".updated"
-        } else {
-            CREATED
-        };
+        entry.action += if before.is_some() { UPDATED } else { CREATED };
         entry.encounter_id = place.encounter;
         self.written.push(Written {
             entry,

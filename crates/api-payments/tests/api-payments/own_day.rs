@@ -239,6 +239,82 @@ async fn a_bill_asks_for_what_is_left_of_a_copay() {
     }
 }
 
+/// They had paid too much for something, and that is off a bill for a copay and another service. Whoever pays what the bill says
+/// has paid it, whichever visit they had paid too much for.
+#[tokio::test]
+async fn what_was_paid_too_much_is_off_a_bill_for_a_copay() {
+    for (copay, too_much) in [(2_500, 300), (300, 100), (300, 1_500)] {
+        for is_same_visit in [true, false] {
+            let demo = clinic_day().await;
+            let (about, [other]) = a_day_with(&demo, DAY, [500]).await;
+            let second = a_day_with(&demo, "2026-01-12", [12_000, 2_000, 500]).await;
+            let (second, [on_claim, beside, also]) = second;
+            let claim = is_claimed(&demo, &[on_claim]).await;
+            has_copay(&demo, claim, copay).await;
+            let (one, just) = if is_same_visit {
+                (also, other)
+            } else {
+                (other, also)
+            };
+            let before = [(one, 500 + too_much), (just, 500)];
+            pays(&demo, &about, CHARGE, &before).await;
+            let both = json!({ "periodEnd": second.period_end });
+            let balance = 2_000 + copay - too_much;
+            let bill = another(&demo, &about, balance, both).await;
+            let each = lines(&demo.signed_in_as("biller"), bill.id).await;
+            let asked: i64 = each.iter().map(|line| line.asked_for_cents).sum();
+            assert_eq!(asked, i64::from(balance), "{copay}");
+
+            let for_the_service = balance.min(2_000);
+            pays(&demo, &bill, CHARGE, &[(beside, for_the_service)]).await;
+            if balance > for_the_service {
+                let rest = balance - for_the_service;
+                assert_eq!(says(&demo, bill.id).await, rest);
+                pays(&demo, &bill, CLAIM, &[(claim, rest)]).await;
+            }
+            assert_eq!(figures(&demo, &bill).await, (0, 0), "{copay}");
+            // The insurer leaves just that, and another payment comes in and goes back.
+            is_decided(&demo, claim, copay).await;
+            let more = pays(&demo, &bill, CHARGE, &[(beside, 100)]).await;
+            gets_back(&demo, more, path::void_payment).await;
+            assert_eq!(figures(&demo, &bill).await, (0, 0), "{copay}");
+        }
+    }
+}
+
+/// They had paid too much for one day, and that is off a bill about two of them. What they had paid ahead for a claim is not off
+/// it, so it changes nothing about the rest: neither when a service costs less in the end, nor when the first money goes back.
+#[tokio::test]
+async fn what_was_paid_too_much_is_off_a_bill_whatever_was_paid_ahead() {
+    for ahead in [0, 1_000] {
+        for costs_less in [true, false] {
+            let demo = clinic_day().await;
+            let (about, [first]) = a_day_with(&demo, DAY, [500]).await;
+            let second = a_day_with(&demo, "2026-01-12", [12_000, 2_000]).await;
+            let (second, [on_claim, beside]) = second;
+            let claim = is_claimed(&demo, &[on_claim]).await;
+            let too_much = pays(&demo, &about, CHARGE, &[(first, 800)]).await;
+            if ahead > 0 {
+                pays(&demo, &second, CLAIM, &[(claim, ahead)]).await;
+            }
+            let both = json!({ "periodEnd": second.period_end });
+            let bill = another(&demo, &about, 1_700, both).await;
+            if costs_less {
+                has_price(&demo, beside, 1_700).await;
+                pays(&demo, &bill, CHARGE, &[(beside, 100)]).await;
+                assert_eq!(says(&demo, bill.id).await, 1_300, "{ahead}");
+                continue;
+            }
+            gets_back(&demo, too_much, path::refund_payment).await;
+            assert_eq!(says(&demo, bill.id).await, 2_500, "{ahead}");
+            pays(&demo, &bill, CHARGE, &[(first, 500)]).await;
+            assert_eq!(says(&demo, bill.id).await, 2_000, "{ahead}");
+            pays(&demo, &bill, CHARGE, &[(beside, 2_000)]).await;
+            assert_eq!(says(&demo, bill.id).await, 0, "{ahead}");
+        }
+    }
+}
+
 /// Claims on two days wait, and one that is decided is beside them. A bill can ask for both copays, or for one of them. When it says
 /// anything else besides what is open, nobody can tell what that is for, and it stays on the bill.
 #[tokio::test]

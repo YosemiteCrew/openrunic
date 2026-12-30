@@ -340,9 +340,9 @@ pub(crate) fn routes() -> Vec<Route> {
                               paid for it is for it again, and a statement that asked for it does so \
                               again. When a payment has brought its balance up to date meanwhile, the \
                               balance goes up in the same step. When somebody has said its balance \
-                              anew without the charge, such as with a reminder, the charge waits for \
-                              the next statement. Whoever records a charge like it instead has a \
-                              second service, which waits for the next statement as well.",
+                              anew without the charge, the charge waits for the next statement. \
+                              Whoever records a charge like it instead has a second service, which \
+                              waits for the next statement as well.",
                 answers: &[(200, "The restored charge.")],
             },
         )

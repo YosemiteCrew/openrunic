@@ -17,7 +17,7 @@ use tokio::time::sleep;
 use uuid::Uuid;
 
 use crate::support::{
-    Step, alter, becomes, line, lines, paid_towards, row, twenty_five_dollars, with,
+    Step, alter, becomes, charges_of, line, lines, paid_towards, row, twenty_five_dollars, with,
 };
 
 /// What a bill says.
@@ -179,7 +179,10 @@ pub async fn is_changed(demo: &Demo, charge: Uuid, change: Value) {
 
 /// Takes a charge off the visit, as somebody does on the fee sheet.
 pub async fn is_voided(demo: &Demo, charge: Uuid) {
-    is_changed(demo, charge, json!({ "status": "VOIDED" })).await;
+    let address = openrunic_api_claims::path::void_charge(charge);
+    let why = json!({ "voidReason": "Entered by mistake." });
+    let answer = demo.signed_in_as("biller").post(&address, &why).await;
+    assert_eq!(answer.status, 200, "{answer}");
 }
 
 /// Takes that back on the fee sheet. It is the same charge as before.
@@ -192,8 +195,22 @@ pub async fn is_restored(demo: &Demo, charge: Uuid) {
 /// Corrects the price of a charge in its place.
 pub async fn has_price(demo: &Demo, charge: Uuid, cents: i32) {
     let address = openrunic_api_claims::path::charge(charge);
-    let price = json!({ "totalPriceCents": cents });
-    let answer = demo.signed_in_as("biller").patch(&address, &price).await;
+    is_edited(demo, &address, json!({ "totalPriceCents": cents })).await;
+}
+
+/// Corrects a word in a charge, a visit or a payment. Nothing says less about when it was voided than that.
+pub async fn is_reworded(demo: &Demo, address: &str, field: &str) {
+    is_edited(demo, address, json!({ field: "Said in other words" })).await;
+}
+
+async fn is_edited(demo: &Demo, address: &str, change: Value) {
+    // The visits are with the clinicians, and everything about money is with the billers.
+    let whose = if address.contains("/encounters/") {
+        "clinician"
+    } else {
+        "biller"
+    };
+    let answer = demo.signed_in_as(whose).patch(address, &change).await;
     assert_eq!(answer.status, 200, "{answer}");
 }
 
@@ -265,12 +282,18 @@ pub async fn is_decided(demo: &Demo, claim: Uuid, cents: i32) {
 /// What makes a visit one that nobody owes anything for.
 pub async fn is_gone(demo: &Demo, visit: Uuid, how: &str) {
     if how == "VOIDED" {
-        let charges = Filter::default().is("encounterId", visit);
-        alter::<ChargeItem>(demo, &charges, json!({ "status": how })).await;
-    } else {
-        let visit = Filter::default().is("id", visit);
-        alter::<Encounter>(demo, &visit, json!({ "status": how })).await;
+        for charge in charges_of(demo, visit).await {
+            is_voided(demo, charge.id).await;
+        }
+        return;
     }
+    if how == "CANCELLED" {
+        // One that is over already can only turn out to be a mistake.
+        let this = Filter::default().is("id", visit);
+        alter::<Encounter>(demo, &this, json!({ "status": "IN_PROGRESS" })).await;
+    }
+    let address = openrunic_api_clinical::path::encounter(visit);
+    is_edited(demo, &address, json!({ "status": how })).await;
 }
 
 pub const GONE: [&str; 3] = ["CANCELLED", "ENTERED_IN_ERROR", "VOIDED"];

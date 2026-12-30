@@ -7,6 +7,7 @@
 
 mod balance;
 mod claims;
+mod past;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -34,6 +35,7 @@ pub use balance::LeftBefore;
 use balance::asked_for;
 pub(crate) use balance::{Owed, told, told_again};
 use claims::Claims;
+use past::Past;
 
 /// What a patient owes for one visit.
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
@@ -126,7 +128,7 @@ async fn lines(
     let asked = asked_for(caller, &statement).await?;
     let scope = Scope::from(&statement).and(&asked);
     let charges = caller.all(&scope.charges(None), &BY_DAY).await?;
-    let ledger = Ledger::of(caller, &scope, charges, Moment::Now).await?;
+    let ledger = Ledger::of(caller, &scope, charges, None).await?;
     let lines = ledger.lines(&asked, statement.balance_cents.into());
     Ok(Json(Page::whole(lines, 500)))
 }
@@ -183,14 +185,14 @@ impl Scope {
         is_in_period || self.asked_for.contains(&visit)
     }
 
-    /// What was charged to the patient. Nobody owes anything for a visit that did not take place, whatever was charged for
-    /// it before that was known. For what it was at an earlier moment those count that somebody has changed since: the last
-    /// thing that happens to such a visit is that it is cancelled.
-    fn charges(&self, then: Option<Instant>) -> Filter {
+    /// What was charged to the patient, now or by an earlier moment. Nobody owes anything for a visit that did not take
+    /// place, whatever was charged for it before that was known.
+    fn charges(&self, by_then: Option<&Past>) -> Filter {
         let mut took_place = Filter::default().is_one_of("status", EncounterStatus::BILLABLE);
-        if then.is_some() {
-            let changed_since = Filter::default().within("updatedAt", then, None::<Instant>);
-            took_place = Filter::default().either([took_place, changed_since]);
+        if let Some(past) = by_then {
+            // None that was cancelled comes back, so those of now are there in any case.
+            let was_billable = Filter::default().is_one_of("id", past.billable());
+            took_place = Filter::default().either([took_place, was_billable]);
         }
         Filter::default()
             .is("patientId", self.patient)
@@ -230,16 +232,6 @@ impl From<&Statement> for Scope {
     }
 }
 
-/// Which payments count.
-#[derive(Clone, Copy)]
-enum Moment {
-    /// Those that are posted now. One that was taken back is not, and one that is pending may still fail.
-    Now,
-    /// Those that were posted by then, also when they were taken back since. A payment says when somebody has changed it
-    /// last, and nothing else says when it was taken back: release 0.5.0 wrote down no counterpart.
-    Then(Instant),
-}
-
 /// Whose money an allocation is about.
 #[derive(Clone, Copy, PartialEq)]
 enum Payer {
@@ -263,12 +255,13 @@ struct Ledger {
 }
 
 impl Ledger {
-    /// The ledger of a statement about this, from these charges.
+    /// The ledger of a statement about this, from these charges and the payments that are posted. One that was taken back
+    /// is not, and one that is pending may still fail. By an earlier moment those count that were posted then.
     async fn of(
         caller: &mut Caller,
         scope: &Scope,
         charges: Vec<ChargeItem>,
-        paid: Moment,
+        by_then: Option<&Past>,
     ) -> Result<Self, Problem> {
         let theirs = Filter::default().is("patientId", scope.patient);
         let visits = scope.visits(charges);
@@ -301,21 +294,20 @@ impl Ledger {
             let these = Filter::default()
                 .is_one_of("source", sources)
                 .starts_with("currency", &scope.currency);
-            let towards = match paid {
-                Moment::Now => {
+            let towards = towards.clone();
+            let towards = match by_then {
+                None => {
                     let posted = these.is("status", PaymentStatus::Posted);
-                    towards.clone().whose::<Payment>("paymentId", posted)
+                    towards.whose::<Payment>("paymentId", posted)
                 }
-                Moment::Then(then) => {
+                Some(past) => {
                     let still_there = Filter::default().is("status", PaymentStatus::Posted);
-                    let changed_since =
-                        Filter::default().within("updatedAt", Some(then), None::<Instant>);
+                    let was_there = Filter::default().is_one_of("id", &past.payments);
                     let posted = these
-                        .within("postedAt", None::<Instant>, Some(then))
-                        .either([still_there, changed_since]);
-                    let entered = towards
-                        .clone()
-                        .within("createdAt", None::<Instant>, Some(then));
+                        .within("postedAt", None::<Instant>, Some(past.then))
+                        .either([still_there, was_there]);
+                    // What was taken back since has a counterpart, and that is newer.
+                    let entered = towards.within("createdAt", None::<Instant>, Some(past.then));
                     entered.whose::<Payment>("paymentId", posted)
                 }
             };

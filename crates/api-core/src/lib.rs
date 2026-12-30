@@ -161,7 +161,7 @@ mod turns;
 pub use answer::{Answer, Created, Either, Json, NoContent, content};
 // Whoever answers with a stream or reads a header takes these from here, so that there is one version.
 pub use axum::{self, http::Method, response::Response};
-pub use caller::{AuditLog, Caller, EveryChart, Held, Purpose};
+pub use caller::{AuditLog, Caller, EveryChart, Held, Moved, Purpose};
 pub use day::{day_in, time_zone};
 pub use demo::{DEMO_FACILITY, DEMO_PATIENT, DEMO_STAFF, DemoPerson, DemoTokens};
 pub use input::{

@@ -1630,6 +1630,7 @@ version = "0.5.0"
 dependencies = [
  "jiff",
  "openrunic-api-claims",
+ "openrunic-api-clinical",
  "openrunic-api-core",
  "openrunic-collections",
  "openrunic-database",

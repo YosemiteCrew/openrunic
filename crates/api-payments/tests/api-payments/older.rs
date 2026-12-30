@@ -1,11 +1,14 @@
 //! Statements that do not say what they asked for: those of an earlier release, and those that somebody has recorded
 //! without a look into the account of the patient. It is worked out from what had been entered by then.
 
+use std::time::Duration;
+
 use jiff::SignedDuration;
 use openrunic_api_core::{PaymentAnswer, testing::Demo};
 use openrunic_api_payments::{path, statements::StatementAnswer};
 use openrunic_database::{
     Filter,
+    audit::Entry,
     tables::{
         clinical::Encounter,
         financial::{ChargeItem, ClaimStatusHistory, Payment, PaymentAllocation, Statement},
@@ -14,14 +17,15 @@ use openrunic_database::{
 };
 use openrunic_schema::Instant;
 use serde_json::{Value, json};
+use tokio::time::sleep;
 use uuid::Uuid;
 
 use crate::{
     bills::{
         CHARGE, CLAIM, a_day_with, another, both_charges, charged_late, figures, gets_back,
         has_price, is_changed, is_claimed, is_corrected, is_decided, is_generated, is_given_up,
-        is_gone, is_recorded, is_reminded, is_restored, is_voided, made_before, one_of_each, pays,
-        pays_apart, says,
+        is_gone, is_recorded, is_reminded, is_restored, is_reworded, is_voided, made_before,
+        one_of_each, pays, pays_apart, says,
     },
     parts::takes,
     support::{
@@ -48,11 +52,21 @@ async fn is_from(demo: &Demo, payment: Uuid, days: i64) {
     alter::<PaymentAllocation>(demo, &parts, json!({ "createdAt": then })).await;
 }
 
-/// Takes a payment back without a word to any bill. An earlier release writes down no counterpart of it.
+/// Takes a payment back without a word to any bill. An earlier release writes down that it is back, and no counterpart of it.
 async fn is_taken_back(demo: &Demo, payment: Uuid, is_earlier_release: bool) {
     if is_earlier_release {
         let this = Filter::default().is("id", payment);
         alter::<Payment>(demo, &this, json!({ "status": "REFUNDED" })).await;
+        let was = json!({ "fields": ["status"], "statusFrom": "POSTED", "statusTo": "REFUNDED" });
+        let entry = json!({
+            "actorType": "user", "actorId": "biller-a", "action": "payment.updated",
+            "targetType": "Payment", "targetId": payment, "breakglass": false, "outcome": "success",
+            "patientId": row::<Payment>(demo, payment).await.patient_id, "metadata": was,
+        });
+        let entry: Entry = serde_json::from_value(entry).unwrap();
+        let practice = demo.open().await.unwrap();
+        practice.record([&entry]).await.unwrap();
+        practice.commit().await.unwrap();
     } else {
         let address = path::refund_payment(payment);
         let answer = demo.signed_in_as("biller").post(&address, &json!({})).await;
@@ -242,33 +256,73 @@ async fn what_an_older_bill_asked_for_is_known_from_any_payment_on() {
     assert_eq!(figures(&demo, &bill).await, (2_500, 2_500));
 }
 
+/// A bill that an earlier release has drafted and generated, which says this. Something happens before it is a `DRAFT`, before it is
+/// `GENERATED`, or after that.
+async fn made_after(
+    demo: &Demo,
+    like: &Statement,
+    told: i32,
+    before: &str,
+    it_happens: impl AsyncFn(),
+) -> Statement {
+    if before == "DRAFT" {
+        it_happens().await;
+    }
+    let draft = json!({ "status": "DRAFT", "lastNoticeAt": null });
+    let bill = made_before(demo, like, draft).await;
+    if before == "GENERATED" {
+        it_happens().await;
+    }
+    let now = Instant::now();
+    let said = json!({
+        "status": "GENERATED", "generatedAt": now, "updatedAt": now, "balanceCents": told,
+    });
+    alter::<Statement>(demo, &Filter::default().is("id", bill.id), said).await;
+    sleep(Duration::from_millis(2)).await;
+    if before.is_empty() {
+        it_happens().await;
+    }
+    bill
+}
+
 /// A service is taken off after an earlier release has made the bill. The bill was about it, so it comes off with the next
 /// payment, and it is on it again once somebody restores it. One that was gone before the bill was made is new to them then, so
-/// what they pay for it is off nothing that the bill asks for.
+/// what they pay for it is off nothing that the bill asks for, also when there was a draft of the bill with it. That somebody has
+/// corrected a word of it since says nothing about when it was voided.
 #[tokio::test]
 async fn an_older_bill_was_about_what_was_voided_since() {
-    for (told, is_gone_before) in [(7_500, false), (5_300, true)] {
+    for (told, goes_before_it_is, is_paid_first) in [
+        (7_500, "", true),
+        (7_500, "", false),
+        (5_300, "DRAFT", true),
+        (5_300, "DRAFT", false),
+        (5_300, "GENERATED", true),
+        (5_300, "GENERATED", false),
+    ] {
+        let is_gone_before = !goes_before_it_is.is_empty();
         let demo = clinic_day().await;
         let like = owed(&demo, 7_500).await;
         let [stays, goes] = both_charges(&demo, &like).await;
-        is_voided(&demo, goes).await;
-        if is_gone_before {
-            let since = json!({ "updatedAt": days_ago(8) });
-            is_changed(&demo, goes, since).await;
-        }
-        let bill = made(&demo, &like, 7, json!({ "balanceCents": told })).await;
+        let is_gone = async || is_voided(&demo, goes).await;
+        let bill = made_after(&demo, &like, told, goes_before_it_is, is_gone).await;
+        is_reworded(&demo, &openrunic_api_claims::path::charge(goes), "display").await;
         assert_eq!(figures(&demo, &bill).await, (told, 5_300));
-        pays(&demo, &bill, CHARGE, &[(stays, 300)]).await;
-        assert_eq!(figures(&demo, &bill).await, (5_000, 5_000));
+        let left = if is_paid_first { 5_000 } else { 5_300 };
+        if is_paid_first {
+            pays(&demo, &bill, CHARGE, &[(stays, 300)]).await;
+            assert_eq!(figures(&demo, &bill).await, (left, 5_000));
+        }
         is_restored(&demo, goes).await;
-        let says = if is_gone_before { 5_000 } else { 7_200 };
-        assert_eq!(figures(&demo, &bill).await, (says, 7_200));
+        let says = if is_gone_before { left } else { left + 2_200 };
+        let open = i64::from(left);
+        assert_eq!(figures(&demo, &bill).await, (says, open + 2_200));
         pays(&demo, &bill, CHARGE, &[(goes, 2_200)]).await;
-        assert_eq!(figures(&demo, &bill).await, (5_000, 5_000));
+        assert_eq!(figures(&demo, &bill).await, (left, open));
     }
 }
 
-/// The same about a whole visit that was cancelled, and takes place after all.
+/// The same about a whole visit that was cancelled, and takes place after all. In between somebody corrects a word of it, and
+/// says that it was a mistake: when it was gone counts, and not what they say about it later.
 #[tokio::test]
 async fn an_older_bill_was_about_what_was_cancelled_since() {
     for (told, is_gone_before) in [(5_000, false), (3_000, true)] {
@@ -288,6 +342,9 @@ async fn an_older_bill_was_about_what_was_cancelled_since() {
         if !is_gone_before {
             is_gone(&demo, visit.id, "CANCELLED").await;
         }
+        let address = openrunic_api_clinical::path::encounter(visit.id);
+        is_reworded(&demo, &address, "reasonText").await;
+        is_gone(&demo, visit.id, "ENTERED_IN_ERROR").await;
         pays(&demo, &bill, CHARGE, &[(stays, 300)]).await;
         assert_eq!(figures(&demo, &bill).await, (2_700, 2_700));
         alter::<Encounter>(&demo, &this, json!({ "status": visit.status })).await;
@@ -296,6 +353,31 @@ async fn an_older_bill_was_about_what_was_cancelled_since() {
         assert_eq!(figures(&demo, &bill).await, (left, 4_600));
         pays(&demo, &bill, CHARGE, &[(goes, 2_000)]).await;
         assert_eq!(figures(&demo, &bill).await, (2_600, 2_600));
+    }
+}
+
+/// Somebody gets their money back after an earlier release has made the bill, so they owe it again. What they had back before
+/// that had paid for nothing by then, also when somebody corrects the note of that payment later, and also when there was a draft
+/// of the bill from before they had it back.
+#[tokio::test]
+async fn what_was_given_back_before_an_older_bill_had_paid_for_nothing() {
+    for (told, is_back_before_it_is, by_an_earlier_release) in [
+        (2_000, "", true),
+        (2_000, "", false),
+        (3_000, "DRAFT", true),
+        (3_000, "DRAFT", false),
+        (3_000, "GENERATED", true),
+        (3_000, "GENERATED", false),
+    ] {
+        let demo = clinic_day().await;
+        let (like, [service]) = a_day_with(&demo, "2026-01-10", [3_000]).await;
+        let first = pays(&demo, &like, CHARGE, &[(service, 1_000)]).await;
+        let is_back = async || is_taken_back(&demo, first, by_an_earlier_release).await;
+        let bill = made_after(&demo, &like, told, is_back_before_it_is, is_back).await;
+        is_reworded(&demo, &path::payment(first), "note").await;
+        pays_apart(&demo, &bill, CHARGE, service, 500).await;
+        pays(&demo, &bill, CHARGE, &[(service, 1_500)]).await;
+        assert_eq!(figures(&demo, &bill).await, (1_000, 1_000));
     }
 }
 
@@ -579,11 +661,9 @@ async fn an_older_bill_did_not_count_what_had_been_taken_back_before_it() {
     let (like, charge) = twenty_five_dollars(&demo).await;
     let gone = pays_apart(&demo, &like, CHARGE, charge, 300).await;
     is_taken_back(&demo, gone, true).await;
-    is_from(&demo, gone, 6).await;
-    let bill = made(&demo, &like, 5, json!({})).await;
+    let bill = made_before(&demo, &like, json!({})).await;
     // Nobody took this off the bill, so it cannot be about what was paid until now.
-    let since = pays_apart(&demo, &like, CHARGE, charge, 100).await;
-    is_from(&demo, since, 4).await;
+    pays_apart(&demo, &like, CHARGE, charge, 100).await;
     pays(&demo, &bill, CHARGE, &[(charge, 500)]).await;
     assert_eq!(figures(&demo, &bill).await, (1_900, 1_900));
 }

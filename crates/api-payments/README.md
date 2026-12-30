@@ -94,8 +94,8 @@ let found: Page<StatementAnswer> = /* what the server answers to GET address */;
 - **A balance can say more than the visits in its period come to.** When that is just what was still open from
   before the first day, the statement is about those visits as well. When it is the copay of a claim that waits for
   its insurer, as the patient's coverage has it, that is a part of what the claim leaves to them in the end. What
-  anything else is for is not known here, such as a debt from another program. That stays in the balance until
-  somebody corrects it.
+  they had paid too much for another visit can be off that as well. What anything else is for is not known here,
+  such as a debt from another program. That stays in the balance until somebody corrects it.
 - **A balance can say less.** Then the patient was let off the rest. What comes off the visits after that, such as
   with the decision of an insurer, was a part of it, as far as it goes.
 - **Whoever says the balance that a statement has already says nothing new about what it is for,** and neither
@@ -103,7 +103,9 @@ let found: Page<StatementAnswer> = /* what the server answers to GET address */;
   and what is there now explains the balance as well as the old did, it asks for what is there now. So a wrong code
   can be corrected before a draft goes out. Either way what was voided or cost nothing by then is no part of it any
   more, as far as the balance can be explained without it, and what was paid for that has paid for the rest of the
-  visit. When it is restored or costs something again after that, it waits for the next statement.
+  visit. When it is restored or costs something again after that, it waits for the next statement. But when the
+  balance still has everything in it that has come off since, because no payment has brought it up to date, the
+  patient is told about all of that once more. So it is asked for again when the mistake is corrected.
 - **A charge is the service that the patient was told about, and no other one takes its place.** One that was voided by
   mistake and is restored is on the statement as before, and what was paid for it is for it again. One whose code or
   price was wrong is corrected in place, with `PATCH`, and counts up to what they were told. Every other charge is
@@ -124,7 +126,9 @@ let found: Page<StatementAnswer> = /* what the server answers to GET address */;
   oldest visits ask first, and that part is paid last.
 - **A statement from before 0.6.0 does not say what it asked for,** and neither does one that was recorded by
   somebody who may not open the account of the patient. That is worked out from what had been entered and paid by the
-  time its balance was said. A charge that was voided since was on it, and so was a visit that was cancelled since. The
+  time its balance was said. A charge that was voided since was on it, and so was a visit that was cancelled since.
+  The audit trail says which these are, because when a row was changed last says nothing about what was changed. What
+  another program has voided in the database by itself is not in the trail, so that stays in the balance as well. The
   next reminder keeps what it finds, and so does a payment with `settles` for one of its visits. One for anything else
   does only when that explains the balance: otherwise something can be wrong for the moment, and come back. Nobody can
   tell any more what got another price since or was moved to another day. So that stays in the balance until somebody

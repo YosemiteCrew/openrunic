@@ -11,6 +11,7 @@ use openrunic_database::{
 };
 use serde_json::json;
 use tokio::time::sleep;
+use uuid::Uuid;
 
 use crate::{
     bills::{
@@ -53,7 +54,9 @@ async fn another_service_does_not_take_the_place_of_one_that_is_gone() {
                 is_voided(&demo, goes).await;
             }
             let late = also_done(&demo, goes, 3_000, service.clone()).await;
-            is_voided(&demo, goes).await;
+            if comes_first {
+                is_voided(&demo, goes).await;
+            }
             assert_eq!(figures(&demo, &bill).await, (7_500, 8_300));
 
             let first = pays(&demo, &bill, CHARGE, &[(stays, 300)]).await;
@@ -419,6 +422,65 @@ async fn a_service_that_is_restored_after_a_reminder_waits_for_the_next_bill() {
     }
 }
 
+/// They have paid for something that came in late. That is gone, so it has paid for the rest, and a payment has brought the bill up
+/// to date with it. Then a service is gone by mistake, and a reminder asks for all that is left. So the service is on it again
+/// when it is restored.
+#[tokio::test]
+async fn a_reminder_that_asks_for_all_that_is_left_is_about_all_of_that() {
+    let demo = clinic_day().await;
+    let (about, [stays, goes]) = a_day_with(&demo, DAY, [5_300, 2_200]).await;
+    let is_due = json!({ "dunningCycle": 1, "lastNoticeAt": days_ago(90) });
+    let bill = another(&demo, &about, 7_500, is_due).await;
+    let late = charged_late(&demo, stays, 1_000).await;
+    pays(&demo, &bill, CHARGE, &[(late, 1_000)]).await;
+    is_voided(&demo, late).await;
+    pays(&demo, &bill, CHARGE, &[(stays, 500)]).await;
+    assert_eq!(figures(&demo, &bill).await, (6_000, 6_000));
+
+    is_voided(&demo, goes).await;
+    is_reminded(&demo, &bill, json!({})).await;
+    is_restored(&demo, goes).await;
+    pays(&demo, &bill, CHARGE, &[(stays, 3_800)]).await;
+    assert_eq!(figures(&demo, &bill).await, (2_200, 2_200));
+}
+
+/// Something on a bill is gone or costs less by mistake. Nobody pays, and a reminder asks for all of it once more. So all of it is
+/// on the bill when the mistake is corrected, as it is without the reminder. The bill may have let them off 5 dollars.
+#[tokio::test]
+async fn a_reminder_that_asks_for_all_of_it_is_about_all_of_it() {
+    for how in ["voided", "priced", "decided"] {
+        for (is_reminded_of_it, let_off) in [(false, 0), (true, 0), (true, 500)] {
+            let demo = clinic_day().await;
+            let (about, [stays, wrong]) = a_day_with(&demo, DAY, [5_300, 2_200]).await;
+            let claim = if how == "decided" {
+                is_claimed(&demo, &[wrong]).await
+            } else {
+                Uuid::nil()
+            };
+            let costs = async |cents: i32| match (how, cents) {
+                ("voided", 200) => is_voided(&demo, wrong).await,
+                ("voided", _) => is_restored(&demo, wrong).await,
+                ("priced", _) => has_price(&demo, wrong, cents).await,
+                _ => is_decided(&demo, claim, cents).await,
+            };
+            if how == "decided" {
+                costs(2_200).await;
+            }
+            let is_due = json!({ "dunningCycle": 1, "lastNoticeAt": days_ago(90) });
+            let bill = another(&demo, &about, 7_500 - let_off, is_due).await;
+            costs(200).await;
+            if is_reminded_of_it {
+                is_reminded(&demo, &bill, json!({})).await;
+            }
+            costs(2_200).await;
+            assert_eq!(figures(&demo, &bill).await, (7_500 - let_off, 7_500));
+            pays(&demo, &bill, CHARGE, &[(stays, 5_300)]).await;
+            let left = (2_200 - let_off, 2_200);
+            assert_eq!(figures(&demo, &bill).await, left, "{how} {let_off}");
+        }
+    }
+}
+
 /// A service is gone by mistake when a reminder goes out, and something else is not as they were told either. The reminder is not
 /// about that service all the same. So it waits for the next bill when it is restored, and whoever pays what the reminder says
 /// has settled it.
@@ -426,19 +488,53 @@ async fn a_service_that_is_restored_after_a_reminder_waits_for_the_next_bill() {
 async fn a_reminder_is_not_about_what_is_gone_whatever_else_has_changed() {
     let is_due = json!({ "dunningCycle": 1, "lastNoticeAt": days_ago(90) });
 
-    // The other service costs a dollar less by now.
-    let demo = clinic_day().await;
-    let like = owed(&demo, 7_500).await;
-    let bill = another(&demo, &like, 7_500, is_due.clone()).await;
-    let [stays, goes] = both_charges(&demo, &bill).await;
-    is_voided(&demo, goes).await;
-    pays(&demo, &bill, CHARGE, &[(stays, 300)]).await;
-    has_price(&demo, stays, 7_700).await;
-    is_reminded(&demo, &bill, json!({})).await;
-    is_restored(&demo, goes).await;
-    assert_eq!(figures(&demo, &bill).await, (5_000, 7_100));
-    takes(&demo, &bill, 5_000).await;
-    assert_eq!(figures(&demo, &bill).await, (0, 2_100));
+    // The other service costs half a dollar less by now. The one with the mistake was 22 dollars, less what the practice had given up
+    // of it before the bill.
+    for (how, given_up, by_mistake) in [
+        ("voided", 0, 0),
+        ("priced", 0, 200),
+        ("priced", 300, 2_100),
+        ("decided", 0, 200),
+        ("decided", 300, 2_100),
+    ] {
+        let demo = clinic_day().await;
+        let (about, [stays, goes]) = a_day_with(&demo, DAY, [5_300, 2_200]).await;
+        let (what, id) = if how == "decided" {
+            let claim = is_claimed(&demo, &[goes]).await;
+            is_decided(&demo, claim, 2_200).await;
+            (CLAIM, claim)
+        } else {
+            (CHARGE, goes)
+        };
+        if given_up > 0 {
+            is_given_up(&demo, &about, what, id, given_up).await;
+        }
+        let bill = another(&demo, &about, 7_500 - given_up, is_due.clone()).await;
+        match how {
+            "voided" => is_voided(&demo, goes).await,
+            "priced" => has_price(&demo, goes, by_mistake).await,
+            _ => is_decided(&demo, id, by_mistake).await,
+        }
+        pays(&demo, &bill, CHARGE, &[(stays, 300)]).await;
+        let left = 5_000 + by_mistake - given_up;
+        assert_eq!(says(&demo, bill.id).await, left, "{how} {given_up}");
+        has_price(&demo, stays, 5_250).await;
+        is_reminded(&demo, &bill, json!({})).await;
+        match how {
+            "voided" => is_restored(&demo, goes).await,
+            "priced" => has_price(&demo, goes, 2_200).await,
+            _ => is_decided(&demo, id, 2_200).await,
+        }
+        let open = 4_950 + 2_200 - i64::from(given_up);
+        assert_eq!(
+            figures(&demo, &bill).await,
+            (left, open),
+            "{how} {given_up}"
+        );
+        takes(&demo, &bill, left).await;
+        let rest = open - i64::from(left);
+        assert_eq!(figures(&demo, &bill).await, (0, rest), "{how} {given_up}");
+    }
 
     // They had paid half of it, and another service has come in late on one of the two days. What they had paid is there for that
     // one when it is on the same day, and is off the bill when it is not. The bill may have let them off 3 dollars.
@@ -600,6 +696,7 @@ async fn whoever_changes_a_balance_has_not_read_the_whole_account() {
     has_price(&demo, goes, 2_300).await;
     assert_eq!(news().await, ["ChargeItem"]);
     is_voided(&demo, goes).await;
+    assert_eq!(news().await, ["ChargeItem"]);
     is_restored(&demo, goes).await;
     assert_eq!(news().await, ["ChargeItem"]);
     gets_back(&demo, paid, path::refund_payment).await;

@@ -23,6 +23,7 @@ uuid = { workspace = true, features = ["serde"] }
 [dev-dependencies]
 jiff.workspace = true
 openrunic-api-claims.workspace = true
+openrunic-api-clinical.workspace = true
 openrunic-api-core = { workspace = true, features = ["testing"] }
 openrunic-database = { workspace = true, features = ["testing"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

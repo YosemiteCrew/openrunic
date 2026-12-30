@@ -202,6 +202,7 @@ pub struct AppointmentQuery {
 | Whether a closed site has more of them    | `caller.leaves_out::<T>(&filter)`                                |
 | What somebody owes, at whichever site     | `caller.across_sites::<T>(&filter, &order)`                      |
 | What nobody is shown, only worked with    | `caller.unseen()`, then any of these: it is not noted as read    |
+| What status they had at an earlier moment | `caller.moves::<T, _>(patient, after)`, from the audit trail     |
 | What belongs to them: lines of a claim    | `caller.parts(&claims, &order)`                                  |
 | One page of that: the addenda of a note   | `caller.page_of_parts(&note, &order, paging)`                    |
 | Those whose own patient is not closed     | `caller.open_parts::<_, T, Claim>(&remittance, column, &order)`  |

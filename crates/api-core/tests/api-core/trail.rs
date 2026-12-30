@@ -13,6 +13,7 @@ use openrunic_database::{
         practice::Facility,
         records::AuditEvent,
         registration::{Document, Patient},
+        scheduling::Appointment,
     },
     testing,
 };
@@ -68,6 +69,86 @@ async fn counted(caller: &mut Caller, Id(id): Id) -> Result<Json<usize>, Problem
     };
     caller.read::<Patient>(shown.patient_id).await?;
     Ok(Json(every.len()))
+}
+
+/// What the visits of a patient were before each of their moves, and before those after the first one.
+async fn moved(caller: &mut Caller, Id(patient): Id) -> Result<Json<Value>, Problem> {
+    let mut after = "2026-01-01T00:00:00.000Z"
+        .parse()
+        .map_err(Problem::internal)?;
+    let mut told = Vec::new();
+    for _ in 0..2 {
+        let moves = caller.moves::<Encounter, Value>(patient, after).await?;
+        after = moves.first().map_or(after, |moved| moved.at);
+        let moves = moves.into_iter().map(|moved| (moved.id, moved.from));
+        told.push(moves.collect::<Vec<_>>());
+    }
+    Ok(Json(json!(told)))
+}
+
+/// A visit that was planned begins and ends, and somebody corrects the reason for it in between. That is no move, and neither
+/// is anything that happens to another table or to somebody else.
+#[tokio::test]
+async fn the_trail_says_what_status_something_had_before() {
+    let moves = Route::unlisted(Method::GET, "/moved/{id}", signed_in(moved));
+    let mut routes = over::<Encounter>();
+    routes.extend(over::<Appointment>());
+    routes.push(moves);
+    let demo = Demo::new(routes).await.unwrap();
+    let [patient, other] = known(&demo).await;
+    let clinician = demo.signed_in_as("clinician");
+    let mut visits = Vec::new();
+    for whose in [patient, other] {
+        let theirs = Filter::default().is("patientId", whose);
+        visits.push(demo.rows::<Encounter>(&theirs).await.unwrap()[0].id);
+    }
+    let booking = Somewhere::of(&demo).await.booking(Some(patient));
+    let booking = demo.insert::<Appointment>(&booking).await.unwrap().id;
+    for (address, change) in [
+        (
+            one::<Encounter>(visits[0]),
+            json!({ "reasonText": "A cough" }),
+        ),
+        (
+            one::<Encounter>(visits[0]),
+            json!({ "status": "IN_PROGRESS" }),
+        ),
+        (one::<Appointment>(booking), json!({ "status": "ARRIVED" })),
+        (
+            one::<Encounter>(visits[1]),
+            json!({ "status": "CANCELLED" }),
+        ),
+        (
+            one::<Encounter>(visits[0]),
+            json!({ "reasonText": "A cold" }),
+        ),
+        (
+            one::<Encounter>(visits[0]),
+            json!({ "status": "COMPLETED" }),
+        ),
+    ] {
+        let answer = clinician.patch(&address, &change).await;
+        assert_eq!(answer.status, 200, "{answer}");
+    }
+
+    let before = demo.trail().await.unwrap().len();
+    let address = format!("/moved/{patient}");
+    let answer = clinician.get(&address).await;
+    assert_eq!(
+        answer.json::<Value>().unwrap(),
+        json!([
+            [[visits[0], "PLANNED"], [visits[0], "IN_PROGRESS"]],
+            [[visits[0], "IN_PROGRESS"]],
+        ])
+    );
+    // They have opened the chart, and have not seen an entry of the trail.
+    assert_eq!(actions(&trail_since(&demo, before).await), ["chart.access"]);
+
+    let practice = demo.open().await.unwrap();
+    let stranger = newcomer(&practice).await;
+    practice.commit().await.unwrap();
+    let refused = clinician.get(&format!("/moved/{stranger}")).await;
+    assert_eq!(refused.status, 404, "{refused}");
 }
 
 /// They were read for a number, and nobody has seen them. Opening the charts they are in is written down all the same.

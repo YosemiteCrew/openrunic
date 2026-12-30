@@ -27,7 +27,10 @@ use openrunic_schema::Instant;
 use serde_json::json;
 use uuid::Uuid;
 
-use super::{BY_DAY, Claims, Ledger, Moment, OpenPart, Payer, Scope, Share, StatementLineAnswer};
+use super::{
+    BY_DAY, Claims, Ledger, OpenPart, Payer, Scope, Share, StatementLineAnswer,
+    past::{Moves, Past},
+};
 
 /// The states in which a statement asks for money, or will once it is generated.
 const ASKS: [StatementStatus; 3] = [
@@ -72,8 +75,10 @@ const fn unexplained(asked: &Asked) -> i64 {
 ///
 /// It goes on asking for what is still there of that, as long as that explains the balance, whatever has come in since. When it
 /// does not, but the visits come to the same balance again, the patient is told about what is on them now. A service can have
-/// been entered again under another code before the statement goes out. When neither explains it, something costs less by now or
-/// was paid without a word to the statement, and what is still there comes to the same as all that was asked for before.
+/// been entered again under another code before the statement goes out. When neither explains it, the balance can have
+/// everything in it that has come off since, because no payment has brought it up to date. So the patient is told about all of
+/// that once more. Otherwise something costs less by now or was paid without a word to the statement, and what is still there
+/// comes to the same as all that was asked for before.
 pub(crate) async fn told_again(
     caller: &mut Caller,
     scope: Scope,
@@ -102,7 +107,9 @@ pub(crate) async fn told_again(
         if rest(&now) == rest(&before) {
             now
         } else {
-            that_leaves(ledger.left(&before)).unwrap_or(before)
+            let still = that_leaves(ledger.left(&before));
+            let has_it_all = balance >= ledger.with_all_told(&before).left(&before);
+            still.filter(|_| !has_it_all).unwrap_or(before)
         }
     };
     Ok((statement.asked_for() != Some(&asked)).then_some(asked))
@@ -285,9 +292,9 @@ pub(super) async fn asked_for(
 
 /// What a statement asked for that does not say it, such as one from before 0.6.0.
 ///
-/// This goes by what had been entered at the time: the charges and claims, the state that each claim had, and what had been
-/// paid. A charge that was voided since is among them, and so is a visit that was cancelled. Nobody can tell any more what had
-/// another price then, so whatever the balance says besides that stays in it.
+/// This goes by [how things were](Past) at the time: the charges and claims that had been entered, the state that each had,
+/// and what had been paid. A charge that was voided since is among them, and so is a visit that was cancelled. Nobody can tell
+/// any more what had another price then, so whatever the balance says besides that stays in it.
 ///
 /// The balance may be from the moment when it was generated, or still from the one when it was drafted. Somebody may have
 /// said it with a reminder, or corrected it. No release before 0.6.0 took a payment off it, but another program may have
@@ -299,15 +306,16 @@ async fn asked_before(caller: &mut Caller, statement: &Statement) -> Result<Aske
     let generated = statement.generated_at;
     let said = [Some(generated), Some(drafted), statement.last_notice_at];
     let said = said.into_iter().flatten().chain([statement.updated_at]);
+    let said = said.map(|then| (then, false)).chain([(generated, true)]);
     // One that came from another program can be older than anything that was entered here.
-    let said = said.map(|then| then.max(drafted));
-    let said = said.map(|then| (then, Moment::Then(then)));
-    let said = said.chain([(generated.max(drafted), Moment::Now)]);
+    let moves = Moves::since(caller, statement.patient_id, drafted).await?;
+    let said = said.map(|(then, paid_since)| (moves.until(then.max(drafted)), paid_since));
+    let said: Vec<_> = said.collect();
     let balance = statement.balance_cents.into();
 
     let mut found: Option<Asked> = None;
-    for (then, paid) in said.clone() {
-        let ledger = Ledger::before(caller, &scope, then, paid).await?;
+    for (past, paid_since) in &said {
+        let ledger = Ledger::before(caller, &scope, past, *paid_since).await?;
         let asked = ledger.told(caller, balance).await?;
         if unexplained(&asked) == 0 {
             return Ok(asked);
@@ -318,8 +326,8 @@ async fn asked_before(caller: &mut Caller, statement: &Statement) -> Result<Aske
         }
     }
     if let Some(always) = scope.always() {
-        for (then, paid) in said {
-            let mut ledger = Ledger::before(caller, &always, then, paid).await?;
+        for (past, paid_since) in &said {
+            let mut ledger = Ledger::before(caller, &always, past, *paid_since).await?;
             ledger.leaves_out_settled(&scope);
             let asked = ledger.told(caller, balance).await?;
             if unexplained(&asked) == 0 {
@@ -601,34 +609,54 @@ impl Ledger {
     /// owes that much less then.
     async fn whole(caller: &mut Caller, scope: &Scope) -> Result<Self, Problem> {
         let charges = caller.across_sites(&scope.charges(None), &BY_DAY).await?;
-        Self::of(caller, scope, charges, Moment::Now).await
+        Self::of(caller, scope, charges, None).await
     }
 
-    /// The same as it was at this moment, as far as anything still says that.
+    /// The same as it was at this moment, as far as anything still says that. It can be with everything that was paid since.
     async fn before(
         caller: &mut Caller,
         scope: &Scope,
-        then: Instant,
-        paid: Moment,
+        past: &Past,
+        paid_since: bool,
     ) -> Result<Self, Problem> {
-        let charges = caller
-            .across_sites(&scope.charges(Some(then)), &BY_DAY)
-            .await?;
-        let there = charges
-            .into_iter()
-            .filter(|charge: &ChargeItem| charge.created_at <= then);
-        // The last thing that happens to a voided one is that it is voided.
-        let there = there.map(|mut charge| {
-            if charge.status == ChargeItemStatus::Voided && charge.updated_at > then {
-                charge.status = ChargeItemStatus::Open;
-            }
-            charge
-        });
-        let mut ledger = Self::of(caller, scope, there.collect(), paid).await?;
+        let charges = scope.charges(Some(past));
+        let charges = past.charges(caller.across_sites(&charges, &BY_DAY).await?);
+        let paid_by_then = (!paid_since).then_some(past);
+        let mut ledger = Self::of(caller, scope, charges, paid_by_then).await?;
         let oldest = [Order::Rising("createdAt")];
         let history = caller.parts(&ledger.claims.all, &oldest).await?;
-        ledger.go_back(then, &history);
+        ledger.go_back(past.then, &history);
         Ok(ledger)
+    }
+
+    /// The same account if everything that a statement asked for were there, and for no less than the patient was told.
+    fn with_all_told(mut self, asked: &Asked) -> Self {
+        let no_less = |cents: &mut i32, told: &AskedForShare| {
+            let told = i32::try_from(told.cents + told.taken_off_cents);
+            *cents = told.unwrap_or_default().max(*cents);
+        };
+        let mut visits = take(&mut self.visits);
+        for ((_, visit), charges) in &mut visits {
+            let Some(then) = asked.visits.get(visit) else {
+                continue;
+            };
+            for charge in charges {
+                if !self.is_new(then, Some(charge.id)) {
+                    charge.status = ChargeItemStatus::Open;
+                }
+                if let Some(told) = then.shares.get(&charge.id) {
+                    no_less(&mut charge.total_price_cents, told);
+                }
+            }
+        }
+        self.visits = visits;
+        for claim in &mut self.claims.all {
+            let then = asked.visits.get(&claim.encounter_id);
+            if let Some(told) = then.and_then(|then| then.shares.get(&claim.id)) {
+                no_less(&mut claim.patient_responsibility_cents, told);
+            }
+        }
+        self
     }
 
     /// Forgets the claims that were made after this moment, and what has become of the others since. What was entered counts
@@ -700,15 +728,14 @@ impl Ledger {
             balance_cents: balance,
             ..Asked::default()
         };
-        let mut open = 0;
         for ((day, visit), charges) in &self.visits {
             let (line, shares) = self.line(*day, *visit, charges);
-            open += line.outstanding_cents.max(0);
             let told = self.told_about(&line, &shares, ahead_is_off);
             asked.visits.insert(*visit, told);
         }
-        // Only the balance says whether what was paid too much for one visit was taken off the others.
-        asked.takes_off_credits = balance < open;
+        // Only the balance says whether what was paid too much for one visit was taken off the others. It is not what they
+        // have paid ahead that makes it less.
+        asked.takes_off_credits = balance < self.left(&asked);
         // Whoever is told that the practice owes them money has something to come from elsewhere. Everybody else who is asked
         // for less than the visits come to was let off the rest.
         if balance >= 0 {
@@ -750,9 +777,13 @@ impl Ledger {
                     then.shares.entry(claim.id).or_insert(copay);
                 }
             }
-            // What they have paid ahead is off it already.
-            if self.left(&with_these) == asked.balance_cents {
-                return Ok(with_these);
+            // What they have paid ahead is off it already. What was paid too much for another visit can be off it as well, which
+            // only shows together with the copay.
+            for takes_off_credits in [asked.takes_off_credits, !asked.takes_off_credits] {
+                with_these.takes_off_credits = takes_off_credits;
+                if self.left(&with_these) == asked.balance_cents {
+                    return Ok(with_these);
+                }
             }
         }
         Ok(asked)

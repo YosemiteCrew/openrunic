@@ -282,6 +282,32 @@ fn a_drawer_the_browser_opens_is_a_dialog_while_it_is_open() {
 }
 
 #[test]
+fn a_button_gets_the_focus_back_that_never_had_it() {
+    // Safari leaves the focus where it was when somebody clicks a button, as this click of a script does.
+    let click = "document.getElementById('menu').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))";
+    let answer = |request: &Request| match request.path() {
+        "/menu" => small_screen(request),
+        _ => Answer::page(
+            "Ask",
+            r#"<button id="menu" command="show-modal" commandfor="ask">Ask</button>
+               <dialog id="ask" data-modal aria-label="Ask"><input id="one" aria-label="Name"></dialog>"#,
+        ),
+    };
+    on(answer, |page, _| {
+        for address in ["/dialog", "/menu"] {
+            page.open(address)?;
+            starts(page)?;
+            holds(page, "document.activeElement === document.body")?;
+            page.evaluate(click)?;
+            has_focus(page, "one")?;
+            page.press_key("Escape")?;
+            has_focus(page, "menu")?;
+        }
+        Ok(())
+    });
+}
+
+#[test]
 fn following_a_link_in_a_menu_closes_the_menu() {
     on(small_screen, |page, _| {
         page.press(&button("Menu"))?;

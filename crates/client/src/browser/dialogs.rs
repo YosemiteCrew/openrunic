@@ -311,6 +311,12 @@ pub fn note_press(event: &MouseEvent, target: &Element) {
 
 /// Says whether a click was one beside a dialog or on a button that opens one.
 pub fn click(event: &MouseEvent, target: &Element) -> bool {
+    // Safari gives the focus to no button that somebody clicks, and it goes back to whatever has it now. A key that
+    // stands for the button leaves it where somebody was writing.
+    let opens = around(target, "button[popovertarget], button[commandfor]");
+    if let Some(button) = opens.filter(|_| event.detail() > 0) {
+        attempt(button.focus());
+    }
     if let Some(button) = around(target, "button[commandfor]") {
         return command(&button);
     }

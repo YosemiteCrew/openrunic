@@ -51,6 +51,30 @@ impl Claims {
         claims
     }
 
+    /// The same claims if these stood and were decided, although they are void. One whose charges are on another claim by now stays
+    /// as it is, or they would count twice.
+    pub(super) fn with_standing(self, is_one: impl Fn(&Claim) -> bool) -> Self {
+        let is_free = |claim: &Claim| {
+            // The one that it was made in the place of, or goes to the next insurer after, is about the same charges.
+            let first = claim.secondary_of_id.map(|first| self.now(first));
+            let before = [claim.prior_claim_id, first];
+            let mut on_others = self.on(Some(claim.id)).filter_map(|it| self.with(it));
+            on_others.all(|other| before.contains(&Some(other)))
+        };
+        let void = self.all.iter().map(|claim| {
+            let is_void = claim.status == ClaimStatus::Void;
+            is_void && is_one(claim) && is_free(claim)
+        });
+        let stands_again: Vec<bool> = void.collect();
+        let Self { mut all, lines, .. } = self;
+        for (claim, stands_again) in all.iter_mut().zip(stands_again) {
+            if stands_again {
+                claim.status = ClaimStatus::Paid;
+            }
+        }
+        Self::new(all, lines)
+    }
+
     /// Whether a claim still says what is owed. It does until it is void or there is another in its
     /// place, also when it is marked for that already.
     pub(super) fn counts(&self, claim: &Claim) -> bool {

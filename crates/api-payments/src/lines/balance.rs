@@ -631,7 +631,7 @@ impl Ledger {
     }
 
     /// The ledger if everything that a statement asked for were there, and for no less than the patient was told. A visit of
-    /// which every charge was voided is there as well.
+    /// which every charge was voided is there as well, and so is a claim that is void.
     async fn with_all_told(
         caller: &mut Caller,
         scope: &Scope,
@@ -665,9 +665,13 @@ impl Ledger {
             }
         }
         ledger.visits = visits;
+        let told = |claim: &Claim| {
+            let then = asked.visits.get(&claim.encounter_id)?;
+            then.shares.get(&claim.id)
+        };
+        ledger.claims = take(&mut ledger.claims).with_standing(|claim| told(claim).is_some());
         for claim in &mut ledger.claims.all {
-            let then = asked.visits.get(&claim.encounter_id);
-            if let Some(told) = then.and_then(|then| then.shares.get(&claim.id)) {
+            if let Some(told) = told(claim) {
                 no_less(&mut claim.patient_responsibility_cents, told);
             }
         }

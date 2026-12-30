@@ -32,7 +32,7 @@ fn long_ago() -> Value {
 }
 
 /// Takes a claim back.
-async fn is_void(demo: &Demo, claim: Uuid) {
+pub async fn is_void(demo: &Demo, claim: Uuid) {
     becomes(demo, claim, json!({ "status": "VOID" })).await;
 }
 

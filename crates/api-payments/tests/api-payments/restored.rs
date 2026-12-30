@@ -1,7 +1,7 @@
 //! A service is taken off a visit after the patient was told what it costs. When it is restored it is the same as before then,
 //! and so is the statement. Everything else that comes in is new to them, also the same service once more.
 
-use std::time::Duration;
+use std::{iter::once, time::Duration};
 
 use openrunic_api_core::testing::Demo;
 use openrunic_api_payments::path;
@@ -19,7 +19,7 @@ use crate::{
         gets_back, has_price, insurer_pays, is_claimed, is_corrected, is_decided, is_from_now,
         is_given_up, is_recorded, is_reminded, is_restored, is_voided, pays, says,
     },
-    own_day::{DAY, has_copay},
+    own_day::{DAY, has_copay, is_void},
     parts::takes,
     support::{
         Step, becomes, clinic_day, days_ago, entries, noted, owed, paid_towards, row,
@@ -665,26 +665,98 @@ async fn whoever_changes_a_service_is_not_in_the_way_of_a_payment_for_it() {
 }
 
 /// They paid too much for the only service of a visit, which is taken off then. The practice says once more how much it owes them,
-/// and gives a part of it back. The bill knows what that was for, so it does not go on saying the same.
+/// and gives that back. The bill knows what that was for, so it does not go on saying the same. Neither does it when it asked for
+/// what a claim had left to them, and that is void as well.
 #[tokio::test]
 async fn a_bill_knows_what_a_credit_was_for_when_nothing_is_left_of_the_visit() {
-    for is_said_again in [false, true] {
-        let demo = clinic_day().await;
-        let (like, [service]) = a_day_with(&demo, DAY, [1_000]).await;
-        is_recorded(&demo, &paid_towards(&like, service, 1_000, &json!({}))).await;
-        let bill = another(&demo, &like, 0, json!({})).await;
-        let too_much = pays(&demo, &bill, CHARGE, &[(service, 200)]).await;
-        is_voided(&demo, service).await;
-        if is_said_again {
-            is_corrected(&demo, &bill, json!({ "balanceCents": -200 })).await;
+    let (corrects, follows) = ("priorClaimId", "secondaryOfId");
+    for links in [
+        None,
+        Some(vec![]),
+        Some(vec![corrects]),
+        Some(vec![follows]),
+        Some(vec![corrects, follows]),
+    ] {
+        for is_said_again in [false, true] {
+            let demo = clinic_day().await;
+            let (like, [service]) = a_day_with(&demo, DAY, [1_000]).await;
+            let mut claims = Vec::new();
+            for link in links.iter().flat_map(|links| once(&"").chain(links)) {
+                let claim = is_claimed(&demo, &[service]).await;
+                if let Some(first) = claims.first() {
+                    becomes(&demo, claim, json!({ *link: first })).await;
+                }
+                is_decided(
+                    &demo,
+                    claim,
+                    600 - 100 * i32::try_from(claims.len()).unwrap(),
+                )
+                .await;
+                claims.push(claim);
+            }
+            let left_by = |claims: usize| match claims {
+                0 => 1_000,
+                these => 700 - 100 * i32::try_from(these).unwrap(),
+            };
+            let asks = left_by(claims.len());
+            let bill = another(&demo, &like, asks, json!({})).await;
+            assert_eq!(figures(&demo, &bill).await, (asks, asks.into()));
+            pays(&demo, &bill, CHARGE, &[(service, asks)]).await;
+            let too_much = pays(&demo, &bill, CHARGE, &[(service, 200)]).await;
+
+            if let Some(last) = claims.pop() {
+                is_void(&demo, last).await;
+            }
+            is_voided(&demo, service).await;
+            if is_said_again {
+                is_corrected(&demo, &bill, json!({ "balanceCents": -200 })).await;
+            }
+            assert_eq!(figures(&demo, &bill).await, (-200, 0), "{links:?}");
+            gets_back(&demo, too_much, path::refund_payment).await;
+            assert_eq!(figures(&demo, &bill).await, (0, 0), "{links:?}");
+            // It was taken off by mistake. What it costs without that claim is more, and nobody has told them that.
+            is_restored(&demo, service).await;
+            let more = i64::from(left_by(claims.len()) - asks);
+            assert_eq!(figures(&demo, &bill).await, (0, more), "{links:?}");
         }
-        assert_eq!(figures(&demo, &bill).await, (-200, 0));
-        gets_back(&demo, too_much, path::refund_payment).await;
-        assert_eq!(figures(&demo, &bill).await, (0, 0));
-        // It was taken off by mistake, so all is as before.
-        is_restored(&demo, service).await;
-        assert_eq!(figures(&demo, &bill).await, (0, 0));
     }
+}
+
+/// A claim is void when a reminder goes out, and what the bill says is not what was told at first. That claim has nothing to do
+/// with it when nobody was told about it, and neither when its service has gone out on another one since. So a service that was
+/// gone by then waits for the next bill.
+#[tokio::test]
+async fn a_reminder_is_about_no_other_claim_that_is_gone() {
+    // The insurer had left nothing to them, and the practice has given up a part of the claim nevertheless.
+    let demo = clinic_day().await;
+    let (like, [service]) = a_day_with(&demo, DAY, [4_500]).await;
+    is_recorded(&demo, &paid_towards(&like, service, 300, &json!({}))).await;
+    let bill = another(&demo, &like, 4_200, json!({})).await;
+    let claim = is_claimed(&demo, &[service]).await;
+    is_decided(&demo, claim, 0).await;
+    is_given_up(&demo, &bill, CLAIM, claim, 100).await;
+    assert_eq!(says(&demo, bill.id).await, -300);
+    is_void(&demo, claim).await;
+    is_voided(&demo, service).await;
+    is_corrected(&demo, &bill, json!({ "balanceCents": -300 })).await;
+    is_restored(&demo, service).await;
+    assert_eq!(figures(&demo, &bill).await, (-300, 4_200));
+
+    // They have paid the whole price of the first service by themselves before that goes to an insurer once more.
+    let demo = clinic_day().await;
+    let (like, [paid, gone]) = a_day_with(&demo, DAY, [4_500, 2_200]).await;
+    let claim = is_claimed(&demo, &[paid]).await;
+    is_decided(&demo, claim, 600).await;
+    let bill = another(&demo, &like, 2_800, json!({})).await;
+    is_voided(&demo, gone).await;
+    is_void(&demo, claim).await;
+    pays(&demo, &bill, CHARGE, &[(paid, 4_500)]).await;
+    is_given_up(&demo, &bill, CHARGE, paid, 300).await;
+    assert_eq!(says(&demo, bill.id).await, -300);
+    is_claimed(&demo, &[paid]).await;
+    is_corrected(&demo, &bill, json!({ "balanceCents": -300 })).await;
+    is_restored(&demo, gone).await;
+    assert_eq!(says(&demo, bill.id).await, -300);
 }
 
 /// What a statement asks for is worked out from the whole account. Nobody is shown that, so nobody is said to have read it.

@@ -31,6 +31,9 @@ mod release;
 mod releases;
 #[cfg(test)]
 #[cfg(unix)]
+mod results;
+#[cfg(test)]
+#[cfg(unix)]
 mod runner;
 #[cfg(test)]
 #[cfg(unix)]

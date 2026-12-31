@@ -303,8 +303,32 @@ fn what_no_workflow_calls_any_more_is_found() {
     let workflow = file("      - run: ci release tags\n      - run: ci installs\n");
     assert_eq!(
         uncalled(&workflow, &["release", "install"]).unwrap(),
-        ["no workflow calls `ci install`"]
+        ["no workflow and no Dockerfile calls `ci install`"]
     );
+}
+
+/// The program is not installed where an image is built, so it is run with cargo there.
+#[test]
+fn a_task_may_be_there_for_the_build_of_an_image() {
+    let image = |step: &str| [("crates/api/Dockerfile".to_owned(), step.to_owned())];
+    let called =
+        "RUN cargo run --locked -p openrunic-ci -- notices target/file \\\n    openrunic-api\n";
+    assert_eq!(
+        uncalled(&image(called), &["notices"]).unwrap(),
+        Vec::<String>::new()
+    );
+    for step in [
+        "# RUN cargo run --locked -p openrunic-ci -- notices target/file\n",
+        "RUN cargo run --locked -p openrunic-ci -- noticeses target/file\n",
+        "RUN cargo run --locked -p openrunic-xtask -- notices target/file\n",
+        "RUN cargo build --locked -p openrunic-ci\nCOPY notices target/file\n",
+    ] {
+        assert_eq!(
+            uncalled(&image(step), &["notices"]).unwrap(),
+            ["no workflow and no Dockerfile calls `ci notices`"],
+            "{step}"
+        );
+    }
 }
 
 #[test]
@@ -335,15 +359,17 @@ fn the_program_of_the_publishing_jobs_is_made_of_nothing_else() {
     }
 }
 
-/// The workflows of a repository that has every gate, as this one is supposed to have them.
+/// The workflows of a repository that has every gate, as this one is supposed to have them, and a Dockerfile that calls
+/// what no workflow does.
 #[test]
 fn a_repository_is_read_as_it_is_staged() {
     let commands = STEPS
         .iter()
         .chain(LEFT_OUT.iter().map(|(command, _)| command));
+    let (last, others) = TASKS.split_last().unwrap();
     let commands: String = commands
         .map(|command| (*command).to_owned())
-        .chain(TASKS.iter().map(|task| format!("ci {}", task.name)))
+        .chain(others.iter().map(|task| format!("ci {}", task.name)))
         .map(|command| format!("      - run: {command}\n"))
         .collect();
     let workflow = format!("{AGGREGATE}{commands}");
@@ -353,6 +379,14 @@ fn a_repository_is_read_as_it_is_staged() {
             "key: xtask-${{ hashFiles('crates/ci/**', 'crates/xtask/**') }}\n",
         )
         .with(".github/workflows/ci.yaml", &workflow)
+        // What else an image is built with is no gate.
+        .with(
+            "crates/api/Dockerfile",
+            format!(
+                "RUN cargo auditable build\nRUN cargo run --locked -p openrunic-ci -- {}\n",
+                last.name
+            ),
+        )
         // Neither of these is a workflow or an action.
         .with(".github/notes.md", "      - run: cargo audit\n")
         .with("elsewhere.yml", "      - run: cargo audit\n");
@@ -366,17 +400,23 @@ fn a_repository_is_read_as_it_is_staged() {
         )
     );
 
-    let made = made.with(
-        ".github/actions/more/action.yml",
-        "      - run: cargo audit\n",
-    );
+    let made = made
+        .with(
+            ".github/actions/more/action.yml",
+            "      - run: cargo audit\n",
+        )
+        .with("crates/api/Dockerfile", "RUN cargo auditable build\n");
     let ran = xtask(made.path(), &["pipelines"], &[]);
     assert_eq!(ran.code, Some(1));
     assert_eq!(
         ran.err,
-        "pipelines: something would go wrong here without anything being red:\n  \
-         .github/actions/more/action.yml runs `cargo audit`, which is no step of `cargo xtask \
-         verify` and has no reason there\n"
+        format!(
+            "pipelines: something would go wrong here without anything being red:\n  \
+             .github/actions/more/action.yml runs `cargo audit`, which is no step of `cargo xtask \
+             verify` and has no reason there\n  \
+             no workflow and no Dockerfile calls `ci {}`\n",
+            last.name
+        )
     );
 
     // Where there is nothing to read, nothing agrees with anything.

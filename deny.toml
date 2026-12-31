@@ -51,8 +51,9 @@ unused-ignored-advisory = "deny"
 allow = [
   # This project's own.
   "AGPL-3.0-only",
-  # Permissive. All they ask for is that their notice stays, and Apache-2.0 also ends its patent
-  # licence for whoever sues over a patent, which version 3 of the GNU licences makes room for.
+  # Permissive. All they ask for is that their notice stays, which `ci notices` sees to in every image.
+  # Apache-2.0 also ends its patent licence for whoever sues over a patent, which version 3 of the GNU
+  # licences makes room for.
   "Apache-2.0",
   "BSD-3-Clause",
   "ISC",

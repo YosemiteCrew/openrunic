@@ -49,7 +49,8 @@ keeps two people from sending one prescription twice.
 | `openrunic-migrate` | 15 MB | one program with every migration in it, and nothing around it |
 
 Measured on arm64. Each program is linked statically and brings along what it
-needs, so there is no language runtime to patch and no package to prune.
+needs, so there is no language runtime to patch and no package to prune. The
+licences of all that is in an image are in its folder `/usr/share/doc/openrunic`.
 `crates/api/Dockerfile` has two targets, `runtime` and `migrate`, and
 `crates/web/Dockerfile` has one.
 

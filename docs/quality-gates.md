@@ -190,6 +190,11 @@ copy. An image is a copy. So once the programs are compiled, `ci notices` collec
 is linked into them, and where one is missing there is no image.
 [`crates/ci/README.md`](../crates/ci/README.md) says what to do then.
 
+A licence that is allowed still asks for something, nearly every one that its text goes along with a
+copy. An image is a copy. So once the programs are compiled, `ci notices` collects the texts of all that
+is linked into them, and where one is missing there is no image.
+[`crates/ci/README.md`](../crates/ci/README.md) says what to do then.
+
 An exception in `deny.toml` is **not** a finding that a licence is compatible or a package safe. It
 records what was checked and why that is enough here, and each has a date.
 

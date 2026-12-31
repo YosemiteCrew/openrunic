@@ -5,12 +5,13 @@
 //!
 //! This is made of the standard library alone, because some of the jobs that build it can publish a release or read a
 //! secret. What it cannot do by itself it asks a program for that the runner has: `gh`, `docker`, `git`, `curl`, `jq`,
-//! `tar` and `sha256sum`.
+//! `tar` and `sha256sum`. One task is for the build of an image, and asks the `cargo` and the `rustc` that are there.
 
 pub mod from_tag;
 pub mod gitleaks;
 pub mod image;
 pub mod install;
+pub mod notices;
 pub mod program;
 pub mod promotion;
 pub mod release;
@@ -63,6 +64,11 @@ pub const TASKS: &[Task] = &[
         name: "traffic",
         about: "Asks how often this repository was cloned and looked at (ask), and keeps the history (keep).",
         run: traffic::run,
+    },
+    Task {
+        name: "notices",
+        about: "Writes the licences of everything that is linked into a program: <file> <package>[@<target>]...",
+        run: notices::run,
     },
 ];
 

@@ -17,19 +17,23 @@ const RUN_AGAIN: u32 = 30;
 /// A file, by its path and by what it says.
 pub type File = (String, String);
 
-/// Looks at every workflow and action as it is staged.
+/// Looks at every workflow and action as it is staged, and at how the images are built.
 pub fn run(root: &Path, _arguments: &[String]) -> Result<(), Failure> {
+    let is_image = |path: &str| path.ends_with("Dockerfile");
     let mut tracked = blobs::tracked(root)?;
     tracked.retain(|file| {
         let is_yaml = file.path.ends_with(".yml") || file.path.ends_with(".yaml");
-        is_yaml && file.path.starts_with(".github/")
+        is_yaml && file.path.starts_with(".github/") || is_image(&file.path)
     });
     let texts = blobs::texts(root, &tracked)?;
-    let files: Vec<File> = tracked
+    let everything: Vec<File> = tracked
         .into_iter()
         .zip(texts)
         .map(|(file, text)| (file.path, text.unwrap_or_default()))
         .collect();
+    // What builds an image is no gate.
+    let mut files = everything.clone();
+    files.retain(|(path, _)| !is_image(path));
     let tasks: Vec<_> = TASKS.iter().map(|task| task.name).collect();
 
     let mut problems = gates(&files, verify::STEPS, verify::LEFT_OUT, &tasks)?;
@@ -37,7 +41,7 @@ pub fn run(root: &Path, _arguments: &[String]) -> Result<(), Failure> {
     problems.extend(artifacts(&files)?);
     problems.extend(kept_program(&files, include_str!("../Cargo.toml")));
     let published: Vec<_> = openrunic_ci::TASKS.iter().map(|task| task.name).collect();
-    problems.extend(uncalled(&files, &published)?);
+    problems.extend(uncalled(&everything, &published)?);
     problems.extend(own_program(include_str!("../../ci/Cargo.toml")));
     if problems.is_empty() {
         println!("pipelines: they agree with each other and with `cargo xtask verify`.");
@@ -206,20 +210,25 @@ pub fn artifacts(files: &[File]) -> Result<Vec<String>, Failure> {
     Ok(problems)
 }
 
-/// What the publishing jobs can do is there for a workflow. A task that none calls any more is one that nobody would
-/// notice breaking.
+/// What the publishing jobs can do is there for a workflow or for the build of an image. A task that none calls any
+/// more is one that nobody would notice breaking.
 pub fn uncalled(files: &[File], tasks: &[&str]) -> Result<Vec<String>, Failure> {
     let mut run = Vec::new();
     for (_, text) in files {
         run.extend(commands(text)?);
     }
     let is_called = |task: &str| {
-        let words = format!("ci {task}");
-        run.iter().any(|command| begins(command, &words))
+        // Where an image is built, the program is not installed.
+        let ways = [
+            format!("ci {task}"),
+            format!("cargo run --locked -p openrunic-ci -- {task}"),
+        ];
+        run.iter()
+            .any(|command| ways.iter().any(|words| begins(command, words)))
     };
     let uncalled = tasks.iter().filter(|task| !is_called(task));
     Ok(uncalled
-        .map(|task| format!("no workflow calls `ci {task}`"))
+        .map(|task| format!("no workflow and no Dockerfile calls `ci {task}`"))
         .collect())
 }
 

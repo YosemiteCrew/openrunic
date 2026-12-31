@@ -48,6 +48,11 @@ COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 RUN cargo auditable build --release --locked -p openrunic-api -p openrunic-database -p openrunic-web
 
+# The licences of every package in those programs, and in the one that runs in the
+# browser.
+RUN cargo run --locked -p openrunic-ci -- notices target/PACKAGE-LICENCES.txt \
+    openrunic-api openrunic-database openrunic-web openrunic-client@wasm32-unknown-unknown
+
 # ---------------------------------------------------------------------------
 # runtime - the program that serves the app, and nothing else.
 #
@@ -60,6 +65,7 @@ RUN cargo auditable build --release --locked -p openrunic-api -p openrunic-datab
 FROM scratch AS runtime
 
 COPY LICENSE THIRD-PARTY-NOTICES.md /usr/share/doc/openrunic/
+COPY --from=build /repo/target/PACKAGE-LICENCES.txt /usr/share/doc/openrunic/
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=build /repo/target/release/openrunic-web /usr/local/bin/
 

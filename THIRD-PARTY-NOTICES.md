@@ -5,9 +5,11 @@ not cover the small amount of third-party reference content the repository redis
 it, which arrives under its own terms and carries its own attribution requirements. This file is
 where those requirements are met.
 
-This file is about content, not about dependencies. The licences of the crates openrunic builds on
-are read from `Cargo.lock` into the SBOM and gated by the supply-chain workflow, and `deny.toml` names
-the ones that are allowed, so nothing here restates them.
+This file is about content, and not about the packages that our programs are compiled from. The texts of
+their licences are in `PACKAGE-LICENCES.txt`, which is beside this file in every image. It is written while
+the image is built, from the sources of what is linked into the programs, and a package without a text ends
+the build. `crates/ci/README.md` says how to have it written for a program that you compile yourself, and
+`deny.toml` names the licences that are allowed.
 
 Two rules keep this file true:
 
@@ -70,6 +72,27 @@ identifiers and names used here are the freely available part of it. The full Rx
 on source vocabularies with restrictions of their own, and no part of that release is redistributed
 in this repository.
 
+## SNOMED CT
+
+**Carried by:** `allergies.rs`, `problems.rs` and `results.rs` in `crates/ccda/src/sections` (one concept in
+each, which C-CDA documents are written with), `crates/database/seed/demo.jsonl` (three answers about
+smoking) and `crates/database/seed/day.jsonl` (the role of somebody in a care team).
+
+These seven concepts stand there with their names, and so do single ones in tests. Everything else is a bare
+identifier, such as those beside the ICD-10-CM codes of the demo problem list. No hierarchy and no release of
+SNOMED CT ships here.
+
+SNOMED CT is licensed by SNOMED International and requires an affiliate licence in most countries. A
+deployment that needs the vocabulary loads its own copy through `crates/terminology`.
+
+## PHQ-9
+
+**Carried by:** `crates/database/seed/day.jsonl` (a form of the demo practice, with the first of the nine
+questions and its four answers).
+
+> Developed by Drs. Robert L. Spitzer, Janet B.W. Williams, Kurt Kroenke and colleagues, with an
+> educational grant from Pfizer Inc. No permission required to reproduce, translate, display or distribute.
+
 ## Unicode CLDR
 
 **Carried by:** `crates/i18n/languages/*/formats.properties` (how numbers, dates, money and lists are
@@ -125,6 +148,24 @@ are under the SIL Open Font License, Version 1.1. The licence of each is beside 
 Copyright (c) Lucide Icons and Contributors, under the ISC licence. Its text is in
 `crates/ui/assets/lucide/ISC-Lucide.txt`, and both apps serve it together with the icons.
 
+## The script that starts the program in the browser
+
+**Carried by:** `crates/client-files`, which has it written while a server is compiled, and both apps serve it.
+
+wasm-bindgen writes this script, and much of what is in it is its own. Copyright (c) 2014 Alex Crichton, under
+the MIT licence or Apache-2.0. Both texts are in `PACKAGE-LICENCES.txt`, below the name `wasm-bindgen`.
+
+## Certificates
+
+**Carried by:** every image, as `/etc/ssl/certs/ca-certificates.crt`. `crates/api/Dockerfile` and
+`crates/web/Dockerfile` copy it from the image that the programs are compiled in.
+
+These are the authorities that Mozilla trusts, as the package `ca-certificates` of Alpine Linux has them. The
+list is under the Mozilla Public License, version 2.0, which is at https://mozilla.org/MPL/2.0/. It is made
+from `certdata.txt`. Mozilla has that at
+https://github.com/mozilla/nss/blob/master/lib/ckfw/builtins/certdata.txt, and Alpine Linux has the one of
+each version of its package at https://gitlab.alpinelinux.org/alpine/ca-certificates.
+
 ## The grammar of CSS
 
 **Carried by:** `crates/xtask/src/css/language.txt` (every property, at-rule and pseudo-class, and what
@@ -137,18 +178,15 @@ of that file.
 
 ## Identifiers referenced but not redistributed
 
-Some vocabularies are named by this codebase without any of their content being shipped. Naming a
-system is not redistributing it, and the distinction is the reason these are listed separately:
+Some vocabularies are named by this codebase, a few of them with single codes, without any list of theirs
+being shipped. Naming a system is not redistributing it, and the distinction is the reason these are listed
+separately:
 
-- **SNOMED CT.** Bare concept identifiers appear as cross-references in demo data
-  (`crates/database/seed/demo.jsonl`) and in tests. No SNOMED CT
-  description, hierarchy or release ships here. SNOMED CT is licensed by SNOMED International and
-  requires an affiliate licence in most countries.
 - **Procedure and service code sets used for billing.** Their canonical system URIs appear as
   column defaults in `crates/database/migrations`, and their names appear in comments and in
   `crates/ccda/src/oids.rs`, `crates/fhir/src/system.rs` and `crates/api-exchange/src/chart_summary.rs`.
-  **No release, subset or descriptor file from any of them is committed, and nothing a deployment runs
-  bills one of their codes**: the demo seed bills invented codes under a system URI on
+  **No release, subset or descriptor file from any of them is committed, and nothing that comes with
+  openrunic bills one of their procedures**: the demo seed bills invented codes under a system URI on
   `example.invalid`, and the comment at the top of `crates/database/src/demo.rs` says why that must not
   be changed back.
 
@@ -159,9 +197,23 @@ system is not redistributing it, and the distinction is the reason these are lis
   distribution. They are listed here rather than asserted out of existence, because a notices file
   that overstates its own cleanliness is worth less than one that does not.
 
+  The programs know a few short ones as well. The fee sheet offers the modifiers 25, 59, 76 and 95, each
+  beside a few words that are not its descriptor (`crates/web-claims/src/charges.rs`), a finding about a claim
+  names 59 (`crates/i18n/languages/*/billing.properties`), and some charges of the demo practice have 25
+  (`crates/database/seed/day.jsonl`). A practice chooses between three codes for a place of service
+  (`crates/web-admin/src/facilities.rs`), which are from the list of the Centers for Medicare and Medicaid
+  Services.
+
+- **The provider taxonomy.** Codes from the list of the National Uniform Claim Committee say what somebody
+  in the demo data is (`crates/database/seed/demo.jsonl` and `crates/database/seed/day.jsonl`), and more of
+  them are in tests. Where a word stands beside one, it is the everyday name of the speciality. The list does
+  not ship here.
+
 - **HL7 and X12.** FHIR canonical URLs, CDA template OIDs and X12 segment and element identifiers
   appear throughout the codecs, because a codec cannot be written without them. No specification
-  text and no implementation guide ships in this repository.
+  text and no implementation guide ships in this repository. Some codes for why a payer paid less are in
+  `crates/agent-tools/src/tools/denials.rs` and `crates/database/seed/*.jsonl`, and the words beside them are
+  ours.
 
 `crates/terminology/README.md` explains the arrangement these last entries follow: the deployer
 supplies the code system release under whatever licence applies to them, the loader verifies it

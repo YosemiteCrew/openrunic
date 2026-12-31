@@ -55,6 +55,12 @@ COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 RUN cargo auditable build --release --locked -p openrunic-api -p openrunic-database -p openrunic-web
 
+# The licences of every package in those programs. Each asks that its text goes
+# along with a copy, and nothing in a program says it. When one has no text there
+# is no image. The last name is what the staff app sends to the browser.
+RUN cargo run --locked -p openrunic-ci -- notices target/PACKAGE-LICENCES.txt \
+    openrunic-api openrunic-database openrunic-web openrunic-client@wasm32-unknown-unknown
+
 # ---------------------------------------------------------------------------
 # migrate - gets the database ready, run once at boot and then gone.
 #
@@ -69,12 +75,14 @@ RUN cargo auditable build --release --locked -p openrunic-api -p openrunic-datab
 #   - The list of certificate authorities, for whoever has to prove who they are:
 #     the database (`sslmode=verify-full`), the provider that signs people in, and
 #     a model that is reached over the network.
-#   - The licence, and the notices of what is in it from others. An image is how
-#     most people get the program, and both have to reach whoever gets it.
+#   - The licence, the notices of what is in it from others, and the licences of the
+#     packages it is compiled from. An image is how most people get the program, and
+#     all three have to reach whoever gets it.
 # ---------------------------------------------------------------------------
 FROM scratch AS migrate
 
 COPY LICENSE THIRD-PARTY-NOTICES.md /usr/share/doc/openrunic/
+COPY --from=build /repo/target/PACKAGE-LICENCES.txt /usr/share/doc/openrunic/
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=build /repo/target/release/openrunic-database /usr/local/bin/
 
@@ -88,6 +96,7 @@ CMD ["migrate"]
 FROM scratch AS runtime
 
 COPY LICENSE THIRD-PARTY-NOTICES.md /usr/share/doc/openrunic/
+COPY --from=build /repo/target/PACKAGE-LICENCES.txt /usr/share/doc/openrunic/
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=build /repo/target/release/openrunic-api /usr/local/bin/
 

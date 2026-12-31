@@ -32,7 +32,8 @@ env:
   VERSION: ${{ inputs.version }}
 
 jobs:
-  # This reads the repository with its own tools. The job that publishes only runs `gh`.
+  # This reads the repository with its own tools. The job that publishes only runs `ci`, which it builds from
+  # our code alone, and through it `gh`.
   check:
     name: Check that it can be released
     runs-on: ubuntu-latest
@@ -47,70 +48,25 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install ci
+        uses: ./.github/actions/ci
+
       - name: It is a version, and this is main
-        env:
-          REF: ${{ github.ref }}
-        run: |
-          if [[ ! $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::'$VERSION' is not a version like 0.6.0."
-            exit 1
-          fi
-          if [[ $REF != refs/heads/main ]]; then
-            echo "::error::This run was started from $REF. A release is only made from main."
-            exit 1
-          fi
+        run: ci release version "$VERSION"
 
       - name: Install Rust
         uses: ./.github/actions/rust
 
-      # Nothing takes the version from a tag. It is what the programs say of themselves, and what the
-      # lists of packages say of them.
       - name: Every crate has this version
-        run: |
-          wrong=$(cargo metadata --no-deps --format-version 1 |
-            jq -r '.packages[] | select(.version != env.VERSION) | "\(.name) is \(.version)"')
-          if [[ -n $wrong ]]; then
-            echo "::error::Not everything is $VERSION. Change it on dev and promote that first."
-            echo "$wrong"
-            exit 1
-          fi
+        run: ci release crates "$VERSION"
 
       - name: The notes are there and say what is missing
-        run: |
-          notes="docs/releases/$VERSION.md"
-          if [[ ! -s $notes ]]; then
-            echo "::error::$notes is not there or is empty. Write it on dev and promote that first."
-            exit 1
-          fi
-          if ! grep -Fxq '## What this release does not do' "$notes"; then
-            echo "::error file=$notes::There is no section '## What this release does not do'."
-            exit 1
-          fi
+        run: ci release notes "$VERSION"
 
-      # Nothing that a release starts makes one of the first two, so their names are enough. The packages are
-      # looked at again from its tags, which are on this commit too. So that a release can be started a second
-      # time, only the run for the push to main counts for them.
       - name: CI, the search for secrets and the look at the packages passed on this commit
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          SHA: ${{ github.sha }}
-        run: |
-          refuse_unless_passed() {
-            if [[ $2 != success ]]; then
-              echo "::error::$1 on $SHA: ${2:-it has not run}. Wait for it, or put it right on dev."
-              exit 1
-            fi
-          }
-          for check in 'CI Required' 'Detect secrets (Gitleaks)'; do
-            said=$(gh api --method GET "repos/$GH_REPO/commits/$SHA/check-runs" -f "check_name=$check" \
-              --jq '[.check_runs[] | .conclusion // "not finished"] | unique | join(", ")')
-            refuse_unless_passed "$check" "$said"
-          done
-          said=$(gh api --method GET "repos/$GH_REPO/actions/workflows/supply-chain.yml/runs" \
-            -f "head_sha=$SHA" -f event=push -f branch=main \
-            --jq '[.workflow_runs[] | .conclusion // "not finished"] | unique | join(", ")')
-          refuse_unless_passed 'Supply Chain' "$said"
+        run: ci release passed
 
   release:
     name: Tag and publish
@@ -120,87 +76,32 @@ jobs:
     permissions:
       contents: write # make the tags and the releases
       actions: write # start the workflows for the images and the lists
+    # Each step below is given the token by itself, so that the one that builds `ci` has none.
     env:
-      GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      SHA: ${{ github.sha }}
     steps:
-      # For the notes. The tags are made through the API and not pushed.
+      # For `ci` and for the notes. The tags are made through the API and not pushed.
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
+      - name: Install ci
+        uses: ./.github/actions/ci
+
       - name: Make the tags
-        run: |
-          for tag in "api-v$VERSION" "web-v$VERSION"; do
-            # For a tag that is not there, gh prints the answer and fails. What it printed only counts
-            # when it did not.
-            there=$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq .object.sha 2>/dev/null) || there=''
-            if [[ -z $there ]]; then
-              gh api "repos/$GH_REPO/git/refs" -f "ref=refs/tags/$tag" -f "sha=$SHA" --silent
-              echo "Made $tag at $SHA."
-            elif [[ $there == "$SHA" ]]; then
-              echo "$tag is at $SHA already."
-            else
-              echo "::error::$tag is at $there, which is another commit. A tag that was published is never moved."
-              exit 1
-            fi
-          done
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ci release tags "$VERSION"
 
       - name: Publish the releases
-        run: |
-          api="api-v$VERSION"
-          web="web-v$VERSION"
-          if ! gh release view "$web" > /dev/null 2>&1; then
-            gh release create "$web" --verify-tag --latest=false --title "openrunic web $VERSION" \
-              --notes "The \`web\` image, from the same commit as [$api](https://github.com/$GH_REPO/releases/tag/$api), which has the notes."
-          fi
-          if ! gh release view "$api" > /dev/null 2>&1; then
-            gh release create "$api" --verify-tag --latest --title "openrunic $VERSION" \
-              --notes-file "docs/releases/$VERSION.md"
-          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ci release publish "$VERSION"
 
       # A release that a workflow publishes starts no other workflow, so the two that belong to it are
       # started here, each from the tag, so that it describes the code that was released.
-      #
-      # Only while one of their files is missing. Those are the last thing either of them does, so when all
-      # are there it has finished. A run that is still at it is left alone, and one that broke off goes on.
-      # GitHub allows that for 30 days, and not when nothing has failed there. Then a new run looks what is
-      # there and does the rest.
       - name: Start what makes the images and the lists
-        run: |
-          # What a workflow makes for a tag, and the input that names the tag to it.
-          make() {
-            local last run status
-            # Only what was started for a release attaches something. The push of a tag starts one as well,
-            # and so does a pull request, whose branch can have the name of the tag.
-            last=$(gh run list --workflow "$1" --branch "$2" --json databaseId,status,event \
-              --jq 'map(select(.event == "workflow_dispatch" or .event == "release")) | first // empty
-                | "\(.databaseId) \(.status)"')
-            read -r run status <<< "$last"
-            if [[ -n $run && $status != completed ]]; then
-              echo "Run $run of $1 is still at $2."
-            elif [[ -n $run ]] && gh run rerun "$run" --failed; then
-              echo "Run $run of $1 goes on with $2 where it broke off."
-            else
-              gh workflow run "$1" --ref "$2" -f "$3=$2"
-              echo "Started $1 for $2."
-            fi
-          }
-          for tag in "api-v$VERSION" "web-v$VERSION"; do
-            # One whose upload broke off is not among them.
-            files=$(gh release view "$tag" --json assets --jq '.assets[].name')
-            # A list is one file as SPDX and one as CycloneDX.
-            has_list() { grep -Fxq "$1.spdx.json" <<< "$files" && grep -Fxq "$1.cdx.json" <<< "$files"; }
-            if has_list "openrunic-${tag%%-v*}-image"; then
-              echo "The image of $tag is published."
-            else
-              make release-attest.yml "$tag" tag
-            fi
-            if has_list openrunic; then
-              echo "The lists of $tag are attached."
-            else
-              make supply-chain.yml "$tag" release_tag
-            fi
-          done
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ci release start "$VERSION"

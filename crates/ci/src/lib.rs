@@ -46,17 +46,17 @@ pub const TASKS: &[Task] = &[
     },
     Task {
         name: "release",
-        about: "Makes a release of a version: check, tags, publish and start, one after the other.",
+        about: "Takes a step of a release: version, crates, notes, tags, publish or start <version>, or passed.",
         run: release::run,
     },
     Task {
         name: "from-tag",
-        about: "This run was started from the tag that it is about.",
+        about: "This run was started from the tag that it is about: <tag>.",
         run: from_tag::run,
     },
     Task {
         name: "image",
-        about: "Publishes the image of a release once, and says who has built it.",
+        about: "Takes a step to the image of a release: name, sign-in, look, contents, configuration, digest, verify, summary.",
         run: image::run,
     },
     Task {

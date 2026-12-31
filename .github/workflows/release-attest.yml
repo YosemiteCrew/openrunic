@@ -63,80 +63,48 @@ jobs:
       image: ${{ steps.published.outputs.image }}
       digest: ${{ steps.published.outputs.digest }}
     steps:
-      - name: Refuse a run that was not started from the tag
-        env:
-          REF: ${{ github.ref }}
-        run: |
-          if [[ $REF != "refs/tags/$TAG" ]]; then
-            echo "::error::This run was started from $REF. Start it from refs/tags/$TAG."
-            exit 1
-          fi
-
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The whole folder is handed to Docker, so nothing in it may be a credential.
           persist-credentials: false
 
+      - name: Install ci
+        uses: ./.github/actions/ci
+
+      - name: Refuse a run that was not started from the tag
+        run: ci from-tag "$TAG"
+
       - name: Install syft
         uses: ./.github/actions/install
         with:
           programs: syft
 
+      # COMPONENT and IMAGE are set from here on.
       - name: Name the image
-        env:
-          OWNER: ${{ github.repository_owner }}
-        run: |
-          component=${TAG%%-v*}
-          # The name of the owner has capitals, and the name of an image may not.
-          owner=$(tr '[:upper:]' '[:lower:]' <<< "$OWNER")
-          {
-            echo "COMPONENT=$component"
-            echo "IMAGE=ghcr.io/$owner/openrunic-$component"
-          } >> "$GITHUB_ENV"
+        run: ci image name
 
       - name: Sign in to the registry
         env:
           GH_TOKEN: ${{ github.token }}
-          ACTOR: ${{ github.actor }}
-        run: docker login ghcr.io --username "$ACTOR" --password-stdin <<< "$GH_TOKEN"
+        run: ci image sign-in
 
-      # Only the answer that there is no such tag means that it is free. No answer means nothing. This asks for
-      # what the tag names and for nothing else: `docker manifest inspect` asks for every part of an image as
-      # well, and says of one that is missing what it says of a tag that is.
+      # An image that is there is fetched, and the steps below look at it as they would at a new one.
       - name: Look whether the tag has an image
         id: tag
-        run: |
-          if said=$(docker buildx imagetools inspect --raw "$IMAGE:$TAG" 2>&1); then
-            docker pull --quiet "$IMAGE:$TAG"
-          elif [[ $said == *"$IMAGE:$TAG: not found"* ]]; then
-            echo "is-free=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::error::It is not certain that $IMAGE:$TAG is not there: $said"
-            exit 1
-          fi
+        run: ci image look
 
       - name: Build the image
         if: steps.tag.outputs.is-free
         run: docker build --file "crates/$COMPONENT/Dockerfile" --tag "$IMAGE:$TAG" .
 
-      # `cargo auditable` writes into a program what it was built from. Without that the list below would
-      # lack everything our program is made of, and nobody could tell.
       - name: Refuse an image that does not say what is in it
         if: steps.tag.outputs.is-free
-        run: |
-          syft scan "docker:$IMAGE:$TAG" -o json |
-            jq --exit-status 'any(.artifacts[]; .type == "rust-crate")'
+        run: ci image contents
 
-      # It names every layer by its hash. So its own hash stands for all there is in the image, is known before
-      # the registry has it, and is the same there and on every machine.
+      # The hash of this file stands for all there is in the image. So the file is what is signed for.
       - name: Take out the configuration of the image
-        run: |
-          mkdir -p target/image
-          docker save "$IMAGE:$TAG" --output target/image/image.tar
-          name=$(tar --extract --to-stdout --file target/image/image.tar manifest.json |
-            jq --raw-output '.[0].Config')
-          tar --extract --to-stdout --file target/image/image.tar "$name" > "target/image/$TAG.json"
+        run: ci image configuration
 
       - name: Sign for the image before anybody can have it
         if: steps.tag.outputs.is-free
@@ -150,46 +118,14 @@ jobs:
 
       - name: Say which image it is
         id: published
-        run: |
-          # The digest it has in this registry, should it have one in another as well.
-          digest=$(docker image inspect "$IMAGE:$TAG" --format '{{range .RepoDigests}}{{println .}}{{end}}' |
-            sed -n "s|^$IMAGE@||p")
-          test -n "$digest"
-          {
-            echo "component=$COMPONENT"
-            echo "image=$IMAGE"
-            echo "digest=$digest"
-          } >> "$GITHUB_OUTPUT"
+        run: ci image digest
 
-      # The registry is not asked who has put it there. The signature says which run has built it.
-      #
-      # What the next job signs is all there is under that digest, and there can be an image for every kind of
-      # machine. So the one that was verified has to be the only one. The statement that Docker puts beside it
-      # is for a machine called unknown.
       - name: Refuse an image that this workflow has not built from this tag
         if: ${{ !steps.tag.outputs.is-free }}
         env:
           GH_TOKEN: ${{ github.token }}
           DIGEST: ${{ steps.published.outputs.digest }}
-        run: |
-          refuse() {
-            echo "::error::$IMAGE:$TAG is published already, and $1. Nothing was changed. When it says above that" \
-              "somebody did not answer, run this again. Otherwise see RELEASING.md."
-            exit 1
-          }
-          run=$(gh attestation verify "target/image/$TAG.json" --repo "$GITHUB_REPOSITORY" \
-            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-attest.yml" \
-            --source-ref "refs/tags/$TAG" --source-digest "$GITHUB_SHA" \
-            --format json --jq '.[0].verificationResult.signature.certificate.runInvocationURI') ||
-            refuse 'it could not be verified that this workflow has built it from this tag'
-          read -r hash _ <<< "$(sha256sum "target/image/$TAG.json")"
-          docker manifest inspect --verbose "$IMAGE@$DIGEST" |
-            jq --exit-status --arg verified "sha256:$hash" '
-              if type == "array" then . else [.] end
-              | map(select(.Descriptor.platform.os != "unknown") | (.OCIManifest // .SchemaV2Manifest).config.digest)
-              == [$verified]' ||
-            refuse 'it could not be verified that nothing else is there with it'
-          echo "$IMAGE:$TAG is published already. It was built by $run."
+        run: ci image verify
 
   attest:
     name: Attest the image
@@ -211,6 +147,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install ci
+        uses: ./.github/actions/ci
+
       - name: Install syft
         uses: ./.github/actions/install
         with:
@@ -219,8 +158,7 @@ jobs:
       - name: Sign in to the registry
         env:
           GH_TOKEN: ${{ github.token }}
-          ACTOR: ${{ github.actor }}
-        run: docker login ghcr.io --username "$ACTOR" --password-stdin <<< "$GH_TOKEN"
+        run: ci image sign-in
 
       - name: Sign where it came from
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -257,20 +195,7 @@ jobs:
           overwrite: true
 
       - name: Say how to verify it
-        env:
-          REPO: ${{ github.repository }}
-        run: |
-          cat >> "$GITHUB_STEP_SUMMARY" <<END
-          ### $IMAGE
-
-          Digest: \`$DIGEST\`
-
-          Before installing it (docs/verifying-releases.md):
-
-          \`\`\`bash
-          gh attestation verify oci://$IMAGE@$DIGEST --repo $REPO
-          \`\`\`
-          END
+        run: ci image summary
 
   # A job of its own, so that what builds the image cannot write to the release.
   attach-image-sboms:

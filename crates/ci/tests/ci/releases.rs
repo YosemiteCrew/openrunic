@@ -1,17 +1,21 @@
 //! What becomes of a release when something in it breaks off.
 //!
 //! The steps are those of the workflows themselves. They run one after the other as GitHub runs them, with scripts in
-//! the place of Docker, of the registry and of GitHub. What these know is in the folder that they are in.
+//! the place of Docker, of the registry and of GitHub. What these know is in the folder of the runner.
 
-use crate::stand_in::{path_with, stand_ins};
-use crate::support::Repository;
+use crate::support::Runner;
 use saphyr_parser::{Event, Parser};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::os::unix::fs::symlink;
+use std::path::Path;
 use std::process::Command;
-use std::{fs, iter};
+use std::{env, iter};
 
 const IMAGES: &str = include_str!("../../../../.github/workflows/release-attest.yml");
+const LISTS: &str = include_str!("../../../../.github/workflows/supply-chain.yml");
 const RELEASE: &str = include_str!("../../../../.github/workflows/release.yml");
 
 const COMMIT: &str = "8e43b693e0b5d3a1f0c2b4d6e8fa0c1b2d3e4f50";
@@ -21,11 +25,14 @@ const WORKFLOW: &str = "release-attest.yml";
 /// Docker and the registry. An image is an archive, called `machine` where it was made and `registry` where everybody
 /// gets it. Each that is built is another one, and so is every archive that is saved of the same one, because Docker
 /// writes into it where the image came from.
-const DOCKER: &str = r#"set -eu
-here=$(dirname "$0")
-name=ghcr.io/yosemitecrew/openrunic-api
+///
+/// The registry only talks to somebody who has signed in.
+const DOCKER: &str = r#"name=ghcr.io/yosemitecrew/openrunic-api
+case "$1" in buildx | manifest | pull | push) test -e "$here/is-signed-in" ;; esac
 case "$*" in
-"login ghcr.io --username testina --password-stdin") cat > /dev/null ;;
+"login ghcr.io --username testina --password-stdin")
+  test "$(cat)" = made-up
+  touch "$here/is-signed-in" ;;
 "buildx imagetools inspect --raw $name:api-v0.6.0")
   if test -e "$here/is-silent"; then echo 'ERROR: failed to do request: dial tcp: i/o timeout' >&2; exit 1; fi
   if ! test -e "$here/registry"; then echo "ERROR: $name:api-v0.6.0: not found" >&2; exit 1; fi
@@ -42,7 +49,7 @@ END
 "pull --quiet $name:api-v0.6.0") cp "$here/registry" "$here/machine" ;;
 "build --file crates/api/Dockerfile --tag $name:api-v0.6.0 .")
   echo built >> "$here/done"
-  "$here/image" "$(grep -c built "$here/done")" "$here/machine" ;;
+  "$here/programs/image" "$(grep -c built "$here/done")" "$here/machine" ;;
 "save $name:api-v0.6.0 --output "*)
   cp "$here/machine" "$4"
   echo $$ >> "$4" ;;
@@ -58,22 +65,33 @@ END
 esac"#;
 
 /// Makes the image with this number, as an archive in this place.
-const IMAGE: &str = r#"set -eu
-made=$(mktemp -d)
+const IMAGE: &str = r#"made=$(mktemp -d)
 mkdir -p "$made/blobs/sha256"
 echo "{\"image\":\"$1\"}" > "$made/blobs/sha256/image-$1"
 echo "[{\"Config\":\"blobs/sha256/image-$1\"}]" > "$made/manifest.json"
 tar -cf "$2" -C "$made" manifest.json blobs
 rm -r "$made""#;
 
-const SYFT: &str = r#"set -eu
-test "$*" = "scan docker:ghcr.io/yosemitecrew/openrunic-api:api-v0.6.0 -o json"
-echo '{"artifacts":[{"type":"apk"},{"type":"rust-crate"}]}'"#;
+const SYFT: &str = r#"case "$1 $2 $3" in
+"scan docker:ghcr.io/yosemitecrew/openrunic-api:api-v0.6.0 -o")
+  test "$4" = json
+  cat "$here/inside" ;;
+"scan registry:ghcr.io/yosemitecrew/openrunic-api@sha256:image-"*)
+  echo "$2 as ${4%%=*}" > "${4#*=}"
+  echo "$2 as ${6%%=*}" > "${6#*=}" ;;
+*) echo "nothing stands in for syft $*" >&2; exit 1 ;;
+esac"#;
+
+/// What the crates of the repository say of themselves.
+const CARGO: &str = r#"test "$*" = "metadata --no-deps --format-version 1"
+cat "$here/crates""#;
 
 /// GitHub: who has signed for what, the tags, the releases with their files, and the runs of the other workflows. In
 /// the place of a file is the state it is in. One whose upload broke off is not among the files of its release.
-const GH: &str = r#"set -eu
-here=$(dirname "$0")
+///
+/// The real one does nothing without a token, and most of what it does is about the repository in `GH_REPO`.
+const GH: &str = r#"test "$GH_TOKEN" = made-up
+case "$1" in release | run | workflow) test "$GH_REPO" = YosemiteCrew/openrunic ;; esac
 case "$1 $2" in
 "attestation verify")
   file=$3
@@ -92,16 +110,24 @@ case "$1 $2" in
 "api repos/YosemiteCrew/openrunic/git/refs")
   echo "{\"object\":{\"sha\":\"${6#sha=}\"}}" > "$here/tags/${4##*/}"
   echo "made ${4#ref=}" >> "$here/done" ;;
+"api --method")
+  for filter; do :; done
+  jq -r "$filter" "$here/checks" ;;
 "release view")
   if ! test -d "$here/releases/$3"; then echo 'release not found' >&2; exit 1; fi
-  if test "$#" -gt 3; then
-    for file in "$here/releases/$3"/*; do
-      if test -e "$file" && test "$(cat "$file")" = uploaded; then jq -n --arg name "${file##*/}" '{$name}'; fi
-    done | jq -s '{assets: .}' | jq -r "$7"
-  fi ;;
+  for file in "$here/releases/$3"/*; do
+    if test -e "$file" && test "$(cat "$file")" = uploaded; then jq -n --arg name "${file##*/}" '{$name}'; fi
+  done | jq -s '{assets: ., isDraft: false}' | jq -r "$7" ;;
 "release create")
+  test -e "$here/tags/$3"
   mkdir "$here/releases/$3"
   echo "published $3" >> "$here/done" ;;
+"release upload")
+  release="$here/releases/$3"
+  shift 3
+  for file; do
+    if test "$file" != --clobber; then test -s "$file"; echo uploaded > "$release/${file##*/}"; fi
+  done ;;
 "run list")
   runs="$here/runs/$4-$6"
   if ! test -e "$runs"; then echo '[]' > "$runs"; fi
@@ -179,33 +205,64 @@ fn is_due(condition: &Value, known: &Texts) -> bool {
     known.contains_key(bare) == (bare == name)
 }
 
-/// What there is besides the steps, in the folder of the scripts that stand in for it.
-struct World(Repository);
+/// Copies the files of a folder into another one.
+fn copy_files(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for file in fs::read_dir(from).unwrap() {
+        let file = file.unwrap();
+        fs::copy(file.path(), to.join(file.file_name())).unwrap();
+    }
+}
+
+/// What there is besides the steps, in the folder of the runner.
+struct World(Runner);
 
 impl World {
+    /// Everything is in order in it, nothing was released, and nobody has asked for anything.
     fn new() -> Self {
         let programs = [
+            ("cargo", CARGO),
             ("docker", DOCKER),
             ("gh", GH),
             ("image", IMAGE),
-            ("syft", SYFT),
+            ("syft-to-install", SYFT),
         ];
-        let made = stand_ins(&programs);
+        let made = programs.iter().fold(Runner::new(), |made, (name, script)| {
+            made.with_program(name, script)
+        });
         for folder in ["signed", "tags", "releases", "runs"] {
             fs::create_dir(made.path().join(folder)).unwrap();
         }
+        let crates = json!({ "packages": [
+            { "name": "openrunic-api", "version": "0.6.0" },
+            { "name": "openrunic-web", "version": "0.6.0" },
+        ] });
+        let passed = json!([{ "conclusion": "success" }]);
+        let checks = json!({ "check_runs": passed, "workflow_runs": passed });
+        let inside = json!({ "artifacts": [{ "type": "apk" }, { "type": "rust-crate" }] });
         // What the registry has under a digest is the image and the statement of who built it.
-        Self(made).with("there", ".")
+        Self(made)
+            .with("there", ".")
+            .with("inside", inside.to_string())
+            .with("crates", crates.to_string())
+            .with("checks", checks.to_string())
+            .with("notes", "## What this release does not do\n")
     }
 
     fn with(self, name: &str, contents: impl AsRef<[u8]>) -> Self {
         Self(self.0.with(name, contents))
     }
 
+    /// Has the steps after this find this program under this name.
+    fn install(&self, name: &str, program: &Path) {
+        let place = self.0.path().join("programs").join(name);
+        let _ = fs::remove_file(&place);
+        symlink(program, place).unwrap();
+    }
+
     /// What was done in it, one after the other.
     fn done(&self) -> Vec<String> {
-        let done = fs::read_to_string(self.0.path().join("done")).unwrap_or_default();
-        done.lines().map(str::to_owned).collect()
+        self.0.read("done").lines().map(str::to_owned).collect()
     }
 
     /// Has GitHub sign for a file, as this workflow in this run. The run is what the signature tells of it.
@@ -227,6 +284,53 @@ impl World {
         fs::write(folder.join("said"), said.to_string()).unwrap();
     }
 
+    /// Does what an action does, as far as the steps after it can tell. Answers whether that has succeeded.
+    fn act(&self, action: &str, with: &Texts, reference: &str, run: &str) -> bool {
+        let here = self.0.path();
+        let work = here.join("work");
+        let is_ours = action.starts_with("./");
+        assert!(
+            !is_ours || work.join("docs").exists(),
+            "{action} is not there yet"
+        );
+        let kept = || here.join("artifacts").join(&with["name"]);
+        match action {
+            "actions/checkout" => {
+                fs::create_dir_all(work.join("docs/releases")).unwrap();
+                fs::copy(here.join("notes"), work.join("docs/releases/0.6.0.md")).unwrap();
+            }
+            "./.github/actions/rust" => {}
+            "./.github/actions/ci" => self.install("ci", Path::new(env!("CARGO_BIN_EXE_ci"))),
+            "./.github/actions/install" => {
+                for name in with["programs"].split(' ') {
+                    self.install(name, &here.join(format!("programs/{name}-to-install")));
+                }
+            }
+            "actions/upload-artifact" => copy_files(&work.join(&with["path"]), &kept()),
+            "actions/download-artifact" => copy_files(&kept(), &work.join(&with["path"])),
+            "actions/attest-build-provenance" | "actions/attest" => {
+                if here.join("is-not-signing").exists() {
+                    return false;
+                }
+                if let Some(path) = with.get("subject-path") {
+                    let file = fs::read(work.join(path)).unwrap();
+                    self.sign(&file, WORKFLOW, reference, COMMIT, run);
+                } else {
+                    assert_eq!(with["push-to-registry"], "true");
+                    assert!(here.join("is-signed-in").exists());
+                    let list = with.get("sbom-path");
+                    assert!(list.is_none_or(|list| work.join(list).exists()));
+                    let what = list.map_or("where it came from", String::as_str);
+                    let (image, digest) = (&with["subject-name"], &with["subject-digest"]);
+                    let done = OpenOptions::new().append(true).open(here.join("done"));
+                    writeln!(done.unwrap(), "signed for {image}@{digest}: {what}").unwrap();
+                }
+            }
+            other => panic!("nothing stands in for {other}"),
+        }
+        true
+    }
+
     /// Runs the steps of a job until one fails. Answers what they have said and, when none has failed, the outputs of
     /// the job.
     fn run(
@@ -237,30 +341,44 @@ impl World {
         run: &str,
     ) -> (String, Option<Texts>) {
         let workflow = read(workflow);
-        let job = &workflow["jobs"][job];
+        let steps = &workflow["jobs"][job];
         let here = self.0.path();
-        // Every job has a machine of its own.
+        let work = here.join("work");
+        // Every job has a machine of its own. It has neither our code nor what an action of ours installs.
         let _ = fs::remove_file(here.join("machine"));
-        let _ = fs::remove_dir_all(here.join("work"));
-        fs::create_dir(here.join("work")).unwrap();
+        let _ = fs::remove_file(here.join("is-signed-in"));
+        let _ = fs::remove_dir_all(&work);
+        fs::create_dir(&work).unwrap();
+        for name in ["ci", "syft"] {
+            self.install(name, Path::new("/usr/bin/false"));
+        }
 
-        let known = [
-            ("github.actor", "testina"),
+        // Every step is told this as a variable too.
+        let of_run = [
+            ("actor", "testina"),
+            ("ref", reference),
+            ("repository", "YosemiteCrew/openrunic"),
+            ("repository_owner", "YosemiteCrew"),
+            ("sha", COMMIT),
+        ];
+        let known = of_run.map(|(name, is)| (format!("github.{name}"), is.to_owned()));
+        let mut known: Texts = known.into();
+        for (name, is) in [
             ("github.event.release.tag_name || inputs.tag", "api-v0.6.0"),
-            ("github.ref", reference),
-            ("github.repository", "YosemiteCrew/openrunic"),
-            ("github.repository_owner", "YosemiteCrew"),
-            ("github.sha", COMMIT),
+            (
+                "github.event.release.tag_name || inputs.release_tag",
+                "api-v0.6.0",
+            ),
             ("github.token", "made-up"),
             ("inputs.version", "0.6.0"),
-        ];
-        let mut known: Texts = known
-            .map(|(name, is)| (name.to_owned(), is.to_owned()))
-            .into();
+        ] {
+            known.insert(name.to_owned(), is.to_owned());
+        }
+        known.extend(left(&self.0.read("needs")));
         let mut variables = all_filled(&workflow["env"], &known);
-        variables.extend(all_filled(&job["env"], &known));
+        variables.extend(all_filled(&steps["env"], &known));
         let mut said = String::new();
-        for step in job["steps"].as_array().unwrap() {
+        for step in steps["steps"].as_array().unwrap() {
             if !is_due(&step["if"], &known) {
                 continue;
             }
@@ -268,32 +386,28 @@ impl World {
                 known.insert(format!("env.{name}"), value.clone());
             }
             if let Some(action) = step["uses"].as_str() {
-                match action.split('@').next().unwrap() {
-                    "actions/checkout" | "./.github/actions/install" => {}
-                    "actions/attest-build-provenance" => {
-                        if here.join("is-not-signing").exists() {
-                            return (said, None);
-                        }
-                        let path = filled(step["with"]["subject-path"].as_str().unwrap(), &known);
-                        let file = fs::read(here.join("work").join(path)).unwrap();
-                        self.sign(&file, WORKFLOW, reference, COMMIT, run);
-                    }
-                    other => panic!("nothing stands in for {other}"),
+                let action = action.split('@').next().unwrap();
+                if !self.act(action, &all_filled(&step["with"], &known), reference, run) {
+                    return (said, None);
                 }
                 continue;
             }
             let (outputs, later) = (here.join("outputs"), here.join("later"));
             fs::write(&outputs, "").unwrap();
             fs::write(&later, "").unwrap();
+            let programs = here.join("programs").display().to_string();
+            // Of the computer that this test runs on it has the programs, the place for the coverage, and nothing else.
             let ran = Command::new("bash")
                 .args(["--noprofile", "--norc", "-eo", "pipefail", "-c"])
                 .arg(step["run"].as_str().unwrap())
-                .current_dir(here.join("work"))
-                .env("PATH", path_with(&self.0))
-                .env("GITHUB_REPOSITORY", "YosemiteCrew/openrunic")
-                .env("GITHUB_SHA", COMMIT)
+                .current_dir(&work)
+                .env_clear()
+                .envs(env::vars_os().filter(|(name, _)| name == "LLVM_PROFILE_FILE"))
+                .env("PATH", format!("{programs}:{}", env::var("PATH").unwrap()))
+                .envs(of_run.map(|(name, is)| (format!("GITHUB_{}", name.to_uppercase()), is)))
                 .env("GITHUB_OUTPUT", &outputs)
                 .env("GITHUB_ENV", &later)
+                .env("GITHUB_STEP_SUMMARY", here.join("summary"))
                 .envs(&variables)
                 .envs(all_filled(&step["env"], &known))
                 .output()
@@ -309,7 +423,12 @@ impl World {
                 known.insert(format!("steps.{id}.outputs.{name}"), value);
             }
         }
-        (said, Some(all_filled(&job["outputs"], &known)))
+        let told = all_filled(&steps["outputs"], &known);
+        let needs = told
+            .iter()
+            .map(|(name, value)| format!("needs.{job}.outputs.{name}={value}\n"));
+        fs::write(here.join("needs"), needs.collect::<String>()).unwrap();
+        (said, Some(told))
     }
 
     /// Publishes the image of the tag, in the run with this number.
@@ -374,11 +493,9 @@ fn an_image_that_was_not_built_here_from_this_tag_is_left_as_it_is_and_refused()
     ] {
         let world = World::new();
         let there = world.0.path().join("registry");
-        let made = Command::new(world.0.path().join("image"))
-            .arg("7")
-            .arg(&there)
-            .status();
-        assert!(made.unwrap().success());
+        let image = world.0.path().join("programs/image");
+        let made = ["7", there.to_str().unwrap()];
+        world.0.does(image.to_str().unwrap(), &made);
         let before = fs::read(&there).unwrap();
         if let Some((workflow, reference, commit)) = by {
             world.sign(b"{\"image\":\"7\"}\n", workflow, reference, commit, "7");
@@ -396,8 +513,9 @@ fn an_image_that_was_not_built_here_from_this_tag_is_left_as_it_is_and_refused()
 fn an_image_is_not_taken_for_ours_with_one_for_another_machine_beside_it() {
     let world = World::new().with("is-lost-after", "");
     assert_eq!(world.publish("1").1, None);
-    // One for another machine, one that does not say for which, another in the place of ours, the statement alone,
-    // and no answer. The last is what a registry says of an image that has nothing beside it.
+    // One for another machine, one that does not say for which, one that has no configuration, another in the place
+    // of ours, the statement alone, and no answer. The last is what a registry says of an image that has nothing
+    // beside it.
     let other = r#"{"OCIManifest":{"config":{"digest":"sha256:other"}}}"#;
     for (there, is_ours) in [
         (
@@ -405,6 +523,10 @@ fn an_image_is_not_taken_for_ours_with_one_for_another_machine_beside_it() {
             false,
         ),
         (format!(". + [{other}]"), false),
+        (
+            r#". + [{"OCIManifest":{"config":{"digest":""}}}]"#.to_owned(),
+            false,
+        ),
         (
             r#".[0].OCIManifest.config.digest = "sha256:other""#.to_owned(),
             false,
@@ -430,6 +552,15 @@ fn nothing_is_published_that_nobody_has_signed_for() {
 }
 
 #[test]
+fn nothing_is_published_that_does_not_say_what_is_in_it() {
+    let world = World::new().with("inside", r#"{"artifacts":[{"type":"apk"}]}"#);
+    let (said, told) = world.publish("1");
+    assert_eq!(told, None);
+    assert!(said.contains("does not say which crates"), "{said}");
+    assert_eq!(world.done(), ["built"]);
+}
+
+#[test]
 fn a_registry_that_does_not_answer_has_not_said_that_the_tag_is_free() {
     let world = World::new().with("is-silent", "");
     let (said, told) = world.publish("1");
@@ -447,7 +578,99 @@ fn an_image_is_only_built_from_its_tag() {
         said.contains("Start it from refs/tags/api-v0.6.0."),
         "{said}"
     );
+    assert!(!world.0.path().join("is-signed-in").exists());
     assert_eq!(world.done(), [""; 0]);
+}
+
+#[test]
+fn a_version_is_only_released_when_everything_is_ready_for_it() {
+    let check = |world: World, reference| world.run(RELEASE, "check", reference, "1");
+    let (said, told) = check(World::new(), "refs/heads/main");
+    assert!(told.is_some(), "{said}");
+
+    let (said, told) = check(World::new(), "refs/heads/dev");
+    assert_eq!(told, None);
+    assert!(said.contains("only made from main."), "{said}");
+
+    let before = json!({ "packages": [{ "name": "openrunic-api", "version": "0.5.0" }] });
+    let at_it = json!({ "check_runs": [{ "conclusion": null }] });
+    let not_in_order = json!({
+        "check_runs": [{ "conclusion": "success" }],
+        "workflow_runs": [{ "conclusion": "failure" }],
+    });
+    for (file, contents, why) in [
+        ("crates", before.to_string(), "openrunic-api is 0.5.0"),
+        ("notes", "What is new\n".to_owned(), "There is no section"),
+        ("checks", at_it.to_string(), "CI Required on"),
+        ("checks", not_in_order.to_string(), "Supply Chain on"),
+    ] {
+        let (said, told) = check(World::new().with(file, contents), "refs/heads/main");
+        assert_eq!(told, None, "{file}: {said}");
+        assert!(said.contains(why), "{file}: {said}");
+    }
+}
+
+#[test]
+fn a_release_is_complete_when_the_other_workflows_have_come_to_their_end() {
+    let world = World::new()
+        .with("artifacts/sbom/openrunic.spdx.json", "every package")
+        .with("artifacts/sbom/openrunic.cdx.json", "every package");
+    assert!(world.release());
+    for (workflow, job) in [
+        (IMAGES, "publish"),
+        (IMAGES, "attest"),
+        (IMAGES, "attach-image-sboms"),
+        (LISTS, "publish-release-sboms"),
+    ] {
+        let (said, told) = world.run(workflow, job, TAG, "2");
+        assert!(told.is_some(), "{job}: {said}");
+    }
+    let image = "ghcr.io/yosemitecrew/openrunic-api@sha256:image-1";
+    assert_eq!(
+        world.done()[8..],
+        [
+            "built",
+            "pushed",
+            &format!("signed for {image}: where it came from"),
+            &format!("signed for {image}: target/sbom/openrunic-api-image.spdx.json"),
+        ]
+    );
+    let how = format!("gh attestation verify oci://{image} --repo YosemiteCrew/openrunic");
+    assert!(world.0.read("summary").contains(&how));
+
+    // What it looks for is what they have attached. Nobody has made anything for the other tag.
+    let (said, _) = world.run(RELEASE, "release", "refs/heads/main", "3");
+    assert!(
+        said.contains("The image of api-v0.6.0 is published."),
+        "{said}"
+    );
+    assert!(
+        said.contains("The lists of api-v0.6.0 are attached."),
+        "{said}"
+    );
+    assert_eq!(
+        world.done()[12..],
+        [
+            "started release-attest.yml --ref web-v0.6.0 -f tag=web-v0.6.0",
+            "started supply-chain.yml --ref web-v0.6.0 -f release_tag=web-v0.6.0",
+        ]
+    );
+}
+
+#[test]
+fn a_release_only_gets_the_lists_of_its_own_code() {
+    let world = World::new()
+        .with("artifacts/sbom/openrunic.spdx.json", "every package")
+        .with("artifacts/sbom/openrunic.cdx.json", "every package")
+        .with("releases/api-v0.6.0/openrunic.spdx.json", "starter");
+    let (said, told) = world.run(LISTS, "publish-release-sboms", "refs/heads/main", "1");
+    assert_eq!(told, None);
+    assert!(
+        said.contains("Start it from refs/tags/api-v0.6.0."),
+        "{said}"
+    );
+    let list = world.0.read("releases/api-v0.6.0/openrunic.spdx.json");
+    assert_eq!(list, "starter");
 }
 
 /// The files that a release has when nothing is missing.

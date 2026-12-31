@@ -24,7 +24,7 @@ use openrunic_schema::Instant;
 use schemars::JsonSchema;
 use serde::{Deserialize, de::DeserializeOwned};
 
-use super::shared::{Card, LONGEST_APPOINTMENT, Nullable, Owned, Page, Retrieval, Terms, cut};
+use super::shared::{Card, Nullable, Owned, Page, Retrieval, Terms, cut};
 use crate::{Context, Definition, Error, Request, Surface, Tier, Tool};
 
 const RECORD: &str = "record.list";
@@ -304,9 +304,7 @@ async fn visits(
         found.page.total += before.page.total;
         found
     } else {
-        // The API goes by when they begin.
-        let from = Instant::from(*now - LONGEST_APPOINTMENT);
-        these(&context, "asc", vec![("from", from.to_string())]).await?
+        these(&context, "asc", vec![("endsAfter", now.to_string())]).await?
     };
     let is_so =
         |row: &Appointment| row.status != "ENTERED_IN_ERROR" && row.is_over(now) == wants_past;

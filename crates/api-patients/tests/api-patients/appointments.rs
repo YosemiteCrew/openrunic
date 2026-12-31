@@ -283,6 +283,80 @@ async fn the_diary_shows_a_day_at_a_site() {
     assert_eq!(shown(&demo, &everywhere).await.len(), 4);
 }
 
+/// The diary goes by when somebody comes. Whoever looks for a free time needs everybody who is still there as well.
+#[tokio::test]
+async fn whoever_came_before_and_is_still_there_is_found_by_when_it_ends() {
+    let demo = Demo::new(routes()).await.unwrap();
+    let [here, elsewhere] = sites(&demo).await;
+    let at = |time: &str| -> Instant { time.parse().unwrap() };
+    let (eight, nine) = (at("2031-03-04T08:00:00Z"), at("2031-03-04T09:00:00Z"));
+    for (code, site, start, end) in [
+        ("over", here, "2031-03-03T23:00:00Z", eight),
+        (
+            "night",
+            here,
+            "2031-03-03T23:00:00Z",
+            at("2031-03-04T08:00:00.001Z"),
+        ),
+        (
+            "days",
+            elsewhere,
+            "2031-03-01T12:00:00Z",
+            at("2031-03-09T12:00:00Z"),
+        ),
+        (
+            "now",
+            here,
+            "2031-03-04T08:00:00Z",
+            at("2031-03-04T08:20:00Z"),
+        ),
+        (
+            "last",
+            here,
+            "2031-03-04T08:59:59.999Z",
+            at("2031-03-04T10:00:00Z"),
+        ),
+        (
+            "next",
+            here,
+            "2031-03-04T09:00:00Z",
+            at("2031-03-04T10:00:00Z"),
+        ),
+    ] {
+        let new = NewAppointment {
+            type_code: code.to_owned(),
+            end,
+            ..booking(&demo, site, None, at(start)).await
+        };
+        booked(&demo, &new).await;
+    }
+    let between = AppointmentQuery {
+        ends_after: Some(eight),
+        to: Some(nine),
+        ..AppointmentQuery::default()
+    };
+    let everything = ["days", "night", "now", "last"];
+    assert_eq!(shown(&demo, &between).await, everything);
+    let at_the_site = AppointmentQuery {
+        facility_id: Some(here),
+        ..between.clone()
+    };
+    assert_eq!(shown(&demo, &at_the_site).await, everything[1..]);
+    let only_after = AppointmentQuery {
+        ends_after: Some(nine),
+        ..AppointmentQuery::default()
+    };
+    assert_eq!(shown(&demo, &only_after).await, ["days", "last", "next"]);
+
+    // Those who come between the two are still found by when they come, and nobody else is.
+    let begun = AppointmentQuery {
+        from: Some(eight),
+        ends_after: None,
+        ..between
+    };
+    assert_eq!(shown(&demo, &begun).await, everything[2..]);
+}
+
 #[tokio::test]
 async fn a_diary_that_cannot_be_meant_is_refused() {
     let demo = Demo::new(routes()).await.unwrap();
@@ -295,6 +369,7 @@ async fn a_diary_that_cannot_be_meant_is_refused() {
         ("status=SNOOZED", "status: "),
         ("from=2026-08-13T09:00:00", "from: "),
         ("to=2026-08-13", "to: "),
+        ("endsAfter=eight", "endsAfter: "),
         ("sort=room", "sort: "),
     ] {
         let refused = biller.get(&format!("{}?{query}", path::APPOINTMENTS)).await;

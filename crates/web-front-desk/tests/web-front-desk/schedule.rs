@@ -529,7 +529,7 @@ async fn an_empty_day_says_so_and_offers_what_follows_from_it() {
 #[tokio::test]
 async fn a_day_that_did_not_come_is_no_empty_day() {
     let mut clinic = clinic().await;
-    clinic.comes("10:40", 20, json!({}));
+    clinic.comes("2026-08-13T10:40:00Z", 20, json!({}));
     for path in [FACILITIES, USERS, APPOINTMENTS] {
         clinic.tells();
         clinic.api.says("GET", path, 500, &json!({}));

@@ -81,8 +81,7 @@ impl Slot {
         let takes_it = |visit: &AppointmentAnswer| {
             visit.provider_id == self.with && *visit.start < self.end() && *visit.end > self.start
         };
-        let visits = day.live_everywhere();
-        let is_taken = visits.is_none_or(|mut visits| visits.any(takes_it));
+        let is_taken = day.taken().is_none_or(|mut visits| visits.any(takes_it));
         is_known && is_on_it && !is_over && !is_taken
     }
 }

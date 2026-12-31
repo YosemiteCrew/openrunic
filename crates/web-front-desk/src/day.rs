@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::clock::{self, later};
+use crate::request::LENGTHS;
 use crate::states;
 
 /// How far away from a visit somebody can be checked in for it.
@@ -84,8 +85,9 @@ pub(crate) struct ClinicDay {
     pub provider: Option<Uuid>,
     /// Every visit that begins on this day, the first one first.
     pub visits: Vec<AppointmentAnswer>,
-    /// Those at the other sites, when somebody looks for a time. No page shows them.
-    elsewhere: Option<Vec<AppointmentAnswer>>,
+    /// Those that take the time of a clinician as well, when somebody looks for a time: at the other sites, and those
+    /// that began before this day or begin right after it. No page of this day shows them.
+    others: Option<Vec<AppointmentAnswer>>,
     patients: HashMap<Uuid, PatientAnswer>,
 }
 
@@ -97,13 +99,14 @@ pub(crate) struct Column<'a> {
 }
 
 impl ClinicDay {
-    /// The day for whoever looks at it. No time is free on it, because it says nothing about the other sites.
+    /// The day for whoever looks at it. No time is free on it, because it says nothing about the other sites and about
+    /// the days beside it.
     pub async fn read(visit: &Visit, shown: &Shown) -> Answer<Self> {
         Self::of(visit, shown, false).await
     }
 
-    /// The day for whoever looks for a time. A clinician can only be at one site at a time, so it has the visits at the
-    /// other sites, too.
+    /// The day for whoever looks for a time. A clinician can only be at one place at a time, so it has the visits at the
+    /// other sites, too, and those of the days beside it that go on at the same time as one of this day can.
     pub async fn read_to_book(visit: &Visit, shown: &Shown) -> Answer<Self> {
         Self::of(visit, shown, true).await
     }
@@ -126,24 +129,37 @@ impl ClinicDay {
         let provider = shown.provider.filter(is_known);
         let hours = clock::hours_of(day);
         let here = site.as_ref().map(|site| site.id);
-        let on_the_day = AppointmentQuery {
-            facility_id: here.filter(|_| !everywhere),
-            provider_id: provider,
-            from: Some(hours.start.into()),
-            to: Some(hours.end.into()),
-            ..AppointmentQuery::default()
+        let asked = if everywhere {
+            // A visit that begins on this day can end on the next one.
+            let longest = SignedDuration::from_mins(i64::from(*LENGTHS.end()));
+            AppointmentQuery {
+                ends_after: Some(hours.start.into()),
+                to: Some(later(hours.end, longest).into()),
+                ..AppointmentQuery::default()
+            }
+        } else {
+            AppointmentQuery {
+                facility_id: here,
+                from: Some(hours.start.into()),
+                to: Some(hours.end.into()),
+                ..AppointmentQuery::default()
+            }
         };
-        let visits = visit
-            .all::<AppointmentAnswer>(APPOINTMENTS, &on_the_day)
-            .await?;
-        let is_here = |visit: &AppointmentAnswer| here.is_none_or(|here| visit.facility_id == here);
-        let (visits, elsewhere): (Vec<_>, Vec<_>) = visits.into_iter().partition(is_here);
+        let asked = AppointmentQuery {
+            provider_id: provider,
+            ..asked
+        };
+        let found = visit.all::<AppointmentAnswer>(APPOINTMENTS, &asked).await?;
+        let is_shown = |visit: &AppointmentAnswer| {
+            hours.contains(&*visit.start) && here.is_none_or(|here| visit.facility_id == here)
+        };
+        let (visits, others): (Vec<_>, Vec<_>) = found.into_iter().partition(is_shown);
         if everywhere && visits.is_empty() {
             // The API leaves out the visits at a site that somebody may not see, and refuses only a question that names
             // the site. So this one does: either nobody comes there on this day, or the day does not come.
             let here = AppointmentQuery {
                 facility_id: here,
-                ..on_the_day
+                ..asked
             };
             visit.all::<AppointmentAnswer>(APPOINTMENTS, &here).await?;
         }
@@ -157,7 +173,7 @@ impl ClinicDay {
             clinicians,
             provider,
             visits,
-            elsewhere: everywhere.then_some(elsewhere),
+            others: everywhere.then_some(others),
             patients,
         })
     }
@@ -172,10 +188,10 @@ impl ClinicDay {
         self.visits.iter().filter(is_live)
     }
 
-    /// The same with the visits at the other sites, or nothing when nobody has asked for those.
-    pub fn live_everywhere(&self) -> Option<impl Iterator<Item = &AppointmentAnswer>> {
-        let elsewhere = self.elsewhere.as_ref()?;
-        Some(self.visits.iter().chain(elsewhere).filter(is_live))
+    /// The same with every other visit that takes the time of a clinician, or nothing when nobody has asked for those.
+    pub fn taken(&self) -> Option<impl Iterator<Item = &AppointmentAnswer>> {
+        let others = self.others.as_ref()?;
+        Some(self.visits.iter().chain(others).filter(is_live))
     }
 
     /// Whether somebody can be checked in for this visit: as long as they are still expected, and less than half a day

@@ -408,7 +408,7 @@ async fn the_api_is_asked_for_visits_from_now_on_or_until_now() {
         // One that has begun may still go on.
         (
             "upcoming",
-            ["order=asc from=2026-03-01T09:00:00.000Z"].as_slice(),
+            ["order=asc endsAfter=2026-03-02T09:00:00.000Z"].as_slice(),
         ),
         (
             "past",
@@ -439,6 +439,7 @@ async fn an_appointment_is_to_come_until_its_time_is_over() {
         ("left early", "CHECKED_OUT", "03-02T08:50", "03-02T09:20"),
         ("going on", "ROOMED", "03-02T08:55", "03-02T09:25"),
         ("all day", "BOOKED", "03-01T09:15", "03-02T09:15"),
+        ("all week", "BOOKED", "02-26T09:00", "03-05T09:00"),
         ("next week", "BOOKED", "03-09T09:00", "03-09T09:30"),
         ("called off", "CANCELLED", "03-10T09:00", "03-10T09:30"),
     ]
@@ -450,7 +451,10 @@ async fn an_appointment_is_to_come_until_its_time_is_over() {
         with(appointment(), row)
     });
     for (when, expected) in [
-        ("upcoming", ["all day", "going on", "next week"].as_slice()),
+        (
+            "upcoming",
+            ["all week", "all day", "going on", "next week"].as_slice(),
+        ),
         (
             "past",
             &["called off", "left early", "just over", "a week ago"],
@@ -469,6 +473,7 @@ async fn an_appointment_is_to_come_until_its_time_is_over() {
                 let start = row["start"].as_str().unwrap();
                 term("from").is_none_or(|from| start >= from)
                     && term("to").is_none_or(|to| start < to)
+                    && term("endsAfter").is_none_or(|moment| row["end"].as_str() > Some(moment))
                     && term("status").is_none_or(|status| row["status"] == status)
             };
             let mut rows: Vec<_> = all.iter().filter(is_asked_for).cloned().collect();

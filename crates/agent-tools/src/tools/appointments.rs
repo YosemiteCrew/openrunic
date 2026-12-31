@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use super::{
     providers::{Provider, providers},
-    shared::{Card, LONGEST_APPOINTMENT, Moment, Page, cut},
+    shared::{Card, Moment, Page, cut},
 };
 use crate::{
     Affected, Commit, Context, Definition, Draft, Effect, Error, Method, Proposal, Request,
@@ -85,19 +85,16 @@ struct Slot {
 }
 
 #[derive(Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
 struct Appointment {
     status: String,
     start: Instant,
-    duration_minutes: u32,
+    end: Instant,
 }
 
 impl Appointment {
     /// Whether any of it falls between two moments.
     fn touches(&self, start: Instant, end: Instant) -> bool {
-        let duration = SignedDuration::from_mins(self.duration_minutes.into());
-        // An end could lie behind the last day there is, and how long it still goes on does not.
-        self.start < end && *start - *self.start < duration
+        self.start < end && self.end > start
     }
 
     /// Whether the provider is there for it.
@@ -133,8 +130,7 @@ async fn find_slots(asked: Window, context: Context) -> Result<Slots, Error> {
             ..found
         });
     };
-    let mut schedule = schedule(provider.id, from, &asked.to, &context).await?;
-    schedule.retain(|appointment| appointment.touches(from, to));
+    let schedule = schedule(provider.id, from, &asked.to, &context).await?;
 
     let duration = SignedDuration::from_mins(asked.duration_minutes.into());
     let slots = (0..)
@@ -160,18 +156,16 @@ async fn find_slots(asked: Window, context: Context) -> Result<Slots, Error> {
     })
 }
 
-/// Everything in a provider's schedule that could reach into a window.
+/// Everything in a provider's schedule that takes place within a window, also when it began before that.
 ///
-/// The API finds appointments by when they begin and gives a hundred at a time, so this looks back
-/// by the longest one there can be and reads on until it has them all. A time offered from half a
-/// schedule would be somebody else's.
+/// The API gives a hundred at a time, so this reads on until it has them all. A time offered from half a schedule would
+/// be somebody else's.
 async fn schedule(
     provider: Uuid,
     from: Instant,
     to: &Moment,
     context: &Context,
 ) -> Result<Vec<Appointment>, Error> {
-    let from = Instant::from(*from - LONGEST_APPOINTMENT);
     let mut schedule = Vec::new();
     let mut number = 1;
     loop {
@@ -179,7 +173,7 @@ async fn schedule(
             ("pageSize", "100".to_owned()),
             ("page", number.to_string()),
             ("providerId", provider.to_string()),
-            ("from", from.to_string()),
+            ("endsAfter", from.to_string()),
             ("to", to.to_string()),
         ];
         let request = Request::get("/bff/v0/appointments", query);

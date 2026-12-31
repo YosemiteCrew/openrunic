@@ -2,7 +2,6 @@
 
 use std::{fmt, str::FromStr};
 
-use jiff::SignedDuration;
 use openrunic_schema::Instant;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -184,9 +183,6 @@ impl Card {
 pub(super) fn cut(text: &str, most: usize) -> String {
     text.chars().take(most).collect()
 }
-
-/// The longest an appointment can be. One that began this long before a moment may still go on then.
-pub(super) const LONGEST_APPOINTMENT: SignedDuration = SignedDuration::from_hours(24);
 
 /// Records that were found.
 ///

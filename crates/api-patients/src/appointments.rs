@@ -37,6 +37,8 @@ pub struct AppointmentQuery {
     pub from: Option<Instant>,
     /// Starting before this moment. So a day is from its midnight to the next one.
     pub to: Option<Instant>,
+    /// Ending after this moment, whenever it started.
+    pub ends_after: Option<Instant>,
     /// What to sort by.
     #[serde(default)]
     pub sort: AppointmentSort,
@@ -268,7 +270,8 @@ pub(crate) fn routes() -> Vec<Route> {
         APPOINTMENTS.list(list).describe(
             "The schedule day view is `facilityId` plus `from`/`to`; the Flow Board is `facilityId` \
              plus `status`. `from` is inclusive and `to` exclusive, so one day is `[00:00, next \
-             00:00)`.",
+             00:00)`. They go by when an appointment starts. Everything that takes place between two \
+             moments is `endsAfter` plus `to`, which also finds what started before the first one.",
         ),
         APPOINTMENTS
             .create(book)
@@ -297,7 +300,10 @@ async fn list(
         .maybe_is("providerId", query.provider_id)
         .maybe_is("patientId", query.patient_id)
         .maybe_is("status", query.status)
-        .within("start", query.from, query.to);
+        .within("start", query.from, query.to)
+        .given(query.ends_after, |filter, moment| {
+            filter.after("end", moment)
+        });
     let order = match query.sort {
         AppointmentSort::Start => query.order.of("start"),
         AppointmentSort::CreatedAt => query.order.of("createdAt"),

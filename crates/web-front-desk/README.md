@@ -65,6 +65,10 @@ site are shown, and a day that is only looked at does not ask for the others. Th
 may not see, so a visit there is not known here either. The day of such a site does not come at all. A question about
 every site only leaves it out, so a day without a visit is asked for by its site as well.
 
+**A visit does not end at midnight.** The page of a day has the visits that begin on it. Whoever looks for a time also gets
+those from before that are not over yet, and those of the next morning that the longest visit could run into. They take
+the time of the clinician, and no page of this day shows them.
+
 **Every time is in UTC,** as on all other pages, whatever the computer at the desk is set to. A site has a time zone, and
 no page goes by it yet. The visits that are booked already were booked like that, so this changes on all pages together,
 and somebody has to say then what becomes of them.

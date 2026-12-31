@@ -13,8 +13,8 @@ use super::support::{
 
 const SCHEDULE: &str = "/bff/v0/appointments";
 
-fn appointment(status: &str, start: &str, minutes: u32) -> Value {
-    json!({ "id": OTHER_RECORD, "status": status, "start": start, "durationMinutes": minutes })
+fn appointment(status: &str, start: &str, end: &str) -> Value {
+    json!({ "id": OTHER_RECORD, "status": status, "start": start, "end": end })
 }
 
 const COLLEAGUES: &str = "/bff/v0/users";
@@ -35,9 +35,24 @@ fn window(from: &str, to: &str, minutes: u16) -> Value {
 const NINE: &str = "2026-09-01T09:00:00.000Z";
 const HALF_PAST_TEN: &str = "2026-09-01T10:30:00.000Z";
 
-/// The times of day that are offered between nine and half past ten.
+/// The times of day that are offered between nine and half past ten, when somebody has these appointments.
 async fn free(appointments: impl IntoIterator<Item = Value>) -> (Value, Vec<String>) {
-    let api = api([(COLLEAGUES, boris()), (SCHEDULE, page(appointments))]);
+    let appointments: Vec<_> = appointments.into_iter().collect();
+    // It finds them as the real one does.
+    let api = RecordedApi::new(move |request| {
+        if request.path == COLLEAGUES {
+            return Ok(boris());
+        }
+        let term = |name| {
+            let mut terms = request.query.iter();
+            terms.find(|(known, _)| *known == name).unwrap().1.as_str()
+        };
+        let is_asked_for = |row: &&Value| {
+            let (start, end) = (row["start"].as_str(), row["end"].as_str());
+            start.unwrap() < term("to") && end.unwrap() > term("endsAfter")
+        };
+        Ok(page(appointments.iter().filter(is_asked_for).cloned()))
+    });
     let sent = window(NINE, HALF_PAST_TEN, 30);
     let found = run(
         &tools::appointments_find_slots(),
@@ -54,7 +69,11 @@ async fn free(appointments: impl IntoIterator<Item = Value>) -> (Value, Vec<Stri
 
 #[tokio::test]
 async fn free_times_follow_from_what_is_booked() {
-    let booked = appointment("BOOKED", "2026-09-01T09:15:00.000Z", 30);
+    let booked = appointment(
+        "BOOKED",
+        "2026-09-01T09:15:00.000Z",
+        "2026-09-01T09:45:00.000Z",
+    );
     let api = api([(COLLEAGUES, boris()), (SCHEDULE, page([booked]))]);
     let sent = window(NINE, HALF_PAST_TEN, 30);
     let found = run(
@@ -70,7 +89,7 @@ async fn free_times_follow_from_what_is_booked() {
             format!("GET {COLLEAGUES} isProvider=true pageSize=100 q=Testberg"),
             format!(
                 "GET {SCHEDULE} pageSize=100 page=1 providerId={RECORD} \
-                 from=2026-08-31T09:00:00.000Z to={HALF_PAST_TEN}"
+                 endsAfter={NINE} to={HALF_PAST_TEN}"
             )
         ]
     );
@@ -217,23 +236,25 @@ async fn times_are_only_those_of_the_one_who_is_meant() {
 #[tokio::test]
 async fn an_appointment_only_takes_the_time_it_lasts() {
     let all = ["09:00", "09:15", "09:30", "09:45", "10:00"].as_slice();
-    for (start, minutes, considered, times) in [
+    for (start, end, considered, times) in [
         // Over as the window opens, and begun as it closes.
-        ("2026-09-01T08:30:00.000Z", 30, 0, all),
-        (HALF_PAST_TEN, 30, 0, all),
-        // Begun before the window opens, even on the day before.
-        ("2026-09-01T08:45:00.000Z", 30, 1, &all[1..]),
-        ("2026-08-31T10:00:00.000Z", 24 * 60, 1, &all[4..]),
+        ("09-01T08:30", "09-01T09:00", 0, all),
+        ("09-01T10:30", "09-01T11:00", 0, all),
+        // Begun before the window opens, on the day before, and before that.
+        ("09-01T08:45", "09-01T09:15", 1, &all[1..]),
+        ("08-31T10:00", "09-01T10:00", 1, &all[4..]),
+        ("08-28T10:00", "09-01T09:45", 1, &all[3..]),
         // Still going on as it closes.
-        ("2026-09-01T10:15:00.000Z", 60, 1, &all[..4]),
+        ("09-01T10:15", "09-01T11:15", 1, &all[..4]),
         (
-            "2026-09-01T09:30:00.000Z",
-            15,
+            "09-01T09:30",
+            "09-01T09:45",
             1,
             &["09:00", "09:45", "10:00"],
         ),
     ] {
-        let (count, free) = free([appointment("BOOKED", start, minutes)]).await;
+        let at = |time| format!("2026-{time}:00.000Z");
+        let (count, free) = free([appointment("BOOKED", &at(start), &at(end))]).await;
         assert_eq!(count, considered, "{start}");
         assert_eq!(free, times, "{start}");
     }
@@ -252,7 +273,7 @@ async fn an_appointment_nobody_comes_to_takes_no_time() {
         ("CHECKED_IN", true),
         ("a status nobody knows", true),
     ] {
-        let (count, free) = free([appointment(status, NINE, 90)]).await;
+        let (count, free) = free([appointment(status, NINE, HALF_PAST_TEN)]).await;
         // It was looked at either way.
         assert_eq!(count, 1);
         assert_eq!(free.is_empty(), takes_time, "{status}");
@@ -284,7 +305,7 @@ async fn a_schedule_is_read_to_its_end() {
                 return Ok(boris());
             }
             let (_, number) = &request.query[1];
-            let short = appointment("BOOKED", "2026-09-01T08:00:00.000Z", 5);
+            let short = appointment("BOOKED", "2026-09-01T08:58:00.000Z", NINE);
             let rows = match number.as_str() {
                 "1" => vec![short; 100],
                 "2" => last.clone(),
@@ -296,7 +317,7 @@ async fn a_schedule_is_read_to_its_end() {
     let sent = window(NINE, HALF_PAST_TEN, 90);
     let tool = tools::appointments_find_slots();
 
-    let api = answers(vec![appointment("BOOKED", NINE, 10)]);
+    let api = answers(vec![appointment("BOOKED", NINE, HALF_PAST_TEN)]);
     let found = run(&tool, testing::principal(), &api, sent.clone()).await;
     assert_eq!(found.unwrap()["slots"], json!([]));
     assert_eq!(api.calls().len(), 3);
@@ -331,7 +352,7 @@ async fn a_window_that_cannot_be_searched_is_refused() {
 
 #[tokio::test]
 async fn no_time_is_offered_from_a_schedule_that_cannot_be_read() {
-    let unreadable = page([appointment("BOOKED", "tomorrow morning", 30)]);
+    let unreadable = page([appointment("BOOKED", "tomorrow morning", HALF_PAST_TEN)]);
     for answer in [json!({ "appointments": [] }), unreadable] {
         let api = api([(COLLEAGUES, boris()), (SCHEDULE, answer)]);
         let sent = window(NINE, HALF_PAST_TEN, 30);
@@ -412,7 +433,11 @@ fn tool() -> Tool {
 #[tokio::test]
 async fn nothing_breaks_where_the_calendar_ends() {
     // The last moment there is comes at ten in the evening on this day.
-    let booked = appointment("BOOKED", "9999-12-30T21:45:00.000Z", 1440);
+    let booked = appointment(
+        "BOOKED",
+        "9999-12-30T21:45:00.000Z",
+        "9999-12-30T21:59:59.999Z",
+    );
     let api = api([(COLLEAGUES, boris()), (SCHEDULE, page([booked]))]);
     let sent = window("9999-12-30T21:00:00.000Z", "9999-12-30T22:00:00.000Z", 30);
     let find = tools::appointments_find_slots();

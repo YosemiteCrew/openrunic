@@ -4,8 +4,9 @@ use jiff::{SignedDuration, Timestamp};
 use openrunic_api_patients::path::{APPOINTMENTS, PATIENTS};
 use openrunic_app_core::testing::{Asked, Element, Role, Visitor};
 use openrunic_database::Filter;
-use openrunic_database::tables::practice::Facility;
+use openrunic_database::tables::practice::{Facility, User};
 use openrunic_database::tables::scheduling::{Appointment, AppointmentStatus};
+use openrunic_schema::Instant;
 use serde_json::{Value, json};
 
 use crate::clinic::{Clinic, EXAMPLA, LINDQVIST, OKAFOR, SITE, TESTINA, clinic, problem, rows_of};
@@ -271,6 +272,121 @@ async fn a_clinician_who_is_at_another_site_then_is_not_booked() {
     assert!(asked.iter().all(|asked| asked.method == "GET"));
     visitor.open("/schedule/find").await;
     visitor.finds_no(Role::Button.named(&time));
+}
+
+/// The page of a day has the visits that begin on it, and more than those take the time of a clinician.
+#[tokio::test]
+async fn nobody_is_booked_while_a_visit_from_before_midnight_goes_on() {
+    let desk = desk().await;
+    let demo = &desk.demo;
+    let okafor = demo.id_of::<User>("email", "a.okafor@demo.invalid");
+    let okafor = okafor.await.unwrap();
+    let page = desk.at("/schedule").await;
+    let site = page.find(Role::Combobox.named("Facility")).chosen();
+    let sites: Vec<Facility> = demo.rows(&Filter::default()).await.unwrap();
+    let (here, others): (Vec<_>, Vec<_>) = sites.iter().partition(|known| known.name == site);
+    let (here, there) = (here[0].id, others[0].id);
+
+    // In minutes from midnight, so what is below zero was the day before.
+    let night = (-60, 500);
+    let short = (-10, 20);
+    let week = 7 * 24 * 60;
+    let cases = [
+        (480, night, json!({}), false),
+        (490, night, json!({}), false),
+        // One can come when the other leaves.
+        (500, night, json!({}), true),
+        (480, night, json!({ "facilityId": there }), false),
+        (480, night, json!({ "status": "CANCELLED" }), true),
+        (480, (-week, week), json!({}), false),
+        (0, short, json!({}), false),
+        (20, short, json!({}), true),
+    ];
+    for (month, (slot, (start, end), different, can_be)) in (0..).zip(cases) {
+        let case = format!("{slot}, {start} to {end}, {different}");
+        let first: Timestamp = "2027-03-01T00:00:00Z".parse().unwrap();
+        let midnight = first + SignedDuration::from_hours(24 * 30 * month);
+        let at = |minutes: i64| midnight + SignedDuration::from_mins(minutes);
+        let has = async |start: i64, end: i64, different: &Value| {
+            let mut visit = json!({
+                "facilityId": here,
+                "providerId": okafor,
+                "typeCode": "NIGHT",
+                "typeDisplay": "Watch over the night",
+                "start": at(start),
+                "end": at(end),
+                "durationMinutes": 20,
+            });
+            let different = different.as_object().unwrap().clone();
+            visit.as_object_mut().unwrap().extend(different);
+            demo.insert::<Appointment>(&visit).await.unwrap();
+        };
+        // Because of this one the day begins at midnight.
+        has(40, 60, &json!({ "typeDisplay": "Early visit" })).await;
+        let day = midnight.strftime("%Y-%m-%d");
+        let time = at(slot).strftime("%H:%M").to_string();
+        let slot = format!("{okafor}@{}@20", Instant::from(at(slot)));
+        let mut visitor = desk
+            .at(&format!("/schedule/book?day={day}&slot={slot}"))
+            .await;
+        let question = visitor.find(Role::Dialog.named(QUESTION));
+        let buttons = question.all(Role::Button);
+        let mut buttons = buttons.iter().map(Element::name);
+        let book = buttons.find(|name| name.starts_with("Book ")).unwrap();
+        has(start, end, &different).await;
+
+        let search = format!("/schedule/find?day={day}&with={okafor}&notBefore={time}");
+        let search = desk.at(&search).await;
+        let begins = format!("Book {time} ");
+        let mut buttons = search.all(Role::Button).into_iter();
+        let is_offered = buttons.any(|button| button.name().starts_with(&begins));
+        assert_eq!(is_offered, can_be, "{case}");
+        // It is on the page of the day on which it began.
+        search.does_not_see("Watch over the night");
+        visitor.press(&book).await;
+        if can_be {
+            visitor.sees(" is booked on ");
+        } else {
+            assert_eq!(visitor.status(), 422, "{case}");
+            visitor.sees("This time is not free any more.");
+        }
+    }
+}
+
+/// The question can be asked for a time that ends on the next day, and that day begins with a visit.
+#[tokio::test]
+async fn a_visit_that_goes_on_past_midnight_leaves_the_next_day_its_visits() {
+    let desk = desk().await;
+    let demo = &desk.demo;
+    let okafor = demo.id_of::<User>("email", "a.okafor@demo.invalid");
+    let okafor = okafor.await.unwrap();
+    let sites: Vec<Facility> = demo.rows(&Filter::default()).await.unwrap();
+    for (day, minutes, start, can_be) in [
+        ("2027-03-01", 20, "2027-03-02T00:00:00Z", false),
+        ("2027-03-04", 20, "2027-03-05T00:09:00Z", false),
+        ("2027-03-07", 20, "2027-03-08T00:10:00Z", true),
+        // The longest that there is.
+        ("2027-03-10", 240, "2027-03-11T03:49:00Z", false),
+        ("2027-03-13", 240, "2027-03-14T03:50:00Z", true),
+    ] {
+        let start: Timestamp = start.parse().unwrap();
+        let visit = json!({
+            "facilityId": sites[0].id,
+            "providerId": okafor,
+            "typeCode": "FOLLOWUP",
+            "typeDisplay": "Follow-up",
+            "start": start,
+            "end": start + SignedDuration::from_mins(20),
+            "durationMinutes": 20,
+        });
+        demo.insert::<Appointment>(&visit).await.unwrap();
+        let slot = format!("{okafor}@{day}T23:50:00.000Z@{minutes}");
+        let question = desk
+            .at(&format!("/schedule/book?day={day}&slot={slot}"))
+            .await;
+        let is_asked = question.all(Role::Dialog).len() == 1;
+        assert_eq!(is_asked, can_be, "{day}");
+    }
 }
 
 #[tokio::test]

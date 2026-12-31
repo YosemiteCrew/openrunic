@@ -3,8 +3,8 @@ name: Security Exception Expiry
 # Every finding that was accepted and not fixed is looked at again by the date it was given.
 #
 # Whoever accepts one writes down a reason, an owner and a date. If nobody asked for the date, the
-# finding would stay accepted for longer than the reason for it holds. `cargo xtask exceptions` knows
-# every file in which one can be, and refuses one without a date as well.
+# finding would stay accepted for longer than the reason for it holds. `cargo xtask exceptions` refuses
+# an entry without one as well, and a line anywhere else that tells a scanner to look away.
 
 on:
   pull_request:

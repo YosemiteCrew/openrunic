@@ -71,7 +71,7 @@ pub const TASKS: &[Task] = &[
     },
     Task {
         name: "exceptions",
-        about: "Every finding that was accepted is looked at again by its date.",
+        about: "Every finding that was accepted is looked at again by its date, and nothing else tells a scanner to look away.",
         run: exceptions::run,
     },
     Task {

@@ -14,12 +14,12 @@
 //! check does not see is accepted for ever.
 //!
 //! A word beside a finding that tells a scanner to look away accepts it as well. It is on no list, so it is
-//! refused, whatever reason is given with it. Only `nosec` may stand in Rust code, and it needs its date like
-//! an entry.
+//! refused, whatever reason is given with it, and so is a file with another list that a scanner would find by
+//! itself. Only `nosec` may stand in Rust code, and it needs its date like an entry.
 //!
-//! This knows the lists in `SOURCES` and the words in `LOOK_AWAY`, and nothing else. There are scanners with
-//! another file for what they accept, and it does not ask for a date there. docs/quality-gates.md says where
-//! the exceptions of each gate are.
+//! This knows the lists in `SOURCES`, the words in `LOOK_AWAY` and the files in `UNDATED`, and nothing else. There
+//! are scanners with another file for what they accept, and it does not ask for a date there.
+//! docs/quality-gates.md says where the exceptions of each gate are.
 
 use crate::{Failure, blobs};
 use jiff::{Timestamp, civil::Date, tz::Offset};
@@ -81,6 +81,10 @@ const LOOK_AWAY: [&str; 9] = [
     r"lgtm\s*\[",
     r"NO-?AIKIDO",
 ];
+
+/// The end of the name of a file in which a scanner finds more to accept by itself. No date is asked for in one, so none
+/// may be there.
+const UNDATED: [&str; 3] = ["deny.exceptions.toml", "trivy.yaml", ".gitleaksignore"];
 
 /// Something that was accepted.
 struct Accepted {
@@ -148,8 +152,8 @@ pub fn run(root: &Path, arguments: &[String]) -> Result<(), Failure> {
     }
     if !refused.is_empty() {
         problems.push(format!(
-            "exception-expiry: {} line(s) tell a scanner to look away\n\n{}\n\
-             Nobody is told when it is time to read such a line again, so none is accepted, whatever\n\
+            "exception-expiry: {} place(s) tell a scanner to look away\n\n{}\n\
+             Nobody is told when it is time to read such a place again, so none is accepted, whatever\n\
              the reason. Correct what the scanner finds, or accept it where that is done for this\n\
              scanner. docs/quality-gates.md has the list of those places.",
             refused.len(),
@@ -362,8 +366,8 @@ fn first_word(line: &str) -> Option<&str> {
     (!word.starts_with('#')).then_some(word)
 }
 
-/// Everything that is accepted by a marker in the code, and every line that is refused because it tells a
-/// scanner to look away.
+/// Everything that is accepted by a marker in the code, and every line and every file that is refused because it
+/// tells a scanner to look away.
 ///
 /// Either can be on any line of any file that is not a binary one. A list of the files would be kept by whoever
 /// adds the next one, who is the very person that would have to know of the list.
@@ -378,6 +382,9 @@ fn marked(root: &Path) -> Result<(Vec<Accepted>, Vec<String>), Failure> {
     let files = blobs::tracked(root)?;
     let (mut accepted, mut refused) = (Vec::new(), Vec::new());
     for (file, text) in files.iter().zip(blobs::texts(root, &files)?) {
+        if UNDATED.iter().any(|name| file.path.ends_with(name)) {
+            refused.push(format!("  {}  a list without dates\n", file.path));
+        }
         // An example of `nosec` in a document is not one, and `only-rust` refuses a script in any other language.
         let is_code = file.path.ends_with(".rs");
         let text = text.unwrap_or_default();

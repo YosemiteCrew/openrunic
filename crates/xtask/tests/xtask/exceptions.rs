@@ -716,6 +716,23 @@ fn it_makes_no_difference_where_on_the_line_it_stands() {
     assert_eq!(looks_away(&[("a", &text)]), expected);
 }
 
+/// A scanner finds each of these by itself, and what is in them has no date that anybody asks for.
+#[test]
+fn a_file_with_another_list_is_refused() {
+    let files = [
+        ".cargo/deny.exceptions.toml",
+        ".config/deny.exceptions.toml",
+        ".deny.exceptions.toml",
+        ".gitleaksignore",
+        "deny.exceptions.toml",
+        "trivy.yaml",
+    ];
+    let refused = files.map(|file| format!("{file}  a list without dates"));
+    assert_eq!(looks_away(&files.map(|file| (file, ""))), refused);
+    let others = ["deny.exceptions.md", "exceptions.toml", "trivy.yaml/a.rs"];
+    assert_eq!(looks_away(&others.map(|file| (file, ""))), [""; 0]);
+}
+
 /// Or nobody could write down that it is refused.
 #[test]
 fn a_document_may_name_it_in_backticks() {
@@ -733,9 +750,9 @@ fn a_report_says_what_to_do_about_each_kind() {
     let [(first, id), .., (second, other)] = words();
     let file = format!("FROM a\n# {first} It only runs once.\n\n#{second}\n");
     let look_away = format!(
-        "exception-expiry: 2 line(s) tell a scanner to look away\n\n  \
+        "exception-expiry: 2 place(s) tell a scanner to look away\n\n  \
          deploy/Dockerfile:2  {id}\n  deploy/Dockerfile:4  {other}\n\n\
-         Nobody is told when it is time to read such a line again, so none is accepted, whatever\n\
+         Nobody is told when it is time to read such a place again, so none is accepted, whatever\n\
          the reason. Correct what the scanner finds, or accept it where that is done for this\n\
          scanner. docs/quality-gates.md has the list of those places.\n"
     );

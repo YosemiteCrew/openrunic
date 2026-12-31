@@ -700,6 +700,30 @@ async fn a_report_says_which_of_its_values_is_furthest_from_normal() {
     }
 }
 
+/// A laboratory can mark a value and say nothing about the report, and the other way round.
+#[tokio::test]
+async fn a_report_is_as_far_from_normal_as_the_worst_that_is_said_of_it() {
+    use AbnormalFlag::{Abnormal, Critical, Normal};
+    let clinic = Clinic::open().await;
+    let doctor = clinic.doctor();
+    for (whole, value, flag) in [
+        (Normal, Normal, Normal),
+        (Normal, Abnormal, Abnormal),
+        (Normal, Critical, Critical),
+        (Abnormal, Normal, Abnormal),
+        (Abnormal, Critical, Critical),
+        (Critical, Normal, Critical),
+        (Critical, Abnormal, Critical),
+    ] {
+        let value = potassium(0, 4.2, json!({ "abnormalFlag": value }));
+        let said = json!({ "abnormalFlag": whole, "results": [value] });
+        let new = with(clinic.testina.new_report(), said.clone());
+        let report: ReportAnswer = told(&doctor.post(path::RESULTS, &new).await, 201);
+        assert_eq!(report.abnormal_flag, whole);
+        assert_eq!(report.flag(), flag, "{said}");
+    }
+}
+
 #[tokio::test]
 async fn a_report_says_how_many_of_its_values_are_not_final() {
     let clinic = Clinic::open().await;

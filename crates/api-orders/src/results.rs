@@ -402,6 +402,24 @@ impl ReportAnswer {
             updated_at: row.updated_at,
         }
     }
+
+    /// How far from normal it is: what the laboratory says about all of it, or about its worst value when that is further
+    /// away.
+    ///
+    /// The two can differ. A report that came without a flag of its own is normal as far as its own field says, and nobody
+    /// would look for the critical value in it.
+    #[must_use]
+    pub fn flag(&self) -> AbnormalFlag {
+        let worst = self.most_abnormal.as_ref();
+        let flags = [
+            Some(self.abnormal_flag),
+            worst.map(|worst| worst.abnormal_flag),
+        ];
+        [AbnormalFlag::Critical, AbnormalFlag::Abnormal]
+            .into_iter()
+            .find(|flag| flags.contains(&Some(*flag)))
+            .unwrap_or(AbnormalFlag::Normal)
+    }
 }
 
 /// The states of a value that says nothing about the patient: nothing was measured, or it was a mistake.

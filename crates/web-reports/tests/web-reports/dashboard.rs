@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use jiff::SignedDuration;
 use openrunic_api_claims::path::CLAIMS;
 use openrunic_api_core::Principal;
+use openrunic_api_orders::path::RESULTS;
 use openrunic_api_payments::path::WORKLIST;
 use openrunic_app_core::testing::{Element, Role, Visitor};
 use openrunic_database::tables::clinical::{ClinicalNote, NoteState};
@@ -103,6 +104,32 @@ async fn every_number_is_counted_in_the_practice_and_says_what_it_is_a_number_of
         denied + failed,
     );
     assert_eq!(readout(&visitor, "Claims needing attention"), expected);
+}
+
+/// The queue puts a report with a critical value first, also when the laboratory says nothing about the report as a whole.
+/// So this must not say that nothing in it is abnormal.
+#[tokio::test]
+async fn a_critical_value_counts_in_a_report_that_is_not_marked_itself() {
+    let practice = practice().await;
+    let mut visitor = practice.at("clinician", "/reports").await;
+    let numbers = |visitor: &Visitor| {
+        let text = readout(visitor, "Results awaiting review");
+        let words = text.split(' ').map(str::parse);
+        let numbers: Vec<usize> = words.filter_map(Result::ok).collect();
+        <[usize; 2]>::try_from(numbers).unwrap()
+    };
+    let [waiting, abnormal] = numbers(&visitor);
+    let patient = practice.rows::<DiagnosticReport>().await[0].patient_id;
+    let doctor = practice.demo.signed_in_as("clinician");
+    for (flag, more) in [("NORMAL", 0), ("CRITICAL", 1)] {
+        let value = json!({ "sequence": 0, "code": "2823-3", "display": "Potassium", "valueNumber": 4.2,
+            "unit": "mmol/L", "abnormalFlag": flag, "effectiveAt": "2026-08-12T07:05:00.000Z" });
+        let report = json!({ "patientId": patient, "code": "2823-3", "display": "Potassium", "results": [value] });
+        let answer = doctor.post(RESULTS, &report).await;
+        assert_eq!(answer.status, 201, "{answer}");
+        visitor.open("/reports").await;
+        assert_eq!(numbers(&visitor), [waiting + 1 + more, abnormal + more]);
+    }
 }
 
 /// The number of a readout, and how much it is without.

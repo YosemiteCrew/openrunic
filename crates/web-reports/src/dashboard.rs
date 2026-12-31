@@ -12,7 +12,7 @@ use openrunic_api_claims::claims::{ClaimAnswer, ClaimQuery, ClaimWindow};
 use openrunic_api_claims::path::CLAIMS;
 use openrunic_api_clinical::notes::{NoteAnswer, NoteQuery};
 use openrunic_api_clinical::path::NOTES;
-use openrunic_api_core::{Flag, Page as Rows, Paging};
+use openrunic_api_core::Flag;
 use openrunic_api_orders::path::RESULTS;
 use openrunic_api_orders::results::{ReportAnswer, ReportQuery};
 use openrunic_api_patients::appointments::{AppointmentAnswer, AppointmentQuery};
@@ -79,8 +79,8 @@ struct Today {
     week: Option<Vec<AppointmentAnswer>>,
     /// The notes that their author has not signed.
     notes: Option<Vec<NoteAnswer>>,
-    /// How many results nobody has looked at, and how many of these are not as they should be.
-    results: Option<(u64, u64)>,
+    /// The results that nobody has looked at.
+    results: Option<Vec<ReportAnswer>>,
     drafts: Option<Vec<ClaimAnswer>>,
     /// The claims on which money is still to come.
     owed: Option<Vec<ClaimAnswer>>,
@@ -120,6 +120,10 @@ impl Today {
             state: Some(state),
             ..NoteQuery::default()
         });
+        let results = ReportQuery {
+            reviewed: Some(Flag::False),
+            ..ReportQuery::default()
+        };
         let claims = |status| ClaimQuery {
             status: Some(status),
             ..ClaimQuery::default()
@@ -133,26 +137,21 @@ impl Today {
             leave_out_closed: Some(Flag::True),
             ..WorklistQuery::default()
         };
-        let (weeks, months) = ([week], [month]);
+        let (weeks, results, months) = ([week], [results], [month]);
         let (drafts, owed) = ([claims(ClaimStatus::Draft)], OWED.map(claims));
         // Each of them takes a while, and none needs another one.
-        let (week, notes, all, abnormal, critical, drafts, owed, month, statements, staff) = tokio::join!(
+        let (week, notes, results, drafts, owed, month, statements, staff) = tokio::join!(
             every::<_, AppointmentAnswer>(visit, APPOINTMENTS, &weeks),
             every(visit, NOTES, &notes),
-            unseen(visit, None),
-            unseen(visit, Some(AbnormalFlag::Abnormal)),
-            unseen(visit, Some(AbnormalFlag::Critical)),
+            every(visit, RESULTS, &results),
             every(visit, CLAIMS, &drafts),
             every(visit, CLAIMS, &owed),
             every(visit, CLAIMS, &months),
             visit.find::<Worklist>(WORKLIST, &worklist),
             staff(visit),
         );
-        let (all, closed_results) = all?.unzip();
-        let results = all.zip(abnormal?).zip(critical?);
-        let results =
-            results.map(|((all, (abnormal, _)), (critical, _))| (all, abnormal + critical));
         let (notes, closed_notes) = notes?.unzip();
+        let (results, closed_results) = results?.unzip();
         let (drafts, closed_drafts) = drafts?.unzip();
         let (owed, closed_owed) = owed?.unzip();
         let (month, closed_month) = month?.unzip();
@@ -202,11 +201,11 @@ impl Today {
         }
         nothing(self.week.as_ref())
             && nothing(self.notes.as_ref())
+            && nothing(self.results.as_ref())
             && nothing(self.drafts.as_ref())
             && nothing(self.owed.as_ref())
             && nothing(self.month.as_ref())
             && nothing(self.statements.as_ref())
-            && self.results.is_none_or(|(all, _)| all == 0)
             && self.closed == Closed::default()
     }
 }
@@ -232,23 +231,6 @@ async fn every<Query: Serialize + Sync, Row: DeserializeOwned>(
         closed += left_out;
     }
     Ok(Some((rows, closed)))
-}
-
-/// How many results nobody has looked at, and how many more are in closed charts. The list says how long it is, so one row
-/// of it is enough.
-async fn unseen(visit: &Visit, abnormal_flag: Option<AbnormalFlag>) -> Answer<Option<(u64, u64)>> {
-    let query = ReportQuery {
-        paging: Paging {
-            page_size: 1,
-            leave_out_closed: Some(Flag::True),
-            ..Paging::default()
-        },
-        reviewed: Some(Flag::False),
-        abnormal_flag,
-        ..ReportQuery::default()
-    };
-    let found: Option<Rows<ReportAnswer>> = known(visit.find(RESULTS, &query).await)?;
-    Ok(found.map(|found| (found.page.total, found.left_out.unwrap_or_default())))
 }
 
 /// The part of the page with the dashboard.
@@ -291,6 +273,7 @@ fn draw(visit: &Visit, today: &Today) -> Html {
             .map(|notes| unsigned(visit, notes, closed.notes)),
         today
             .results
+            .as_ref()
             .map(|results| results_to_review(t, results, closed.results)),
         today
             .owed
@@ -470,10 +453,14 @@ fn unsigned(visit: &Visit, notes: &[NoteAnswer], closed: u64) -> Readout {
     }
 }
 
-fn results_to_review(t: Language, (waiting, abnormal): (u64, u64), closed: u64) -> Readout {
+/// The results nobody has looked at. How far from normal one is, is judged as in the queue that this leads to, so a critical
+/// value counts in a report without a flag of its own as well.
+fn results_to_review(t: Language, results: &[ReportAnswer], closed: u64) -> Readout {
+    let is_flagged = |report: &&ReportAnswer| report.flag() != AbnormalFlag::Normal;
+    let abnormal = results.iter().filter(is_flagged).count();
     Readout {
         label: say!(t, "reports.tile.results"),
-        value: t.number(waiting).to_string(),
+        value: t.number(results.len()).to_string(),
         unit: say!(t, "reports.tile.results.unit"),
         state: None,
         detail: say!(t, "reports.tile.results.detail", count = t.number(abnormal)),

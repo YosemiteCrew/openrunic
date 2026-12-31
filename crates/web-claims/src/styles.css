@@ -329,6 +329,11 @@
   outline-offset: 2px;
 }
 
+/* Room for "None" beside the chevron. The words behind a code may end early, the code itself does not. */
+.or-charge-line__modifier {
+  min-width: 104px;
+}
+
 /* The units of a charge are a field like every other. Where there is a pointer it is as small as its line. */
 .or-charge-line__units {
   width: 72px;

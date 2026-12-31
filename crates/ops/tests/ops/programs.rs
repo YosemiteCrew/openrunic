@@ -174,8 +174,7 @@ fn docker_compose_may_be_a_program_of_its_own() {
 fn the_installation_is_the_one_the_program_is_in_or_else_the_one_around_the_caller() {
     let folder = Folder::new();
     let ours = "services: { api: { environment: { OPENRUNIC_DB_APP_USER: openrunic_app } } }";
-    folder.write("bin/docker", "#!/bin/sh\n");
-    folder.set_mode("bin/docker", 0o755);
+    folder.program("docker", "");
     folder.write("one/docker-compose.yml", ours);
     folder.write("two/docker-compose.yml", ours);
     folder.write("two/crates/deep/README", "");

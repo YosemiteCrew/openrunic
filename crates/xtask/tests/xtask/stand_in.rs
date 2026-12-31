@@ -3,8 +3,8 @@
 use crate::support::Repository;
 use openrunic_xtask::repo::git;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::process::Command;
 
 /// A folder with a shell script of this name in it, to go first on the path.
 pub fn stand_in(name: &str, script: &str) -> Repository {
@@ -13,13 +13,27 @@ pub fn stand_in(name: &str, script: &str) -> Repository {
 
 /// The same with several of them.
 pub fn stand_ins(programs: &[(&str, &str)]) -> Repository {
-    let mut made = Repository::new();
+    let made = Repository::new();
     for (name, script) in programs {
-        made = made.with(name, format!("#!/bin/sh\n{script}\n"));
-        let script = made.path().join(name);
-        fs::set_permissions(script, fs::Permissions::from_mode(0o755)).unwrap();
+        put(made.path(), name, &format!("#!/bin/sh\n{script}\n"));
     }
     made
+}
+
+/// Puts a program into a folder.
+///
+/// Another process writes it. Linux starts none that somebody has open for writing, and what this one has open is also
+/// open in whatever another test starts at the same moment.
+pub fn put(folder: &Path, name: &str, program: &str) {
+    let text = folder.join(format!("{name}.txt"));
+    fs::create_dir_all(text.parent().unwrap()).unwrap();
+    fs::write(&text, program).unwrap();
+    let mut install = Command::new("install");
+    install
+        .args(["-m", "755"])
+        .args([&text, &folder.join(name)]);
+    assert!(install.status().unwrap().success(), "{name}");
+    fs::remove_file(text).unwrap();
 }
 
 /// The path with that folder first.

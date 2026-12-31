@@ -1,6 +1,6 @@
 //! Having Git run the hooks of this repository, and what they do once it does.
 
-use crate::stand_in::{path_with, stand_in};
+use crate::stand_in::{path_with, put, stand_in};
 use crate::support::{Ran, Repository, xtask};
 use openrunic_xtask::hooks::FOLDER;
 use openrunic_xtask::repo::git;
@@ -31,8 +31,7 @@ fn with_hooks() -> Repository {
     let folder = made.path().join(FOLDER);
     fs::create_dir_all(&folder).unwrap();
     for (name, hook) in HOOKS {
-        fs::write(folder.join(name), hook).unwrap();
-        fs::set_permissions(folder.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+        put(&folder, name, hook);
     }
     git(made.path(), &["add", FOLDER]).unwrap();
     made

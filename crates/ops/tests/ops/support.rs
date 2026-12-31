@@ -94,9 +94,14 @@ impl Folder {
 
     /// Writes a program into its `bin`.
     pub fn program(&self, name: &str, script: &str) {
-        let name = format!("bin/{name}");
-        self.write(&name, format!("#!/bin/sh\nPATH=/usr/bin:/bin\n{script}\n"));
-        self.set_mode(&name, 0o755);
+        let place = self.0.join("bin").join(name);
+        let script = format!("#!/bin/sh\nPATH=/usr/bin:/bin\n{script}\n");
+        let text = self.write(&format!("bin/{name}.txt"), script);
+        // Another process writes the program. Linux starts none that somebody has open for writing, and what this one
+        // has open is also open in whatever another test starts at the same moment.
+        let mut install = Command::new("install");
+        let installed = install.args(["-m", "755"]).args([text, place]).status();
+        assert!(installed.unwrap().success(), "{name}");
     }
 
     /// Puts the command at this place in the folder and runs it from another. It finds no programs

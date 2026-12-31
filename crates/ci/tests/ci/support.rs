@@ -1,7 +1,6 @@
 //! A runner of GitHub, as far as a task can see of it.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -51,10 +50,17 @@ impl Runner {
     /// Puts a shell script in the place of a program. `$here` is the folder of the runner, where a script finds what the
     /// test has written down for it, and where it writes what was asked of it.
     pub fn with_program(self, name: &str, script: &str) -> Self {
-        let place = format!("programs/{name}");
+        let [text, place] =
+            ["programs/{}.txt", "programs/{}"].map(|place| place.replace("{}", name));
         let script = format!("#!/bin/sh\nset -eu\nhere={}\n{script}\n", self.0.display());
-        let made = self.with(&place, script);
-        fs::set_permissions(made.0.join(place), fs::Permissions::from_mode(0o755)).unwrap();
+        let made = self.with(&text, script);
+        // Another process writes the program. Linux starts none that somebody has open for writing, and what this one
+        // has open is also open in whatever another test starts at the same moment.
+        let mut install = Command::new("install");
+        install
+            .current_dir(&made.0)
+            .args(["-m", "755", &text, &place]);
+        assert!(install.status().unwrap().success(), "{name}");
         made
     }
 

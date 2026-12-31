@@ -9,9 +9,9 @@
 //! Nothing is touched until all of that has worked out. After a secret, or a file that cannot be
 //! read as what it says it is, everything is as it was.
 
-use crate::program::feed;
 use crate::repo::git;
 use crate::{Failure, format, secrets};
+use openrunic_ci::program::feed;
 use std::collections::BTreeSet;
 use std::fmt::Display;
 use std::fs::{self, OpenOptions};

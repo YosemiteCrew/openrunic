@@ -24,6 +24,8 @@ pub const STEPS: &[&str] = &[
     "xtask migrations",
     "xtask roadmap --check",
     "xtask pipelines",
+    "xtask only-rust",
+    "xtask sonar-settings",
     "xtask secrets",
     "xtask phi",
     "xtask format --check",
@@ -62,6 +64,28 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "it needs cargo-llvm-cov and a browser, and runs every test a second time",
     ),
     ("cargo deny", "it needs cargo-deny"),
+    ("xtask infrastructure", "it needs trivy"),
+    (
+        "xtask image-contents",
+        "it reads what syft has found in an image",
+    ),
+    (
+        "xtask packages-listed",
+        "it reads what syft has found in this folder",
+    ),
+    ("xtask workflow-audit", "it needs zizmor"),
+    (
+        "xtask each",
+        "what it runs is shellcheck and hadolint, which do not come with cargo",
+    ),
+    (
+        "xtask drill",
+        "it needs Docker, and works on the installation in this folder",
+    ),
+    (
+        "xtask within",
+        "it needs Docker, and works on the installation in this folder",
+    ),
     (
         "cargo ops",
         "it needs Docker, and works on the installation in this folder",
@@ -87,6 +111,23 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "xtask staged-files",
         "Git runs it for what is about to be committed",
     ),
+    // They are about a run of a workflow.
+    (
+        "xtask results",
+        "it asks what became of the other jobs of a workflow",
+    ),
+    (
+        "xtask images",
+        "it tells a workflow which images there are to look at",
+    ),
+    (
+        "ci",
+        "it installs, promotes, releases or publishes something for a workflow",
+    ),
+    (
+        "cargo install --locked --path crates/ci",
+        "it installs that program on a runner",
+    ),
     // A step does the same already.
     (
         "cargo build",
@@ -107,7 +148,7 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "it makes the pages that show every component",
     ),
     (
-        "cargo run --quiet --locked --package openrunic-ops -- lint-migrations",
+        "xtask migration-notes",
         "it points something out to a reviewer and does not fail",
     ),
     (

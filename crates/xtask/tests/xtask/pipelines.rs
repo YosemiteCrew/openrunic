@@ -1,7 +1,10 @@
 //! What goes wrong in a pipeline without being red, in small workflows that have it.
 
 use crate::support::{Repository, xtask};
-use openrunic_xtask::pipelines::{File, aggregates, artifacts, gates, kept_program};
+use openrunic_ci::TASKS;
+use openrunic_xtask::pipelines::{
+    File, aggregates, artifacts, gates, kept_program, own_program, uncalled,
+};
 use openrunic_xtask::verify::{LEFT_OUT, STEPS};
 
 fn file(text: &str) -> [File; 1] {
@@ -284,12 +287,51 @@ fn a_program_that_was_kept_is_not_older_than_what_it_is_built_from() {
         "texts = { package = \"openrunic-i18n\", path = \"../i18n\" }\n",
     ] {
         let not_alone = format!("{alone}{another}");
-        assert_eq!(kept_program(&action("crates/**"), &not_alone), None);
+        let key = action("crates/i18n/**', 'crates/xtask/**");
+        assert_eq!(kept_program(&key, &not_alone), None);
         let said = kept_program(&action("crates/xtask/**"), &not_alone).unwrap();
         assert!(
-            said.ends_with("its key does not name 'crates/**'"),
+            said.ends_with("its key does not name 'crates/i18n/**'"),
             "{said}"
         );
+    }
+    assert!(kept_program(&action("crates/i18n/**"), alone).is_some());
+}
+
+#[test]
+fn what_no_workflow_calls_any_more_is_found() {
+    let workflow = file("      - run: ci release tags\n      - run: ci installs\n");
+    assert_eq!(
+        uncalled(&workflow, &["release", "install"]).unwrap(),
+        ["no workflow calls `ci install`"]
+    );
+}
+
+#[test]
+fn the_program_of_the_publishing_jobs_is_made_of_nothing_else() {
+    let head = "[package]\nname = \"openrunic-ci\"\n\n";
+    let tests = "[dev-dependencies]\nserde_json.workspace = true\n\n[lints]\nworkspace = true\n";
+    assert_eq!(
+        own_program(&format!("{head}# Nothing.\n[dependencies]\n\n{tests}")),
+        None
+    );
+    for (dependencies, named) in [
+        (
+            "[dependencies]\n# For the sums.\nsha2 = \"0.11\"\n",
+            "sha2 = \"0.11\"",
+        ),
+        (
+            "[dependencies.sha2]\nversion = \"0.11\"\n",
+            "[dependencies.sha2]",
+        ),
+        ("[build-dependencies]\ncc = \"1\"\n", "cc = \"1\""),
+        (
+            "[target.'cfg(unix)'.dependencies]\nlibc = \"0.2\"\n",
+            "libc = \"0.2\"",
+        ),
+    ] {
+        let said = own_program(&format!("{head}{dependencies}\n{tests}")).unwrap();
+        assert!(said.contains(&format!("`{named}` would run")), "{said}");
     }
 }
 
@@ -300,10 +342,16 @@ fn a_repository_is_read_as_it_is_staged() {
         .iter()
         .chain(LEFT_OUT.iter().map(|(command, _)| command));
     let commands: String = commands
+        .map(|command| (*command).to_owned())
+        .chain(TASKS.iter().map(|task| format!("ci {}", task.name)))
         .map(|command| format!("      - run: {command}\n"))
         .collect();
     let workflow = format!("{AGGREGATE}{commands}");
     let made = Repository::new()
+        .with(
+            ".github/actions/xtask/action.yml",
+            "key: xtask-${{ hashFiles('crates/ci/**', 'crates/xtask/**') }}\n",
+        )
         .with(".github/workflows/ci.yaml", &workflow)
         // Neither of these is a workflow or an action.
         .with(".github/notes.md", "      - run: cargo audit\n")

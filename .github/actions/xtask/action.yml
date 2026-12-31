@@ -24,7 +24,7 @@ runs:
         # Next to cargo, where the runner looks for programs.
         path: ~/.cargo/bin/xtask
         # `cargo xtask pipelines` checks that this names every crate it is built from.
-        key: xtask-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'Cargo.toml', 'Cargo.lock', 'crates/xtask/**') }}
+        key: xtask-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'Cargo.toml', 'Cargo.lock', 'crates/ci/**', 'crates/xtask/**') }}
 
     - name: Test it and build it
       if: steps.kept.outputs.cache-hit != 'true'

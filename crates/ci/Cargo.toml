@@ -1,0 +1,23 @@
+[package]
+name = "openrunic-ci"
+description = "What the workflows do besides running checks: installing, promoting, releasing and publishing."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "ci"
+path = "src/main.rs"
+
+# Nothing, and it stays that way. Some jobs that build this can publish a release or read a secret, and a package from
+# somebody else would run beside that. `cargo xtask pipelines` refuses one.
+[dependencies]
+
+[dev-dependencies]
+saphyr-parser = "0.4"
+serde_json.workspace = true
+
+[lints]
+workspace = true

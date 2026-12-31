@@ -4,8 +4,8 @@
 //! over something that is about to land. And what Git keeps for a link is the path it points to, so
 //! a tracked link never makes a check read a file outside the repository.
 
-use crate::program::feed;
 use crate::{Failure, repo};
+use openrunic_ci::program::feed;
 use std::path::Path;
 use std::process::Command;
 

@@ -1,6 +1,6 @@
 //! Telling another program something, and hearing what became of it.
 
-use openrunic_xtask::program::feed;
+use openrunic_ci::program::feed;
 use std::process::Command;
 
 #[test]

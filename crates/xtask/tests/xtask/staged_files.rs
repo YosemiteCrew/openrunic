@@ -3,7 +3,7 @@
 use crate::hooks::Clone;
 use crate::stand_in::{path_with, stand_in};
 use crate::support::{Ran, xtask};
-use openrunic_xtask::program::feed;
+use openrunic_ci::program::feed;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::process::Command;

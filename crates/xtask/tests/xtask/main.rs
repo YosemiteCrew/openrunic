@@ -44,11 +44,11 @@ mod images;
 #[cfg(test)]
 mod migrations;
 #[cfg(test)]
+mod only_rust;
+#[cfg(test)]
 mod phi;
 #[cfg(test)]
 mod pipelines;
-#[cfg(test)]
-mod program;
 #[cfg(test)]
 #[cfg(unix)]
 mod releases;

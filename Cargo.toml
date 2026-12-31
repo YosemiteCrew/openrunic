@@ -52,6 +52,7 @@ openrunic-assistant-panel = { path = "crates/assistant-panel" }
 openrunic-browser-tests = { path = "crates/browser-tests" }
 openrunic-ccda = { path = "crates/ccda" }
 openrunic-cds-hooks = { path = "crates/cds-hooks" }
+openrunic-ci = { path = "crates/ci" }
 openrunic-client = { path = "crates/client" }
 openrunic-client-files = { path = "crates/client-files" }
 openrunic-clinical-safety = { path = "crates/clinical-safety" }

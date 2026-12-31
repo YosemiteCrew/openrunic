@@ -1782,6 +1782,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "openrunic-ci"
+version = "0.5.0"
+dependencies = [
+ "saphyr-parser",
+ "serde_json",
+]
+
+[[package]]
 name = "openrunic-client"
 version = "0.5.0"
 dependencies = [
@@ -2310,6 +2318,7 @@ dependencies = [
  "jiff",
  "jsonc-parser",
  "malva",
+ "openrunic-ci",
  "pretty_yaml",
  "pulldown-cmark",
  "raffia",

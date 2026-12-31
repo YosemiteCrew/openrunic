@@ -3,7 +3,7 @@
 //! Every runner and every developer's machine has it, so a small check that asks one question does
 //! not have to build a TLS library first.
 
-use crate::program::feed;
+use openrunic_ci::program::feed;
 use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};

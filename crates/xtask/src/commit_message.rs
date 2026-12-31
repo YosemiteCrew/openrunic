@@ -6,8 +6,8 @@
 //! once more. And the title of the pull request is held to the same two lists, so that they cannot
 //! drift apart. The one difference is that a title may not leave the scope out.
 
-use crate::program::feed;
 use crate::{Failure, curl, repo};
+use openrunic_ci::program::feed;
 use regex::Regex;
 use serde::Deserialize;
 use std::fmt::{self, Display, Formatter};

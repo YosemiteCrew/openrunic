@@ -12,6 +12,8 @@ pub mod compose;
 pub mod coverage;
 pub mod css;
 pub mod curl;
+pub mod drill;
+pub mod each;
 pub mod empty_files;
 pub mod exceptions;
 mod feature_map;
@@ -20,18 +22,27 @@ pub mod forbidden_terms;
 pub mod format;
 pub mod gallery;
 pub mod hooks;
+pub mod image_contents;
+pub mod images;
+pub mod infrastructure;
+pub mod migration_notes;
 pub mod migrations;
+pub mod only_rust;
+pub mod packages_listed;
 pub mod phi;
 pub mod pipelines;
-pub mod program;
 pub mod repo;
+pub mod results;
 pub mod roadmap;
 pub mod safe_path;
 pub mod secrets;
+pub mod sonar_settings;
 pub mod sonar_thresholds;
 pub mod staged_files;
 pub mod verify;
 pub mod version_claims;
+pub mod within;
+pub mod workflow_audit;
 
 use std::path::Path;
 
@@ -81,6 +92,66 @@ pub const TASKS: &[Task] = &[
         name: "fold-traffic",
         about: "Writes the last fourteen days of clones and views into the permanent record of them.",
         run: fold_traffic::run,
+    },
+    Task {
+        name: "only-rust",
+        about: "No file here is a script, and a step of a workflow only calls a program.",
+        run: only_rust::run,
+    },
+    Task {
+        name: "results",
+        about: "Every job this one waits for has succeeded, except those that --may-be-left-out.",
+        run: results::run,
+    },
+    Task {
+        name: "images",
+        about: "Names every Dockerfile here, for a job for each of them.",
+        run: images::run,
+    },
+    Task {
+        name: "image-contents",
+        about: "What is in an image says what our program was built from: <list from syft> <Dockerfile>.",
+        run: image_contents::run,
+    },
+    Task {
+        name: "infrastructure",
+        about: "Trivy finds nothing in the files that say how this is run, and has read them all.",
+        run: infrastructure::run,
+    },
+    Task {
+        name: "packages-listed",
+        about: "Every package of Cargo.lock is on the list of what this is made of: <SPDX file>.",
+        run: packages_listed::run,
+    },
+    Task {
+        name: "sonar-settings",
+        about: "What Sonar is told says what is measured and names no program to start.",
+        run: sonar_settings::run,
+    },
+    Task {
+        name: "workflow-audit",
+        about: "Writes down everything zizmor finds, with what was accepted.",
+        run: workflow_audit::run,
+    },
+    Task {
+        name: "migration-notes",
+        about: "Points out what a new migration does that a reviewer should look at: [commit to compare with].",
+        run: migration_notes::run,
+    },
+    Task {
+        name: "each",
+        about: "Runs a program with every tracked file that fits: <pathspec>... -- <program> [arguments].",
+        run: each::run,
+    },
+    Task {
+        name: "within",
+        about: "Runs a command that may take so many minutes: <minutes> <document> -- <command>.",
+        run: within::run,
+    },
+    Task {
+        name: "drill",
+        about: "Tries an installation, an upgrade, a backup and a restore as an operator does them.",
+        run: drill::run,
     },
     Task {
         name: "roadmap",
@@ -175,5 +246,15 @@ pub enum Failure {
 impl From<regex::Error> for Failure {
     fn from(error: regex::Error) -> Self {
         Self::CouldNotRun(error.to_string())
+    }
+}
+
+/// The same two, from what the publishing jobs use as well.
+impl From<openrunic_ci::Failure> for Failure {
+    fn from(failure: openrunic_ci::Failure) -> Self {
+        match failure {
+            openrunic_ci::Failure::Found(what) => Self::Found(what),
+            openrunic_ci::Failure::CouldNotRun(why) => Self::CouldNotRun(why),
+        }
     }
 }

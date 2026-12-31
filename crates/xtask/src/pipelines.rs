@@ -36,6 +36,9 @@ pub fn run(root: &Path, _arguments: &[String]) -> Result<(), Failure> {
     problems.extend(aggregates(&files)?);
     problems.extend(artifacts(&files)?);
     problems.extend(kept_program(&files, include_str!("../Cargo.toml")));
+    let published: Vec<_> = openrunic_ci::TASKS.iter().map(|task| task.name).collect();
+    problems.extend(uncalled(&files, &published)?);
+    problems.extend(own_program(include_str!("../../ci/Cargo.toml")));
     if problems.is_empty() {
         println!("pipelines: they agree with each other and with `cargo xtask verify`.");
         return Ok(());
@@ -108,7 +111,7 @@ fn commands(text: &str) -> Result<Vec<String>, Failure> {
     let is_prose = |line: &str| line.starts_with('#') || line.starts_with("- name: ");
     let lines = text.lines().filter(|line| !is_prose(line.trim_start()));
     let text = lines.collect::<Vec<_>>().join("\n").replace("\\\n", "");
-    let command = Regex::new(r"(?m)(?:^|[ (])((?:cargo|xtask) [^|;&)\n]+)")?;
+    let command = Regex::new(r"(?m)(?:^|[ (])((?:cargo|xtask|ci) [^|;&)\n]+)")?;
     let found = command
         .captures_iter(&text)
         .filter_map(|found| found.get(1));
@@ -203,20 +206,59 @@ pub fn artifacts(files: &[File]) -> Result<Vec<String>, Failure> {
     Ok(problems)
 }
 
+/// What the publishing jobs can do is there for a workflow. A task that none calls any more is one that nobody would
+/// notice breaking.
+pub fn uncalled(files: &[File], tasks: &[&str]) -> Result<Vec<String>, Failure> {
+    let mut run = Vec::new();
+    for (_, text) in files {
+        run.extend(commands(text)?);
+    }
+    let is_called = |task: &str| {
+        let words = format!("ci {task}");
+        run.iter().any(|command| begins(command, &words))
+    };
+    let uncalled = tasks.iter().filter(|task| !is_called(task));
+    Ok(uncalled
+        .map(|task| format!("no workflow calls `ci {task}`"))
+        .collect())
+}
+
+/// The program of the publishing jobs is made of the standard library. A package would be built and run beside a token
+/// that can write, or beside a secret.
+pub fn own_program(manifest: &str) -> Option<String> {
+    let mut lines = manifest.lines().map(str::trim);
+    let mut is_built_with = false;
+    let named = lines.find(|line| {
+        if line.starts_with('[') {
+            is_built_with = line.contains("dependencies") && !line.contains("dev-dependencies");
+            // A table of its own names the package in its title.
+            return is_built_with && !line.ends_with("dependencies]");
+        }
+        is_built_with && !line.is_empty() && !line.starts_with('#')
+    });
+    named.map(|line| {
+        format!("crates/ci/Cargo.toml: `{line}` would run in the jobs that publish something or hold a secret")
+    })
+}
+
 /// The program that an earlier run built is only used again while everything it is built from is the
-/// same. It is built from its own crate alone, so that is all the key of it names.
+/// same. So the key of it names each of our crates that it is built from.
 pub fn kept_program(files: &[File], manifest: &str) -> Option<String> {
     let place = ".github/actions/xtask/action.yml";
-    let mut lines = manifest.lines();
-    let is_built_from_another =
-        lines.any(|line| line.contains("openrunic-") && line != r#"name = "openrunic-xtask""#);
-    let names_every_crate = files
-        .iter()
-        .any(|(path, text)| path == place && text.contains("'crates/**'"));
-    (is_built_from_another && !names_every_crate).then(|| {
-        format!(
-            "{place} keeps a program that is built from another crate here as well, and its key does \
-             not name 'crates/**'"
-        )
-    })
+    let key = files.iter().find(|(path, _)| path == place);
+    let key = key.map(|(_, text)| text.as_str()).unwrap_or_default();
+    let lines = manifest
+        .lines()
+        .filter(|line| *line != r#"name = "openrunic-xtask""#);
+    let crates = lines.filter_map(|line| {
+        let (_, name) = line.split_once("openrunic-")?;
+        name.split(|sign: char| !sign.is_ascii_alphanumeric() && sign != '-')
+            .next()
+    });
+    let mut crates = crates.chain(["xtask"]);
+    let unnamed = crates.find(|name| !key.contains(&format!("'crates/{name}/**'")))?;
+    Some(format!(
+        "{place} keeps a program that is built from crates/{unnamed}, and its key does not name \
+         'crates/{unnamed}/**'"
+    ))
 }

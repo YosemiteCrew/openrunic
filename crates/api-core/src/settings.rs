@@ -5,6 +5,7 @@
 
 use std::{collections::BTreeSet, error::Error, fmt, ops::RangeInclusive, str::FromStr};
 
+use openrunic_database::Database;
 use openrunic_schema::{Place, is_https_or_within};
 use url::Url;
 
@@ -219,11 +220,12 @@ impl Settings {
         let database = variables.text("DATABASE_URL").unwrap_or_default();
         if database.is_empty() {
             variables.wrong("DATABASE_URL", "must be set for the API to reach Postgres");
-        } else if !["postgres://", "postgresql://"]
-            .iter()
-            .any(|scheme| database.starts_with(scheme))
-        {
-            let what = "must be a postgres:// or postgresql:// connection string";
+        } else if let Err(problem) = Database::at(&database) {
+            // It is said with everything else, and under the name of the variable.
+            let what = match problem {
+                openrunic_database::Error::Address(what) => what,
+                other => format!("cannot be used: {other}"),
+            };
             variables.wrong("DATABASE_URL", what);
         }
         let authority = authority(variables, mode);

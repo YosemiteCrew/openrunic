@@ -492,6 +492,11 @@ async fn what_counts_beside_the_list_comes_in_one_answer() {
         let page = listed::<Answer>(&clinician, &format!("{list}true{more}")).await;
         assert_eq!(page.data, [later.clone(), earlier.clone()], "{more}");
         assert_eq!((page.page.page, page.page.total), (1, 2), "{more}");
+        // What was only read to find these two was shown to nobody.
+        let read = entries(&demo, "phi.read").await.pop().unwrap();
+        let named = read.metadata.unwrap()["targets"].take();
+        let of_her = |one: &Answer| json!({ "type": "MedicationRequest", "id": one.id, "patientId": patient });
+        assert_eq!(named, json!([of_her(&later), of_her(&earlier)]), "{more}");
     }
     let all = listed::<Answer>(&clinician, &format!("{list}false")).await;
     assert_eq!(all.data.len(), 9);

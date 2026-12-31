@@ -702,7 +702,7 @@ async fn parse(
 
     let (lines, claims) = every_line_of(caller, &remittance).await?;
     // The number is also for those who may not read claims, and whom the lines do not tell what was expected.
-    let lines = answers(caller, lines, &claims).await?;
+    let lines = answers(&mut caller.unseen(), lines, &claims).await?;
     let matched = lines.iter().filter(|line| line.has_claim()).count();
     let exceptions = lines.iter().filter(|line| line.is_exception()).count();
     let parsed = json!({ "status": to, "exceptionCount": exceptions });

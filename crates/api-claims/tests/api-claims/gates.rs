@@ -470,20 +470,21 @@ async fn whatever_a_record_names_has_to_be_there() {
             [format!("{field}: there is no such record")]
         );
     }
-    let line = with(office.new_line(1, 100), json!({ "chargeItemId": NOBODY }));
-    let answer = biller
-        .post(path::CLAIMS, &with(claim, json!({ "lines": [line] })))
-        .await;
-    assert_eq!(wrong(&answer), ["chargeItemId: there is no such record"]);
+    // Of several lines it is the one that is wrong.
+    let line = with(office.new_line(2, 100), json!({ "chargeItemId": NOBODY }));
+    let lines = json!({ "lines": [office.new_line(1, 100), line] });
+    let answer = biller.post(path::CLAIMS, &with(claim, lines)).await;
+    assert_eq!(
+        wrong(&answer),
+        ["lines.1.chargeItemId: there is no such record"]
+    );
     for field in ["claimId", "claimLineId"] {
-        let new = with(
-            remittance.clone(),
-            json!({ "lines": [{ "sequence": 1, field: NOBODY }] }),
-        );
+        let lines = json!({ "lines": [{ "sequence": 1 }, { "sequence": 2, field: NOBODY }] });
+        let new = with(remittance.clone(), lines);
         let answer = biller.post(path::REMITTANCES, &new).await;
         assert_eq!(
             wrong(&answer),
-            [format!("{field}: there is no such record")]
+            [format!("lines.1.{field}: there is no such record")]
         );
     }
 
@@ -539,7 +540,10 @@ async fn whatever_a_record_names_is_about_the_same_patient() {
     let line = with(office.new_line(1, 100), json!({ "chargeItemId": charge }));
     let new = with(office.new_claim(), json!({ "lines": [line] }));
     let answer = biller.post(path::CLAIMS, &new).await;
-    assert_eq!(wrong(&answer), ["chargeItemId: there is no such record"]);
+    assert_eq!(
+        wrong(&answer),
+        ["lines.0.chargeItemId: there is no such record"]
+    );
     let change = json!({ "coverageId": coverage });
     let answer = biller.patch(&path::claim(draft.id), &change).await;
     assert_eq!(wrong(&answer), ["coverageId: there is no such record"]);

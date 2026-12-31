@@ -4,7 +4,7 @@
 //! entries by themselves. What is left is something that is not a row, such as a document that was put
 //! together or a refusal with a reason of its own. That is an [`Event`].
 
-use std::{error::Error, sync::Arc};
+use std::{collections::HashSet, error::Error, sync::Arc};
 
 use openrunic_database::{
     Database,
@@ -132,8 +132,12 @@ pub(crate) struct Shown {
     pub chart: Option<Uuid>,
 }
 
-/// The one entry about everything a request was shown, or none when that was nothing.
+/// The one entry about everything a request was shown, or none when that was nothing. A row that a route came across more
+/// than once is one row all the same.
 pub(crate) fn shown(asked: &Asked, rows: &[Shown]) -> Option<Entry> {
+    let mut known = HashSet::new();
+    let is_new = |row: &&Shown| known.insert((row.table, row.id));
+    let rows: Vec<_> = rows.iter().filter(is_new).copied().collect();
     if rows.is_empty() {
         return None;
     }

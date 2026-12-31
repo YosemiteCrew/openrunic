@@ -1178,5 +1178,6 @@ async fn a_chart_that_is_open_stays_open_until_the_request_is_over() {
     }
     let entries = trail_since(&demo, before).await;
     assert_eq!(actions(&entries), ["chart.access", "phi.read"].repeat(2));
-    assert_eq!(noted(&entries[1], "targetCount"), 3);
+    // The patient is read twice, and is one.
+    assert_eq!(noted(&entries[1], "targetCount"), 2);
 }

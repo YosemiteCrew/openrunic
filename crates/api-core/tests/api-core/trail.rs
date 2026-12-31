@@ -350,12 +350,12 @@ async fn desk(caller: &mut Caller, Id(patient): Id) -> Result<Json<Value>, Probl
     told(both)
 }
 
-/// The whole index, over and over.
+/// The whole index, twice.
 async fn leaf_through(caller: &mut Caller) -> Result<Json<Value>, Problem> {
-    let mut seen = 0;
-    while seen <= 500 {
+    let mut seen = Vec::new();
+    for _ in 0..2 {
         let mut index = caller.every_chart(Purpose::PatientIndex)?;
-        seen += index.all::<Patient>(&Filter::default(), &[]).await?.len();
+        seen.push(index.all::<Patient>(&Filter::default(), &[]).await?.len());
     }
     told(seen)
 }
@@ -397,17 +397,18 @@ async fn what_was_shown_is_counted_and_only_so_much_of_it_named() {
         (Some(patient), &Value::Null)
     );
 
+    known::<500>(&demo).await;
     let everybody = demo.rows::<Patient>(&Filter::default()).await.unwrap();
-    let seen: usize = clinician.get("/index").await.json().unwrap();
+    let everybody = everybody.len();
+    let seen: Vec<usize> = clinician.get("/index").await.json().unwrap();
+    assert_eq!(seen, [everybody, everybody]);
     let entry = trail_since(&demo, before).await.pop().unwrap();
-    assert_eq!(noted(&entry, "targets").as_array().unwrap().len(), 500);
-    assert_eq!(noted(&entry, "targetCount"), seen);
-    assert_eq!(noted(&entry, "truncated"), seen - 500);
-    // Everybody is named once.
-    assert_eq!(
-        noted(&entry, "patientIds").as_array().unwrap().len(),
-        everybody.len()
-    );
+    for named in ["targets", "patientIds"] {
+        assert_eq!(noted(&entry, named).as_array().unwrap().len(), 500);
+    }
+    // Everybody counts once, however often a route comes across them.
+    assert_eq!(noted(&entry, "targetCount"), everybody);
+    assert_eq!(noted(&entry, "truncated"), everybody - 500);
 }
 
 fn event(action: &'static str) -> Event {

@@ -510,7 +510,14 @@ async fn list(
                 "`besideTheList` is about the medicines of one patient",
             ));
         };
-        let rows = screening::beside_what_they_take(caller, patient).await?;
+        let beside = screening::beside_what_they_take(&mut caller.unseen(), patient).await?;
+        // Only these are handed out. The others and the list of their medicines were read to find them.
+        let these = Filter::default()
+            .is("patientId", patient)
+            .is_one_of("id", beside.iter().map(|one| one.id));
+        let rows = caller
+            .all::<MedicationRequest>(&these, &[Order::Falling("writtenAt")])
+            .await?;
         let page = Page::whole(rows, query.paging.page_size);
         return Ok(Json(page.map(PrescriptionAnswer::from)));
     }

@@ -190,6 +190,10 @@ pub trait PartOf<Whole: Kept>: Table + Serialize + Send + Sync {
     /// signed note. The entry about a new claim covers its lines.
     const ACTION: Option<&str> = None;
 
+    /// What a request calls the list with these, when what stands in them can name something that is not there. The complaint
+    /// about it then says which of them it is about, as in `lines.2.chargeItemId`.
+    const LIST: Option<&str> = None;
+
     /// Which of them a patient may see, when they may see what these belong to. One that is [`Kept`] as well says the
     /// same as it does there.
     const FOR_PATIENTS: fn(Filter) -> Filter = |filter| filter;
@@ -554,6 +558,7 @@ impl Kept for Claim {
 
 impl PartOf<Claim> for ClaimLine {
     const COLUMN: &str = "claimId";
+    const LIST: Option<&str> = Some("lines");
 }
 
 impl PartOf<Claim> for ClaimStatusHistory {
@@ -598,6 +603,7 @@ impl Kept for Remittance {
 
 impl PartOf<Remittance> for RemittanceLine {
     const COLUMN: &str = "remittanceId";
+    const LIST: Option<&str> = Some("lines");
 }
 
 impl Kept for Statement {

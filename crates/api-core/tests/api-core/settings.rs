@@ -161,7 +161,7 @@ fn everything_that_is_wrong_is_said_at_once_and_never_the_value() {
         ("PORT", "must be a whole number from 1 to 65535"),
         (
             "DATABASE_URL",
-            "must be a postgres:// or postgresql:// connection string",
+            "has to start with postgres:// or postgresql://",
         ),
         ("OIDC_ISSUER", url),
         ("OIDC_JWKS_URI", NOT_A_PROVIDER),

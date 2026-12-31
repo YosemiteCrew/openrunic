@@ -514,6 +514,9 @@ async fn a_patient_answers_the_forms_of_the_portal_and_does_nothing_else_with_a_
             .await;
         let begun: SubmissionAnswer = told(&begun, 201);
         assert_eq!(begun.completed_by_type, by);
+        // They were shown one form, and it is looked at twice.
+        let read = noted(&demo, "phi.read").await;
+        says(&read["noted"], &json!({ "targetCount": 1 }));
     }
     let elsewhere = json!({ "status": "COMPLETED", "completedAt": then });
     for said in [

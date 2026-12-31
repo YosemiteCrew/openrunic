@@ -876,6 +876,12 @@ async fn a_transfer_is_divided_to_the_cent() {
     let parsed: ParsedRemittance = told(&answer, 200);
     // Two have no claim, whatever one of them says. One was refused, and for one the payer paid less than it allows.
     assert_eq!((parsed.matched_count, parsed.exception_count), (4, 4));
+    // What was billed is only read to count them.
+    let mut trail = office.demo.trail().await.unwrap();
+    trail.retain(|entry| entry.action == "phi.read");
+    let read = trail.pop().unwrap().metadata.unwrap()["targets"].to_string();
+    assert!(read.contains(r#""type":"RemittanceLine""#), "{read}");
+    assert!(!read.contains(r#""type":"ClaimLine""#), "{read}");
     let answer = just(&biller, &path::post_remittance(remittance)).await;
     let posted: PostedRemittance = told(&answer, 200);
     assert_eq!(posted.payment.amount_cents, 21_000);

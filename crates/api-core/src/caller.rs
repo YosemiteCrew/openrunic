@@ -968,12 +968,16 @@ impl Caller {
             .filter_map(|(column, value)| Some((column, value?)))
             .collect();
         let mut added = Vec::new();
-        for row in rows {
+        for (place, row) in rows.into_iter().enumerate() {
             let mut row = columns(&row)?;
             row.extend(common.iter().filter(|(_, value)| !value.is_null()).cloned());
             row.insert(T::COLUMN.to_owned(), json!(id));
             // The whole can be somebody else's: one payment can be for a whole family.
-            let part: T = self.add(row, told.patient_id, &[T::COLUMN], None).await?;
+            let part = self.add(row, told.patient_id, &[T::COLUMN], None).await;
+            let part: T = part.map_err(|problem| match T::LIST {
+                Some(list) => about_one_of(list, place, problem),
+                None => problem,
+            })?;
             if let Some(action) = own_action {
                 let part = columns(&part)?;
                 let event = Event {
@@ -1823,6 +1827,14 @@ fn missing<T: Kept>() -> Problem {
 
 fn no_patient() -> Problem {
     Problem::not_found("No such patient.")
+}
+
+/// A complaint about one of several rows, for whoever sent all of them.
+fn about_one_of(list: &str, place: usize, mut problem: Problem) -> Problem {
+    for issue in &mut problem.issues {
+        issue.path = format!("{list}.{place}.{}", issue.path);
+    }
+    problem
 }
 
 /// Why the database did not take a row, as far as whoever sent it can do something about it.

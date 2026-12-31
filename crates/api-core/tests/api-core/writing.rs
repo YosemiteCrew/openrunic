@@ -790,7 +790,7 @@ async fn a_part_points_into_no_other_chart_than_the_whole() {
     let biller = demo.signed_in_as("biller");
     let refused = biller.post("/bills", &bill(charge(theirs).await)).await;
     assert_eq!(refused.status, 422, "{refused}");
-    assert_eq!(complaints(&refused)[0].0, "chargeItemId");
+    assert_eq!(complaints(&refused)[0].0, "lines.0.chargeItemId");
     assert_eq!(claim().await, before, "the claim is not there either");
     let billed = biller.post("/bills", &bill(charge(mine).await)).await;
     assert_eq!(billed.status, 200, "{billed}");

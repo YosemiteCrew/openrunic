@@ -17,7 +17,7 @@ today.
 | Dependency review                                | `dependency-review.yml` | A pull request introducing a vulnerable package                 | Change the dependency                                |
 | SBOM, dependency vulnerabilities, licence policy | `supply-chain.yml`      | Known CVEs in dependencies; non-AGPL-compatible licences        | `.grype.yaml`, `deny.toml`                           |
 | **Container image vulnerabilities**              | `container-scan.yml`    | Known CVEs in what the images of a release are made of          | `.grype.yaml` (shared)                               |
-| **Infrastructure misconfiguration**              | `iac-scan.yml`          | Production-hostile container and Compose defaults               | `.trivyignore`                                       |
+| **Infrastructure misconfiguration**              | `iac-scan.yml`          | Production-hostile container and Compose defaults               | `.trivyignore`; `ON_PURPOSE` in `compose.rs`         |
 | **Workflow security**                            | `workflow-audit.yml`    | Template injection, credential persistence, over-broad tokens   | `.github/zizmor.yml`                                 |
 | **Synthetic data only**                          | `phi-guard.yml`         | Real patient data reaching the repository                       | Allowlists in `crates/xtask/src/phi.rs`              |
 | **Release provenance**                           | `release-attest.yml`    | An operator installing an image nobody can trace                | Not applicable                                       |
@@ -77,25 +77,55 @@ Two scanners, for a reason worth knowing before you go looking for the second on
   reachable from the internet, so leaving it to nothing was not an option. It fails on medium and
   above, and reports the rest.
 
-What `cargo xtask compose` checks, and why each one:
+What `cargo xtask compose` finds, and why each one matters:
 
-| Check                       | Severity | Why                                                                    |
-| --------------------------- | -------- | ---------------------------------------------------------------------- |
-| `privileged-container`      | critical | Privileged is the host kernel; one application bug becomes host access |
-| `secret-in-environment`     | critical | A literal credential in a file that ships in the repository            |
-| `docker-socket-mount`       | critical | The Docker socket is root on the host by another name                  |
-| `datastore-port-published`  | high     | A database bound to every interface rather than to loopback            |
-| `host-namespace`            | high     | `network_mode`/`pid`/`ipc: host` removes the isolation                 |
-| `dangerous-capability`      | high     | `SYS_ADMIN` and friends are privileged with extra steps                |
-| `unpinned-image`            | high     | `:latest` means every clinic runs something slightly different         |
-| `no-user` / `root-user`     | high     | The container runs as root unless told otherwise                       |
-| `writable-root-filesystem`  | low      | `read_only: true` makes a foothold much harder to keep                 |
-| `no-new-privileges-missing` | low      | A setuid binary inside the container can still escalate                |
-| `no-healthcheck`            | low      | An operator cannot tell a hung container from a healthy one            |
+| Check                       | Severity | What it finds in a service                                                                                                                                     | Why                                                                          |
+| --------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `privileged-container`      | critical | `privileged: true`, for itself or for a command in `post_start` or `pre_stop`                                                                                  | Privileged is the host kernel; one application bug becomes host access       |
+| `secret-in-environment`     | critical | A value in `environment` whose name has one of `SECRET_WORDS` in it, such as `pass` or `token`, unless it is blank or meant to be replaced, such as `changeme` | The file ships in the repository, so everybody has it                        |
+| `docker-socket-mount`       | critical | `docker.sock`, `/`, `/run`, `/var` or `/var/run` in `volumes`, or as the `device` of a volume that is named there                                              | The Docker socket is root on the host by another name                        |
+| `datastore-port-published`  | high     | A port of `DATASTORE_PORTS`, the usual ones of databases, caches and message brokers, in `ports` on any address but loopback                                   | Only the application should reach a database                                 |
+| `host-namespace`            | high     | `host` for `network_mode`, `pid`, `ipc`, `userns_mode`, `cgroup` or `uts`                                                                                      | It removes the isolation                                                     |
+| `unconfined-container`      | high     | An option of `security_opt` that is `unconfined` or `disable`, such as `seccomp:unconfined`                                                                    | It takes away a protection that Docker puts between a container and its host |
+| `dangerous-capability`      | high     | `ALL`, `SYS_ADMIN`, `SYS_MODULE`, `SYS_PTRACE`, `SYS_RAWIO`, `NET_ADMIN` or `DAC_READ_SEARCH` in `cap_add`                                                     | They are privileged with extra steps                                         |
+| `unpinned-image`            | high     | An `image` without a tag, with `latest`, or with a tag or digest that is not there until somebody sets a variable                                              | Every clinic runs something slightly different                               |
+| `no-user` / `root-user`     | high     | No `user`, or `root` or `0`                                                                                                                                    | The container runs as root unless told otherwise                             |
+| `writable-root-filesystem`  | low      | No `read_only: true`                                                                                                                                           | It makes a foothold much harder to keep                                      |
+| `no-new-privileges-missing` | low      | No `no-new-privileges:true` in `security_opt`                                                                                                                  | A setuid binary inside the container can still escalate                      |
+| `no-healthcheck`            | low      | No `healthcheck`                                                                                                                                               | An operator cannot tell a hung container from a healthy one                  |
 
-A check starts to pass files it never understood as soon as it guesses. So the guard refuses whatever is
-not certain in the YAML, such as a key that stands twice, and a setting that is written in a way it
-cannot read (`crates/xtask/src/yaml.rs`).
+It reads a file as Docker Compose does when nobody has set a variable. What stands behind `:-` or `-`, as
+in `${NAME:-value}`, is in the file and is judged like any other value. A variable without that is blank,
+so `user: ${USER_ID}` is no `user`. One that somebody has to set, as in `${NAME:?why}`, is up to them.
+`ports` are the exception and are taken as they are written, because whether a database can be reached is
+not left to a variable.
+
+One credential is in `docker-compose.yml` on purpose: `openrunic-evaluation-only`, for a first look on
+somebody's own computer. `ON_PURPOSE` in `crates/xtask/src/compose.rs` has it with its reason, and lets it
+through where `POSTGRES_PASSWORD` falls back to it and nowhere else.
+
+A check starts to pass files it never understood as soon as it guesses. So this one fails, whatever
+`--fail-on` says, for
+
+- anything that is not certain in the YAML, such as a key that stands twice (`crates/xtask/src/yaml.rs`)
+- a setting that is written in a way it cannot read, such as one with `${NAME:+value}`, which has that
+  value only when somebody has set the variable
+- a setting that it does not know, such as `devices`, `networks` or `secrets`, and any other option of
+  `security_opt` than those in the table. A new one gets a rule in `compose.rs`, or a place there among
+  those that open nothing
+- `extends` and `include`, which bring in settings from somewhere else
+
+What it does not see:
+
+- what somebody sets a variable to, what is in an `env_file`, and what an image brings with it
+- what is inside `build`, `deploy` and `healthcheck`, and a volume that only another file describes
+- a credential in a command, or in a variable whose name does not say so, such as a password in an address
+- a datastore on another port than its usual one, and a capability that is not in the table
+- a tag that moves and is not `latest`
+- anything of the host in `volumes` that is not in the table, and where a relative path or a link leads
+- a file whose name does not begin with `compose` or `docker-compose`, unless it is named instead of
+  `--tracked`
+
 Its tests (`crates/xtask/tests/xtask/compose.rs`) run on **every** pull request, so a regression in
 the guard is caught by the change that causes it.
 
@@ -186,9 +216,11 @@ things about it are deliberate:
   `codeql[`, `lgtm[`, `NOAIKIDO` and `NO-AIKIDO` are refused, whatever reason is given with them,
   because no list has them and nobody would read them again. A document can name one in backticks, as
   this one does, on a line that has no `#`, `//`, `--` or `/*` before it. `nosec` is looked for in Rust
-  code only. It may stand there, with a date in the comment above it, like an entry.
+  code only. It may stand there, with a date in the comment above it, like an entry. A file with another
+  list that a scanner finds by itself is refused too: `deny.exceptions.toml`, `trivy.yaml` and
+  `.gitleaksignore`.
 
-It knows no other list and no other word. `.hadolint.yaml`, `.github/zizmor.yml`, `.gitleaks.toml` and
+It knows no other list, no other word and no other file. `.hadolint.yaml`, `.github/zizmor.yml`, `.gitleaks.toml` and
 the rest of [the places where an exception can be](quality-gates.md#where-each-gates-exceptions-live)
 have no dates that it reads. It asks an entry for the date alone. Whether the reason still holds, and
 who owns it, is for whoever reads it.

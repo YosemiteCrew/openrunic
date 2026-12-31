@@ -1,8 +1,10 @@
 //! What a Compose file may not leave open, and what the check says when it cannot tell.
 
 use crate::support::{Ran, Repository, xtask};
-use openrunic_xtask::compose::{Finding, Severity, check};
+use openrunic_xtask::compose::{Finding, ON_PURPOSE, Severity, check};
 use serde_json::{Value, json};
+use std::fs;
+use std::path::Path;
 
 /// A file with one service that leaves nothing open, with some of its settings changed. A setting
 /// that is changed to `"absent"` is taken away.
@@ -55,10 +57,16 @@ fn a_file_with_everything_in_place_or_nothing_in_it_is_clean() {
 fn a_container_is_not_given_the_host() {
     only(
         "privileged-container",
-        &[json!({ "privileged": true })],
+        &[
+            json!({ "privileged": true }),
+            // So is a command that is started in it, and one of them is enough.
+            json!({ "post_start": [{ "command": "true", "privileged": true }, { "command": "true" }] }),
+            json!({ "privileged": false, "pre_stop": [{ "command": "true", "privileged": true }] }),
+        ],
         &[
             json!({ "privileged": false }),
             json!({ "privileged": null }),
+            json!({ "post_start": [{ "command": "true", "privileged": false }], "pre_stop": null }),
         ],
     );
     only(
@@ -67,8 +75,29 @@ fn a_container_is_not_given_the_host() {
             json!({ "network_mode": "host" }),
             json!({ "pid": "Host" }),
             json!({ "ipc": "host" }),
+            json!({ "userns_mode": "host" }),
+            json!({ "cgroup": "host" }),
+            json!({ "uts": "host" }),
+            json!({ "network_mode": "${NETWORK:-host}" }),
         ],
-        &[json!({ "network_mode": "bridge" }), json!({ "pid": null })],
+        &[
+            json!({ "network_mode": "bridge" }),
+            json!({ "pid": null }),
+            json!({ "cgroup": "private" }),
+            // This one is whatever somebody sets it to.
+            json!({ "network_mode": "${NETWORK}" }),
+        ],
+    );
+    only(
+        "unconfined-container",
+        &[
+            json!({ "security_opt": ["no-new-privileges:true", "seccomp:unconfined"] }),
+            json!({ "security_opt": ["apparmor=unconfined", "no-new-privileges:true"] }),
+            json!({ "security_opt": ["no-new-privileges:true", "Seccomp: Unconfined"] }),
+            json!({ "security_opt": ["no-new-privileges:true", "seccomp:${PROFILE:-unconfined}"] }),
+            json!({ "security_opt": ["no-new-privileges:true", "label:disable"] }),
+        ],
+        &[],
     );
     only(
         "dangerous-capability",
@@ -83,6 +112,7 @@ fn a_container_is_not_given_the_host() {
             // Docker takes both ways of writing one.
             json!({ "cap_add": ["CAP_SYS_ADMIN"] }),
             json!({ "cap_add": ["cap_net_admin"] }),
+            json!({ "cap_add": ["${CAPABILITY-SYS_ADMIN}"] }),
         ],
         &[
             json!({ "cap_add": ["NET_BIND_SERVICE", "CAP_CHOWN"] }),
@@ -98,12 +128,66 @@ fn a_container_is_not_given_the_host() {
             ] }),
             // It is not in the same place everywhere.
             json!({ "volumes": ["/run/user/1000/docker.sock:/sock"] }),
+            json!({ "volumes": ["${SOCKET:-/var/run/docker.sock}:/sock"] }),
+            json!({ "volumes": ["${FOLDER:?where is it}/docker.sock:/sock"] }),
+            // Whoever has a folder has what is inside.
+            json!({ "volumes": ["/:/host"] }),
+            json!({ "volumes": ["/run:/run:ro"] }),
+            json!({ "volumes": ["/var:/host"] }),
+            json!({ "volumes": ["/var/run:/var/run"] }),
+            json!({ "volumes": ["./data:/data", { "source": "/var/run", "target": "/run" }] }),
+            // The same folders in other words.
+            json!({ "volumes": ["//:/host"] }),
+            json!({ "volumes": ["/run/:/run"] }),
+            json!({ "volumes": ["/var//run/.:/run"] }),
+            json!({ "volumes": ["/srv/../run:/run"] }),
+            json!({ "volumes": ["${ROOT}/run:/run"] }),
+            json!({ "volumes": [{ "source": "${FOLDER:-/run}", "target": "/run" }] }),
+            // Docker makes an empty volume for this, and whoever wrote it wanted the one of the host.
+            json!({ "volumes": ["/var/run"] }),
         ],
         &[
             json!({ "volumes": ["./data:/data", "./notes:/docker.sock"] }),
             json!({ "volumes": [{ "type": "tmpfs", "target": "/tmp" }, { "source": null }] }),
+            json!({ "volumes": ["/srv/run:/run", "/running:/run", "/var/run/openrunic:/run"] }),
+            json!({ "volumes": ["run:/run", "./run:/run", "../run:/run", "/srv:/var/run"] }),
+            json!({ "volumes": ["${FOLDER:?where is it}/run:/run"] }),
         ],
     );
+}
+
+/// A service only has its name, and what it is stands somewhere else.
+#[test]
+fn a_volume_with_a_name_can_be_something_of_the_host() {
+    let with = |volumes: &Value, mounted: &Value| {
+        let mut document = with(&json!({ "volumes": mounted }));
+        document["volumes"] = volumes.clone();
+        document
+    };
+    let bound = |device: &str| {
+        let options = json!({ "type": "none", "o": "bind", "device": device });
+        json!({ "data": { "name": "openrunic-data", "driver_opts": options }, "other": null })
+    };
+    let (short, long) = (json!(["data:/data"]), json!([{ "source": "data" }]));
+    for device in ["/var/run/docker.sock", "/", "/run/", "${RUN:-/run}"] {
+        for mounted in [&short, &long] {
+            let document = with(&bound(device), mounted);
+            assert_eq!(broken(&document), ["docker-socket-mount"], "{document}");
+        }
+        // It gives nothing to a service that does not have it.
+        let document = with(&bound(device), &json!(["other:/data", "./data:/other"]));
+        assert_eq!(broken(&document), [""; 0], "{document}");
+    }
+    for volumes in [
+        bound("/srv/openrunic"),
+        bound("${FOLDER:?where is it}"),
+        json!({ "data": null }),
+        json!({ "data": { "driver_opts": null } }),
+        json!({ "data": { "driver_opts": { "type": "tmpfs", "device": null } } }),
+    ] {
+        let document = with(&volumes, &short);
+        assert_eq!(broken(&document), [""; 0], "{document}");
+    }
 }
 
 #[test]
@@ -127,6 +211,9 @@ fn a_database_is_reached_by_the_application_only() {
             // Both ends of a range are part of it.
             json!({ "ports": ["15000-15002:5430-5432"] }),
             json!({ "ports": ["5432-5434"] }),
+            // From where it can be reached is not left to a variable.
+            json!({ "ports": ["${HOST:-127.0.0.1}:5432:5432"] }),
+            json!({ "ports": [{ "target": 5432, "host_ip": "${HOST:-127.0.0.1}" }] }),
         ],
         &[
             json!({ "ports": ["127.0.0.1:5432:5432"] }),
@@ -182,11 +269,25 @@ fn an_image_is_the_same_one_on_every_server() {
             json!({ "image": "registry.example.org/practice/app:latest" }),
             // The number belongs to the registry and is no tag.
             json!({ "image": "registry.example.org:5000/app" }),
+            json!({ "image": "postgres:${TAG:-latest}" }),
+            json!({ "image": "${IMAGE:-postgres}" }),
+            // Whoever starts these chooses.
+            json!({ "image": "postgres:${TAG}" }),
+            json!({ "image": "postgres:${TAG:?which one}" }),
+            json!({ "image": "postgres:17-${VARIANT:?which one}" }),
+            json!({ "image": "postgres@sha256:${DIGEST}" }),
+            json!({ "image": "postgres:17@sha256:${DIGEST}" }),
+            json!({ "image": "${IMAGE}" }),
+            json!({ "image": "${IMAGE:?which one}" }),
         ],
         &[
             json!({ "image": "postgres:17.2-alpine" }),
             json!({ "image": "registry.example.org:5000/app:1.2.3" }),
             json!({ "image": digest }),
+            // With a digest the tag does not matter.
+            json!({ "image": digest.replace('@', ":latest@") }),
+            json!({ "image": "openrunic-api:${OPENRUNIC_IMAGE_TAG:-local}" }),
+            json!({ "image": "${REGISTRY:-registry.example.org:5000}/app:${TAG-1.2.3}" }),
             json!({ "image": "absent" }),
         ],
     );
@@ -201,8 +302,18 @@ fn a_container_runs_as_somebody_who_can_do_little() {
             json!({ "user": null }),
             json!({ "user": "" }),
             json!({ "user": ":10001" }),
+            // Compose leaves out what nobody has set, and then the image decides.
+            json!({ "user": "${USER_ID}" }),
+            json!({ "user": "$USER_ID:$GROUP_ID" }),
+            json!({ "user": "${USER_ID:-}" }),
         ],
-        &[json!({ "user": "10001" }), json!({ "user": 10001 })],
+        &[
+            json!({ "user": "10001" }),
+            json!({ "user": 10001 }),
+            json!({ "user": "${USER_ID:-10001}:${GROUP_ID:-10001}" }),
+            // Nothing starts before somebody has said who it is.
+            json!({ "user": "${USER_ID:?who is it}" }),
+        ],
     );
     only(
         "root-user",
@@ -213,6 +324,9 @@ fn a_container_runs_as_somebody_who_can_do_little() {
             json!({ "user": "0:10001" }),
             json!({ "user": "root:root" }),
             json!({ "user": "00" }),
+            json!({ "user": "${USER_ID:-0}" }),
+            json!({ "user": "${USER_ID-root}:${GROUP_ID:-10001}" }),
+            json!({ "user": "${USER_ID:-${OTHER_ID:-0}}" }),
         ],
         &[
             json!({ "user": "rooted" }),
@@ -234,8 +348,13 @@ fn a_container_runs_as_somebody_who_can_do_little() {
             json!({ "security_opt": [] }),
             json!({ "security_opt": "absent" }),
             json!({ "security_opt": ["no-new-privileges:false"] }),
+            json!({ "security_opt": ["no-new-privileges:true", "no-new-privileges:false"] }),
         ],
-        &[json!({ "security_opt": ["label:disable", "No-New-Privileges: true"] })],
+        &[
+            json!({ "security_opt": ["No-New-Privileges: true"] }),
+            json!({ "security_opt": ["no-new-privileges=true"] }),
+            json!({ "security_opt": ["no-new-privileges"] }),
+        ],
     );
     only(
         "no-healthcheck",
@@ -260,6 +379,9 @@ fn a_credential_is_not_in_the_file() {
         json!({ "environment": { "ACCESSKEY": "abc" } }),
         json!({ "environment": { "ACCESS_KEY": "abc" } }),
         json!({ "environment": { "ACCESS-KEY": "abc" } }),
+        // What stands behind the variable is in the file.
+        json!({ "environment": { "API_KEY": "${API_KEY:-hunter2}" } }),
+        json!({ "environment": ["API_KEY=${API_KEY-hunter2}"] }),
     ];
     let harmless = [
         // Without a value, it comes from whoever starts the service.
@@ -276,13 +398,31 @@ fn a_value_that_is_to_be_replaced_is_no_credential() {
     let environment = |value: &&str| json!({ "environment": { "API_KEY": value } });
     let breaking = [
         "${A}b",
-        "${A}${B}",
         "a${B}",
-        "${A",
         "$",
         "$1",
         "$A-B",
         "$Ä",
+        "{${A}}",
+        // Two dollars are one, and no variable begins there.
+        "$$",
+        "$$A",
+        "$${A}",
+        "$${A",
+        // Something of these is in the file.
+        "${A:-b}",
+        "${A-b}",
+        "${A:--}",
+        "${A:-:-b}",
+        "${A:-${B:-c}}",
+        "${A:-b${C}}",
+        "${A:-${B}c}",
+        "${A:-}b",
+        "${A:-$$}",
+        "${A:-$1}",
+        "${A:-changeme}1",
+        "${A:?b}c",
+        // These only look like something to replace.
         "changeme1",
         "not-example",
         "your",
@@ -298,10 +438,20 @@ fn a_value_that_is_to_be_replaced_is_no_credential() {
         " \t",
         "${API_KEY}",
         "${A:?set it}",
-        "${}",
+        "${A?set ${B:-it} at once}",
+        "${A:?}",
         "$API_KEY",
         "$_",
         "$a1",
+        // Nothing of these is in the file either.
+        "${A}${B}",
+        "$A $B",
+        "${A:-}",
+        "${A-}",
+        "${A:-${B}}",
+        "${A:-${B:?set it}}",
+        "${A:-changeme}",
+        "${A:-<your key>}",
         "changeme",
         "CHANGE-ME",
         "replaceme",
@@ -318,6 +468,36 @@ fn a_value_that_is_to_be_replaced_is_no_credential() {
         &breaking.iter().map(environment).collect::<Vec<_>>(),
         &harmless.iter().map(environment).collect::<Vec<_>>(),
     );
+}
+
+/// It is let through where it stands, and is no password for anything else.
+#[test]
+fn a_credential_is_only_there_on_purpose_where_the_list_has_it() {
+    for (variable, written) in ON_PURPOSE {
+        let harmless = [
+            json!({ "environment": { *variable: written } }),
+            json!({ "environment": [format!("{variable}={written}")] }),
+        ];
+        // Nobody could replace the last one.
+        let value = written.split(":-").nth(1).unwrap().trim_end_matches('}');
+        let breaking = [
+            json!({ "environment": { format!("{variable}_2"): written } }),
+            json!({ "environment": { *variable: format!("{written}2") } }),
+            json!({ "environment": { *variable: value } }),
+        ];
+        only("secret-in-environment", &breaking, &harmless);
+    }
+}
+
+/// One that no file has any more would let somebody bring it back.
+#[test]
+fn every_credential_on_the_list_is_in_the_file_of_this_repository() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docker-compose.yml");
+    let file = fs::read_to_string(file).unwrap();
+    for (variable, written) in ON_PURPOSE {
+        let line = format!("{variable}: {written}");
+        assert!(file.lines().any(|other| other.trim() == line), "{line}");
+    }
 }
 
 #[test]
@@ -385,7 +565,10 @@ fn a_setting_that_cannot_be_read_is_refused() {
         // From the last to the first there is no port at all.
         ("ports", json!(["5432-5430:5432-5430"])),
         ("ports", json!([{ "published": "5432" }])),
-        ("ports", json!([{ "published": 1, "target": "${PORT}" }])),
+        (
+            "ports",
+            json!([{ "published": 1, "target": "${PORT:-8080}" }]),
+        ),
         (
             "ports",
             json!([{ "published": 1, "target": 5432, "host_ip": [] }]),
@@ -397,18 +580,155 @@ fn a_setting_that_cannot_be_read_is_refused() {
         ("environment", json!({ "POSTGRES_PASSWORD": ["hunter2"] })),
         ("security_opt", json!("no-new-privileges:true")),
         ("security_opt", json!([null])),
+        ("privileged", json!("${PRIVILEGED:-true}")),
+        ("post_start", json!({ "command": "true" })),
+        ("post_start", json!(["true"])),
+        ("pre_stop", json!([{ "privileged": "true" }])),
+        // Which variable gets a value is not for another variable to say.
+        ("environment", json!(["${NAME:-POSTGRES_PASSWORD}=hunter2"])),
+        ("environment", json!(["${ALL:-POSTGRES_PASSWORD=hunter2}"])),
     ] {
         let why = format!("services.app.{key} is written in a way this check cannot read");
         let found = check(&with(&json!({ key: value })), "x");
         assert_eq!(found, Err(why), "{key}: {value}");
+    }
+    for (volumes, what) in [
+        (json!(["data"]), "volumes"),
+        (json!({ "data": "/run" }), "volumes.data"),
+        (
+            json!({ "data": { "driver_opts": ["/run"] } }),
+            "volumes.data.driver_opts",
+        ),
+        (
+            json!({ "data": { "driver_opts": { "device": ["/run"] } } }),
+            "volumes.data.driver_opts.device",
+        ),
+    ] {
+        let why = format!("{what} is written in a way this check cannot read");
+        assert_eq!(check(&json!({ "volumes": volumes }), "x"), Err(why));
+    }
+}
+
+/// Compose takes none of these, but for the last ones, which leave two ways to read them.
+#[test]
+fn a_variable_that_is_not_certain_is_refused() {
+    for written in [
+        "${",
+        "${}",
+        "${A",
+        "${1}",
+        "${ A}",
+        "${A }",
+        "${A:}",
+        "${A:b}",
+        "${A.B}",
+        "${A:-b",
+        "${A:-${B}",
+        "${A:-${1}}",
+        "${A:?b",
+        "${A:-${B:?c}",
+        // It has this only when somebody has set the variable, and nothing otherwise.
+        "${A:+b}",
+        "${A+b}",
+        "${A:-${B:+c}}",
+        // Which brace closes the variable depends on who counts.
+        "${A:-{b}}",
+        "${A:-{b}",
+    ] {
+        for (key, value) in [
+            ("user", json!(written)),
+            ("image", json!(format!("postgres:{written}"))),
+            ("network_mode", json!(written)),
+            ("cap_add", json!([written])),
+            ("volumes", json!([format!("{written}:/data")])),
+            ("security_opt", json!([written])),
+            ("environment", json!({ "API_KEY": written })),
+        ] {
+            let why = format!("services.app.{key} is written in a way this check cannot read");
+            let found = check(&with(&json!({ key: value })), "x");
+            assert_eq!(found, Err(why), "{key}: {written}");
+        }
+    }
+}
+
+/// Compose has many more settings than there are rules here, and passing over one would call it harmless.
+#[test]
+fn a_setting_that_nobody_has_judged_is_refused() {
+    let why = |what: &str| {
+        format!(
+            "{what} is a setting that this check does not know. In crates/xtask/src/compose.rs it \
+             needs a rule, or a place among those that open nothing."
+        )
+    };
+    for key in [
+        "devices",
+        "device_cgroup_rules",
+        "gpus",
+        "use_api_socket",
+        "volumes_from",
+        "networks",
+        "secrets",
+        "Privileged",
+    ] {
+        let found = check(&with(&json!({ key: null })), "x");
+        assert_eq!(found, Err(why(&format!("services.app.{key}"))));
+    }
+    for option in [
+        "seccomp:./unconfined",
+        "label:type:spc_t",
+        "writable-cgroups=true",
+        "disable",
+    ] {
+        let found = check(&with(&json!({ "security_opt": [option] })), "x");
+        let what = format!("`{option}` in services.app.security_opt");
+        assert_eq!(found, Err(why(&what)));
+    }
+    for key in ["user", "environment"] {
+        let hook = json!({ "post_start": [{ "command": "true", key: "root" }] });
+        let what = format!("services.app.post_start.{key}");
+        assert_eq!(check(&with(&hook), "x"), Err(why(&what)));
+    }
+    for (key, what) in [
+        (json!({ "networks": { "default": {} } }), "networks"),
+        (json!({ "secrets": null }), "secrets"),
+        (
+            json!({ "volumes": { "data": { "external": true } } }),
+            "volumes.data.external",
+        ),
+    ] {
+        assert_eq!(check(&key, "x"), Err(why(what)));
+    }
+    // What Compose leaves alone cannot open anything.
+    for note in [
+        json!({ "x-note": { "privileged": true } }),
+        json!({ "volumes": { "data": { "x-note": "/run" } } }),
+        with(&json!({ "x-note": { "privileged": true } })),
+    ] {
+        assert_eq!(broken(&note), [""; 0], "{note}");
+    }
+}
+
+/// They have no rule, and every one of them is in use or what somebody does who follows a finding.
+#[test]
+fn a_setting_that_opens_nothing_is_left_alone() {
+    for harmless in [
+        json!({ "build": { "context": ".", "dockerfile": "Dockerfile", "target": "runtime" } }),
+        json!({ "depends_on": { "postgres": { "condition": "service_healthy" } } }),
+        json!({ "deploy": { "resources": { "limits": { "memory": "1g" } } } }),
+        json!({ "env_file": ".env" }),
+        json!({ "expose": ["4000"] }),
+        json!({ "restart": "unless-stopped" }),
+        json!({ "shm_size": "256mb" }),
+        json!({ "stop_grace_period": "40s" }),
+        json!({ "tmpfs": ["/tmp"] }),
+    ] {
+        assert_eq!(broken(&with(&harmless)), [""; 0], "{harmless}");
     }
 }
 
 /// The finished program. JSON is YAML already.
 mod running {
     use super::*;
-    use std::fs;
-    use std::path::Path;
 
     fn made() -> Repository {
         let open = with(&json!({ "privileged": true, "read_only": false }));
@@ -524,7 +844,7 @@ mod running {
         // JSON is YAML, so the rest of the service can be taken over from there.
         let rest = &with(&json!({}))["services"]["app"];
         let file = |lines: &str| {
-            let elsewhere = format!("open: &open {{ privileged: true }}\nrest: &rest {rest}\n");
+            let elsewhere = format!("x-open: &open {{ privileged: true }}\nx-rest: &rest {rest}\n");
             format!("{elsewhere}services:\n  app:\n    {lines}\n")
         };
         let made = Repository::new()
@@ -543,6 +863,103 @@ mod running {
         for file in ["before.yml", "after.yml"] {
             let clean = format!("{file}\ncompose: clean - no misconfiguration found.\n");
             assert_eq!(compose(made.path(), &[file]), finished(0, &clean, ""));
+        }
+    }
+
+    /// The other file has a name that Compose does not look for, so it is not among the tracked ones. Whoever takes
+    /// a service from there has to hear that nobody has looked at it.
+    #[test]
+    fn what_comes_from_another_file_is_not_a_clean_one() {
+        let privileged = "services: { db: { privileged: true, ports: ['5432:5432'] } }\n";
+        let clean = with(&json!({}))["services"]["app"].to_string();
+        let clean = clean.strip_prefix('{').unwrap();
+        for (file, what) in [
+            (
+                format!(
+                    "services: {{ app: {{ extends: {{ file: base.yml, service: db }}, {clean} }}\n"
+                ),
+                "services.app.extends",
+            ),
+            (
+                format!("services: {{ app: {{ extends: other, {clean}, other: {{ {clean} }}\n"),
+                "services.app.extends",
+            ),
+            ("include: [base.yml]\n".to_owned(), "include"),
+            (
+                "include:\n  - path: base.yml\nservices:\n".to_owned(),
+                "include",
+            ),
+        ] {
+            let made = Repository::new()
+                .with("base.yml", privileged)
+                .with("compose.yml", &file);
+            let ran = compose(made.path(), &["--tracked", "--fail-on", "medium"]);
+            let why = format!(
+                "compose could not run: compose.yml: {what} brings in settings from somewhere else, \
+                 and this check does not follow it. Write them out here, or take them over from \
+                 another service of this file with `<<`.\n"
+            );
+            assert_eq!(ran, finished(2, "compose.yml\n", &why), "{file}");
+        }
+    }
+
+    /// As somebody would write it, with every way to hand over something in a service of its own.
+    #[test]
+    fn a_file_is_read_as_compose_reads_it() {
+        let file = "\
+name: openrunic
+x-rest: &rest
+  image: openrunic-api:${OPENRUNIC_IMAGE_TAG:-local}
+  user: ${USER_ID:-10001}:${GROUP_ID:-10001}
+  read_only: true
+  security_opt: [no-new-privileges:true]
+  healthcheck: { test: [CMD, 'true'] }
+services:
+  clean:
+    <<: *rest
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-openrunic-evaluation-only}
+      SESSION_COOKIE_SECRET: ${SESSION_COOKIE_SECRET:?required, and has no default. Run `cargo ops setup`.}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+    volumes: [pgdata:/data, './ops:/ops:ro']
+  image: { <<: *rest, image: 'postgres:${TAG:-latest}' }
+  namespace: { <<: *rest, userns_mode: '${USERS:-host}' }
+  option: { <<: *rest, security_opt: [no-new-privileges:true, seccomp=unconfined] }
+  password: { <<: *rest, environment: ['POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-hunter2}'] }
+  start: { <<: *rest, post_start: [{ command: 'true', privileged: true }] }
+  user: { <<: *rest, user: '${USER_ID:-0}' }
+  volume: { <<: *rest, volumes: ['/var/run/:/run'] }
+  volume-with-a-name: { <<: *rest, volumes: [socket:/sock] }
+volumes:
+  pgdata:
+  socket: { driver_opts: { type: none, o: bind, device: '${SOCKET:-/var/run/docker.sock}' } }
+";
+        let made = Repository::new().with("docker-compose.yml", file);
+        let ran = compose(made.path(), &["--tracked", "--fail-on", "medium"]);
+        assert_eq!(ran.code, Some(1), "{ran:?}");
+        assert_eq!(ran.err, "compose: 8 finding(s) at medium or above\n");
+        let found = ran.out.lines().filter(|line| line.contains("  services."));
+        assert_eq!(
+            found.collect::<Vec<_>>(),
+            [
+                "  docker-compose.yml  services.password  [critical] secret-in-environment",
+                "  docker-compose.yml  services.start  [critical] privileged-container",
+                "  docker-compose.yml  services.volume  [critical] docker-socket-mount",
+                "  docker-compose.yml  services.volume-with-a-name  [critical] docker-socket-mount",
+                "  docker-compose.yml  services.image  [high] unpinned-image",
+                "  docker-compose.yml  services.namespace  [high] host-namespace",
+                "  docker-compose.yml  services.option  [high] unconfined-container",
+                "  docker-compose.yml  services.user  [high] root-user",
+            ]
+        );
+        // What it says has the words of the file, so that somebody finds the place.
+        for said in [
+            "    uses \"postgres:${TAG:-latest}\", which is not pinned. The same Compose file then ",
+            "    shares the host user namespace (userns_mode: host), which removes the isolation ",
+            "    sets `seccomp=unconfined`, which takes away a protection that Docker puts between ",
+            "    has a literal value for POSTGRES_PASSWORD. Credentials belong in an env file, ",
+        ] {
+            assert!(ran.out.contains(said), "{said}");
         }
     }
 

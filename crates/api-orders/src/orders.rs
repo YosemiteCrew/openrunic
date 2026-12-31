@@ -443,7 +443,7 @@ pub(crate) async fn follow(
             let of_the_order = Filter::default()
                 .is("serviceRequestId", order.id)
                 .is("patientId", order.patient_id);
-            let reports: Vec<DiagnosticReport> = caller.all(&of_the_order, &[]).await?;
+            let reports: Vec<DiagnosticReport> = caller.unseen().all(&of_the_order, &[]).await?;
             let standing = reports.iter().filter_map(|one| answered_by(one.status));
             match standing.max_by_key(|status| *status == Resulted) {
                 Some(status) => status,

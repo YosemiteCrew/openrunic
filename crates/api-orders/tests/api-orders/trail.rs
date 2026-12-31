@@ -339,6 +339,33 @@ async fn what_the_registry_was_told_and_what_it_answered_is_written_down() {
     assert_eq!(reader.changes().await, expected);
 }
 
+/// What else there is about an order decides how far it has got. Nobody is shown it, so nobody is said to have read it.
+#[tokio::test]
+async fn what_an_order_still_waits_for_is_found_out_without_showing_any_report() {
+    let clinic = Clinic::open().await;
+    let testina = clinic.testina;
+    let resulted = json!({ "status": "RESULTED" });
+    let order: ServiceRequest = clinic.add(testina.new_order(), resulted).await;
+    let about_it = json!({ "serviceRequestId": order.id, "status": "PRELIMINARY" });
+    let other: DiagnosticReport = clinic.add(testina.new_report(), about_it).await;
+    let about_it = json!({ "serviceRequestId": order.id });
+    let wrong: DiagnosticReport = clinic.add(testina.new_report(), about_it).await;
+    let mut reader = Reader::of(&clinic).await;
+
+    let address = path::result(wrong.id);
+    let taken_back = json!({ "status": "ENTERED_IN_ERROR" });
+    told::<ReportAnswer>(&clinic.doctor().patch(&address, &taken_back).await, 200);
+    let now: ServiceRequest = clinic.row(order.id).await;
+    assert_eq!(json!(now.status), json!("IN_PROGRESS"));
+    let entries = reader.new_entries().await;
+    let done: Vec<_> = entries.iter().map(|entry| entry.action.as_str()).collect();
+    assert!(done.contains(&"order.updated"), "{done:?}");
+    for entry in &entries {
+        let said = said(entry).to_string();
+        assert!(!said.contains(&other.id.to_string()), "{said}");
+    }
+}
+
 #[tokio::test]
 async fn whoever_reads_a_chart_leaves_an_entry_that_says_what_they_saw() {
     let clinic = Clinic::open().await;

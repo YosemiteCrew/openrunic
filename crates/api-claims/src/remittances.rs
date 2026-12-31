@@ -679,11 +679,13 @@ async fn lines(
     } else {
         (caller.parts([&remittance], &AS_SENT).await?, None)
     };
-    let mut claims = claims_of(caller, &lines).await?;
-    // The front desk may read what was paid, and no claim. It is told nothing that is only on a claim.
-    if !caller.may(Permission::ClaimRead) {
-        claims.clear();
-    }
+    let claims = if caller.may(Permission::ClaimRead) {
+        claims_of(caller, &lines).await?
+    } else {
+        // The front desk may read what was paid, and no claim. It is told nothing that is only on a claim.
+        claims_of(&mut caller.unseen(), &lines).await?;
+        HashMap::new()
+    };
     let lines = answers(caller, lines, &claims).await?;
     Ok(Json(Page {
         left_out,
@@ -766,7 +768,7 @@ async fn post(
     let (at, by) = (caller.now(), caller.user().await?);
 
     let (lines, claims) = every_line_of(caller, &remittance).await?;
-    let billed: Vec<ClaimLine> = caller.parts(claims.values(), &[]).await?;
+    let billed: Vec<ClaimLine> = caller.unseen().parts(claims.values(), &[]).await?;
     let billed = billed.iter().map(|line| (line.claim_id, line.id)).collect();
     let allocations = lines
         .iter()

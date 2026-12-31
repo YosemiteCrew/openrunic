@@ -1,5 +1,7 @@
 //! What payers say they paid, and the payments that are made of it.
 
+use std::collections::BTreeSet;
+
 use openrunic_api_claims::{
     claims::{ClaimAnswer, ClaimLineAnswer},
     path,
@@ -206,6 +208,16 @@ async fn a_line_says_whose_claim_it_is_and_what_the_claim_expects() {
     assert_eq!((alone[0].patient_id, &alone[0].claim_number), (None, &None));
 }
 
+/// What the last request is said to have shown.
+async fn shown(office: &Office) -> Vec<String> {
+    let trail = office.demo.trail().await.unwrap();
+    let last = trail.iter().rfind(|entry| entry.action == "phi.read");
+    let targets = last.unwrap().metadata.clone().unwrap()["targets"].take();
+    let kinds = targets.as_array().unwrap().iter();
+    let kinds: BTreeSet<_> = kinds.map(|one| one["type"].as_str().unwrap()).collect();
+    kinds.into_iter().map(str::to_owned).collect()
+}
+
 #[tokio::test]
 async fn whoever_may_not_read_claims_is_told_nothing_that_is_only_on_a_claim() {
     let office = Office::open().await;
@@ -228,9 +240,15 @@ async fn whoever_may_not_read_claims_is_told_nothing_that_is_only_on_a_claim() {
 
     let address = path::remittance_lines(recorded.id);
     let whole: Page<RemittanceLineAnswer> = told(&biller.get(&address).await, 200);
+    assert_eq!(
+        shown(&office).await,
+        ["Claim", "ClaimLine", "Remittance", "RemittanceLine"]
+    );
     let desk = office.demo.signed_in_as("front-desk");
     refused(&desk.get(&path::claim(claim.id)).await, 403);
     let at_the_desk: Page<RemittanceLineAnswer> = told(&desk.get(&address).await, 200);
+    // The claim was only looked at, to find out whose account it is.
+    assert_eq!(shown(&office).await, ["Remittance", "RemittanceLine"]);
 
     let line = whole.data[0].clone();
     assert_eq!(line.patient_id, Some(office.patient));
@@ -876,14 +894,17 @@ async fn a_transfer_is_divided_to_the_cent() {
     let parsed: ParsedRemittance = told(&answer, 200);
     // Two have no claim, whatever one of them says. One was refused, and for one the payer paid less than it allows.
     assert_eq!((parsed.matched_count, parsed.exception_count), (4, 4));
-    // What was billed is only read to count them.
-    let mut trail = office.demo.trail().await.unwrap();
-    trail.retain(|entry| entry.action == "phi.read");
-    let read = trail.pop().unwrap().metadata.unwrap()["targets"].to_string();
-    assert!(read.contains(r#""type":"RemittanceLine""#), "{read}");
-    assert!(!read.contains(r#""type":"ClaimLine""#), "{read}");
+    // What was billed is only read to count them, and then to find out what the money is for.
+    assert_eq!(
+        shown(&office).await,
+        ["Claim", "Remittance", "RemittanceLine"]
+    );
     let answer = just(&biller, &path::post_remittance(remittance)).await;
     let posted: PostedRemittance = told(&answer, 200);
+    assert_eq!(
+        shown(&office).await,
+        ["Claim", "Remittance", "RemittanceLine"]
+    );
     assert_eq!(posted.payment.amount_cents, 21_000);
     // 125.00 + 60.00 - 35.00, so 60.00 of the payment wait for whoever finds the claims of the last two lines.
     assert_eq!(posted.allocated_cents, 15_000);

@@ -216,7 +216,7 @@ impl From<ServiceRequest> for OrderAnswer {
             },
             note: row.note,
             requisition_number: row.requisition_number,
-            performing_lab_name: row.performing_lab_name,
+            performing_lab_name: said(row.performing_lab_name),
             lab_ref: row.lab_ref,
             requested_at: row.requested_at,
             scheduled_for: row.scheduled_for,
@@ -225,6 +225,11 @@ impl From<ServiceRequest> for OrderAnswer {
             updated_at: row.updated_at,
         }
     }
+}
+
+/// The name of a laboratory. One of nothing but blanks, as another program may send it, says as little as none does.
+pub(crate) fn said(name: Option<String>) -> Option<String> {
+    name.filter(|name| !name.trim().is_empty())
 }
 
 const ORDERS: Resource = Resource {

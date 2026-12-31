@@ -32,12 +32,12 @@ pub(crate) fn newest(changed: Instant, others: impl IntoIterator<Item = Instant>
     others.into_iter().fold(changed, Instant::max)
 }
 
-/// A value without its empty parts, or nothing when it had no others.
+/// A value without its empty parts, or nothing when it had no others. In FHIR a text of nothing but blanks is not allowed.
 pub(crate) fn content(value: Value) -> Option<Value> {
     match value {
         Value::Null => None,
         Value::Bool(_) | Value::Number(_) => Some(value),
-        Value::String(text) => (!text.is_empty()).then_some(Value::String(text)),
+        Value::String(text) => (!text.trim().is_empty()).then_some(Value::String(text)),
         Value::Array(items) => {
             let items: Vec<_> = items.into_iter().filter_map(content).collect();
             (!items.is_empty()).then_some(Value::Array(items))

@@ -386,7 +386,7 @@ impl ReportAnswer {
             code: row.code,
             code_system: row.code_system,
             display: row.display,
-            performing_lab_name: row.performing_lab_name,
+            performing_lab_name: orders::said(row.performing_lab_name),
             abnormal_flag: row.abnormal_flag,
             narrative: row.narrative,
             raw_storage_key: row.raw_storage_key,

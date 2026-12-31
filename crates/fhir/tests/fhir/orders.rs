@@ -184,17 +184,18 @@ fn an_order_is_a_service_request() {
 /// Whoever writes an order need not know who carries it out. Then a receiver is told nothing, and no empty name.
 #[test]
 fn an_order_from_our_own_list_can_be_without_a_performer() {
-    let from_the_list = with(
-        &an_order(),
-        json!({ "code": "LAB-FERRITIN", "codeSystem": ORDER_CATALOGUE, "performingLabName": null }),
-    );
-    let order = sent(service_request(&read(&from_the_list)));
-    let ours = "https://openrunic.org/fhir/CodeSystem/order-catalogue";
-    assert_eq!(
-        order["code"]["coding"],
-        json!([{ "system": ours, "code": "LAB-FERRITIN" }])
-    );
-    assert_eq!(order.get("performer"), None);
+    for name in [json!(null), json!(""), json!(" \n")] {
+        let from_the_list = json!({
+            "code": "LAB-FERRITIN", "codeSystem": ORDER_CATALOGUE, "performingLabName": name,
+        });
+        let order = sent(service_request(&read(&with(&an_order(), from_the_list))));
+        let ours = "https://openrunic.org/fhir/CodeSystem/order-catalogue";
+        assert_eq!(
+            order["code"]["coding"],
+            json!([{ "system": ours, "code": "LAB-FERRITIN" }])
+        );
+        assert_eq!(order.get("performer"), None, "{name}");
+    }
 }
 
 #[test]

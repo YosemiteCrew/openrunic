@@ -1,8 +1,8 @@
 //! Orders, from the draft until nothing more can come of them.
 
 use openrunic_api_core::{Kind, Page};
-use openrunic_api_orders::{orders::OrderAnswer, path};
-use openrunic_database::tables::orders::{ServiceRequest, ServiceRequestStatus};
+use openrunic_api_orders::{orders::OrderAnswer, path, results::ReportAnswer};
+use openrunic_database::tables::orders::{DiagnosticReport, ServiceRequest, ServiceRequestStatus};
 use openrunic_schema::Instant;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -88,6 +88,22 @@ async fn everything_that_is_said_about_an_order_is_kept() {
     let answer = doctor.post(path::ORDERS, &all).await;
     says(&answer, 201, &all);
     says(&doctor.get(answer.header("location")).await, 200, &all);
+}
+
+/// Another program can send a name of nothing but blanks. Everybody who is told of it would have to look for that.
+#[tokio::test]
+async fn a_laboratory_whose_name_is_blank_has_none() {
+    let clinic = Clinic::open().await;
+    let doctor = clinic.doctor();
+    for name in ["", " ", "\t \u{a0}\n"] {
+        let blank = json!({ "performingLabName": name });
+        let order: ServiceRequest = clinic.add(clinic.testina.new_order(), blank.clone()).await;
+        let answer = doctor.get(&path::order(order.id)).await;
+        assert_eq!(told::<OrderAnswer>(&answer, 200).performing_lab_name, None);
+        let report: DiagnosticReport = clinic.add(clinic.testina.new_report(), blank).await;
+        let answer = doctor.get(&path::result(report.id)).await;
+        assert_eq!(told::<ReportAnswer>(&answer, 200).performing_lab_name, None);
+    }
 }
 
 #[tokio::test]

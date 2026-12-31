@@ -71,6 +71,21 @@ async fn begin(source: Source<'_>, today: Option<Day>) -> Result<Demo, Failed> {
     Ok(demo)
 }
 
+/// The practice of this test once more, with a server of its own that finds the database at another address, such as one
+/// that a test can take away.
+///
+/// # Errors
+///
+/// Like [`start_with`], and when this is no address of a database.
+pub async fn start_again(demo: &Demo, address: &str, source: Source<'_>) -> Result<Demo, Failed> {
+    let mut api = api(source).await?;
+    let demo = demo
+        .reaching(address, std::mem::take(&mut api.routes))
+        .await?;
+    api.open(demo.router());
+    Ok(demo)
+}
+
 /// Only the routes, for a test that puts them on a practice by itself.
 ///
 /// # Errors

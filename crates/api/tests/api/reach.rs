@@ -10,8 +10,7 @@ use openrunic_api_fhir::{RESOURCES, path, resource::Served};
 use openrunic_database::{
     Filter,
     tables::{
-        care::{CarePlan, Device, Goal},
-        clinical::{Encounter, Immunization, MedicationRequest, MedicationStatement, Procedure},
+        clinical::{Encounter, Immunization, MedicationRequest, MedicationStatement},
         financial::ChargeItem,
         forms::FormSubmission,
         orders::{DiagnosticReport, ServiceRequest, Specimen},
@@ -19,12 +18,11 @@ use openrunic_database::{
         scheduling::Appointment,
     },
 };
-use openrunic_schema::Instant;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::{
     asks::{Ask, Chart, ids_in, named_in},
-    support::{Books, OKAFOR, TESTBERG, another_practice, everything},
+    support::{Books, OKAFOR, TESTBERG, another_practice, everything, what_no_route_writes},
 };
 
 #[tokio::test]
@@ -376,20 +374,7 @@ async fn no_row_in_the_chart_of_another_patient_can_be_named_in_a_body() {
 async fn no_resource_of_a_practice_is_there_for_another_one() {
     let api = testing::start().await.unwrap();
     let chart = Chart::new(&api, everything(&api, api.practice, OKAFOR).await).await;
-    // What no route writes, and other programs can read all the same.
-    let patient = &chart.rows["/patients"];
-    let done = json!({
-        "patientId": patient, "code": "w", "codeSystem": "w", "display": "w", "status": "COMPLETED",
-        "performedStart": Instant::now(), "recordedAt": Instant::now(),
-    });
-    api.insert::<Procedure>(&done).await.unwrap();
-    let plan =
-        json!({ "patientId": patient, "status": "ACTIVE", "intent": "PLAN", "narrative": "w" });
-    api.insert::<CarePlan>(&plan).await.unwrap();
-    let goal = json!({ "patientId": patient, "lifecycleStatus": "ACTIVE", "description": "w" });
-    api.insert::<Goal>(&goal).await.unwrap();
-    let device = json!({ "patientId": patient, "status": "ACTIVE", "typeText": "w" });
-    api.insert::<Device>(&device).await.unwrap();
+    what_no_route_writes(&api, &chart.rows["/patients"]).await;
 
     let practice = another_practice(&api).await;
     let doctor = api.signed_in(everything(&api, api.practice, OKAFOR).await);

@@ -513,12 +513,18 @@ async fn it_does_not_start_when_something_is_wrong() {
     }
     assert!(!said.contains(&unspoken));
 
+    // What stands behind the address is said with all the rest, and under the name of the variable.
     let insecure = [
         ("DATABASE_URL", "postgres://db/openrunic?sslmode=perhaps"),
         ("OPENRUNIC_ENV", "development"),
+        ("PORT", "many"),
     ];
     let said = refused(&insecure, &[]);
-    assert!(said.contains("sslmode"), "{said}");
+    assert!(said.contains("restart: PORT, DATABASE_URL"), "{said}");
+    assert!(
+        said.contains("DATABASE_URL has an sslmode that is not known"),
+        "{said}"
+    );
 
     let said = refused(&[], &["start"]);
     assert_eq!(

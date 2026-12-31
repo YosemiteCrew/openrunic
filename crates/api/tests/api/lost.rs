@@ -6,14 +6,21 @@ use std::{
     time::{Duration, Instant},
 };
 
+use jiff::SignedDuration;
 use openrunic_api::testing;
+use openrunic_api_assistant::path::{self, REALTIME_SESSIONS, TOOLS, TURNS};
 use openrunic_api_core::{
     Principal,
-    testing::{Answered, Demo},
+    testing::{Answered, Demo, Person},
 };
 use openrunic_database::{
     Filter,
-    tables::financial::Statement,
+    tables::{
+        financial::Statement,
+        practice::{Facility, User},
+        registration::Patient,
+        scheduling::Appointment,
+    },
     testing::{APPLICATION, address},
 };
 use openrunic_schema::Instant as Moment;
@@ -24,10 +31,12 @@ use tokio::{
     select, spawn,
 };
 use url::Url;
+use uuid::Uuid;
 
 use crate::{
     asks::{Ask, Chart},
-    support::{Books, OKAFOR, everything},
+    assistant::a_model,
+    support::{Books, OKAFOR, everything, what_no_route_writes, with_an_assistant},
 };
 
 /// What still gets through to the database.
@@ -135,7 +144,8 @@ async fn carry(
 }
 
 /// What is asked with a POST and changes nothing.
-const ONLY_LOOKED_UP: [&str; 4] = [
+const ONLY_LOOKED_UP: [&str; 5] = [
+    "/cds-services/{id}",
     "/coverage/{id}/eligibility",
     "/immunisations/registry/message",
     "/medications/screen",
@@ -155,10 +165,15 @@ struct Practice {
 
 impl Practice {
     async fn of(api: &Demo) -> Self {
+        Self::with(api, &|_| None).await
+    }
+
+    /// The same with these settings.
+    async fn with(api: &Demo, settings: &dyn Fn(&str) -> Option<String>) -> Self {
         let wire = Wire::new().await;
         wire.allow(usize::MAX, Duration::ZERO);
-        let routes = testing::routes().await.unwrap();
-        let far = api.reaching(&wire.address, routes).await.unwrap().quietly();
+        let far = testing::start_again(api, &wire.address, settings).await;
+        let far = far.unwrap().quietly();
         let books = Books::of(&[api.practice]).await;
         Self {
             far,
@@ -220,6 +235,100 @@ async fn nothing_is_half_written_when_a_connection_to_the_database_is_lost() {
 #[tokio::test]
 async fn nothing_is_shown_by_halves_when_the_database_goes_away() {
     whenever_it_goes_away(Duration::from_secs(1), |ask| ask.method == "GET").await;
+}
+
+/// An export that has been made. It is in the memory of the server, so nothing about it is asked of the database.
+const READY: &str = "/fhir/$export-status/{id}";
+
+/// What other programs ask for, none of which is in the document about the screens: every kind of resource in a list and
+/// by itself, a new patient, all of it at once, and what there is to know before a medicine is ordered.
+async fn of_programs(person: &Person<'_>, patient: &str) -> Vec<Ask> {
+    let read = async |path: &str| -> Value {
+        let answer = person.get(path).await;
+        assert_eq!(answer.status, 200, "{path}: {answer}");
+        answer.json().unwrap()
+    };
+    let ask = |method: &str, path: String, body| Ask {
+        method: method.to_owned(),
+        route: path.clone(),
+        path,
+        body,
+    };
+    let mut asks = Vec::new();
+    let statement = read("/fhir/metadata").await;
+    for kind in statement["rest"][0]["resource"].as_array().unwrap() {
+        let list = format!("/fhir/{}", kind["type"].as_str().unwrap());
+        let found = read(&list).await;
+        let one = found["entry"][0]["resource"]["id"].as_str();
+        let one = one.unwrap_or_else(|| panic!("the chart has nothing for {list}"));
+        asks.push(ask("GET", format!("{list}/{one}"), None));
+        asks.push(ask("GET", list, None));
+    }
+    // An export is there already, to be looked at, fetched and given up. That comes before others are made, because the
+    // server only keeps the last ones.
+    let exports = ["/fhir/$export", "/fhir/Patient/$export"];
+    let exports = exports.map(|path| ask("GET", path.to_owned(), None));
+    let made = exports[0].of(person).await;
+    let status = made
+        .header("content-location")
+        .split_once("/fhir/")
+        .unwrap();
+    let status = format!("/fhir/{}", status.1);
+    let patients = status.replace("$export-status", "$export-file") + "/Patient";
+    asks.push(ask("GET", patients, None));
+    for method in ["GET", "DELETE"] {
+        let mut asked = ask(method, status.clone(), None);
+        asked.route = READY.to_owned();
+        asks.push(asked);
+    }
+    asks.extend(exports);
+    let newcomer = json!({
+        "resourceType": "Patient",
+        "identifier": [{ "system": "https://openrunic.org/fhir/sid/mrn", "value": "DEMO-1" }],
+        "name": [{ "family": "Newcomer", "given": ["Exampla"] }],
+        "birthDate": "1994-03-02",
+    });
+    asks.push(ask("POST", "/fhir/Patient".to_owned(), Some(newcomer)));
+    for service in read("/cds-services").await["services"].as_array().unwrap() {
+        let question = json!({
+            "hook": service["hook"],
+            "hookInstance": Uuid::now_v7(),
+            "context": {
+                "userId": "Practitioner/1",
+                "patientId": patient,
+                "draftOrders": { "resourceType": "Bundle", "entry": [{ "resource": {
+                    "resourceType": "MedicationRequest",
+                    "medicationCodeableConcept": { "text": "Amoxicillin 500 mg oral capsule" },
+                } }] },
+            },
+        });
+        let path = format!("/cds-services/{}", service["id"].as_str().unwrap());
+        let mut asked = ask("POST", path, Some(question));
+        asked.route = "/cds-services/{id}".to_owned();
+        asks.push(asked);
+    }
+    asks
+}
+
+#[tokio::test]
+async fn another_program_is_told_as_well_when_the_database_goes_away() {
+    let api = testing::start().await.unwrap();
+    let mut practice = Practice::of(&api).await;
+    let doctor = everything(&api, api.practice, OKAFOR).await;
+    let chart = Chart::new(&practice.far, doctor).await;
+    what_no_route_writes(&api, &chart.rows["/patients"]).await;
+    practice.written = practice.books.read().await;
+    let person = practice.far.signed_in(chart.doctor.clone());
+    let asks = of_programs(&person, &chart.rows["/patients"]).await;
+    for ask in &asks {
+        let before = practice.far.log().len();
+        let answer = practice.asked(ask, &chart.doctor, Duration::ZERO).await;
+        assert!(answer.status < 400, "{}: {answer}", ask.name());
+        let mut log = practice.far.log().split_off(before).into_iter();
+        let was_lost = log.any(|line| line.contains("connection"));
+        assert_eq!(was_lost, ask.route != READY, "{}", ask.name());
+    }
+    assert!(practice.wrong.is_empty(), "{}", practice.wrong.join("\n"));
 }
 
 /// A payment and the balance of its statement belong together, and so do a service that comes back, or costs more, and that
@@ -284,4 +393,141 @@ async fn a_balance_is_written_together_with_what_changes_it() {
     let back = json!({ "settles": true });
     let (_, says) = done("POST", "/payments/{id}/void", &payment, back).await;
     assert_eq!(says, 7_500);
+}
+
+/// What somebody asks the assistant, and what comes of it, one piece after the other.
+async fn told(who: &Person<'_>, question: &Value) -> Vec<Value> {
+    let answer = who.post(TURNS, question).await;
+    if answer.status != 200 {
+        assert!(answer.status >= 500, "{answer}");
+        return vec![json!({ "type": "failed" })];
+    }
+    let text = answer.text();
+    let pieces = text.lines().filter_map(|line| line.strip_prefix("data: "));
+    pieces
+        .map(|piece| serde_json::from_str(piece).unwrap())
+        .collect()
+}
+
+/// The assistant asks this server what it wants to know, and has it make the changes that somebody confirms. It answers
+/// before it has asked anything, so it is in what comes after that whether it worked.
+#[tokio::test]
+async fn the_assistant_says_so_as_well_when_the_database_goes_away() {
+    let model = a_model().await;
+    let settings = |name: &str| match name {
+        "OPENRUNIC_AGENT_BASE_URL" => Some(model.clone()),
+        _ => with_an_assistant(name),
+    };
+    let api = testing::start_with(&settings).await.unwrap();
+    let mut practice = Practice::with(&api, &settings).await;
+    let clinician = api.principal("clinician");
+    let ask = |method: &str, route: &str, body| Ask {
+        method: method.to_owned(),
+        route: route.to_owned(),
+        path: route.to_owned(),
+        body,
+    };
+    let tools = ask("GET", TOOLS, None);
+    let tools = practice.asked(&tools, &clinician, Duration::ZERO).await;
+    assert_eq!(tools.status, 200, "{tools}");
+    // This installation has none for dictation, and says so without asking the database.
+    let session = ask(
+        "POST",
+        REALTIME_SESSIONS,
+        Some(json!({ "language": "en-US" })),
+    );
+    let session = practice.asked(&session, &clinician, Duration::ZERO).await;
+    assert_eq!(session.status, 404, "{session}");
+    assert!(practice.wrong.is_empty(), "{}", practice.wrong.join("\n"));
+
+    let Practice { far, wire, .. } = &practice;
+    let patient = api.id_of::<Patient>("mrn", "OR-100482").await.unwrap();
+    let site = api.id_of::<Facility>("code", "SPR").await.unwrap();
+    let doctor = api.id_of::<User>("email", OKAFOR).await.unwrap();
+    // The first one for whom the line holds is the last one.
+    let goes_on = |statements: usize, lines: usize| {
+        let broke = wire.broke();
+        let mut log = far.log().split_off(lines).into_iter();
+        assert!(
+            !broke || log.any(|line| line.contains("connection")),
+            "{statements}"
+        );
+        broke
+    };
+
+    // An answer rests on what was read, or whoever asked is told that something did not work.
+    let clinician = far.signed_in(clinician);
+    let question = json!({ "message": r#"chart_search {"resource":"patient"}"# });
+    for statements in 0.. {
+        let lines = far.log().len();
+        wire.allow(statements, Duration::ZERO);
+        let events = told(&clinician, &question).await;
+        let has = |kind: &str| events.iter().any(|event| event["type"] == kind);
+        assert!(has("sources") || has("failed"), "{statements}: {events:?}");
+        if !goes_on(statements, lines) {
+            assert!(!has("failed"), "{events:?}");
+            break;
+        }
+    }
+
+    // A change is made, or it is not and nobody says that it was. Where that is not certain, whoever confirmed it is
+    // told to look at the record.
+    let desk = far.signed_in_as("front-desk");
+    let these = Filter::default().is("typeCode", "FOLLOWUP");
+    let booked = async || api.rows::<Appointment>(&these).await.unwrap().len();
+    let mut was_uncertain = false;
+    for discards in [false, true] {
+        for statements in 0.. {
+            let input = json!({
+                "mode": "book",
+                "facilityId": site,
+                "providerId": doctor,
+                "typeCode": "FOLLOWUP",
+                "typeDisplay": "Follow up",
+                // Each on a day of its own.
+                "start": Moment::from(*Moment::now() + SignedDuration::from_hours(24 * (30 + statements as i64))),
+                "durationMinutes": 20,
+            });
+            wire.allow(usize::MAX, Duration::ZERO);
+            let prepares = json!({
+                "message": format!("appointments_propose {input}"),
+                "mode": "propose",
+                "chartPatientId": patient,
+            });
+            let events = told(&desk, &prepares).await;
+            let prepared = events.iter().find(|event| event["type"] == "proposal");
+            let prepared = prepared.unwrap_or_else(|| panic!("{events:?}"));
+            let proposal = prepared["proposalId"].as_str().unwrap();
+            let (address, body) = if discards {
+                (path::reject(proposal), json!(null))
+            } else {
+                let signature = &prepared["approvalSignature"];
+                (
+                    path::approve(proposal),
+                    json!({ "signature": signature, "input": input }),
+                )
+            };
+
+            let (before, lines) = (booked().await, far.log().len());
+            wire.allow(statements, Duration::ZERO);
+            let answer = desk.post(&address, &body).await;
+            let is_booked = booked().await > before;
+            let is_right = match answer.status {
+                200 => is_booked,
+                204 => discards && !is_booked,
+                _ if is_booked => {
+                    was_uncertain = true;
+                    let detail = answer.problem().unwrap().detail;
+                    detail.contains("Look at the record before you try again.")
+                }
+                _ => true,
+            };
+            assert!(is_right, "{statements}: {is_booked} {answer}");
+            if !goes_on(statements, lines) {
+                assert!(answer.status < 300, "{answer}");
+                break;
+            }
+        }
+    }
+    assert!(was_uncertain, "it was always told what had become of it");
 }

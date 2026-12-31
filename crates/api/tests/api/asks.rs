@@ -12,6 +12,7 @@ use std::{
 use jiff::SignedDuration;
 use openrunic_api_core::{
     Principal,
+    axum::{body::Body, http::Request},
     testing::{Answered, Demo, Person},
 };
 use openrunic_database::tables::care::{CareTeam, CareTeamParticipant};
@@ -186,7 +187,16 @@ impl Ask {
 
     pub async fn of(&self, person: &Person<'_>) -> Answered {
         match (self.method.as_str(), &self.body) {
+            // Whoever wants everything at once has to say that they come back for it.
+            ("GET", _) if self.path.ends_with("$export") => {
+                let request = Request::get(&self.path).header("prefer", "respond-async");
+                person.send(request.body(Body::empty()).unwrap()).await
+            }
             ("GET", _) => person.get(&self.path).await,
+            ("DELETE", _) => {
+                let request = Request::delete(&self.path).body(Body::empty());
+                person.send(request.unwrap()).await
+            }
             ("PATCH", body) => person.patch(&self.path, body).await,
             (_, Some(body)) => person.post(&self.path, body).await,
             (_, None) => person.post(&self.path, &json!({})).await,

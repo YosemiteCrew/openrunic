@@ -16,9 +16,15 @@ use openrunic_api_core::{
 };
 use openrunic_database::{
     Filter,
-    tables::practice::{Facility, User},
+    tables::{
+        care::{CarePlan, Device, Goal},
+        clinical::Procedure,
+        practice::{Facility, User},
+    },
     testing::{APPLICATION, address, demo},
 };
+use openrunic_schema::Instant;
+use serde_json::json;
 use tokio_postgres::{Client, Config, NoTls, SimpleQueryMessage};
 use uuid::Uuid;
 
@@ -80,6 +86,22 @@ pub async fn everything(api: &Demo, practice: Uuid, email: &str) -> Principal {
 /// A second practice in the same database, a copy of the demo practice like the first one.
 pub async fn another_practice(api: &Demo) -> Uuid {
     demo(&api.database).await.unwrap()
+}
+
+/// Four records of a patient that no route writes, and that other programs can read all the same.
+pub async fn what_no_route_writes(api: &Demo, patient: &str) {
+    let done = json!({
+        "patientId": patient, "code": "w", "codeSystem": "w", "display": "w", "status": "COMPLETED",
+        "performedStart": Instant::now(), "recordedAt": Instant::now(),
+    });
+    api.insert::<Procedure>(&done).await.unwrap();
+    let plan =
+        json!({ "patientId": patient, "status": "ACTIVE", "intent": "PLAN", "narrative": "w" });
+    api.insert::<CarePlan>(&plan).await.unwrap();
+    let goal = json!({ "patientId": patient, "lifecycleStatus": "ACTIVE", "description": "w" });
+    api.insert::<Goal>(&goal).await.unwrap();
+    let device = json!({ "patientId": patient, "status": "ACTIVE", "typeText": "w" });
+    api.insert::<Device>(&device).await.unwrap();
 }
 
 /// Everything that is written down in some practices, except who has read it, as one number that is another one

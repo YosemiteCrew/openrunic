@@ -277,19 +277,18 @@ fn leave() {
 /// The browser is about to send this form. If it is the one that signs out, the microphone, the
 /// voice and what is on the screen go with the press, however long the server takes.
 ///
-/// Whoever has a text that would get lost is asked by the browser first. No browser tells a page what
-/// they answer, so theirs stays until the next one comes.
+/// Whoever has a text that could not be saved, or that the browser does not take along, is asked by the
+/// browser first. No browser tells a page what they answer, so theirs stays until the next one comes.
 pub fn sign_out(form: &HtmlFormElement) {
     let is_it = |watch: &Watch| says(&watch.form, "action") == says(form, "action");
     if !WATCH.with_borrow(|watch| watch.as_ref().is_some_and(is_it)) {
         return;
     }
     super::be_silent();
-    if saving::is_at_risk() {
+    if saving::is_in_trouble() || !saving::hand_over() {
         IS_SIGNING_OUT.set(true);
         return;
     }
-    saving::hand_over();
     WATCH.take();
     go_dark(form);
 }

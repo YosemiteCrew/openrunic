@@ -233,10 +233,10 @@ field.
 **`data-saves`**, together with `data-live`, is for a text that somebody works on for long. The form with
 `method="post"` sends itself to its own address, and what arrives there has to be a draft that can still be
 changed. An answer below 400 says that the server has it. Otherwise it is sent again: with the next letter,
-as soon as the server can be reached again, and before a link or the back button leads away. As long as it
-cannot be saved nobody gets away from the page inside the app, and the browser asks before it closes the
-tab. When the browser leaves all the same, it delivers what is not saved by itself. It takes 64 KiB at most, so
-it also asks when there is more than that to save at this moment. On a phone it may leave without asking.
+as soon as the server can be reached again, and before a link or the back button leads away. As long as the
+server has not said that it has all of it, nobody gets away from the page inside the app, and the browser asks
+before it closes the tab. When the browser leaves all the same, it delivers what is not saved by itself, and
+nobody hears whether that worked. It takes 64 KiB at most. On a phone it may leave without asking.
 
 `data-unsaved` is what the page says meanwhile. `data-discard` on a link, or on what it stands in, gives up what is
 not saved as soon as somebody presses the link.
@@ -486,9 +486,9 @@ presses and the wheel are signs of somebody; moving the pointer is not.
 Any other form with the same `action` and `data-plain` is somebody signing out. With the press the microphone and the
 voice end, and the page and its title are emptied in the same way, before the browser sends the form. What was typed in
 the last moment into a form that saves itself is delivered before that. Somebody with a text that could not be saved,
-or that is too long to be delivered like this, is asked by the browser first, and whoever stays has their page as it
-was. No browser says what they have answered, so for whoever leaves all the same the page goes when the next one comes.
-When a browser brings an emptied page back from its memory, it is loaded again.
+or that the browser does not take along, is asked by the browser first, and whoever stays has their page as it was. No
+browser says what they have answered, so for whoever leaves all the same the page goes when the next one comes. When a
+browser brings an emptied page back from its memory, it is loaded again.
 
 **`data-present="/session"`** on the same form is told that somebody is there: a POST, at most once a
 minute, unless something else was asked for in that minute. The time counts from the last time the server

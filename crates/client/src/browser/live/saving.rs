@@ -5,9 +5,9 @@ use std::cell::RefCell;
 
 use js_sys::Reflect;
 use wasm_bindgen::prelude::*;
-use web_sys::{Event, HtmlElement, HtmlFormElement, UrlSearchParams};
+use web_sys::{Event, HtmlElement, HtmlFormElement};
 
-use super::{Live, forms, is_kept, look, question, save, with};
+use super::{Live, forms, is_kept, look, question, save, send, with};
 use crate::browser::fields::reset;
 use crate::browser::marks::{Slow, is_busy};
 use crate::browser::page::{Listener, all, around, attempt, first, remove, window};
@@ -16,9 +16,6 @@ use crate::browser::{dialogs, presence};
 
 /// The words for a text that the server may not have.
 const UNSAVED: &str = "[data-unsaved]";
-
-/// How much a browser delivers by itself after it has left, in bytes. Of anything longer it delivers nothing.
-const TAKEN_ALONG: u32 = 64 * 1024;
 
 thread_local! {
     /// Where somebody goes as soon as everything is saved.
@@ -130,43 +127,17 @@ pub fn give_up(link: &HtmlElement) {
 }
 
 /// Whether there is something on the page that could not be saved.
-fn is_in_trouble() -> bool {
+pub fn is_in_trouble() -> bool {
     !forms(|live| live.is_in_trouble && live.form.is_connected()).is_empty()
 }
 
-/// What was not sent yet, or may not be saved, as the server has to get it.
-fn unsent() -> Vec<(HtmlFormElement, Visit)> {
-    let mut left = unsaved(None);
-    left.extend(forms(|live: &Live| {
-        live.waiting.is_some() && is_kept(&live.form) && !saves(&live.form)
-    }));
-    let left = left.into_iter();
-    left.filter_map(|form| question(&form, Vec::new()).map(|visit| (form, visit)))
-        .collect()
-}
-
-/// Whether something would get lost if the browser left now: what could not be saved, or more than it
-/// takes along.
-pub fn is_at_risk() -> bool {
-    let long = |(_, visit): &(_, Visit)| {
-        let body = visit.body.as_ref().map(parcel);
-        body.map_or(0, |body| body.to_string().length())
-    };
-    is_in_trouble() || unsent().iter().map(long).sum::<u32>() > TAKEN_ALONG
-}
-
-/// What a form sends, the way a browser takes it along.
-fn parcel(body: &JsValue) -> &UrlSearchParams {
-    body.unchecked_ref()
-}
-
-/// The browser is about to leave a page with something on it that would get lost. It asks in its own
-/// words. When the time is over nobody is asked, because nobody is there and the screen has to go
-/// dark.
+/// The browser is about to leave a page with something that the server has not said it has. It asks in
+/// its own words. When the time is over nobody is asked, because nobody is there and the screen has to
+/// go dark.
 fn ask_before_leaving(event: &Event) {
-    if !presence::is_over() && is_at_risk() {
+    if !presence::is_over() && !unsaved(None).is_empty() {
         // The server may have it before somebody has read the question.
-        save(|live| !live.is_in_trouble);
+        save(|live| live.is_behind);
         event.prevent_default();
         // An older browser asks only when this says something.
         attempt(Reflect::set(
@@ -178,19 +149,35 @@ fn ask_before_leaving(event: &Event) {
 }
 
 /// The browser leaves, and nothing waits for an answer any more. It takes with it what was not sent
-/// yet, or may not be saved, and delivers that by itself.
-pub fn hand_over() {
+/// yet, or may not be saved, and delivers that by itself. Says whether it has taken all of it, which is
+/// no word from the server: a text still counts as one that may not be saved.
+pub fn hand_over() -> bool {
     if presence::is_over() {
-        return;
+        return true;
     }
-    for (form, visit) in unsent() {
-        // The page may be there for a while yet, and nothing goes out a second time.
-        with(&form, |live| {
-            live.waiting = None;
-            live.next = None;
-        });
-        let body = visit.body.as_ref().map(parcel);
+    let mut left = unsaved(None);
+    left.extend(forms(|live: &Live| {
+        live.waiting.is_some() && is_kept(&live.form) && !saves(&live.form)
+    }));
+    let mut has_all = true;
+    for form in left {
+        let Some(visit) = question(&form, Vec::new()) else {
+            continue;
+        };
+        let body = visit.body.as_ref().map(JsCast::unchecked_ref);
         let navigator = window().navigator();
-        attempt(navigator.send_beacon_with_opt_url_search_params(&visit.address, body));
+        let sent = navigator.send_beacon_with_opt_url_search_params(&visit.address, body);
+        if attempt(sent) == Some(true) {
+            // The page may be there for a while yet, and nothing goes out a second time.
+            with(&form, |live| {
+                live.waiting = None;
+                live.next = None;
+            });
+        } else {
+            // It takes 64 KiB at most, and some take nothing. The page sends it as long as it is there.
+            has_all = false;
+            send(&form, true);
+        }
     }
+    has_all
 }

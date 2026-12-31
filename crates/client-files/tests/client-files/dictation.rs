@@ -355,6 +355,13 @@ fn with_a_service() -> impl Fn(&Request) -> Answer + Send + Sync + 'static {
     practice(SERVICE_ADDRESS, "server", pass_for(SERVICE_ADDRESS))
 }
 
+/// Speaks to the service. The page can be listening before the other end has heard of the line between them.
+fn reaches_the_service(page: &mut Page<'_>) -> Result<(), Failure> {
+    page.press(&button("Speak"))?;
+    page.sees(&text("Listening."))?;
+    holds(page, "window.line?.readyState === 'open'")
+}
+
 #[test]
 fn a_service_of_the_practice_hears_over_a_live_connection() {
     on_with(SERVICE, with_a_service(), |page, server| {
@@ -363,8 +370,7 @@ fn a_service_of_the_practice_hears_over_a_live_connection() {
             page,
             "window.wanted === undefined && window.asked === undefined",
         )?;
-        page.press(&button("Speak"))?;
-        page.sees(&text("Listening."))?;
+        reaches_the_service(page)?;
         holds(
             page,
             "asked.pass === 'Bearer for this test' && asked.kind === 'application/sdp'
@@ -403,8 +409,7 @@ fn a_service_of_the_practice_hears_over_a_live_connection() {
 fn stop_turns_the_microphone_off_at_once_and_waits_for_the_last_words() {
     let answer = practice(SERVICE_ADDRESS, "manual", pass_for(SERVICE_ADDRESS));
     on_with(SERVICE, answer, |page, _| {
-        page.press(&button("Speak"))?;
-        page.sees(&text("Listening."))?;
+        reaches_the_service(page)?;
         page.press(&button("Stop"))?;
         holds(page, "isOff()")?;
         holds(page, "told.join() === 'input_audio_buffer.commit'")?;
@@ -420,8 +425,7 @@ fn stop_turns_the_microphone_off_at_once_and_waits_for_the_last_words() {
 #[test]
 fn nobody_waits_for_ever_for_the_last_words() {
     on_with(SERVICE, with_a_service(), |page, _| {
-        page.press(&button("Speak"))?;
-        page.sees(&text("Listening."))?;
+        reaches_the_service(page)?;
         // The service has not said yet that it heard something, and may be about to.
         page.press(&button("Stop"))?;
         holds(page, "isOff() && deadlines.length === 1")?;
@@ -436,8 +440,7 @@ fn nobody_waits_for_ever_for_the_last_words() {
 #[test]
 fn whoever_presses_stop_again_does_not_wait_any_longer_for_the_last_words() {
     on_with(SERVICE, with_a_service(), |page, _| {
-        page.press(&button("Speak"))?;
-        page.sees(&text("Listening."))?;
+        reaches_the_service(page)?;
         // The service says nothing at all.
         page.press(&button("Stop"))?;
         holds(page, "deadlines.length === 1")?;
@@ -572,14 +575,12 @@ fn an_answer_that_comes_after_somebody_has_left_is_not_used() {
 #[test]
 fn a_connection_that_ends_or_breaks_ends_the_question() {
     on_with(SERVICE, with_a_service(), |page, _| {
-        page.press(&button("Speak"))?;
-        page.sees(&text("Listening."))?;
+        reaches_the_service(page)?;
         page.evaluate("line.close()")?;
         page.sees(&button("Speak"))?;
         page.does_not_see(&text("It did not work."))?;
         holds(page, "isOff()")?;
-        page.press(&button("Speak"))?;
-        page.sees(&text("Listening."))?;
+        reaches_the_service(page)?;
         // It may still come back from this, and not from the other.
         page.evaluate("connectionIs('disconnected')")?;
         wait(100);

@@ -10,7 +10,7 @@ use web_sys::{Event, HtmlElement, HtmlFormElement};
 use super::{Live, forms, is_kept, look, question, save, send, with};
 use crate::browser::fields::reset;
 use crate::browser::marks::{Slow, is_busy};
-use crate::browser::page::{Listener, all, around, attempt, first, remove, window};
+use crate::browser::page::{Listener, all, around, attempt, document, first, remove, window};
 use crate::browser::visit::{self, Answer, Visit};
 use crate::browser::{dialogs, presence};
 
@@ -38,7 +38,8 @@ fn unsaved(sent: Option<&HtmlFormElement>) -> Vec<HtmlFormElement> {
 
 /// Whether nothing would get lost if this page came now.
 pub fn is_ready_for(visit: &Visit) -> bool {
-    unsaved(visit.form.as_ref()).is_empty()
+    let sent = visit.form.as_ref();
+    !keeps_a_text(sent) && unsaved(sent).is_empty()
 }
 
 /// Goes where somebody wants to go as soon as everything is saved. Only the last place counts.
@@ -55,6 +56,10 @@ pub fn go_on() {
     let Some((visit, slow)) = WANTED.take() else {
         return;
     };
+    if keeps_a_text(visit.form.as_ref()) {
+        visit::stay();
+        return;
+    }
     let unsaved = unsaved(visit.form.as_ref());
     let Some(form) = unsaved.first() else {
         visit::go_now(visit);
@@ -107,12 +112,31 @@ pub fn hear(visit: &Visit, answer: &Answer) {
 /// There may be something in this form from now on that has to be saved before the browser leaves.
 pub fn watch(form: &HtmlFormElement) {
     if saves(form) {
-        // The browser hears the same listener once, however often it is told of it.
-        QUESTION.with(|question| {
-            let question = question.as_ref().unchecked_ref();
-            attempt(window().add_event_listener_with_callback("beforeunload", question))
-        });
+        ask_first();
     }
+}
+
+/// Looks whether the page that has come is the only place where a text is.
+pub fn settle() {
+    if keeps_a_text(None) {
+        ask_first();
+    }
+}
+
+/// Whether the page has a text in it that nobody else has, because whoever typed it was not signed in any more when it
+/// was sent. The form that is being sent may be the one with the text.
+fn keeps_a_text(sent: Option<&HtmlFormElement>) -> bool {
+    let text = first(&document(), "[data-keeps]");
+    text.is_some_and(|text| sent.is_none_or(|form| !form.contains(Some(&text))))
+}
+
+/// Has the browser ask from now on when there is something to lose. It hears the same listener once, however often it is
+/// told of it.
+fn ask_first() {
+    QUESTION.with(|question| {
+        let question = question.as_ref().unchecked_ref();
+        attempt(window().add_event_listener_with_callback("beforeunload", question))
+    });
 }
 
 /// Somebody has pressed a link. If it says that what is not saved is to be given up, the fields are as
@@ -135,7 +159,7 @@ pub fn is_in_trouble() -> bool {
 /// its own words. When the time is over nobody is asked, because nobody is there and the screen has to
 /// go dark.
 fn ask_before_leaving(event: &Event) {
-    if !presence::is_over() && !unsaved(None).is_empty() {
+    if !presence::is_over() && (keeps_a_text(None) || !unsaved(None).is_empty()) {
         // The server may have it before somebody has read the question.
         save(|live| live.is_behind);
         event.prevent_default();
@@ -174,8 +198,9 @@ pub fn hand_over() -> bool {
                 live.next = None;
             });
         } else {
-            // It takes 64 KiB at most, and some take nothing. The page sends it as long as it is there.
-            has_all = false;
+            // It takes 64 KiB at most, and some take nothing. The page sends it as long as it is there. Nobody is asked
+            // about anything but a text, so for a setting the screen does not have to wait either.
+            has_all &= !saves(&form);
             send(&form, true);
         }
     }

@@ -4,6 +4,7 @@ use axum::Router;
 use axum::http::Request;
 use axum::http::request::Builder;
 use axum::routing::{get, post};
+use jiff::SignedDuration;
 use maud::html;
 use openrunic_app_core::testing::{self, Role, Server, StandIn, Visitor};
 use openrunic_app_core::{
@@ -140,6 +141,8 @@ async fn nobody_finds_the_text_in_the_page_that_keeps_it() {
     assert_eq!(answer.status(), 401);
     let page = String::from_utf8_lossy(answer.body()).into_owned();
     assert!(page.contains(r#"<input type="hidden" name="kept" value=""#));
+    // The browser asks before it closes this page.
+    assert!(page.contains(" data-keeps>"), "{page}");
     for word in ["Rash", "clinician", "signed-in-as"] {
         assert!(!page.contains(word), "{page}");
     }
@@ -243,13 +246,51 @@ async fn a_form_that_arrives_later_says_whose_it_is_as_well() {
     assert!(page.contains(field), "{page}");
 }
 
+/// With the first answer after that the browser has no session any more: when the page asks whether the server is there
+/// again, or when another tab says that the session is over.
 #[tokio::test]
-async fn nothing_is_kept_once_somebody_has_signed_out() {
-    let (_, api, mut visitor) = writer("/note").await;
-    let sign_out = from_our_page(Request::post(SIGN_OUT)).body(String::new());
-    visitor.send(sign_out.unwrap()).await;
-    visitor.press("Save").await;
-    assert_eq!(visitor.address(), "/sign-in?next=%2Fnote&reason=expired");
+async fn a_text_outlives_the_cookie_of_its_session() {
+    let sign_out = || from_our_page(Request::post(SIGN_OUT));
+    let over = [
+        (IDLE, Request::get("/api/health")),
+        (IDLE, from_our_page(Request::post("/session"))),
+        (IDLE, Request::get("/mark")),
+        (SignedDuration::ZERO, sign_out()),
+    ];
+    for (time, request) in over {
+        let (server, api, mut visitor) = writer("/draft").await;
+        server.passes(time);
+        let request = request.body(String::new()).unwrap();
+        let which = request.uri().to_string();
+        visitor.send(request).await;
+        assert!(visitor.cookies().is_empty(), "{which}");
+        visitor.press("Save").await;
+        has_it_and_hides_it(&visitor);
+        // It is still theirs and nobody else's.
+        signs_in_beside("front-desk", &server, &mut visitor);
+        visitor.press("Send it again").await;
+        assert_eq!(visitor.status(), 403, "{which}");
+        visitor.sees("Only whoever typed it can send it");
+        visitor.does_not_see("Rash");
+        assert!(
+            !api.asked().iter().any(|asked| asked.address == KEPT),
+            "{which}"
+        );
+        signs_in_beside("clinician", &server, &mut visitor);
+        visitor.press("Send it again").await;
+        let taken = api.took("POST", KEPT);
+        assert_eq!(taken.json(), json!({ "text": TEXT }));
+        assert_eq!(taken.token.as_deref(), Some("token-of-clinician"));
+    }
+}
+
+#[tokio::test]
+async fn nothing_is_kept_of_a_form_that_says_nobodys_name() {
+    let (server, api, _) = writer("/note").await;
+    let form = from_our_page(Request::post("/note")).body("kept=true&text=Rash".to_owned());
+    let answer = server.visitor().send(form.unwrap()).await;
+    assert_eq!(answer.status(), 303);
+    assert_eq!(answer.headers()["location"], "/sign-in?reason=expired");
     assert!(api.asked().is_empty());
 }
 
@@ -270,10 +311,13 @@ async fn nothing_is_given_back_to_a_page_elsewhere() {
     let form = Request::post("/note")
         .header("sec-fetch-site", "cross-site")
         .header("content-type", "application/x-www-form-urlencoded")
-        .body("kept=true&text=planted".to_owned());
+        .body("kept=true&signed-in-as=clinician&text=planted".to_owned());
     let answer = server.visitor().send(form.unwrap()).await;
     assert_eq!(answer.status(), 403);
-    assert!(!String::from_utf8_lossy(answer.body()).contains("planted"));
+    let page = String::from_utf8_lossy(answer.body());
+    for given_back in ["planted", r#"name="kept""#] {
+        assert!(!page.contains(given_back), "{page}");
+    }
     assert!(api.asked().is_empty());
 }
 

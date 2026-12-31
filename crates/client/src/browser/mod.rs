@@ -209,6 +209,7 @@ pub fn settle(arrival: &Arrival, place: Place) {
     connection::settle();
     dictation::settle();
     voice::settle();
+    live::saving::settle();
     presence::settle();
     time::settle();
     lead(|| dialogs::settle(arrival, place));

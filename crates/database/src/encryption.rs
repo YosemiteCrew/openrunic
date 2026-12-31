@@ -120,7 +120,8 @@ where
 /// signed without one, and then the proof is made without this.
 fn fingerprint(certificate: &[u8]) -> Option<Vec<u8>> {
     let signed_with = signed_with(certificate)?;
-    let is = |one_of: [AlgorithmIdentifier; 3]| one_of.iter().any(|it| **it == *signed_with);
+    let is_it = |it: &[u8]| it == signed_with || it.strip_suffix(&NULL) == Some(signed_with);
+    let is = |one_of: [AlgorithmIdentifier; 3]| one_of.iter().any(|it| is_it(it));
     if is([
         alg_id::ECDSA_SHA256,
         alg_id::RSA_PKCS1_SHA256,
@@ -143,6 +144,9 @@ fn fingerprint(certificate: &[u8]) -> Option<Vec<u8>> {
         None
     }
 }
+
+/// The parameter of an RSA signature, which says nothing. Some certificates leave it out.
+const NULL: [u8; 2] = [5, 0];
 
 /// How a certificate was signed. There are three things in it: what is signed, how, and the signature.
 fn signed_with(certificate: &[u8]) -> Option<&[u8]> {

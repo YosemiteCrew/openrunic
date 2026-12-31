@@ -354,7 +354,7 @@ pub(crate) fn kept(t: Language, action: &str, closed: &str, is_over: bool) -> Pa
         )
     };
     let fields = html! {
-        input type="hidden" name=(KEPT) value=(closed);
+        input type="hidden" name=(KEPT) value=(closed) data-keeps;
         (Button {
             label: say!(t, "auth.signedOut.kept.send"),
             variant: ButtonVariant::Secondary,

@@ -236,10 +236,13 @@ changed. An answer below 400 says that the server has it. Otherwise it is sent a
 as soon as the server can be reached again, and before a link or the back button leads away. As long as the
 server has not said that it has all of it, nobody gets away from the page inside the app, and the browser asks
 before it closes the tab. When the browser leaves all the same, it delivers what is not saved by itself, and
-nobody hears whether that worked. It takes 64 KiB at most. On a phone it may leave without asking.
+nobody hears whether that worked. It takes 64 KiB at most. On a phone it may leave without asking. While its
+question is open nothing on the page goes on, so a screen that would go dark by then waits for whoever answers.
 
 `data-unsaved` is what the page says meanwhile. `data-discard` on a link, or on what it stands in, gives up what is
-not saved as soon as somebody presses the link.
+not saved as soon as somebody presses the link. **`data-keeps`** is for a page that has such a text in it and is the
+only one that has it. Nobody gets away from that page inside the app, except with the form that has the text, and the
+browser asks before it closes the tab.
 
 ```html
 <form id="note" method="post" action="/notes/1042" data-live data-saves>

@@ -54,7 +54,8 @@ struct Kept {
 #[derive(Clone)]
 pub(crate) struct Typed {
     server: Arc<Server>,
-    /// Whose session the browser has, whether it still counts or not. Without one nobody knows who has typed anything.
+    /// Whose session the browser has, whether it still counts or not. It has none any more when it has shown another one
+    /// of ours since that was over, also in another tab.
     subject: Option<String>,
     kept: Arc<OnceLock<Kept>>,
     sent_again: SentAgain,
@@ -75,10 +76,13 @@ impl Typed {
     pub fn set_aside(&self, sent: &Bytes) {
         let kept = match field(sent, KEPT).as_deref() {
             None => None,
-            Some(WANTED) => self.subject.clone().map(|now| Kept {
-                subject: field(sent, SIGNED_IN_AS).unwrap_or(now),
-                sent: String::from_utf8_lossy(sent).into_owned(),
-            }),
+            Some(WANTED) => {
+                let subject = field(sent, SIGNED_IN_AS).or_else(|| self.subject.clone());
+                subject.map(|subject| Kept {
+                    subject,
+                    sent: String::from_utf8_lossy(sent).into_owned(),
+                })
+            }
             Some(closed) => self.server.cookies.kept.open(closed),
         };
         if let Some(kept) = kept {

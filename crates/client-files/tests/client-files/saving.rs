@@ -106,7 +106,6 @@ fn nobody_gets_away_while_the_server_is_gone_and_it_is_sent_again_when_it_is_bac
         page.sees(&text(UNSAVED))?;
         // It is sent again, so nobody has to find out whether it was saved.
         page.does_not_see(&text("Nobody knows."))?;
-        asks_before_leaving(page, true)?;
         for away in ["document.getElementById('next').click()", "history.back()"] {
             let before = sent(server).len();
             page.evaluate(away)?;
@@ -375,6 +374,46 @@ fn the_browser_asks_before_it_leaves_until_the_server_has_said_that_it_has_the_t
     });
 }
 
+#[test]
+fn the_browser_asks_as_long_as_the_server_is_gone() {
+    on(notes(&Arc::default()), |page, _| {
+        page.tolerates("ERR_EMPTY_RESPONSE")?;
+        write(page, "Rash")?;
+        page.sees(&text(UNSAVED))?;
+        asks_before_leaving(page, true)
+    });
+}
+
+/// Nobody is signed in any more when the text arrives, and the page that says so is the only one that has it.
+#[test]
+fn the_browser_asks_before_it_closes_the_page_that_keeps_a_text() {
+    let answer = |request: &Request| match (request.path(), request.method.as_str()) {
+        ("/", _) => Answer::page("Home", r#"<a id="open" href="/note">Open</a>"#),
+        (_, "GET") => Answer::page(
+            "Order",
+            r#"<form id="order" method="post" action="/note"><label for="text">Text</label>
+               <textarea id="text" name="text"></textarea><button>Send</button></form>"#,
+        ),
+        _ if request.value("kept").is_empty() => {
+            let kept = r#"<h1>Your session has ended</h1><form id="kept" method="post" action="/note">
+                <input type="hidden" name="kept" value="closed" data-keeps><button>Send it again</button></form>"#;
+            Answer::page("Your session has ended", kept).with_status(401)
+        }
+        _ => Answer::page("Sent", "<h1>It is sent</h1>"),
+    };
+    on(answer, |page, _| {
+        page.tolerates("401")?;
+        write(page, "Rash")?;
+        asks_before_leaving(page, false)?;
+        page.press(&button("Send"))?;
+        page.sees(&heading("Your session has ended"))?;
+        asks_before_leaving(page, true)?;
+        page.press(&button("Send it again"))?;
+        page.sees(&heading("It is sent"))?;
+        asks_before_leaving(page, false)
+    });
+}
+
 /// A browser that takes nothing along.
 const TAKES_NOTHING: &str = "Navigator.prototype.sendBeacon = () => false;";
 
@@ -420,6 +459,34 @@ fn nobody_signs_out_with_a_text_that_the_browser_does_not_take_along() {
             page.sees(&heading("Signed out"))
         });
     }
+}
+
+#[test]
+fn the_screen_does_not_wait_for_a_setting_that_the_browser_does_not_take_along() {
+    let settings = |request: &Request| match request.path() {
+        // The browser stays where it is, so that a test can look at the page.
+        "/sign-out" => Answer::text("").with_status(204),
+        _ => Answer::page(
+            "Settings",
+            r#"<h1>Settings</h1><form id="settings" method="post" action="/settings" data-live>
+               <label for="name">Name</label><input id="name" name="name"></form>
+               <form id="idle" method="post" action="/sign-out" data-idle="900" hidden></form>
+               <form method="post" action="/sign-out" data-plain><button>Sign out</button></form>"#,
+        ),
+    };
+    on_with(
+        &format!("{LONG_PAUSE}{TAKES_NOTHING}"),
+        settings,
+        |page, server| {
+            page.press(&field("Name"))?;
+            page.type_text("Ward 3")?;
+            page.press(&button("Sign out"))?;
+            page.wait_until("they sign out", |_| {
+                Ok(!server.asked("/sign-out").is_empty())
+            })?;
+            holds(page, "!document.querySelector('h1')")
+        },
+    );
 }
 
 #[test]

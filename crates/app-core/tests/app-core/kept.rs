@@ -266,9 +266,21 @@ async fn a_text_outlives_the_cookie_of_its_session() {
         assert!(visitor.cookies().is_empty(), "{which}");
         visitor.press("Save").await;
         has_it_and_hides_it(&visitor);
+        // It is still theirs and nobody else's.
+        signs_in_beside("front-desk", &server, &mut visitor);
+        visitor.press("Send it again").await;
+        assert_eq!(visitor.status(), 403, "{which}");
+        visitor.sees("Only whoever typed it can send it");
+        visitor.does_not_see("Rash");
+        assert!(
+            !api.asked().iter().any(|asked| asked.address == KEPT),
+            "{which}"
+        );
         signs_in_beside("clinician", &server, &mut visitor);
         visitor.press("Send it again").await;
-        assert_eq!(api.took("POST", KEPT).json(), json!({ "text": TEXT }));
+        let taken = api.took("POST", KEPT);
+        assert_eq!(taken.json(), json!({ "text": TEXT }));
+        assert_eq!(taken.token.as_deref(), Some("token-of-clinician"));
     }
 }
 

@@ -34,7 +34,7 @@ jobs:
   discover:
     name: Find the images
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     permissions:
       contents: read
     outputs:
@@ -45,16 +45,12 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install xtask
+        uses: ./.github/actions/xtask
+
       - name: List the Dockerfiles
         id: images
-        run: |
-          images=$(git ls-files -- '*Dockerfile' '*Dockerfile.*' ':!*.dockerignore' | jq -Rsc '
-            split("\n") | map(select(. != "") | {dockerfile: ., name: (ascii_downcase | gsub("[/.]"; "-"))})
-          ')
-          echo "$images"
-          # There are some, so an empty list would mean that this did not look in the right place.
-          test "$images" != '[]'
-          echo "images=$images" >> "$GITHUB_OUTPUT"
+        run: xtask images
 
   scan:
     name: Scan the image of ${{ matrix.image.dockerfile }}
@@ -83,26 +79,22 @@ jobs:
         with:
           programs: syft grype
 
+      - name: Install xtask
+        uses: ./.github/actions/xtask
+
       - name: Build the image
         run: docker build --file "$DOCKERFILE" --tag "$NAME" .
 
-      # `cargo auditable` writes into a program what it was built from. Without that no scanner can see
-      # it, and an image with an old package in it looks as clean as one without.
       - name: List what is in it
         run: |
           mkdir -p target/reports
           syft scan "docker:$NAME" -o "json=target/reports/$NAME.json"
-          crates=$(jq '[.artifacts[] | select(.type == "rust-crate")] | length' "target/reports/$NAME.json")
-          echo "$crates Rust packages, and $(jq '.artifacts | length' "target/reports/$NAME.json") in all"
-          if [[ $crates == 0 ]]; then
-            echo "::error file=$DOCKERFILE::Nothing in the image says what our program was built from."
-            exit 1
-          fi
+          xtask image-contents "target/reports/$NAME.json" "$DOCKERFILE"
 
       - name: Scan it, and fail for anything critical
-        run: >-
-          grype "sbom:target/reports/$NAME.json" --fail-on critical --output table
-          --output "sarif=target/reports/$NAME.sarif"
+        run: |
+          grype "sbom:target/reports/$NAME.json" --fail-on critical --output table \
+            --output "sarif=target/reports/$NAME.sarif"
 
       - name: Keep the reports
         if: ${{ !cancelled() }}

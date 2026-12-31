@@ -48,20 +48,16 @@ jobs:
       - name: Audit, and fail for anything that is found
         run: zizmor --persona=pedantic --min-severity=low .github/
 
-      # Everything once more, accepted or not, so that what was accepted stays in sight. zizmor
-      # succeeds with a finding as soon as it is asked for one of its formats for machines, which is why
-      # this is not the step above.
+      # After the audit, whose answer does not have to wait for something that is built. And after a finding
+      # as well, because the next step shows it.
+      - name: Install xtask
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/xtask
+
+      # Everything once more, accepted or not, so that what was accepted stays in sight.
       - name: Show everything that there is to find
         if: ${{ !cancelled() }}
-        run: |
-          mkdir -p target/reports
-          zizmor --persona=pedantic --min-severity=low --format=sarif .github/ > target/reports/zizmor.sarif
-          {
-            echo '## Everything zizmor finds, with what is accepted in .github/zizmor.yml'
-            echo '```text'
-            zizmor --no-config --no-exit-codes --persona=pedantic --color=never .github/ 2>&1
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+        run: xtask workflow-audit
 
       - name: Keep the report
         if: ${{ !cancelled() }}

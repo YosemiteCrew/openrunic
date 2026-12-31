@@ -613,24 +613,20 @@ jobs:
       - sonar-scan
       - sonar-bar
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
-      # A job that was cancelled or left out has found nothing. Only the two for Sonar may be left out,
-      # for the reasons they give. When the tests fail they are left out as well, and then the tests are
-      # what is red.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Install xtask
+        uses: ./.github/actions/xtask
+
+      # Only the two for Sonar may be left out, for the reasons they give. When the tests fail they are
+      # left out as well, and then the tests are what is red.
       - name: Look at the result of every job
         env:
           RESULTS: ${{ toJSON(needs) }}
-        run: |
-          bad=$(jq -r '
-            to_entries[]
-            | select(.value.result != "success")
-            | select((.key | startswith("sonar-")) and .value.result == "skipped" | not)
-            | "\(.key): \(.value.result)"
-          ' <<< "$RESULTS")
-          if [[ -n $bad ]]; then
-            echo "::error::Not every job of this run has succeeded."
-            echo "$bad"
-            exit 1
-          fi
-          echo "Every job of this run has succeeded."
+        run: xtask results --may-be-left-out sonar-scan --may-be-left-out sonar-bar

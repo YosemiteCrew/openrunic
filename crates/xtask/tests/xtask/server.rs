@@ -2,7 +2,7 @@
 
 use base64::Engine as _;
 use base64::prelude::BASE64_STANDARD;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write, read_to_string};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -15,8 +15,8 @@ pub struct Server {
 }
 
 impl Server {
-    /// Starts one that is given each request, its first line and its headers, and answers what this
-    /// makes of it. An empty answer hangs up.
+    /// Starts one that is given each request, its first line, its headers and the form if there is one, and
+    /// answers what this makes of it. An empty answer hangs up.
     pub fn start(mut answer: impl FnMut(&str) -> String + Send + 'static) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
@@ -25,12 +25,19 @@ impl Server {
         thread::spawn(move || {
             for connection in listener.incoming() {
                 let mut connection = connection.unwrap();
-                let request: String = BufReader::new(&connection)
+                let mut sent = BufReader::new(&connection);
+                let mut request: String = sent
+                    .by_ref()
                     .lines()
                     .map_while(Result::ok)
                     .take_while(|line| !line.is_empty())
                     .map(|line| line + "\n")
                     .collect();
+                let length = request
+                    .lines()
+                    .find_map(|line| line.strip_prefix("Content-Length: ")?.parse().ok());
+                let form = sent.take(length.unwrap_or(0));
+                request += &read_to_string(form).unwrap();
                 heard.lock().unwrap().push(request.clone());
                 // Whoever asked may have stopped waiting.
                 let _ = connection.write_all(answer(&request).as_bytes());

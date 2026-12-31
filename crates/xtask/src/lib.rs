@@ -150,7 +150,7 @@ pub const TASKS: &[Task] = &[
     },
     Task {
         name: "drill",
-        about: "Tries an installation, an upgrade, a backup and a restore as an operator does them.",
+        about: "Tries on a runner what an operator does with an installation: <drill>.",
         run: drill::run,
     },
     Task {

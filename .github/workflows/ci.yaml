@@ -399,7 +399,7 @@ jobs:
   # What an operator runs is run here as it is documented: the installation, a backup, and getting the
   # practice back from it. That one of these no longer does what its documentation says is something a
   # clinic would otherwise find out at the worst possible time, and nothing that stands in for Docker
-  # could show it.
+  # could show it. What a drill runs and what has to come of it is in crates/xtask/src/drill.rs.
   install:
     name: Install drill
     runs-on: ubuntu-latest
@@ -415,48 +415,20 @@ jobs:
       - name: Install Rust
         uses: ./.github/actions/rust
 
-      # docs/ops-runbook.md gives it 30 minutes. This runner has no image and nothing compiled, not even
-      # the program that installs, so it is the slowest case there is.
+      - name: Install xtask
+        uses: ./.github/actions/xtask
+
+      # docs/ops-runbook.md gives it 30 minutes. This runner has no image and nothing compiled that an
+      # installation needs, not even the program that installs, so it is the slowest case there is.
       - name: Install within half an hour
-        env:
-          BUDGET: 1800
-        run: |
-          SECONDS=0
-          cargo ops setup
-          echo "Installed in ${SECONDS} s. The budget is ${BUDGET} s." | tee -a "$GITHUB_STEP_SUMMARY"
-          if (( SECONDS > BUDGET )); then
-            echo "::error::Installing took longer than the 30 minutes in docs/ops-runbook.md."
-            exit 1
-          fi
+        run: xtask within 30 docs/ops-runbook.md -- cargo ops setup
 
       # Three healthy containers around an empty database would look the same up to here.
       - name: Read a patient of the demo practice
-        env:
-          # A name and not a credential. It stands for a person of the demo practice, and an installation
-          # accepts it only as long as nobody configured a way to sign in. It is a variable because a
-          # word right behind `Authorization:` is what a secret scanner looks for, and one that has
-          # learnt to pass over this file would be worse than none.
-          DEMO_TOKEN: dev-frontdesk-a
-        run: |
-          curl -sS --fail-with-body --header "Authorization: Bearer $DEMO_TOKEN" \
-            'http://localhost:4000/bff/v0/patients?pageSize=1' > "$RUNNER_TEMP/patients.json"
-          jq --exit-status '.data | length > 0' "$RUNNER_TEMP/patients.json"
+        run: xtask drill first-patients
 
-      # Without --apply an upgrade says what it found, changes nothing and succeeds, whatever it found.
-      # An operator can type it at any time only as long as that is so.
       - name: An upgrade is not cleared without a backup, and is only looked at
-        run: |
-          cargo ops upgrade 2>&1 | tee "$RUNNER_TEMP/upgrade.txt"
-          for said in 'data at risk did not pass' 'Dry run. Nothing has been applied.'; do
-            if ! grep -qF "$said" "$RUNNER_TEMP/upgrade.txt"; then
-              echo "::error::cargo ops upgrade did not say: $said"
-              exit 1
-            fi
-          done
-          if grep -q '^Applying' "$RUNNER_TEMP/upgrade.txt"; then
-            echo "::error::cargo ops upgrade began to apply something without --apply."
-            exit 1
-          fi
+        run: xtask drill upgrade-without-backup
 
       - name: Say what the containers said
         if: failure()
@@ -484,6 +456,9 @@ jobs:
       - name: Install Rust
         uses: ./.github/actions/rust
 
+      - name: Install xtask
+        uses: ./.github/actions/xtask
+
       - name: Install, with the demo practice
         run: cargo ops setup
 
@@ -493,88 +468,27 @@ jobs:
       # This restores it into a database of its own and compares the rows, the migrations and the whole
       # chart of one patient with what was backed up. That a restore ends does not mean that it worked.
       - name: Prove within a quarter of an hour that it can be restored
-        env:
-          BUDGET: 900
-        run: |
-          SECONDS=0
-          cargo ops verify-backup
-          echo "Restored in ${SECONDS} s. The budget is ${BUDGET} s." | tee -a "$GITHUB_STEP_SUMMARY"
-          if (( SECONDS > BUDGET )); then
-            echo "::error::Restoring took longer than the 15 minutes in docs/self-hosting.md."
-            exit 1
-          fi
+        run: xtask within 15 docs/self-hosting.md -- cargo ops verify-backup
 
-      # The other half of the drill above. A check that can never be passed is worth as little as one that
-      # can never fail.
       - name: An upgrade is cleared once there is a backup
-        run: |
-          cargo ops upgrade 2>&1 | tee "$RUNNER_TEMP/upgrade.txt"
-          if grep -qF 'did not pass' "$RUNNER_TEMP/upgrade.txt"; then
-            echo "::error::cargo ops upgrade still found something after a backup and its proof."
-            exit 1
-          fi
-          if ! grep -qF 'Re-run with --apply to perform the upgrade.' "$RUNNER_TEMP/upgrade.txt"; then
-            echo "::error::cargo ops upgrade found nothing and did not say what comes next."
-            exit 1
-          fi
+        run: xtask drill upgrade-with-backup
 
       - name: Lose the database, and get it back
-        run: |
-          docker compose exec -T postgres psql -U openrunic -d postgres \
-            -v ON_ERROR_STOP=1 -c 'DROP DATABASE openrunic WITH (FORCE);'
-          # It has to end with 0 here, and in the steps below with 3.
-          cargo ops restore --yes
-          docker compose restart api
-          # Without `migrate`, which would give the API its rights if the restore had not.
-          docker compose up --detach --wait --no-deps api web
+        run: xtask drill lost-database
 
       # That the rows are back is not enough. The API connects with a role of its own, and nobody sees a
       # patient before that one has its rights again.
       - name: Somebody can work with what came back
         uses: ./.github/actions/sign-in
 
-      # The way for operators under "Rolling back a release" in RELEASING.md. The later release is this one
-      # with another migration, which takes away what a page reads. To take that out again is to check out
-      # the one before it.
       - name: Go back from a later release
-        run: |
-          later=crates/database/migrations/99990101000000_later
-          mkdir "$later"
-          echo 'ALTER TABLE "Patient" RENAME COLUMN "familyName" TO "later";' > "$later/migration.sql"
-          docker compose exec -T postgres psql -U openrunic -d openrunic \
-            -v ON_ERROR_STOP=1 < "$later/migration.sql"
-          docker compose stop web api
-          if cargo ops restore --yes || (( $? != 3 )); then
-            echo "::error::Restoring what an earlier release has left did not end with 3."
-            exit 1
-          fi
-          rm -r "$later"
-          docker compose up --detach --build --wait
+        run: xtask drill later-release
 
       - name: Somebody can work with the release before
         uses: ./.github/actions/sign-in
 
-      # Without these three migrations the database is what 0.5.0 leaves. Nothing builds on them, so they can be
-      # taken out by themselves, also when there are later ones.
       - name: Go on with what an earlier release has left
-        run: |
-          docker compose exec -T postgres psql -U openrunic -d openrunic -v ON_ERROR_STOP=1 <<'SQL'
-          ALTER TABLE "Statement" DROP COLUMN "asked";
-          ALTER TABLE "PaymentAllocation" DROP COLUMN "reversesAllocationId";
-          DROP INDEX "PaymentAllocation_tenantId_paymentId_patientId_id_key";
-          DELETE FROM "_prisma_migrations"
-           WHERE "migration_name" IN ('20261227120000_fill_in_old_rows', '20261229220000_statement_asked',
-                                      '20261230140000_allocation_reversals');
-          SQL
-          cargo ops backup
-          cargo ops verify-backup
-          docker compose exec -T postgres psql -U openrunic -d postgres \
-            -v ON_ERROR_STOP=1 -c 'DROP DATABASE openrunic WITH (FORCE);'
-          if cargo ops restore --yes || (( $? != 3 )); then
-            echo "::error::Restoring what an earlier release has left did not end with 3."
-            exit 1
-          fi
-          cargo ops upgrade --apply
+        run: xtask drill earlier-release
 
       - name: Somebody can work after the upgrade
         uses: ./.github/actions/sign-in

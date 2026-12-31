@@ -24,6 +24,9 @@ mod css;
 mod curl;
 #[cfg(test)]
 #[cfg(unix)]
+mod drill;
+#[cfg(test)]
+#[cfg(unix)]
 mod each;
 #[cfg(test)]
 mod empty_files;
@@ -43,6 +46,10 @@ mod gallery;
 #[cfg(unix)]
 mod hooks;
 #[cfg(test)]
+mod image_contents;
+#[cfg(test)]
+mod image_matrix;
+#[cfg(test)]
 mod images;
 #[cfg(test)]
 #[cfg(unix)]
@@ -55,14 +62,15 @@ mod migrations;
 #[cfg(test)]
 mod only_rust;
 #[cfg(test)]
+mod packages_listed;
+#[cfg(test)]
 mod phi;
 #[cfg(test)]
 mod pipelines;
 #[cfg(test)]
-#[cfg(unix)]
-mod releases;
-#[cfg(test)]
 mod repo;
+#[cfg(test)]
+mod results;
 #[cfg(test)]
 mod roadmap;
 #[cfg(test)]
@@ -88,3 +96,9 @@ mod support;
 mod verify;
 #[cfg(test)]
 mod version_claims;
+#[cfg(test)]
+#[cfg(unix)]
+mod within;
+#[cfg(test)]
+#[cfg(unix)]
+mod workflow_audit;

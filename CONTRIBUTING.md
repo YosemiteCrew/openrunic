@@ -106,7 +106,8 @@ restores, upgrades, and what has to be true before it can hold a real record.
 
 ### Optional tools
 
-Four gates about workflows, Git hooks and Dockerfiles need programs that do not come with cargo:
+Three gates about workflows and Dockerfiles need programs that do not come with cargo. `actionlint` has
+shellcheck read the commands of each step when it is there:
 
 ```bash
 brew install actionlint shellcheck hadolint   # or your distribution's equivalent
@@ -202,16 +203,15 @@ maintainer looks at both before it is merged.
 The other gates are not part of `verify`, because a `verify` that left one out when its program is missing
 would report clean without having looked. These can be run one by one:
 
-| Gate                   | Local command                                                             |
-| ---------------------- | ------------------------------------------------------------------------- |
-| Workflows              | `actionlint`                                                              |
-| What a workflow may do | `zizmor --persona=pedantic --min-severity=low .github/`                   |
-| Git hooks              | `shellcheck crates/xtask/hooks/*`                                         |
-| Dockerfiles            | `hadolint --config .hadolint.yaml $(git ls-files '*Dockerfile')`          |
-| Licences, advisories   | `cargo deny --locked check`                                               |
-| Coverage               | `cargo xtask coverage`                                                    |
-| A day at the practice  | `cargo run -p openrunic-browser-tests`                                    |
-| Install, backup, again | `cargo ops setup`, on a machine that has no installation you want to keep |
+| Gate                   | Local command                                                                   |
+| ---------------------- | ------------------------------------------------------------------------------- |
+| Workflows              | `actionlint`                                                                    |
+| What a workflow may do | `zizmor --persona=pedantic --min-severity=low .github/`                         |
+| Dockerfiles            | `cargo xtask each '*Dockerfile' '*Dockerfile.*' ':!*.dockerignore' -- hadolint` |
+| Licences, advisories   | `cargo deny --locked check`                                                     |
+| Coverage               | `cargo xtask coverage`                                                          |
+| A day at the practice  | `cargo run -p openrunic-browser-tests`                                          |
+| Install, backup, again | `cargo ops setup`, on a machine that has no installation you want to keep       |
 
 [docs/quality-gates.md](docs/quality-gates.md) lists every gate CI enforces and what each one is for.
 

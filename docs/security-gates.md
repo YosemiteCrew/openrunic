@@ -16,7 +16,7 @@ today.
 | Secret scan (`cargo xtask secrets`)              | `secret-scan.yml`       | A credential in any file as it is now                           | None: rotate it and take it out                      |
 | Dependency review                                | `dependency-review.yml` | A pull request introducing a vulnerable package                 | Change the dependency                                |
 | SBOM, dependency vulnerabilities, licence policy | `supply-chain.yml`      | Known CVEs in dependencies; non-AGPL-compatible licences        | `.grype.yaml`, `deny.toml`                           |
-| **Container image vulnerabilities**              | `container-scan.yml`    | Known CVEs in what the images that clinics install are made of  | `.grype.yaml` (shared)                               |
+| **Container image vulnerabilities**              | `container-scan.yml`    | Known CVEs in what the images of a release are made of          | `.grype.yaml` (shared)                               |
 | **Infrastructure misconfiguration**              | `iac-scan.yml`          | Production-hostile container and Compose defaults               | `.trivyignore`                                       |
 | **Workflow security**                            | `workflow-audit.yml`    | Template injection, credential persistence, over-broad tokens   | `.github/zizmor.yml`                                 |
 | **Synthetic data only**                          | `phi-guard.yml`         | Real patient data reaching the repository                       | Allowlists in `crates/xtask/src/phi.rs`              |
@@ -45,14 +45,18 @@ behind. What is in one is a program, the list of certificate authorities and the
 is part of the program. It comes with the compiler, stands on no list, and is replaced by raising the
 version in the Dockerfiles, which Dependabot proposes.
 
-`container-scan.yml` builds every Dockerfile in the tree and runs grype over the resulting image with
+`container-scan.yml` builds the image of every Dockerfile in the tree that a release publishes, and runs grype over it with
 `--fail-on critical`, the same threshold `supply-chain.yml` uses for dependencies. grype rather than
 another scanner so both gates share one vulnerability database, one severity vocabulary, and one
 exception file (`.grype.yaml`).
 
+One image is not among them. It prepares the database, `docker compose` builds it from
+`crates/api/Dockerfile` in each installation, and no release publishes it. Its packages are in `Cargo.lock`
+like all others, so `supply-chain.yml` looks at them.
+
 A program written in Rust does not say what it was built from. So the Dockerfiles build with
-`cargo auditable`, which writes the list into the program, and the workflow fails when an image comes
-without one. An image with an old package in it would otherwise look as clean as one without.
+`cargo auditable`, which writes the list into the program, and `cargo xtask image-contents` fails when an
+image comes without one. An image with an old package in it would otherwise look as clean as one without.
 
 It also runs weekly on a schedule, because a package becomes vulnerable when a CVE is published, not when
 somebody commits.
@@ -64,8 +68,9 @@ Two scanners, for a reason worth knowing before you go looking for the second on
 - **Trivy in config mode** covers Dockerfiles, and Kubernetes, Terraform, Helm and CloudFormation if
   any of those arrive. Any finding fails the build, whatever its severity: a root user, a missing
   `USER` directive, privileged mode, an unpinned base image tag, a missing `HEALTHCHECK`. Trivy
-  passes over a file it does not recognise, so the workflow also fails when a Dockerfile is not among
-  the files that Trivy has read.
+  passes over a file it does not recognise, so `cargo xtask infrastructure` also fails when a Dockerfile
+  is not among the files that Trivy has read. With Trivy installed it runs here as well:
+  `RUNNER_TEMP=$(mktemp -d) cargo xtask infrastructure`.
 - **`cargo xtask compose`** covers the Compose file, because Trivy has no Docker Compose policy set -
   `trivy config docker-compose.yml` reports the file as "not scanned" - and Checkov has no
   `docker_compose` framework either. The Compose file is what decides whether a clinic's Postgres is
@@ -88,16 +93,16 @@ What `cargo xtask compose` checks, and why each one:
 | `no-new-privileges-missing` | low      | A setuid binary inside the container can still escalate                |
 | `no-healthcheck`            | low      | An operator cannot tell a hung container from a healthy one            |
 
-The guard reads the Compose file as JSON, converted by a pinned, checksum-verified `yq`. It does not
-parse YAML itself, because hand-rolled parsing is how static analysis quietly starts passing files it
-never understood. For the same reason it refuses a setting that is written in a way it cannot read.
+A check starts to pass files it never understood as soon as it guesses. So the guard refuses whatever is
+not certain in the YAML, such as a key that stands twice, and a setting that is written in a way it
+cannot read (`crates/xtask/src/yaml.rs`).
 Its tests (`crates/xtask/tests/xtask/compose.rs`) run on **every** pull request, so a regression in
 the guard is caught by the change that causes it.
 
 Run it locally:
 
 ```bash
-yq -o=json '.' docker-compose.yml | cargo xtask compose -
+cargo xtask compose --tracked
 ```
 
 ## Workflow security
@@ -115,8 +120,8 @@ pinned container images.
 
 A finding that is accepted goes into `.github/zizmor.yml`, with a reason and a revisit condition.
 There is none at the moment. So that the allowlist cannot quietly become a graveyard, the workflow
-also runs the audit a second time with `--no-config` and writes the unfiltered result into the job
-summary: suppressed findings stay visible on every run, they just do not fail the build.
+also calls `cargo xtask workflow-audit`, which runs the audit a second time with `--no-config` and
+writes the unfiltered result onto the page of the run: suppressed findings stay visible on every run, they just do not fail the build.
 
 Run it locally:
 
@@ -270,5 +275,5 @@ A run can break off when the registry has the image and nobody has noted which o
 also signs for the configuration of the image, and does that before the push. Whatever runs for the tag
 afterwards verifies that signature, down to the workflow, the tag and the commit, and goes on with the
 image that is there. Without it the image is refused, and so is one with another image beside it for a
-different kind of machine. `cargo test -p openrunic-xtask -- releases` runs the steps that publish the
+different kind of machine. `cargo test -p openrunic-ci -- releases` runs the steps that publish the
 image, with a run that is lost right after the push and with images of somebody else.

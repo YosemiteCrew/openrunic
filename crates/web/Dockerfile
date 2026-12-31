@@ -57,10 +57,11 @@ RUN cargo run --locked -p openrunic-ci -- notices target/PACKAGE-LICENCES.txt \
 # runtime - the program that serves the app, and nothing else.
 #
 # It starts from nothing. The program is linked statically and carries its pages,
-# styles, fonts and texts, so it needs neither a C library nor a shell nor a
-# folder beside it, and an image without packages has none that can fall behind.
-# Beside it are the licences, and the list of certificate authorities for a
-# provider that signs people in and an API that are reached over https.
+# styles, fonts and texts, so it needs no shell and no folder beside it, and the
+# image has no packages that could fall behind. The C library is in the program. It
+# comes with RUST_IMAGE, and a newer one comes with a newer image. Beside it are
+# the licences, and the list of certificate authorities for a provider that signs
+# people in and an API that are reached over https.
 # ---------------------------------------------------------------------------
 FROM scratch AS runtime
 

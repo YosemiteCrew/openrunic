@@ -404,20 +404,11 @@ fn a_setting_that_cannot_be_read_is_refused() {
     }
 }
 
-/// The finished program, with a `yq` that hands a file on as it is. JSON is YAML already.
-#[cfg(unix)]
+/// The finished program. JSON is YAML already.
 mod running {
     use super::*;
-    use crate::stand_in::{path_with, path_with_git_alone, stand_in};
     use std::fs;
     use std::path::Path;
-
-    /// It has to be asked for what a service says itself to count, whatever it takes over with `<<`.
-    const YQ: &str = r#"
-test "$1 $2 $3" = '-o=json --yaml-fix-merge-anchor-to-spec .' || exit 9
-case "$4" in *refused*) echo 'Error: line 2: a tab' >&2; exit 1 ;; esac
-test -e "$4" || { echo 'Error: no such file' >&2; exit 1; }
-cat "$4""#;
 
     fn made() -> Repository {
         let open = with(&json!({ "privileged": true, "read_only": false }));
@@ -426,13 +417,11 @@ cat "$4""#;
             .with("open.json", open.to_string())
             .with("low.json", with(&json!({ "read_only": false })).to_string())
             .with("odd.json", with(&json!({ "ports": "5432" })).to_string())
-            .with("broken.json", "services:")
+            .with("broken.json", "{}\n--- {}")
     }
 
     fn compose(folder: &Path, arguments: &[&str]) -> Ran {
-        let yq = stand_in("yq", YQ);
-        let arguments = [&["compose"], arguments].concat();
-        xtask(folder, &arguments, &[("PATH", &path_with(&yq))])
+        xtask(folder, &[&["compose"], arguments].concat(), &[])
     }
 
     fn finished(code: i32, out: &str, err: &str) -> Ran {
@@ -528,14 +517,48 @@ cat "$4""#;
         }
     }
 
+    /// A service can take over settings from elsewhere in the file and have some of its own. Its own count, wherever they
+    /// stand, and that is how Compose reads it.
+    #[test]
+    fn what_a_service_takes_over_counts_unless_it_says_something_else() {
+        // JSON is YAML, so the rest of the service can be taken over from there.
+        let rest = &with(&json!({}))["services"]["app"];
+        let file = |lines: &str| {
+            let elsewhere = format!("open: &open {{ privileged: true }}\nrest: &rest {rest}\n");
+            format!("{elsewhere}services:\n  app:\n    {lines}\n")
+        };
+        let made = Repository::new()
+            .with("taken.yml", file("<<: [*open, *rest]"))
+            .with(
+                "before.yml",
+                file("privileged: false\n    <<: [*open, *rest]"),
+            )
+            .with(
+                "after.yml",
+                file("<<: [*open, *rest]\n    privileged: false"),
+            );
+        let ran = compose(made.path(), &["taken.yml"]);
+        let found = "  taken.yml  services.app  [critical] privileged-container\n";
+        assert!(ran.code == Some(1) && ran.out.contains(found), "{ran:?}");
+        for file in ["before.yml", "after.yml"] {
+            let clean = format!("{file}\ncompose: clean - no misconfiguration found.\n");
+            assert_eq!(compose(made.path(), &[file]), finished(0, &clean, ""));
+        }
+    }
+
     /// One that nobody understood must not hide what is wrong in the others, and the other way round.
     #[test]
     fn a_file_it_cannot_read_is_not_a_clean_one() {
-        let made = made().with("refused.yml", "a:\n\tb: 1\n");
+        let made = made()
+            .with("twice.yml", "a: 1\nb: 2\na: 3\n")
+            .with("empty.yml", "");
+        let gone = "No such file or directory (os error 2)";
+        let broken = "line 2: a second document begins here, and only one is read";
         for (file, why) in [
-            ("gone.json", "Error: no such file"),
-            ("refused.yml", "Error: line 2: a tab"),
-            ("broken.json", "expected value at line 1 column 1"),
+            ("gone.json", gone),
+            ("twice.yml", "line 3: `a` stands twice in this mapping"),
+            ("empty.yml", "line 1: there is nothing in this file"),
+            ("broken.json", broken),
             (
                 "odd.json",
                 "services.app.ports is written in a way this check cannot read",
@@ -549,30 +572,8 @@ cat "$4""#;
             assert_eq!(ran, finished(2, &shown, &why));
         }
         let ran = compose(made.path(), &["broken.json", "gone.json"]);
-        let why = "compose could not run: broken.json: expected value at line 1 column 1\n\
-                   gone.json: Error: no such file\n";
+        let why = format!("compose could not run: broken.json: {broken}\ngone.json: {gone}\n");
         assert_eq!(ran.err, why);
-
-        // Two answers, or none, are not one document either.
-        for (answer, why) in [
-            (
-                "echo null; echo null",
-                "trailing characters at line 2 column 1",
-            ),
-            ("true", "EOF while parsing a value at line 1 column 0"),
-            ("exit 3", "yq: exit status: 3"),
-        ] {
-            let yq = stand_in("yq", answer);
-            let arguments = ["compose", "clean.json"];
-            let ran = xtask(made.path(), &arguments, &[("PATH", &path_with(&yq))]);
-            let why = format!("compose could not run: clean.json: {why}\n");
-            assert_eq!(ran, finished(2, "clean.json\n", &why));
-        }
-        let path = path_with_git_alone();
-        let ran = xtask(made.path(), &["compose", "clean.json"], &[("PATH", &path)]);
-        let why = "compose could not run: clean.json: yq did not start: No such file or directory \
-                   (os error 2)\n";
-        assert_eq!(ran, finished(2, "clean.json\n", why));
     }
 
     #[test]

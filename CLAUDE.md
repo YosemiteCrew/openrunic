@@ -107,8 +107,7 @@ quickest first. Others are run one by one:
 ```bash
 actionlint                                                      # .github/workflows
 zizmor --persona=pedantic --min-severity=low .github/           # and what a workflow may do
-shellcheck crates/xtask/hooks/*                                 # the Git hooks
-hadolint --config .hadolint.yaml $(git ls-files '*Dockerfile')  # Dockerfiles
+cargo xtask each '*Dockerfile' '*Dockerfile.*' ':!*.dockerignore' -- hadolint  # Dockerfiles
 cargo deny --locked check                                       # what the programs are built from
 cargo xtask coverage                                            # each crate by itself, to 95%
 cargo run -p openrunic-browser-tests                            # both apps in a real browser
@@ -120,10 +119,10 @@ convention: `cargo xtask pipelines` fails when CI runs a command of cargo or of 
 neither a step of `verify` nor left out there with a written reason, and `cargo xtask only-rust` does the
 same for every other program and for every action. So a new gate cannot be added to CI and forgotten here.
 
-Nothing here is a script but the few lines that hand a Git hook over to cargo. `cargo xtask only-rust`
-refuses any other, and a step of a workflow that does more than call programs. What has to be decided or
-read out of an answer belongs in `crates/xtask`, or in `crates/ci` when the job may write something or holds
-a secret.
+Nothing here is a script but three files in `.husky`, for clones that are older than 0.6.0.
+`cargo xtask only-rust` refuses a file of a kind that nobody has written down there, and a step of a
+workflow that does more than call programs. What has to be decided or read out of an answer belongs in
+`crates/xtask`, or in `crates/ci` when the job can publish something or is given a secret.
 
 `cargo xtask roadmap --check` catches the one most people meet first: `docs/roadmap.md` is made from
 `docs/emr-capabilities.md`, the FHIR modules the API serves and the texts of the apps, so adding,
@@ -175,8 +174,7 @@ Before declaring a task finished, run and pass, scoped to what you changed:
 2. `cargo clippy -p openrunic-<crate> --all-targets --all-features -- -D warnings`
 3. `cargo test -p openrunic-<crate>`, for each crate you changed and for those that use it
 4. `cargo run -p openrunic-browser-tests` when a screen, a stylesheet or the program in the browser changed
-5. `cargo xtask verify`, plus `actionlint`, `shellcheck` or `hadolint` if you touched a workflow, a Git
-   hook or a Dockerfile
+5. `cargo xtask verify`, plus `actionlint` or `hadolint` if you touched a workflow or a Dockerfile
 
 ## Commit and PR conventions
 

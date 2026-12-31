@@ -61,14 +61,14 @@ Each task is a function in the library with a line in `TASKS`. To add one, write
 
 ## The tasks that ask a service or make something
 
-| Task                                                   | Runs                              | Needs                       |
-| ------------------------------------------------------ | --------------------------------- | --------------------------- |
-| `advisories [--offline] [--json]`                      | on every pull request, and weekly | `GITHUB_TOKEN`              |
-| `aikido-coverage <owner/repo> <sha>`                   | on every pull request             | `GITHUB_TOKEN`              |
-| `sonar-thresholds <project> <commit> [<pull request>]` | after a scan                      | nothing                     |
-| `compose <file> [--fail-on <severity>] [--json]`       | on every Compose file, as JSON    | nothing                     |
-| `fold-traffic`                                         | once a day                        | `CLONES_JSON`, `VIEWS_JSON` |
-| `roadmap [--check]`                                    | after a change to what it counts  | nothing                     |
+| Task                                                             | Runs                              | Needs                       |
+| ---------------------------------------------------------------- | --------------------------------- | --------------------------- |
+| `advisories [--offline] [--json]`                                | on every pull request, and weekly | `GITHUB_TOKEN`              |
+| `aikido-coverage <owner/repo> <sha>`                             | on every pull request             | `GITHUB_TOKEN`              |
+| `sonar-thresholds <commit> <pull request or ''> <project>...`    | after a scan                      | nothing                     |
+| `compose --tracked \| <file>... [--fail-on <severity>] [--json]` | on every pull request             | nothing                     |
+| `fold-traffic`                                                   | once a day                        | `CLONES_JSON`, `VIEWS_JSON` |
+| `roadmap [--check]`                                              | after a change to what it counts  | nothing                     |
 
 - **What did not answer is not clean.** A register that cannot be reached, an analysis that is still under way and a
   setting in a Compose file that cannot be read are never a pass.
@@ -77,6 +77,9 @@ Each task is a function in the library with a line in `TASKS`. To add one, write
   and the configuration file of whoever runs it is left out.
 - **Files are read as Git has them** by `advisories`, through `blobs.rs`. A file that is only lying in the folder says
   nothing about the repository.
+- **`compose` reads the files itself**, with `yaml.rs`, and takes what a service takes over from another as Docker Compose
+  does. What YAML can say and nobody here needs is refused, so that the check never judges something else than Docker
+  starts.
 - **`sonar-thresholds` asks which commit was analysed before it reads the numbers.** Sonar gives those of the last analysis
   there was. After a scan that came to nothing they would be the numbers of the commit before, and would pass. The
   numbers of a public project are public, so it needs no token and runs in a job without one.
@@ -97,6 +100,7 @@ Each task is a function in the library with a line in `TASKS`. To add one, write
 | `commit-message --pull-request <owner/repo> <number>` | on every pull request, with `GITHUB_TOKEN` | the same of its title, which has to have a scope as well |
 | `staged-files`                                        | before every commit                        | that nothing staged is a secret, and formats it          |
 | `hooks`                                               | by hand, once in every clone               | Git to run what is in `hooks/`                           |
+| `hook <file> [<what Git says>...]`                    | whenever Git runs one of `hooks/`          | what this hook is for                                    |
 
 - **`cargo xtask hooks` comes right after cloning.** Git runs no hook that a repository brings until somebody in the clone
   tells it to, and nothing does that by itself. It is one setting, `core.hooksPath`, for all worktrees of the clone, and
@@ -114,25 +118,68 @@ Each task is a function in the library with a line in `TASKS`. To add one, write
 - **A hook that does not find `cargo` stops what was going on.** It also looks where rustup puts it, because a graphical
   client often starts without that folder on its path.
 
+## What the steps of a workflow are made of
+
+A step calls a program and decides nothing. What there is to decide is in one of these tasks, where a test can try it.
+
+| Task                                           | Runs                                                   | Refuses                                                                                            |
+| ---------------------------------------------- | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
+| `images`                                       | before the images are scanned                          | a repository without a Dockerfile. It writes the output `images`, with a job for each              |
+| `image-contents <list from syft> <Dockerfile>` | for every image                                        | one that does not say which packages our program was built from                                    |
+| `packages-listed <SPDX file>`                  | after a list of the packages was made                  | a list that lacks a package of `Cargo.lock`                                                        |
+| `infrastructure`                               | with `trivy`, and a folder in `RUNNER_TEMP`            | what Trivy finds, and a Dockerfile that it has passed over                                         |
+| `workflow-audit`                               | with `zizmor`, after the step that fails for a finding | nothing that it finds. It writes the report, and puts on the page of the run what was accepted too |
+| `sonar-settings`                               | before anything is scanned                             | a setting that is not on its list, because some start a program                                    |
+| `migration-notes [<commit>]`                   | on every pull request                                  | nothing that it finds. It points out what a new migration does to the data                         |
+| `each <pathspec>... -- <program> [arguments]`  | for a program that is to look at every file of a kind  | what the program refuses, and that no file fits                                                    |
+| `within <minutes> <document> -- <command>`     | around the installation and the restore                | a command that took longer than the document promises                                              |
+| `drill <name>`                                 | on a runner, step by step as an operator does it       | whatever did not end as it should. Without a name it lists them                                    |
+
+- **A check that was given nothing has found nothing.** So `each` and `images` refuse when no file fits, and `infrastructure`
+  compares what Trivy says it has read with the Dockerfiles that there are.
+- **A drill runs on a runner and nowhere else.** Whoever wants to see a database come back has to lose it first. Without
+  `GITHUB_ACTIONS` it refuses to start.
+- **A restore has to end with one number.** 0 says that this release can go on with the backup, and 3 that the backup lacks
+  a migration of this release. Every other one ends the drill and is named.
+- **`within` names the document.** Whoever makes the installation slower learns which promise no longer holds.
+- **`packages-listed` reads `Cargo.lock` as cargo lays it out**, and no other way. cargo builds from a lock file in any
+  layout, with `--locked` as well, and leaves it as it is. A package that somebody has written in another way would not be
+  seen, and nobody would hear that it is not on the list. `cargo check` writes the file again.
+- **What publishes something, or is given a secret, is not here** but in [`crates/ci`](../ci/README.md), which needs no
+  package of anybody else. `forbidden-terms` is the one exception: it is built from what was merged before, and no step
+  that builds is given the secret.
+
 ## The gates as a whole
 
-| Task                    | Needs                                       | Holds                                                               |
-| ----------------------- | ------------------------------------------- | ------------------------------------------------------------------- |
-| `verify`                | a Postgres, and what the tests start        | a change to every gate that needs no scanner, browser or internet   |
-| `pipelines`             | nothing                                     | `verify` to what CI runs, and the workflows to each other           |
-| `coverage`              | the same Postgres, `cargo-llvm-cov`, Chrome | every crate by itself to 95% of its lines, functions and regions    |
-| `migrations [<commit>]` | the history                                 | every migration that was merged to what it said, and has it applied |
-| `gallery`               | nothing                                     | every component of the design system to an example of it            |
+| Task                    | Needs                                       | Holds                                                                                                                |
+| ----------------------- | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `verify`                | a Postgres, and what the tests start        | a change to every gate that needs no scanner, browser or internet                                                    |
+| `pipelines`             | nothing                                     | `verify` to what CI asks of every pull request, the workflows to each other, and every task to somebody who calls it |
+| `only-rust`             | nothing                                     | every file to a kind that is written down, and every step to calling programs that are on its list                   |
+| `coverage`              | the same Postgres, `cargo-llvm-cov`, Chrome | every crate by itself to 95% of its lines, functions and regions                                                     |
+| `migrations [<commit>]` | the history                                 | every migration that was merged to what it said, and has it applied                                                  |
+| `gallery`               | nothing                                     | every component of the design system to an example of it                                                             |
 
 - **A gate of CI is in `verify`, or `verify` says why it is not.** `STEPS` and `LEFT_OUT` are the two lists, and what is on
   neither is refused by `pipelines`. That goes for a new task as well as for a command that a workflow gains. Another
   program, or an action, needs its reason in `only_rust.rs`, and `only-rust` refuses it until then.
+- **`only-rust` goes by lists, and every entry has its reason**: the kinds of files that there are, the programs that a step
+  may call, and the actions of others. What is on none of them is refused, and so is an entry that nothing needs any more.
+  One step may be shell, with exactly the commands that are written down. It makes sure that no toolchain is left beside
+  the scanner that holds a token. What a Dockerfile runs is not looked at, nor a script in the text of a program.
+- **Both read a workflow as YAML and its commands as Bash does**, in `workflows.rs` and in whatever form somebody has
+  written them. What they cannot read is a finding.
+- **`pipelines` finds what lets a gate off**: a job or a step that may fail without anybody hearing of it, a condition that
+  never changes, and a step of `verify` that not every pull request into `dev` is asked for.
+- **A job that stands for others only asks `ci results`** what became of them. Those that it may let be left out are in
+  `pipelines.rs`, each with the reason.
 - **`verify` never passes over a gate because a program is missing.** It would be green because it could not look. So what
   needs a scanner, a browser or the internet is not in it. `docs/quality-gates.md` has the commands for that, and the
   list of the programs that the tests start. A test that misses one of them fails.
 - **`coverage` never rounds up**, and a source file that the report leaves out is a finding. No test was built with it, so
   no number would ever show it. So is a test between the lines it tests, which would count as code that is covered, and a
-  file with tests that nothing builds.
+  file with tests that nothing builds. A project that Sonar looks at needs a line in the report as well, because the job
+  that hands the report over does not look into it.
 - **`migrations` goes by the name of a migration and by what it says**, and not by the folder it is in. It compares with the
   commit it is given, and by itself with where the branch left `origin/dev`.
 
@@ -142,12 +189,6 @@ Each task is a function in the library with a line in `TASKS`. To add one, write
 argument, so a test gives the answers itself and none waits as long as the task would. What shows only from the outside
 is tested with the finished program: against a server on the same machine (`server.rs`), or with a program of the test's
 own first on the path (`stand_in.rs`). The hooks are tried by committing and pushing in a repository that runs them.
-
-A release cannot be tried before there is one, and by then it is too late to find out what becomes of one that breaks
-off. So `releases.rs` reads the workflows, and runs the steps that make a release and publish its images, with
-programs of its own in the place of Docker and GitHub. They need `bash`, `tar`, `sha256sum` and
-[`jq`](https://jqlang.org), like the workflows themselves. What signs an image that is published, lists its packages
-and attaches the lists is not run there.
 
 What `phi` and `secrets` look for may not stand in their own tests either. A value that would be taken for real has a `~`
 in it there, which is taken out before the check sees it.

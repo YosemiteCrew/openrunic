@@ -338,9 +338,10 @@ backup, so the same command must have nothing to object to. Both assert the exit
 code, because a gate that turns the safe command into a refusal is a regression a
 passing drill cannot see.
 
-The budgets are asserted, not just measured. If a change makes the install take
-thirty-one minutes, CI says so rather than letting the documentation quietly
-become false.
+The budgets are asserted, not just measured: `xtask within` runs the command and
+fails when it took longer. If a change makes the install take thirty-one minutes,
+CI says so rather than letting the documentation quietly become false. What each
+step of the two legs runs is in `crates/xtask/src/drill.rs`.
 
 Conventions, matching the rest of `.github/workflows`: every action pinned to a
 full SHA with a trailing version comment, `permissions: {}` or `contents: read` at

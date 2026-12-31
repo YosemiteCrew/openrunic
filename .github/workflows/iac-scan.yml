@@ -40,10 +40,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Trivy and yq
+      - name: Install Trivy
         uses: ./.github/actions/install
         with:
-          programs: trivy yq
+          programs: trivy
 
       - name: Install xtask
         uses: ./.github/actions/xtask

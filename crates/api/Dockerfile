@@ -5,7 +5,7 @@
 #
 #   docker build -f crates/api/Dockerfile -t openrunic-api .
 #
-# Two published targets:
+# Two targets, and only the first one is published:
 #   runtime  (default) serves the API.
 #   migrate            gets the database ready: the tables, the rights of the
 #                      API's role, and the demo practice. Runs once at boot,
@@ -68,9 +68,10 @@ RUN cargo run --locked -p openrunic-ci -- notices target/PACKAGE-LICENCES.txt \
 # it connects as the owner of the tables, and nothing that can change those
 # belongs in a long-lived process that serves patient data.
 #
-# Both images start from nothing. The programs are linked statically, so they need
-# neither a C library nor a shell, and an image without packages has none that can
-# fall behind. Two things come with a program:
+# Both images start from nothing. The programs are linked statically and need no
+# shell and no file of an operating system, so an image has no packages that could
+# fall behind. The C library is in the programs. It comes with RUST_IMAGE, and a
+# newer one comes with a newer image. Two things come with a program:
 #
 #   - The list of certificate authorities, for whoever has to prove who they are:
 #     the database (`sslmode=verify-full`), the provider that signs people in, and

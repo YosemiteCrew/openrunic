@@ -38,6 +38,14 @@ pub fn feed(program: &mut Command, input: &[u8]) -> Result<Vec<u8>, String> {
     }
 }
 
+/// What `jq` reads out of JSON: a text as it is, and anything else as JSON in one line.
+pub fn jq(filter: &str, json: &[u8]) -> Result<String, Failure> {
+    let mut jq = Command::new("jq");
+    jq.args(["--raw-output", "--compact-output", filter]);
+    let value = feed(&mut jq, json).map_err(Failure::CouldNotRun)?;
+    Ok(String::from_utf8_lossy(&value).trim_end().to_owned())
+}
+
 /// What a program answered.
 #[derive(Debug)]
 pub struct Answer {

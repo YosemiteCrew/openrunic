@@ -5,8 +5,8 @@ name: CI
 # Every job runs for every change. Nothing here works out what a change touches: that would save a few
 # minutes, and a mistake in it would let something through that nobody has looked at.
 #
-# `cargo xtask verify` is the same on your own machine, without what needs a browser, Docker or an
-# account. docs/quality-gates.md says what each gate is for and where its exceptions are.
+# `cargo xtask verify` is the same on your own machine, without what needs a scanner, a browser or the
+# internet. docs/quality-gates.md says what each gate is for and where its exceptions are.
 
 on:
   pull_request: {}
@@ -136,6 +136,11 @@ jobs:
         if: ${{ !cancelled() }}
         run: xtask pipelines
 
+      # What our own pipelines and scripts do is written in Rust, where it has tests.
+      - name: No file is a script, and a workflow only calls programs
+        if: ${{ !cancelled() }}
+        run: xtask only-rust
+
       # The jobs that scan hold a token and run nothing that is written here, so they cannot ask this
       # themselves. They wait for this one, and check out the same commit.
       - name: The settings of Sonar only say what is measured
@@ -143,7 +148,7 @@ jobs:
         run: xtask sonar-settings
 
   files:
-    name: Workflows, shell scripts and Dockerfiles
+    name: Workflows and Dockerfiles
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -154,8 +159,8 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
-      # The runner has a shellcheck of its own. This one comes before it on the PATH, and actionlint takes
-      # the first it finds, so the shell inside a workflow and the scripts are judged by the same version.
+      # actionlint has shellcheck read what a step runs. The runner has one of its own. This one comes
+      # before it on the PATH, so that an update of the runner changes nothing about a workflow.
       - name: Install actionlint, shellcheck and hadolint
         uses: ./.github/actions/install
         with:
@@ -165,13 +170,9 @@ jobs:
         uses: ./.github/actions/xtask
 
       # What may be merged and who may publish is written down in workflows. actionlint checks every
-      # expression in them, every job that another one waits for, and the shell in between.
+      # expression in them, every job that another one waits for, and the commands of each step.
       - name: Workflows
         run: actionlint
-
-      - name: Shell scripts
-        if: ${{ !cancelled() }}
-        run: xtask each '*.sh' crates/xtask/hooks -- shellcheck
 
       # What stays out of an image can be in a file beside its Dockerfile, with a name that begins in the
       # same way.
@@ -462,6 +463,9 @@ jobs:
       - name: Install, with the demo practice
         run: cargo ops setup
 
+      - name: Somebody can work once it is installed
+        uses: ./.github/actions/sign-in
+
       - name: Take a backup
         run: cargo ops backup
 
@@ -613,7 +617,7 @@ jobs:
       - sonar-scan
       - sonar-bar
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -621,12 +625,12 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
-      - name: Install xtask
-        uses: ./.github/actions/xtask
+      - name: Install ci
+        uses: ./.github/actions/ci
 
-      # Only the two for Sonar may be left out, for the reasons they give. When the tests fail they are
-      # left out as well, and then the tests are what is red.
+      # Only the two for Sonar may be left out, for the reasons they give. When the tests or the repository
+      # checks fail they are left out as well, and then those are what is red.
       - name: Look at the result of every job
         env:
           RESULTS: ${{ toJSON(needs) }}
-        run: xtask results --may-be-left-out sonar-scan --may-be-left-out sonar-bar
+        run: ci results --may-be-left-out sonar-scan --may-be-left-out sonar-bar

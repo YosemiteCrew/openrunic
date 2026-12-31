@@ -8,42 +8,44 @@
 //! their names have in common: a job that is added later would be let off with them. One that was run has to succeed like
 //! any other.
 
-use crate::Failure;
-use openrunic_ci::runner;
-use serde_json::{Map, Value};
-use std::path::Path;
+use crate::program::jq;
+use crate::{Failure, runner};
 
 /// The task. `RESULTS` is what GitHub knows about the jobs, `toJSON(needs)`, and `--may-be-left-out` goes before the name
 /// of each that may be.
-pub fn run(_root: &Path, arguments: &[String]) -> Result<(), Failure> {
+pub fn run(arguments: &[String]) -> Result<(), Failure> {
     let mut may_be_left_out = Vec::new();
     for option in arguments.chunks(2) {
         match option {
-            [option, job] if option == "--may-be-left-out" => may_be_left_out.push(job),
+            [option, job] if option == "--may-be-left-out" => may_be_left_out.push(job.as_str()),
             _ => {
                 let why = "it takes --may-be-left-out <job>, once for each, and nothing else.";
                 return Err(Failure::CouldNotRun(why.to_owned()));
             }
         }
     }
-    let jobs: Map<String, Value> = serde_json::from_str(&runner::needed("RESULTS")?)
-        .map_err(|error| Failure::CouldNotRun(format!("RESULTS: {error}")))?;
+    // Each job is a line: its name, a tab, and how it ended.
+    let each =
+        r#"to_entries[] | [.key, (.value.result? // "GitHub does not say how it ended")] | @tsv"#;
+    let jobs = jq(each, runner::needed("RESULTS")?.as_bytes())?;
+    let jobs: Vec<_> = jobs
+        .lines()
+        .map(|job| job.split_once('\t').unwrap_or((job, "")))
+        .collect();
     if jobs.is_empty() {
         let why = "RESULTS has no job in it, so nothing has succeeded.";
         return Err(Failure::CouldNotRun(why.to_owned()));
     }
     // Nobody would notice a name that is misspelt before that job is left out, nor one of a job that is gone.
-    let unknown = |job: &&&String| !jobs.contains_key(job.as_str());
-    if let Some(job) = may_be_left_out.iter().find(unknown) {
+    let is_known = |name: &str| jobs.iter().any(|(job, _)| *job == name);
+    if let Some(job) = may_be_left_out.iter().find(|job| !is_known(job)) {
         let why =
             format!("{job} may be left out, and this job does not wait for one of that name.");
         return Err(Failure::CouldNotRun(why));
     }
 
     let mut bad = Vec::new();
-    for (job, about) in &jobs {
-        let result = about.get("result").and_then(Value::as_str);
-        let result = result.unwrap_or("GitHub does not say how it ended");
+    for (job, result) in jobs {
         if result == "success" || (result == "skipped" && may_be_left_out.contains(&job)) {
             println!("{job}: {result}");
         } else {
@@ -54,6 +56,8 @@ pub fn run(_root: &Path, arguments: &[String]) -> Result<(), Failure> {
         println!("Every job of this run has succeeded or may be left out.");
         return Ok(());
     }
-    runner::error("Not every job of this run has succeeded.");
-    Err(Failure::Found(bad.join("\n")))
+    Err(Failure::Found(format!(
+        "Not every job of this run has succeeded:\n{}",
+        bad.join("\n")
+    )))
 }

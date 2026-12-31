@@ -5,7 +5,7 @@
 //! release that broke off goes on where it stopped when it is started again, and one that is complete stays as it is.
 
 use crate::Failure;
-use crate::program::{self, ask, feed, said};
+use crate::program::{self, ask, jq, said};
 use crate::runner::{error_in, needed};
 use std::fs;
 use std::process::Command;
@@ -67,10 +67,8 @@ fn from_main() -> Result<(), Failure> {
 fn crates(version: &str) -> Result<(), Failure> {
     let mut cargo = Command::new("cargo");
     let answer = said(cargo.args(["metadata", "--no-deps", "--format-version", "1"]))?;
-    let mut jq = Command::new("jq");
-    jq.args(["--raw-output", r#".packages[] | "\(.name) is \(.version)""#]);
-    let all = feed(&mut jq, answer.as_bytes()).map_err(Failure::CouldNotRun)?;
-    let all = String::from_utf8_lossy(&all);
+    let each = r#".packages[] | "\(.name) is \(.version)""#;
+    let all = jq(each, answer.as_bytes())?;
     if all.is_empty() {
         let why = "cargo names no crate, so there is nothing to compare.";
         return Err(Failure::CouldNotRun(why.to_owned()));

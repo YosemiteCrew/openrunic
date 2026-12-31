@@ -175,29 +175,20 @@ fn step(program: &str) -> Vec<String> {
 }
 
 #[test]
-fn the_steps_of_this_repository_find_every_script_and_every_dockerfile() {
+fn the_step_of_this_repository_finds_every_dockerfile() {
     let made = Repository::new()
         .with("Dockerfile", "")
         .with("Dockerfile.dockerignore", "")
         .with("crates/a b/Dockerfile", "")
         .with("crates/a b/Dockerfile.old", "")
         .with("crates/a b/Dockerfile.old.dockerignore", "")
-        .with("crates/xtask/hooks/pre-push", "")
         .with("docs/Dockerfiles.md", "")
-        .with("ops/a b.sh", "")
         .with("web.Dockerfile", "");
-    for (program, files) in [
-        ("shellcheck", "<crates/xtask/hooks/pre-push><ops/a b.sh>"),
-        (
-            "hadolint",
-            "<Dockerfile><crates/a b/Dockerfile><crates/a b/Dockerfile.old><web.Dockerfile>",
-        ),
-    ] {
-        let words = step(program);
-        let words: Vec<_> = words.iter().map(String::as_str).collect();
-        let stand_in = stand_in(program, r#"printf '<%s>' "$@""#);
-        let ran = xtask(made.path(), &words, &[("PATH", &path_with(&stand_in))]);
-        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
-        assert_eq!(ran.out.lines().last(), Some(files));
-    }
+    let words = step("hadolint");
+    let words: Vec<_> = words.iter().map(String::as_str).collect();
+    let stand_in = stand_in("hadolint", r#"printf '<%s>' "$@""#);
+    let ran = xtask(made.path(), &words, &[("PATH", &path_with(&stand_in))]);
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+    let files = "<Dockerfile><crates/a b/Dockerfile><crates/a b/Dockerfile.old><web.Dockerfile>";
+    assert_eq!(ran.out.lines().last(), Some(files));
 }

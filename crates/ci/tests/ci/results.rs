@@ -1,6 +1,6 @@
 //! How the jobs of a workflow may have ended for the one that stands for all of them.
 
-use crate::support::{Ran, Repository, xtask};
+use crate::support::{Ran, Runner};
 
 /// What GitHub knows about these jobs, as `toJSON(needs)` writes it.
 fn needs(jobs: &[(&str, &str)]) -> String {
@@ -17,16 +17,21 @@ fn results(said: &str, may_be_left_out: &[&str]) -> Ran {
         .iter()
         .flat_map(|job| ["--may-be-left-out", job]);
     let arguments: Vec<_> = ["results"].into_iter().chain(named).collect();
-    xtask(Repository::new().path(), &arguments, &[("RESULTS", said)])
+    Runner::new().ci(&arguments, &[("RESULTS", said)])
 }
 
 /// What comes of it when it could not look.
 fn could_not_run(why: &str) -> Ran {
     Ran {
         code: Some(2),
-        out: String::new(),
-        err: format!("results could not run: {why}\n"),
+        out: format!("::error::results could not run: {why}\n"),
+        err: String::new(),
     }
+}
+
+/// What GitHub shows on the page of the run when these did not succeed.
+fn found(jobs: &str) -> String {
+    format!("::error::Not every job of this run has succeeded:%0A{jobs}\n")
 }
 
 #[test]
@@ -61,10 +66,11 @@ fn nothing_counts_but_a_success() {
             results(&said, &["test", "browser"]),
             Ran {
                 code: Some(1),
-                out: "test: success\nbrowser: success\n\
-                      ::error::Not every job of this run has succeeded.\n"
-                    .to_owned(),
-                err: format!("lint: {result}\n"),
+                out: format!(
+                    "test: success\nbrowser: success\n{}",
+                    found(&format!("lint: {result}"))
+                ),
+                err: String::new(),
             }
         );
     }
@@ -92,7 +98,9 @@ fn only_the_jobs_that_are_named_may_be_left_out() {
     let jobs = ["sonar-scan", "sonar-bar", "sonar-scan-2", "sonar"].map(|job| (job, "skipped"));
     let ran = results(&needs(&jobs), &["sonar-scan", "sonar-bar"]);
     assert_eq!(ran.code, Some(1));
-    assert_eq!(ran.err, "sonar-scan-2: skipped\nsonar: skipped\n");
+    let let_off = "sonar-scan: skipped\nsonar-bar: skipped\n";
+    let others = found("sonar-scan-2: skipped%0Asonar: skipped");
+    assert_eq!(ran.out, format!("{let_off}{others}"));
 }
 
 /// Otherwise nobody would hear of a wrong name before that job is left out for the first time.
@@ -114,19 +122,24 @@ fn results_without_a_job_in_them_are_no_success() {
     for said in ["null", "[]", "\"success\"", "{ \"test\": "] {
         let ran = results(said, &[]);
         assert_eq!(ran.code, Some(2), "{said}: {ran:?}");
-        assert!(
-            ran.err.starts_with("results could not run: RESULTS: "),
-            "{ran:?}"
-        );
+        let why = "::error::results could not run: ";
+        assert!(ran.out.starts_with(why), "{ran:?}");
     }
 }
 
 #[test]
 fn a_job_that_nothing_is_known_about_has_not_succeeded() {
-    for about in ["{}", "null", "\"success\"", "{ \"result\": true }"] {
+    for about in ["{}", "null", "\"success\"", "{ \"result\": null }"] {
         let ran = results(&format!("{{ \"test\": {about} }}"), &["test"]);
         assert_eq!(ran.code, Some(1), "{about}: {ran:?}");
-        assert_eq!(ran.err, "test: GitHub does not say how it ended\n");
+        assert_eq!(ran.out, found("test: GitHub does not say how it ended"));
+    }
+    for (about, job) in [
+        ("{ \"result\": true }", "test: true"),
+        ("{ \"result\": \"\" }", "test: "),
+    ] {
+        let ran = results(&format!("{{ \"test\": {about} }}"), &["test"]);
+        assert_eq!((ran.code, ran.out), (Some(1), found(job)));
     }
 }
 
@@ -140,7 +153,7 @@ fn it_takes_nothing_but_jobs_that_may_be_left_out() {
         &["results", "--may-be-left-out", "publish", "publish"],
         &["results", "--may-fail", "publish"],
     ] {
-        let ran = xtask(Repository::new().path(), arguments, &[("RESULTS", &said)]);
+        let ran = Runner::new().ci(arguments, &[("RESULTS", &said)]);
         assert_eq!(ran, could_not_run(why), "{arguments:?}");
     }
 }

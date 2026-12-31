@@ -1,8 +1,14 @@
 name: Container Scan
 
-# The images that a practice installs, scanned as they are: with the packages of the operating system
-# underneath, which no file in this repository names, and with everything our programs were built from.
-# supply-chain.yml looks at the source tree and sees neither.
+# The images that a release publishes, scanned as they are. There is no operating system in them, so what
+# there is to look at is everything that our programs were built from, and each of them carries the list
+# of it. supply-chain.yml looks at the source tree and never sees an image.
+#
+# The image that prepares the database is published nowhere, and each installation builds it. What it is
+# made of is in the source tree, so supply-chain.yml has looked at that.
+#
+# The C library is in the programs and on no list. It comes with RUST_IMAGE in the two Dockerfiles, so a
+# newer one comes with a newer image.
 #
 # It uses the same grype, the same threshold and the same accepted findings in .grype.yaml. A change to
 # the threshold belongs in both.

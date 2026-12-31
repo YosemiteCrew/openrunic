@@ -4,8 +4,9 @@
 //! is decided here, where a test can try it. The checks themselves are in `crates/xtask`.
 //!
 //! This is made of the standard library alone, because some of the jobs that build it can publish a release or read a
-//! secret. What it cannot do by itself it asks a program for that the runner has: `gh`, `docker`, `git`, `curl`, `jq`,
-//! `tar` and `sha256sum`. One task is for the build of an image, and asks the `cargo` and the `rustc` that are there.
+//! secret. What it cannot do by itself it asks a program for that the runner has: `gh`, `docker`, `git`, `cargo`, `curl`,
+//! `jq`, `tar` and `sha256sum`. `image` also asks `syft`, which the job installs before. One task is for the build of an
+//! image, and asks the `cargo` and the `rustc` that are there.
 
 pub mod from_tag;
 pub mod gitleaks;
@@ -15,6 +16,7 @@ pub mod notices;
 pub mod program;
 pub mod promotion;
 pub mod release;
+pub mod results;
 pub mod runner;
 pub mod traffic;
 
@@ -30,6 +32,11 @@ pub struct Task {
 
 /// Every task, in the order they are listed.
 pub const TASKS: &[Task] = &[
+    Task {
+        name: "results",
+        about: "Every job that this one waits for has succeeded, or is one that may be left out.",
+        run: results::run,
+    },
     Task {
         name: "install",
         about: "Installs the programs that are named, each in the version and with the sum that are known here.",

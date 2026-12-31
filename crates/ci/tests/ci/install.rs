@@ -17,12 +17,13 @@ const SHA256SUM: &str = r#"echo "$(/bin/cat "$here/sums/${1##*/}")  $1""#;
 /// program itself.
 const ACTIONLINT: &str = "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz";
 const SHELLCHECK: &str = "https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz";
-const YQ: &str = "https://github.com/mikefarah/yq/releases/download/v4.53.3/yq_linux_amd64";
+const HADOLINT: &str =
+    "https://github.com/hadolint/hadolint/releases/download/v2.15.1/hadolint-linux-x86_64";
 
 /// What each project has published as the sum of its file.
 const ACTIONLINT_SUM: &str = "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8";
 const SHELLCHECK_SUM: &str = "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198";
-const YQ_SUM: &str = "fa52a4e758c63d38299163fbdd1edfb4c4963247918bf9c1c5d31d84789eded4";
+const HADOLINT_SUM: &str = "c7187db94eeeeca956519a6af171adc31453941a1e777961f6e680f697c8c507";
 
 fn file_of(address: &str) -> &str {
     address.rsplit('/').next().unwrap()
@@ -52,8 +53,11 @@ fn runner() -> Runner {
         .with_program("sha256sum", SHA256SUM)
         .with(&format!("sums/{}", file_of(ACTIONLINT)), ACTIONLINT_SUM)
         .with(&format!("sums/{}", file_of(SHELLCHECK)), SHELLCHECK_SUM)
-        .with(&format!("sums/{}", file_of(YQ)), YQ_SUM)
-        .with(&format!("served/{}", file_of(YQ)), "this is yq\n");
+        .with(&format!("sums/{}", file_of(HADOLINT)), HADOLINT_SUM)
+        .with(
+            &format!("served/{}", file_of(HADOLINT)),
+            "this is hadolint\n",
+        );
     let runner = with_archive(runner, ACTIONLINT, &["LICENSE", "actionlint"]);
     let around = [
         "shellcheck-v0.11.0/LICENSE",
@@ -68,15 +72,15 @@ fn is_as_before(runner: &Runner) -> bool {
         let place = format!("temp/programs/bin/{program}");
         runner.path().join(place).exists()
     };
-    !is_there("actionlint") && !is_there("yq") && runner.read("folders").is_empty()
+    !is_there("actionlint") && !is_there("hadolint") && runner.read("folders").is_empty()
 }
 
 #[test]
 fn programs_are_put_in_front_of_the_ones_the_runner_has() {
     let runner = runner();
     // The action hands over everything it was given as one value.
-    let ran = runner.ci(&["install", " actionlint  shellcheck\nyq "], &[]);
-    let said = format!("Installing {ACTIONLINT}\nInstalling {SHELLCHECK}\nInstalling {YQ}\n");
+    let ran = runner.ci(&["install", " actionlint  shellcheck\nhadolint "], &[]);
+    let said = format!("Installing {ACTIONLINT}\nInstalling {SHELLCHECK}\nInstalling {HADOLINT}\n");
     let done = Ran {
         code: Some(0),
         out: said,
@@ -85,13 +89,13 @@ fn programs_are_put_in_front_of_the_ones_the_runner_has() {
     assert_eq!(ran, done);
     assert_eq!(
         runner.read("asked"),
-        format!("{ACTIONLINT}\n{SHELLCHECK}\n{YQ}\n")
+        format!("{ACTIONLINT}\n{SHELLCHECK}\n{HADOLINT}\n")
     );
     let bin = runner.path().join("temp/programs/bin");
     for (program, is) in [
         ("actionlint", "actionlint"),
         ("shellcheck", "shellcheck-v0.11.0/shellcheck"),
-        ("yq", "yq"),
+        ("hadolint", "hadolint"),
     ] {
         let place = bin.join(program);
         let mode = fs::metadata(&place).unwrap().permissions().mode();
@@ -105,20 +109,20 @@ fn programs_are_put_in_front_of_the_ones_the_runner_has() {
 #[test]
 fn a_program_can_be_named_by_itself_and_installed_again() {
     let runner = runner();
-    for names in [["actionlint", "yq"], ["yq", "actionlint"]] {
+    for names in [["actionlint", "hadolint"], ["hadolint", "actionlint"]] {
         let ran = runner.ci(&["install", names[0], names[1]], &[]);
         assert_eq!(ran.code, Some(0), "{ran:?}");
     }
     assert_eq!(
         runner.read("asked"),
-        format!("{ACTIONLINT}\n{YQ}\n{YQ}\n{ACTIONLINT}\n")
+        format!("{ACTIONLINT}\n{HADOLINT}\n{HADOLINT}\n{ACTIONLINT}\n")
     );
 }
 
 #[test]
 fn a_name_that_is_not_on_the_list_is_refused_before_anything_is_downloaded() {
-    // Whatever takes a name for a pattern would find `yq` for the last two.
-    for name in ["actionlin", "actionlint2", "y.", "yq*"] {
+    // Whatever takes a name for a pattern would find `hadolint` for the last two.
+    for name in ["actionlin", "actionlint2", "hadolin.", "hadolint*"] {
         let runner = runner();
         let ran = runner.ci(&["install", &format!("actionlint {name}")], &[]);
         assert_eq!(ran.code, Some(2));
@@ -156,7 +160,7 @@ fn it_has_to_be_told_what_to_install() {
 fn a_file_that_was_swapped_is_not_even_unpacked() {
     for (program, address, sum) in [
         ("actionlint", ACTIONLINT, ACTIONLINT_SUM),
-        ("yq", YQ, YQ_SUM),
+        ("hadolint", HADOLINT, HADOLINT_SUM),
     ] {
         let runner = Runner::new()
             .with_program("curl", CURL)
@@ -273,9 +277,9 @@ fn the_runner_has_to_say_where_programs_go() {
         assert!(ran.out.contains(why), "{}", ran.out);
     }
 
-    for (variable, asked) in [("RUNNER_TEMP", ""), ("GITHUB_PATH", YQ)] {
+    for (variable, asked) in [("RUNNER_TEMP", ""), ("GITHUB_PATH", HADOLINT)] {
         let made = runner();
-        let ran = made.ci(&["install", "yq"], &[(variable, "")]);
+        let ran = made.ci(&["install", "hadolint"], &[(variable, "")]);
         assert_eq!(ran.code, Some(2));
         let why = format!("::error::install could not run: {variable} is not set.\n");
         assert!(ran.out.ends_with(&why), "{}", ran.out);

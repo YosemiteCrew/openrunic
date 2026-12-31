@@ -27,6 +27,7 @@ pub const STEPS: &[&str] = &[
     "xtask pipelines",
     "xtask only-rust",
     "xtask sonar-settings",
+    "xtask compose --tracked --fail-on medium",
     "xtask secrets",
     "xtask phi",
     "xtask format --check",
@@ -57,10 +58,6 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     ),
     // A program that does not come with cargo, or something nobody has on their own computer.
     (
-        "xtask compose",
-        "it reads JSON, and yq is what makes that out of a Compose file",
-    ),
-    (
         "xtask coverage",
         "it needs cargo-llvm-cov and a browser, and runs every test a second time",
     ),
@@ -77,15 +74,15 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     ("xtask workflow-audit", "it needs zizmor"),
     (
         "xtask each",
-        "what it runs is shellcheck and hadolint, which do not come with cargo",
+        "what it runs is hadolint, which does not come with cargo",
     ),
     (
         "xtask drill",
-        "it needs Docker, and works on the installation in this folder",
+        "it needs Docker, and drops the database of the installation in this folder",
     ),
     (
         "xtask within",
-        "it needs Docker, and works on the installation in this folder",
+        "it holds a command to a time, and what CI gives it needs Docker",
     ),
     (
         "cargo ops",
@@ -105,6 +102,10 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     ),
     // They look at a commit, and Git runs them when there is one.
     (
+        "xtask hook",
+        "Git runs it before a commit and before a push",
+    ),
+    (
         "xtask commit-message",
         "Git runs it for the message of each commit",
     ),
@@ -113,10 +114,6 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "Git runs it for what is about to be committed",
     ),
     // They are about a run of a workflow.
-    (
-        "xtask results",
-        "it asks what became of the other jobs of a workflow",
-    ),
     (
         "xtask images",
         "it tells a workflow which images there are to look at",
@@ -129,11 +126,11 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "cargo install --locked --path crates/ci",
         "it installs that program on a runner",
     ),
-    // A step does the same already.
     (
-        "cargo build",
-        "Clippy and the tests build everything that this builds",
+        "cargo install --debug --locked --path crates/xtask",
+        "it installs this program on a runner",
     ),
+    // A step does the same already.
     (
         "cargo test --locked --package openrunic-xtask",
         "the tests of the workspace have these in them",
@@ -141,16 +138,12 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     ("xtask verify", "this is it"),
     // They find nothing wrong with a change, whatever is in it.
     (
-        "cargo metadata",
-        "the release asks it which version everything is",
-    ),
-    (
         "cargo run --locked --package openrunic-ui --bin openrunic-gallery",
         "it makes the pages that show every component",
     ),
     (
         "xtask migration-notes",
-        "it points something out to a reviewer and does not fail",
+        "it points something out to a reviewer and does not fail for it",
     ),
     (
         "xtask fold-traffic",

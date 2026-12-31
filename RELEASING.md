@@ -12,8 +12,8 @@ This document describes openrunic's branching and release model. The rationale i
   merge.
 - **Only `dev` may merge into `main`.** The "Promotion source" check refuses any pull request into
   `main` whose head is another branch, and the `main` ruleset requires that check. Rulesets cannot
-  express "only this branch may be the source", so the rule lives in
-  `.github/workflows/promotion-guard.yaml`.
+  express "only this branch may be the source", so `.github/workflows/promotion-guard.yaml` asks, and
+  `crates/ci/src/promotion.rs` has the rule.
 - **Dependency updates never reach `main` directly.** Dependabot targets `dev`. It pools the small
   updates of crates and of actions into one pull request each, their major versions into another, and all
   updates of base images into one. Dependabot _security_ updates are disabled in repository settings
@@ -54,9 +54,8 @@ merge to `main`, back-merge into `dev` - avoided that, at the price of a second 
 that skips integration. We chose the single route, and the guard enforces it.
 
 If a genuine emergency ever needs the other shape, it is a deliberate, reviewed change rather than
-a workaround: add the branch pattern to the allowed heads in
-`.github/workflows/promotion-guard.yaml`, and say in the PR why this fix cannot wait for a
-promotion. Do not disable the check.
+a workaround: let the branch through in `crates/ci/src/promotion.rs`, and say in the PR why this fix
+cannot wait for a promotion. Do not disable the check.
 
 ## Versioning and tags
 
@@ -124,11 +123,12 @@ promotion; doing them afterwards means patching `main` directly, which this mode
    say. A tag pushed without this step would name one version while the code inside it says another,
    and every SBOM taken from that commit would repeat the wrong number. Set the version once, in
    `[workspace.package]` in the root `Cargo.toml`, where every crate takes it from. Then bring
-   `Cargo.lock` along in the same commit and check the result, which has to be one line:
+   `Cargo.lock` along in the same commit and check the result. The second command names every crate that
+   has another version, and says nothing when there is none:
 
    ```bash
    cargo update --workspace
-   cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[].version' | sort -u
+   cargo ci release crates <version>
    ```
 
    Two documents report a version in prose and are part of this step, because nothing else opens
@@ -213,6 +213,9 @@ promotion; doing them afterwards means patching `main` directly, which this mode
    one. An image for which that cannot be verified is refused and stays as it is. When GitHub or the
    registry did not answer, which the log says, run it again. Otherwise find out where the image came
    from, and release the next version.
+
+   The workflow stops when there is a draft in the place of one of the two releases. Delete the draft
+   and run it again.
 
    Do not create the tags or the releases by hand: a release published by hand is one nobody can
    say was made the same way as the last.

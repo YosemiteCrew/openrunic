@@ -159,8 +159,9 @@ when it found no report, and reading that as zero, or as fine, would turn a brok
 verdict.
 
 The scanner holds a token, so the job it runs in builds and runs nothing from this repository. It
-reads the sources and the coverage that another job measured, and a settings file can only contain
-what `crates/xtask/src/sonar_settings.rs` lists. Clippy runs in a job of its own, where every warning is an error.
+reads the sources and the coverage that another job measured. It waits for `Repository checks` as well,
+where `cargo xtask sonar-settings` refuses a settings file with anything in it that is not on its list.
+Clippy runs in a job of its own, where every warning is an error.
 
 To move a number, change it in `crates/xtask/src/sonar_thresholds.rs` and in this table together. To
 exempt a specific finding, the exclusion goes in the `sonar-project.properties` of its project, for
@@ -184,11 +185,6 @@ syft and grype look at the same packages from another side: syft writes the list
 made of, and grype compares it with more than one source of vulnerabilities. `cargo xtask packages-listed`
 refuses a list that lacks a package of `Cargo.lock`. They also look at the finished images, because what is
 in one is what somebody runs.
-
-A licence that is allowed still asks for something, nearly every one that its text goes along with a
-copy. An image is a copy. So once the programs are compiled, `ci notices` collects the texts of all that
-is linked into them, and where one is missing there is no image.
-[`crates/ci/README.md`](../crates/ci/README.md) says what to do then.
 
 A licence that is allowed still asks for something, nearly every one that its text goes along with a
 copy. An image is a copy. So once the programs are compiled, `ci notices` collects the texts of all that
@@ -237,8 +233,9 @@ is what makes sure of that.
 
 `CI Required`, `Storybook Required` and `Supply Chain Required` each stand for every job of their
 workflow. A job that was cancelled or left out has found nothing, so it does not count as passed; the
-few that may be left out are named where the results are read. `cargo xtask pipelines` fails when a job
-is missing there. Do not edit one of these three to make a branch green.
+few that may be left out are named where the results are read, and in `crates/xtask/src/pipelines.rs` with
+the reason. `cargo xtask pipelines` fails when a job is missing there, and when a job or a step may fail
+without anybody hearing of it. Do not edit one of these three to make a branch green.
 
 Three scanners for secrets is deliberate rather than redundant. Gitleaks matches patterns in every
 commit, our own check knows which files may not be there at all, and GitGuardian scores entropy and

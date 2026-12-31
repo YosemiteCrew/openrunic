@@ -15,9 +15,9 @@
 # Nothing is held back at the moment. An `ignore` that is added says why, and what has to happen before
 # it can go.
 #
-# The programs on the list in crates/ci/src/install.rs are not updated from here, and neither are the
-# compiler, which rust-toolchain.toml names, and the images of the databases that the jobs in ci.yaml
-# start. Those are changed by hand.
+# What nothing here updates is changed by hand: the programs on the list in crates/ci/src/install.rs, the
+# compiler, which rust-toolchain.toml names, the images of the databases that the jobs in ci.yaml start,
+# cargo-auditable in the two Dockerfiles, and the axe-core that the browser tests fetch.
 version: 2
 updates:
   - package-ecosystem: cargo

@@ -6,6 +6,8 @@ description: >
 # seconds, because it is made of the standard library and nothing else. For the same reason a job can have it that
 # publishes something or holds a secret: no package from somebody else is built or run beside that.
 #
+# It is compiled outside the checkout, because some jobs make a list of everything that is in there.
+#
 # Its tests are in the job of ci.yaml that runs every test. A release asks whether that has passed.
 
 runs:
@@ -17,4 +19,4 @@ runs:
         CARGO_INCREMENTAL: 0
       run: |
         rustup toolchain install
-        cargo install --locked --path crates/ci
+        cargo install --locked --path crates/ci --target-dir "$RUNNER_TEMP/ci"

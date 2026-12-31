@@ -6,7 +6,7 @@
 //! found out.
 
 use crate::Failure;
-use crate::program::{self, ask, feed, said};
+use crate::program::{self, ask, feed, jq, said};
 use crate::runner::{self, needed, output, variable};
 use std::process::Command;
 use std::{fs, io};
@@ -43,14 +43,6 @@ fn tagged() -> Result<String, Failure> {
 /// The file with its configuration.
 fn configuration_file() -> Result<String, Failure> {
     Ok(format!("{FOLDER}/{}.json", needed("TAG")?))
-}
-
-/// What jq reads out of the answer of another program: a text as it is, and anything else as JSON in one line.
-fn jq(filter: &str, answer: &[u8]) -> Result<String, Failure> {
-    let mut jq = Command::new("jq");
-    jq.args(["--raw-output", "--compact-output", filter]);
-    let value = feed(&mut jq, answer).map_err(Failure::CouldNotRun)?;
-    Ok(String::from_utf8_lossy(&value).trim_end().to_owned())
 }
 
 /// Names the image for the steps after this one. The tag begins with the component whose image it is.

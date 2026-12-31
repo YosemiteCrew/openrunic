@@ -12,7 +12,7 @@ use std::process::Command;
 use std::{fs, io};
 
 /// What can be installed: its name, the sum of its file, and where that is. The last two are changed together.
-const PROGRAMS: [(&str, &str, &str); 11] = [
+const PROGRAMS: [(&str, &str, &str); 10] = [
     (
         "actionlint",
         "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8",
@@ -57,11 +57,6 @@ const PROGRAMS: [(&str, &str, &str); 11] = [
         "trivy",
         "2edd39da482bb4e9831962487b68f68e3928ec3137794757f54d00383d79547b",
         "https://github.com/aquasecurity/trivy/releases/download/v0.73.0/trivy_0.73.0_Linux-64bit.tar.gz",
-    ),
-    (
-        "yq",
-        "fa52a4e758c63d38299163fbdd1edfb4c4963247918bf9c1c5d31d84789eded4",
-        "https://github.com/mikefarah/yq/releases/download/v4.53.3/yq_linux_amd64",
     ),
     (
         "zizmor",

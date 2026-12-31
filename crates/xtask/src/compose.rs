@@ -4,17 +4,15 @@
 //! scanner that looks at everything else has no rules for it. So they are written out here, each with
 //! how much it matters and why.
 //!
-//! `yq` turns the file into JSON first. Reading YAML by hand is how a check begins to pass files it
-//! never understood, and for the same reason a setting that is written in a way this cannot read is
-//! refused and not passed over.
+//! A check begins to pass what it never understood when it guesses. So whatever is not certain in the file is
+//! refused, by `yaml.rs`, and here a setting that is written in a way this cannot read.
 
-use crate::{Failure, each};
-use openrunic_ci::program;
+use crate::{Failure, each, yaml};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
+use std::fs;
 use std::ops::RangeInclusive;
 use std::path::Path;
-use std::process::Command;
 
 /// The Compose files, in any folder: what has a name that Compose looks for, and what begins like one.
 const TRACKED: [&str; 2] = [":(glob)**/docker-compose*.y*ml", ":(glob)**/compose*.y*ml"];
@@ -444,16 +442,9 @@ fn is_placeholder(value: &str) -> bool {
     PLACEHOLDERS.contains(&value.as_str()) || (is_to_fill_in && !value.contains(['\n', '\r']))
 }
 
-/// A Compose file as JSON.
-///
-/// A service can take over settings from elsewhere in the file, with `<<`, and have some of its own.
-/// Then its own count, wherever they stand. Compose reads it like that, and `yq` only when it is told
-/// to.
 fn read(file: &Path) -> Result<Value, String> {
-    let mut yq = Command::new("yq");
-    yq.args(["-o=json", "--yaml-fix-merge-anchor-to-spec", "."]);
-    let document = program::feed(yq.arg(file), &[])?;
-    serde_json::from_slice(&document).map_err(|error| error.to_string())
+    let text = fs::read_to_string(file).map_err(|error| error.to_string())?;
+    yaml::read(&text)
 }
 
 /// The task. It is given files, or `--tracked` for every one that Git tracks, and `--fail-on` with the

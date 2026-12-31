@@ -319,11 +319,12 @@ the prescription twice.
 ### Is it healthy?
 
 ```bash
-docker compose ps
+docker compose ps --all
 ```
 
-Every row should say `running` and, where it has one, `(healthy)`. The `migrate`
-container is meant to say `exited (0)` - it does its job at startup and stops.
+Every row should say `Up` and `(healthy)`. The `migrate` container is the exception.
+It does its job at startup and stops, so it is meant to say `Exited (0)`. Without
+`--all` it is not in the list.
 
 ---
 
@@ -395,7 +396,9 @@ cargo ops restore backups/openrunic-<timestamp>.manifest.json --yes
 
 A backup does not hold the rights of the database role that the API connects as.
 The restore gives them back, with the `migrate` image, and changes nothing else in
-what it has restored.
+what it has restored. It builds that image before it replaces anything. That is quick
+as long as Docker has kept the last build. When it has not, the restore needs the
+internet and takes as long as an install.
 
 **A backup from another release** comes back as that release left it. When your release
 has changed the database since, it cannot use that backup yet. Then the restore ends
@@ -454,6 +457,10 @@ verified stays, however old it is.
 
 ## Upgrades
 
+**From 0.5.0?** Follow
+[Before you upgrade from 0.5.0](releases/0.6.0.md#before-you-upgrade-from-050) first.
+That version does not have the commands below yet.
+
 ```bash
 cargo ops backup && cargo ops verify-backup
 git pull
@@ -465,6 +472,9 @@ cargo ops upgrade --apply    # does it
 changes are pending and, importantly, whether they can be applied while people are
 working. When it says that the release waits for a setting, `cargo ops setup` makes
 that one and leaves the rest of `.env` alone.
+
+With `--apply` it compiles the new release first. That takes as long as the first
+install did, and your version keeps running meanwhile.
 
 Afterwards, sign in and open a patient. The upgrade is complete when the containers
 answer, and that does not mean that somebody can work.
@@ -713,6 +723,15 @@ OPENRUNIC_AGENT_MODEL=the-name-your-server-gives-it
 OPENRUNIC_AGENT_APPROVAL_SECRET=   # openssl rand -hex 32
 ```
 
+Not every model can do what the assistant needs. This asks yours thirty questions made
+of invented words, and says whether the assistant can run with it:
+
+```bash
+OPENRUNIC_AGENT_BASE_URL=http://models.clinic.internal:8000/v1 \
+OPENRUNIC_AGENT_MODEL=the-name-your-server-gives-it \
+  cargo run --release --package openrunic-agent --bin openrunic-agent-conform
+```
+
 An address counts as one in the building when it is a private one, such as
 `192.168.1.20`, or a name that has no dot in it or ends in `.internal` or
 `.local`.
@@ -811,7 +830,7 @@ It is never added next to a practice that is already there.
 The application cannot reach the database.
 
 ```bash
-docker compose ps
+docker compose ps --all
 docker compose logs postgres --tail 50
 ```
 
@@ -856,7 +875,7 @@ want.
 When you report a problem, include:
 
 - what you typed and what came back
-- `docker compose ps`
+- `docker compose ps --all`
 - `docker compose logs --tail 100`
 
 **Never include a screenshot or a log containing real patient information.** If

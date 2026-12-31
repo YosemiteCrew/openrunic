@@ -32,7 +32,6 @@ pub mod packages_listed;
 pub mod phi;
 pub mod pipelines;
 pub mod repo;
-pub mod results;
 pub mod roadmap;
 pub mod safe_path;
 pub mod secrets;
@@ -43,6 +42,8 @@ pub mod verify;
 pub mod version_claims;
 pub mod within;
 pub mod workflow_audit;
+pub mod workflows;
+pub mod yaml;
 
 use std::path::Path;
 
@@ -97,11 +98,6 @@ pub const TASKS: &[Task] = &[
         name: "only-rust",
         about: "No file here is a script, and a step of a workflow only calls a program.",
         run: only_rust::run,
-    },
-    Task {
-        name: "results",
-        about: "Every job this one waits for has succeeded, except those that --may-be-left-out.",
-        run: results::run,
     },
     Task {
         name: "images",

@@ -34,12 +34,12 @@ up and names the variable it wants is a much shorter afternoon.
 openrunic comes without an assistant, and is complete without one. Nothing in it
 
 # docs/quality-gates.md
-| `Scorecard analysis`                                       | `scorecard.yml`         | OpenSSF Scorecard, how well this repository guards its supply chain, published. It fails nothing                                                              | no                                                                            |
+OpenSSF Scorecard, how well this repository guards its supply chain, published. It fails nothing
 project as a whole must sit at 95% coverage, zero duplication and zero open issues.
 project as of its last commit, while `violations` counts the issues open on the pull request itself.
 
 # docs/security-gates.md
-built image, so the operating-system packages in the base layer - openssl, zlib, busybox, the
+`Cargo.lock` names. It never sees a built image, and what is in one is what somebody runs.
 That matters more here than in a typical project: openrunic ships images that clinics install and
 found by whoever opened the next unrelated change, which is late and somebody else's problem. The
 

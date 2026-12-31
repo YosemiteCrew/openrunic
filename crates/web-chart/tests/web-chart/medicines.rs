@@ -356,7 +356,7 @@ async fn what_the_check_did_not_look_at_is_said_when_it_found_nothing() {
     records(&mut visitor, "Metformin 500 mg oral tablet").await;
     assert_eq!(visitor.address(), at(patient, "?tab=medications"));
     visitor.sees("The check found nothing against it.");
-    visitor.sees("Checked: allergies.");
+    visitor.sees("Checked: allergies. An allergy to a class, such as NSAIDs, may not be found for every medicine in it.");
     visitor.sees("Not checked: interactions with other medications and renal.");
     let asked = practice.api.took("POST", path::SCREEN).json();
     assert_eq!(

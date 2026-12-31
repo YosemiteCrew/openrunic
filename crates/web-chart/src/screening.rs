@@ -146,22 +146,26 @@ fn finding(t: Language, finding: &Finding) -> Html {
     }
 }
 
-/// What was looked at, and what was not.
+/// What was looked at, how far, and what was not.
 fn scope(t: Language, answer: &ScreeningAnswer) -> String {
     let names = |names: &[String]| {
         let names: Vec<_> = names.iter().map(|name| check_name(t, name)).collect();
         t.list(&names)
     };
-    let checked = say!(t, "chart.check.checked", what = names(&answer.checked));
+    let mut said = say!(t, "chart.check.checked", what = names(&answer.checked));
+    if answer.checked.iter().any(|name| name == "allergy") {
+        // openrunic knows the common medicines of a class. Nothing found is no promise for the others.
+        said = format!("{said} {}", say!(t, "chart.check.classes"));
+    }
     if answer.not_checked.is_empty() {
-        return checked;
+        return said;
     }
     let not_checked = say!(
         t,
         "chart.check.notChecked",
         what = names(&answer.not_checked)
     );
-    format!("{checked} {not_checked}")
+    format!("{said} {not_checked}")
 }
 
 /// What people call a check. One that is new to this page has the name that the API gives it.

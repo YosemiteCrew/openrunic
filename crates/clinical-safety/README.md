@@ -29,7 +29,10 @@ does not redistribute one. A practice that holds a licence supplies its own engi
   "penicillin" in free text has to raise a warning on an order for "Penicillin V".
 - **Cross-sensitivity.** Both belong to the same class, from a short list of the classes that matter
   most at the point of prescribing. A chart that only names the class, such as "NSAIDs", counts for
-  all of it. This is a prompt to think and not a substitute for the knowledge base above.
+  every medicine that the list knows of it: five NSAIDs, five opioids and three macrolides by their
+  names, and penicillins, cephalosporins, sulfonamides and quinolones by a part of the name. Another
+  one, such as meloxicam, is not found, and the page that shows the answer says so. This is a prompt to
+  think and not a substitute for the knowledge base above.
 
 One word is handled on its own. "Sulfate" begins with "sulfa", and it is a salt rather than a
 sulfonamide, so a sulfa allergy says nothing about ferrous sulfate. People mix the two up, though,

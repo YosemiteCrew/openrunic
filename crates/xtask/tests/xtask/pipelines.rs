@@ -187,6 +187,10 @@ fn what_may_fail_without_anybody_hearing_of_it_is_found() {
         let gate = format!("      - run: xtask phi\n        continue-on-error: {value}\n");
         assert_eq!(let_off(&file(&with_steps(&gate))), [step], "{value}");
     }
+    for action in ["a/b@v1", "github/codeql-action/analyze@v4"] {
+        let gate = format!("      - uses: {action}\n        continue-on-error: true\n");
+        assert_eq!(let_off(&file(&with_steps(&gate))), [step], "{action}");
+    }
     let job = with_steps("      - run: xtask phi\n")
         .replace("  look:\n", "  look:\n    continue-on-error: true\n");
     assert_eq!(
@@ -364,6 +368,10 @@ fn a_job_that_stands_for_others_looks_at_their_results_and_does_nothing_else() {
             "ref: ${{ github.event.pull_request.base.sha }}",
         ),
         ("persist-credentials: false", "repository: somebody/else"),
+        (
+            "          persist-credentials: false\n",
+            "          persist-credentials: false\n          repository: somebody/else\n",
+        ),
         ("actions/checkout@v7", "somebody/checkout@v7"),
         ("      - env:\n", "      - run: xtask phi\n      - env:\n"),
     ] {
@@ -502,6 +510,7 @@ fn the_program_of_the_publishing_jobs_is_made_of_nothing_else() {
         above.contains("`dependencies.sha2 = \"0.11\"` would run"),
         "{above}"
     );
+    assert_eq!(own_program(include_str!("../../../ci/Cargo.toml")), None);
 }
 
 /// The workflows of a repository that has every gate, as this one is supposed to have them, and a Dockerfile that calls
@@ -570,10 +579,27 @@ fn a_repository_is_read_as_it_is_staged() {
         )
     );
 
+    // Something is wrong now for each of the rules.
+    let stands_for_others = ".github/workflows/CI-Required.yml";
+    let another = std::fs::read_to_string(made.path().join(stands_for_others))
+        .unwrap()
+        .replace(
+            "jobs:\n",
+            "jobs:\n  more:\n    steps:\n      - run: mkdir a\n",
+        );
     let made = made
         .with(
             ".github/actions/more/action.yml",
             "runs:\n  using: composite\n  steps:\n    - run: cargo audit\n      continue-on-error: true\n",
+        )
+        .with(
+            ".github/actions/xtask/action.yml",
+            "runs:\n  using: composite\n  steps:\n    - uses: actions/cache@v6\n      with: { key: a }\n",
+        )
+        .with(stands_for_others, another)
+        .with(
+            ".github/workflows/more.yml",
+            with_steps("      - uses: actions/download-artifact@v8\n        with: { name: coverage }\n"),
         )
         .with("crates/api/Dockerfile", "RUN cargo auditable build\n");
     let ran = xtask(made.path(), &["pipelines"], &[]);
@@ -585,6 +611,11 @@ fn a_repository_is_read_as_it_is_staged() {
              .github/actions/more/action.yml, step 1 runs `cargo audit`, which is no step of `cargo \
              xtask verify` and has no reason there\n  \
              .github/actions/more/action.yml, step 1 may fail, and everything goes on as if it had not\n  \
+             {stands_for_others}: `CI Required` passes whatever becomes of `more`\n  \
+             .github/workflows/more.yml: a job takes over \"coverage\", which is not kept for the 30 days in \
+             which it can be run again\n  \
+             .github/actions/xtask/action.yml keeps a program that is built from crates/ci, and its key does \
+             not name 'crates/ci/**'\n  \
              no workflow and no Dockerfile calls `ci {}`\n",
             last.name
         )

@@ -226,6 +226,10 @@ fn only_what_is_on_the_list_is_called_and_nothing_through_it() {
         ("cargo xtask within 5 a -- sh b", "sh b"),
         ("|\n          xtask css \\\\\n          curl a", "curl a"),
         (
+            "curl --silent --show-error --fail --retry 3 --max-time 20 --output a b",
+            "curl --silent --show-error --fail --retry 3 --max-time 20 --output a b",
+        ),
+        (
             "|\n          xtask css\n          if xtask phi",
             "if xtask phi",
         ),

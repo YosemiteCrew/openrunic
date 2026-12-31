@@ -148,6 +148,7 @@ fn what_is_not_for_the_program_is_left_to_the_browser() {
         <a id="plain" href="/letter" data-plain>Plain</a>
         <p data-plain><a id="inside" href="/letter">Inside</a></p>
         <a id="mail" href="mailto:desk@example.org">Mail</a>
+        <svg height="20"><a href="/letter"><text id="drawn" y="15">Drawn</text></a></svg>
         <a id="ours" href="/letter">Ours</a>"#;
     on(
         move |_| Answer::page("Links", links),
@@ -158,7 +159,15 @@ fn what_is_not_for_the_program_is_left_to_the_browser() {
                     if (!event.defaultPrevented) { left.push(event.target.id); event.preventDefault() }
                 }))",
             )?;
-            for name in ["File", "Window", "Elsewhere", "Plain", "Inside", "Mail"] {
+            for name in [
+                "File",
+                "Window",
+                "Elsewhere",
+                "Plain",
+                "Inside",
+                "Mail",
+                "Drawn",
+            ] {
                 page.press(&link(exactly(name)))?;
             }
             for held in ["ctrlKey", "metaKey", "shiftKey", "altKey"] {
@@ -170,7 +179,7 @@ fn what_is_not_for_the_program_is_left_to_the_browser() {
             let left = page.evaluate("left.join(' ')")?;
             assert_eq!(
                 left,
-                "file window elsewhere plain inside mail ours ours ours ours"
+                "file window elsewhere plain inside mail drawn ours ours ours ours"
             );
             assert_eq!(server.asked("/letter").len(), 0);
             Ok(())
@@ -359,6 +368,35 @@ fn what_somebody_has_typed_stays_while_the_page_changes_around_it() {
             &format!("{FIELDS}.every(field => field.value === 'My ' + field.id)"),
         )?;
         holds(page, "document.getElementById('seen').checked")
+    });
+}
+
+#[test]
+fn a_section_stays_as_somebody_has_left_it_and_the_page_can_open_one_that_nobody_has_touched() {
+    let answer = |request: &Request| {
+        let is_open = if request.address.contains("more") {
+            "open"
+        } else {
+            ""
+        };
+        Answer::page(
+            "Chart",
+            &format!(
+                r#"<h1>Chart</h1><a href="/?more=1">More</a>
+                   <details id="one"><summary>Allergies</summary>None.</details>
+                   <details id="two" open><summary>Visits</summary>Two.</details>
+                   <details id="three" {is_open}><summary>Letters</summary>Three.</details>"#
+            ),
+        )
+    };
+    on(answer, |page, _| {
+        let are_open = "['one', 'two', 'three'].map(id => document.getElementById(id).open).join()";
+        page.press(&text("Allergies"))?;
+        page.press(&text("Visits"))?;
+        holds(page, &format!("{are_open} === 'true,false,false'"))?;
+        page.press(&link("More"))?;
+        page.arrives_at("/?more=1")?;
+        holds(page, &format!("{are_open} === 'true,false,true'"))
     });
 }
 

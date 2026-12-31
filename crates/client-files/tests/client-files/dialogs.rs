@@ -320,6 +320,61 @@ fn following_a_link_in_a_menu_closes_the_menu() {
 }
 
 #[test]
+fn a_button_closes_its_dialog_in_an_older_browser_as_well() {
+    // That one does not know `command`. This one does, so what the program does by itself is counted.
+    let older = "delete HTMLButtonElement.prototype.command;
+        const { close } = HTMLDialogElement.prototype;
+        window.times = 0;
+        HTMLDialogElement.prototype.close = function () { times++; close.call(this) };";
+    let body = r#"<button id="help" command="show-modal" commandfor="words">Help</button>
+        <dialog id="words" data-modal aria-label="Help">
+        <button command="close" commandfor="words">I see</button></dialog>"#;
+    on_with(
+        older,
+        move |_| Answer::page("Chart", body),
+        |page, _| {
+            page.press(&button("Help"))?;
+            page.press(&button("I see"))?;
+            holds(
+                page,
+                "!document.getElementById('words').open && times === 1",
+            )?;
+            has_focus(page, "help")
+        },
+    );
+}
+
+#[test]
+fn a_page_that_comes_closes_what_the_browser_has_opened_over_the_one_before() {
+    // Both are on every page, so they would stay open.
+    let answer = |request: &Request| {
+        Answer::page(
+            "Chart",
+            &format!(
+                r#"<h1>Page {}</h1><button id="help" command="show-modal" commandfor="words">Help</button>
+                   <button id="menu" popovertarget="places">Menu</button>
+                   <dialog id="words" data-modal aria-label="Help"><a href="/guide">Guide</a></dialog>
+                   <div id="places" popover>Places</div>"#,
+                request.path()
+            ),
+        )
+    };
+    let is_closed = "!document.querySelector('dialog[open], :popover-open')";
+    on(answer, |page, _| {
+        page.press(&button("Help"))?;
+        page.press(&link("Guide"))?;
+        page.sees(&heading("Page /guide"))?;
+        holds(page, is_closed)?;
+        has_focus(page, "help")?;
+        page.press(&button("Menu"))?;
+        holds(page, &format!("!({is_closed})"))?;
+        page.evaluate("history.back()")?;
+        page.sees(&heading(exactly("Page /")))?;
+        holds(page, is_closed)
+    });
+}
+
+#[test]
 fn a_panel_beside_the_page_leaves_the_page_usable() {
     let answer = |request: &Request| {
         let panel = match request.path() {

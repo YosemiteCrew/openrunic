@@ -1,19 +1,39 @@
-//! Holding every crate to the bar, over reports that a `cargo` of the test's own writes.
+//! Holding every crate to the bar, over reports that programs of the test's own write.
 
-use crate::stand_in::{path_with, stand_in};
+use crate::stand_in::{path_with, stand_ins};
 use crate::support::{Ran, Repository, xtask};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
 
-/// It writes the report that was prepared where it is told to, and keeps what it was asked.
+/// It writes the report that was prepared where it is told to, and keeps what it was asked. One of its tests has opened
+/// a page.
 const CARGO: &str = r#"
 for place; do :; done
 case "$*" in
-  *--json*) cp "$REPORTS/summary.json" "$place" ;;
+  *--json*) cp "$REPORTS/summary.json" "$place" && echo "a page" > "$OPENRUNIC_CLIENT_COUNTS/1.profraw" ;;
   *) cp "$REPORTS/lines.lcov" "$place" ;;
 esac
-printf '%s\n' "$*" >> "$REPORTS/asked"
+printf 'cargo %s\n' "$*" >> "$REPORTS/asked"
+"#;
+
+/// It says where its tools are.
+const RUSTC: &str = r#"test "$*" = "--print target-libdir" && echo "${0%/*}/lib""#;
+
+/// It puts together what is in the folder, and fails when that is nothing.
+const PROFDATA: &str = r#"
+printf 'llvm-profdata %s\n' "$*" >> "$REPORTS/asked"
+cat "$5"/*.profraw > "$4"
+"#;
+
+/// It gives the reports that were prepared about what runs in a browser.
+const COV: &str = r#"
+printf 'llvm-cov %s\n' "$*" >> "$REPORTS/asked"
+test -s "$4" || exit 1
+case "$*" in
+  *-summary-only*) cat "$REPORTS/browser.json" ;;
+  *) cat "$REPORTS/browser.lcov" ;;
+esac
 "#;
 
 const FUNCTION: &str = "/// It does nothing.\npub fn nothing() {}\n";
@@ -62,14 +82,33 @@ fn lcov(root: &Path, files: &[Measured<'_>]) -> String {
     files.iter().map(record).collect()
 }
 
-/// Runs the task in this repository, with these two reports.
+/// Runs the task in this repository, with these two reports, and with nothing in it that runs in a browser.
 fn with_reports(made: &Repository, summary: &str, lcov: &str, cargo: &str) -> (Ran, Repository) {
-    let reports = Repository::new()
-        .with("summary.json", summary)
-        .with("lines.lcov", lcov);
-    let cargo = stand_in("cargo", cargo);
+    let reports = [("summary.json", summary), ("lines.lcov", lcov)];
+    with_all(made, &reports, &[("cargo", cargo)])
+}
+
+/// The same with any of the reports and of the programs.
+fn with_all(
+    made: &Repository,
+    reports: &[(&str, &str)],
+    programs: &[(&str, &str)],
+) -> (Ran, Repository) {
+    let nothing = summary(made.path(), &[]);
+    let usual = [("browser.json", nothing.as_str()), ("browser.lcov", "")];
+    let reports = usual.iter().chain(reports);
+    let reports = reports.fold(Repository::new(), |made, (name, text)| {
+        made.with(name, text)
+    });
+    let usual = [
+        ("cargo", CARGO),
+        ("rustc", RUSTC),
+        ("bin/llvm-profdata", PROFDATA),
+        ("bin/llvm-cov", COV),
+    ];
+    let programs = stand_ins(&[&usual, programs].concat());
     let place = reports.path().to_str().unwrap();
-    let environment = [("PATH", path_with(&cargo).as_str()), ("REPORTS", place)]
+    let environment = [("PATH", path_with(&programs).as_str()), ("REPORTS", place)]
         .map(|(name, value)| (name, value.to_owned()));
     let environment = environment
         .each_ref()
@@ -94,7 +133,8 @@ fn report_on(made: &Repository, files: &[Measured<'_>]) -> Ran {
 fn refused(problems: &str) -> String {
     format!(
         "coverage: every crate needs 95% of its lines, functions and regions covered:\n{problems}\
-         `cargo llvm-cov --package openrunic-<crate> --show-missing-lines` lists the lines.\n"
+         `cargo llvm-cov --package openrunic-<crate> --show-missing-lines` lists the lines, and \
+         crates/client-files/README.md says how to see those that run in a browser.\n"
     )
 }
 
@@ -116,9 +156,7 @@ fn crates_that_reach_the_bar_are_listed_with_their_numbers() {
             code: Some(0),
             out: "coverage of each crate, by lines, functions and regions:\n  \
                   ledger                 95.00%   95.00%   97.00%\n  \
-                  web-front              95.00%   95.00%  100.00%\n  \
-                  crates/client/src/browser/ is not held to the bar, because only a build for a \
-                  browser has it. The tests of crates/client-files drive it there.\n\
+                  web-front              95.00%   95.00%  100.00%\n\
                   coverage: every crate has at least 95% of each.\n"
                 .to_owned(),
             err: String::new(),
@@ -191,7 +229,7 @@ fn a_file_that_the_report_leaves_out_is_a_finding() {
         .with("crates/a/build.rs", FUNCTION)
         // A whole crate can be like that.
         .with("crates/names/src/lib.rs", "pub const NAME: &str = \"\";\n")
-        // And this is left out on purpose.
+        // The report about what runs in a browser has nothing in it here.
         .with("crates/client/src/lib.rs", FUNCTION)
         .with("crates/client/src/browser/mod.rs", FUNCTION);
     let ran = report_on(
@@ -205,6 +243,7 @@ fn a_file_that_the_report_leaves_out_is_a_finding() {
             "  no test was built with crates/a/src/forgotten.rs\n  \
              no test was built with crates/a/src/other.rs\n  \
              no test was built with crates/a/src/pair.rs\n  \
+             no test was built with crates/client/src/browser/mod.rs\n  \
              no test was built with crates/new/src/lib.rs\n"
         )
     );
@@ -292,6 +331,43 @@ fn a_test_between_the_lines_it_tests_is_a_finding() {
     );
 }
 
+/// Alone, the first file is above the bar and the second below it. Together they are at 94.9%.
+#[test]
+fn what_runs_in_a_browser_counts_with_the_rest_of_its_crate() {
+    let here = [all("crates/client/src/lib.rs")];
+    let there = [(
+        "crates/client/src/browser/mod.rs",
+        (990, 939),
+        (9, 9),
+        (9, 9),
+    )];
+    let made = here
+        .iter()
+        .chain(&there)
+        .fold(Repository::new(), |made, (path, ..)| {
+            made.with(path, FUNCTION)
+        });
+    let [summary, in_a_browser] = [&here, &there].map(|files| summary(made.path(), files));
+    let [lines, lines_in_a_browser] = [&here, &there].map(|files| lcov(made.path(), files));
+    let reports = [
+        ("summary.json", summary.as_str()),
+        // `cargo llvm-cov` writes no line break at the end.
+        ("lines.lcov", lines.trim_end()),
+        ("browser.json", &in_a_browser),
+        ("browser.lcov", &lines_in_a_browser),
+    ];
+    let (ran, _) = with_all(&made, &reports, &[]);
+    assert_eq!(ran.code, Some(1), "{ran:?}");
+    assert_eq!(
+        ran.err,
+        refused("  client has 94.90% of its lines covered\n")
+    );
+    let lines = fs::read_to_string(made.path().join("target/coverage/api.lcov")).unwrap();
+    for (file, ..) in here.iter().chain(&there) {
+        assert!(lines.contains(&format!("SF:{file}\nDA:1,3\n")), "{lines}");
+    }
+}
+
 #[test]
 fn every_project_gets_the_lines_of_its_crates_with_paths_from_the_root() {
     let files = [
@@ -360,14 +436,20 @@ fn every_test_of_the_workspace_is_run_with_the_versions_that_are_locked() {
     let files = [all("crates/a/src/lib.rs")];
     let (summary, lcov) = (summary(made.path(), &files), lcov(made.path(), &files));
     let (_, reports) = with_reports(&made, &summary, &lcov, CARGO);
-    let folder = made.path().join("target/coverage");
-    let folder = folder.display();
+    let root = made.path().display();
+    let folder = format!("{root}/target/coverage");
+    let about_the_pages = format!(
+        "-instr-profile {folder}/client.profdata {folder}/client.wasm {root}/crates/client/src/browser"
+    );
     assert_eq!(
         fs::read_to_string(reports.path().join("asked")).unwrap(),
         format!(
-            "llvm-cov --workspace --locked --no-fail-fast --json --summary-only \
+            "cargo llvm-cov --workspace --locked --no-fail-fast --json --summary-only \
              --output-path {folder}/summary.json\n\
-             llvm-cov report --lcov --output-path {folder}/lines.lcov\n"
+             cargo llvm-cov report --lcov --output-path {folder}/lines.lcov\n\
+             llvm-profdata merge -sparse -o {folder}/client.profdata {folder}/client\n\
+             llvm-cov export -summary-only {about_the_pages}\n\
+             llvm-cov export -format=lcov {about_the_pages}\n"
         )
     );
 }
@@ -428,6 +510,41 @@ fn a_run_that_did_not_measure_anything_is_not_a_pass() {
         ),
     ] {
         let (ran, _) = with_reports(&made, summary, lcov, CARGO);
+        assert_eq!(
+            (ran.code, ran.out.as_str()),
+            (Some(2), ""),
+            "{why}: {ran:?}"
+        );
+        assert!(ran.err.contains(why), "{why}: {}", ran.err);
+    }
+}
+
+/// Then nobody knows what the tests reach of it, and that is not the same as nothing being wrong.
+#[test]
+fn a_run_that_did_not_measure_what_runs_in_a_browser_is_not_a_pass() {
+    let made = Repository::new().with("crates/a/src/lib.rs", FUNCTION);
+    let files = [all("crates/a/src/lib.rs")];
+    let (summary, lcov) = (summary(made.path(), &files), lcov(made.path(), &files));
+    let no_page = CARGO.replace("1.profraw", "nothing");
+    let failed = "echo 'it is broken' >&2; exit 1";
+    for (program, script, why) in [
+        ("cargo", no_page.as_str(), "llvm-profdata failed: "),
+        ("rustc", failed, "rustc failed: it is broken"),
+        (
+            "rustc",
+            "echo /elsewhere/lib",
+            "/elsewhere/bin/llvm-profdata did not start: ",
+        ),
+        (
+            "bin/llvm-profdata",
+            failed,
+            "llvm-profdata failed: it is broken",
+        ),
+        ("bin/llvm-cov", failed, "llvm-cov failed: it is broken"),
+        ("bin/llvm-cov", "exit 0", "crates/client/src/browser: "),
+    ] {
+        let reports = [("summary.json", summary.as_str()), ("lines.lcov", &lcov)];
+        let (ran, _) = with_all(&made, &reports, &[(program, script)]);
         assert_eq!(
             (ran.code, ran.out.as_str()),
             (Some(2), ""),

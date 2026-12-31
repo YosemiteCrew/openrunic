@@ -109,8 +109,11 @@ What counts is the code, and not its tests. Those that stand beside the code hav
 lines it tests would be counted as code that is covered, so `coverage` names it. It also names a file
 with tests that no `mod` line leads to, because those never run.
 
-`crates/client/src/browser` is left out, since only a build for a browser has it. The tests of
-`crates/client-files` drive it there, with a page for each line of what it promises to one.
+`crates/client/src/browser` is only in a build for a browser, so the tests of `crates/client-files` drive
+it in one, with a page for each line of what it promises to one. In this run their pages have a program
+that counts what runs in it. `coverage` puts together what every page has counted, and holds the crate
+`client` to the bar with all of its files. [The README of `crates/client-files`](../crates/client-files/README.md#how-much-of-the-program-they-reach)
+says how that works, and how to see the lines that no test reaches.
 
 The number is `BAR` in `crates/xtask/src/coverage.rs`. It is never lowered to get a change through.
 

@@ -80,6 +80,20 @@ fn a_board_keeps_what_it_has_when_the_server_cannot_answer() {
 }
 
 #[test]
+fn a_page_that_has_no_board_any_more_is_shown_as_a_whole() {
+    let asked = AtomicUsize::new(0);
+    let answer = move |_: &Request| match asked.fetch_add(1, Ordering::Relaxed) {
+        0 => board(1),
+        _ => Answer::page("Closed", "<h1>Closed for today</h1>"),
+    };
+    on(answer, |page, _| {
+        page.sees(&heading("Closed for today"))?;
+        page.does_not_see(&selector("#board"))?;
+        holds(page, "document.title === 'Closed' && isTheSame")
+    });
+}
+
+#[test]
 fn a_board_nobody_is_signed_in_for_any_more_leads_to_sign_in() {
     let asked = AtomicUsize::new(0);
     let answer = move |request: &Request| match request.path() {

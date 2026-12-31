@@ -139,6 +139,20 @@ fn an_answer_that_was_cut_off_is_not_said_to_have_been_read() {
 }
 
 #[test]
+fn a_voice_that_does_not_begin_is_said_to_have_failed() {
+    on_with(DEVICE, app, |page, _| {
+        page.tolerates("no voice today")?;
+        turn_on(page)?;
+        page.evaluate(
+            "SpeechSynthesisUtterance = class { constructor() { throw new Error('no voice today') } }",
+        )?;
+        page.press(&link("Two"))?;
+        page.sees(&text("It could not be read."))?;
+        page.does_not_see(&button("Stop reading"))
+    });
+}
+
+#[test]
 fn turning_it_off_is_silence() {
     on_with(DEVICE, app, |page, _| {
         turn_on(page)?;

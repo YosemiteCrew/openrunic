@@ -8,7 +8,8 @@ fn app(request: &Request) -> Answer {
         &format!(
             r##"<main id="main" tabindex="-1"><h1>{}</h1><a id="next" href="/next">Next</a>
                <form method="post" action="/save"><label for="note">Note</label><input id="note" name="note">
-               <button>Save</button></form><p id="old">Old</p></main>
+               <button>Save</button></form><p id="old">Old</p>
+               <form action="/find"><button data-alone>Find</button></form></main>
                <p id="counter" data-counter="#note">0</p>"##,
             request.path()
         ),
@@ -113,5 +114,15 @@ fn nothing_the_program_marked_stays_marked_when_it_breaks() {
         gate.open();
         wait(300);
         Ok(())
+    });
+}
+
+#[test]
+fn a_button_that_is_only_needed_without_the_program_is_there_again_when_it_breaks() {
+    on(app, |page, _| {
+        page.tolerates("broken")?;
+        page.does_not_see(&button("Find"))?;
+        page.evaluate("setTimeout(() => { throw new Error('broken') })")?;
+        page.sees(&button("Find"))
     });
 }

@@ -105,6 +105,31 @@ fn a_question_is_in_the_window_also_when_it_was_asked_from_the_end_of_the_page()
     });
 }
 
+#[test]
+fn the_next_question_can_be_begun_before_the_answer_to_this_one() {
+    let gate = Gate::default();
+    let answer = {
+        let gate = gate.clone();
+        move |request: &Request| match request.path() {
+            "/ask" => Answer::in_pieces(&[(0, BEGUN)]).held_back(&gate),
+            _ => assistant(request),
+        }
+    };
+    on(answer, |page, server| {
+        page.press(&selector("#question"))?;
+        page.type_text("When is it?")?;
+        page.press_key("Enter")?;
+        page.wait_until("the question", |_| Ok(!server.asked("/ask").is_empty()))?;
+        page.type_text(" And where?")?;
+        gate.open();
+        page.sees(&selector("#q1"))?;
+        holds(
+            page,
+            "document.getElementById('question').value === 'When is it? And where?'",
+        )
+    });
+}
+
 /// What is said when an answer ends before it is complete.
 const IF_IT_ENDS: &str = r##"<template data-into="#a1" data-how="append" data-when="stopped"><p>Stopped.</p></template>
     <template data-into="#a1" data-how="append" data-when="lost"><p>Broken off.</p></template>"##;

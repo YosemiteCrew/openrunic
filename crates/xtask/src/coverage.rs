@@ -9,9 +9,14 @@
 //! in it that no test was built with is a finding here, and so is a file with tests that nothing builds.
 //! What it counts too much is no better: tests beside the code they test would be code that is covered.
 //!
+//! The program that runs in a browser is measured there. The tests of `crates/client-files` open their pages with one
+//! that counts, and write down what each page has counted. That makes a report of its own, for the files that no build
+//! for this computer has.
+//!
 //! SonarQube Cloud gets the lines of the same run, in a file for each of its projects.
 
 use crate::{Failure, blobs, sonar_settings};
+use openrunic_ci::program;
 use regex::Regex;
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -27,9 +32,12 @@ const BAR: u64 = 95;
 /// Where the reports go, from the root.
 const FOLDER: &str = "target/coverage";
 
-/// The one place that is not held to the bar. Only a build for a browser has it, so no test can call it
-/// here.
-const LEFT_OUT: &str = "crates/client/src/browser/";
+/// What only a build for a browser has.
+const IN_A_BROWSER: &str = "crates/client/src/browser";
+
+/// Where the pages of the tests say what they have counted. The program that counts is beside it, with the same name.
+/// `crates/client-files` builds one when this variable is set, and finds the folder in it.
+const COUNTS: (&str, &str) = ("OPENRUNIC_CLIENT_COUNTS", "target/coverage/client");
 
 /// How much there is of something, and how much of it a test ran.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
@@ -108,19 +116,23 @@ pub fn run(root: &Path, _arguments: &[String]) -> Result<(), Failure> {
         Err(error) if error.kind() != ErrorKind::NotFound => {
             return Err(could_not(FOLDER, &error));
         }
-        _ => fs::create_dir_all(&folder).map_err(|error| could_not(FOLDER, &error))?,
+        _ => fs::create_dir_all(root.join(COUNTS.1)).map_err(|error| could_not(FOLDER, &error))?,
     }
     let tests = "--workspace --locked --no-fail-fast --json --summary-only";
     let summary = measured(root, tests, "summary.json")?;
     let lines = measured(root, "report --lcov", "lines.lcov")?;
+    let [of_the_pages, lines_of_the_pages] = measured_in_a_browser(root)?;
 
-    let report: Report =
-        serde_json::from_str(&summary).map_err(|error| could_not("summary.json", &error))?;
     let mut files = BTreeMap::new();
-    for file in report.data.into_iter().flat_map(|export| export.files) {
-        files.insert(from_root(root, &file.filename)?, file.summary);
+    for (name, summary) in [("summary.json", summary), (IN_A_BROWSER, of_the_pages)] {
+        let report: Report =
+            serde_json::from_str(&summary).map_err(|error| could_not(name, &error))?;
+        for file in report.data.into_iter().flat_map(|export| export.files) {
+            files.insert(from_root(root, &file.filename)?, file.summary);
+        }
     }
-    let projects = lines_by_project(root, &lines)?;
+    // The first of the two ends without a line break.
+    let projects = lines_by_project(root, &[lines, lines_of_the_pages].join("\n"))?;
     if files.is_empty() || projects.is_empty() {
         let why = "the report has no file in it, so no test ran or nothing was counted.";
         return Err(Failure::CouldNotRun(why.to_owned()));
@@ -147,12 +159,47 @@ fn measured(root: &Path, arguments: &str, name: &str) -> Result<String, Failure>
         let mut cargo = Command::new("cargo");
         cargo.current_dir(root).arg("llvm-cov");
         cargo.args(arguments.split(' '));
+        cargo.env(COUNTS.0, root.join(COUNTS.1));
         if cargo.arg("--output-path").arg(&place).status()?.success() {
             return fs::read_to_string(&place);
         }
         Err(io::Error::other("it did not succeed, and says why above"))
     };
     run().map_err(|error| Failure::CouldNotRun(format!("cargo llvm-cov {arguments}: {error}")))
+}
+
+/// Puts together what the pages of the tests have counted, and gives the same two reports about it.
+///
+/// Only the tools that come with the compiler are sure to read what it has made. They fail when no page has counted
+/// anything.
+fn measured_in_a_browser(root: &Path) -> Result<[String; 2], Failure> {
+    let run = |program: &Path, arguments: &[&str], places: &[&Path]| {
+        let mut command = Command::new(program);
+        command.current_dir(root).args(arguments).args(places);
+        program::said(&mut command)
+    };
+    let libraries = run(Path::new("rustc"), &["--print", "target-libdir"], &[])?;
+    let tool = |name: &str| Path::new(libraries.trim()).with_file_name("bin").join(name);
+
+    let counts = root.join(COUNTS.1);
+    let (all, counting) = (
+        counts.with_extension("profdata"),
+        counts.with_extension("wasm"),
+    );
+    run(
+        &tool("llvm-profdata"),
+        &["merge", "-sparse", "-o"],
+        &[&all, &counts],
+    )?;
+    let report = |form: &str| {
+        let places = [&*all, &*counting, &*root.join(IN_A_BROWSER)];
+        run(
+            &tool("llvm-cov"),
+            &["export", form, "-instr-profile"],
+            &places,
+        )
+    };
+    Ok([report("-summary-only")?, report("-format=lcov")?])
 }
 
 /// The path of a file from the root.
@@ -240,17 +287,14 @@ fn judge(root: &Path, files: &BTreeMap<String, Numbers>) -> Result<(), Failure> 
     }
 
     problems.extend(unmeasured(root, files)?);
-    println!(
-        "  {LEFT_OUT} is not held to the bar, because only a build for a browser has it. \
-         The tests of crates/client-files drive it there."
-    );
     if problems.is_empty() {
         println!("coverage: every crate has at least {BAR}% of each.");
         return Ok(());
     }
     Err(Failure::Found(format!(
         "coverage: every crate needs {BAR}% of its lines, functions and regions covered:\n  {}\n\
-         `cargo llvm-cov --package openrunic-<crate> --show-missing-lines` lists the lines.",
+         `cargo llvm-cov --package openrunic-<crate> --show-missing-lines` lists the lines, and \
+         crates/client-files/README.md says how to see those that run in a browser.",
         problems.join("\n  ")
     )))
 }
@@ -295,8 +339,7 @@ fn unmeasured(root: &Path, files: &BTreeMap<String, Numbers>) -> Result<Vec<Stri
                      of their own"
                 ));
             }
-            let is_measured = files.contains_key(*path) || path.starts_with(LEFT_OUT);
-            if function.is_match(text) && !is_measured {
+            if function.is_match(text) && !files.contains_key(*path) {
                 problems.push(format!("no test was built with {path}"));
             }
         }

@@ -1,4 +1,5 @@
 use openrunic_browser_tests::{Find, button, field, heading, role, selector, text};
+use serde_json::json;
 
 use crate::support::{Answer, Gate, Request, has_focus, holds, on, on_with, press_from_to, wait};
 
@@ -54,6 +55,19 @@ fn a_key_opens_the_commands_and_the_same_key_closes_them() {
         page.press_key("Control+k")?;
         holds(page, &format!("!{IS_OPEN}"))?;
         has_focus(page, "reason")
+    });
+}
+
+#[test]
+fn a_key_that_is_held_down_opens_the_commands_once() {
+    on(app, |page, _| {
+        page.press_key("Control+k")?;
+        holds(page, IS_OPEN)?;
+        let again = json!({ "type": "rawKeyDown", "key": "k", "code": "KeyK", "modifiers": 2,
+            "windowsVirtualKeyCode": 75, "autoRepeat": true });
+        page.command("Input.dispatchKeyEvent", again)?;
+        wait(200);
+        holds(page, IS_OPEN)
     });
 }
 

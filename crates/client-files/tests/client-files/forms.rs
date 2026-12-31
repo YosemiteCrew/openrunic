@@ -4,7 +4,8 @@ use openrunic_browser_tests::{Failure, Page, button, field, heading, link, selec
 use serde_json::json;
 
 use crate::support::{
-    Answer, Gate, Request, Server, has_focus, holds, is_loaded_anew, is_said, on, on_with, wait,
+    Answer, Gate, Request, Server, has_focus, holds, is_loaded_anew, is_said, on, on_with, starts,
+    wait,
 };
 
 /// The page of a form, with what it says about what was sent.
@@ -290,6 +291,45 @@ fn a_form_that_is_not_for_the_program_is_left_to_the_browser() {
         page.press(&button("Sign in"))?;
         page.sees(&heading("Signed in"))?;
         is_loaded_anew(page)
+    });
+}
+
+#[test]
+fn a_form_that_only_closes_its_dialog_is_left_to_the_browser() {
+    let body = r#"<button command="show-modal" commandfor="help">Help</button>
+        <dialog id="help" aria-label="Help"><form method="dialog"><button>I see</button></form></dialog>"#;
+    on(
+        move |_| Answer::page("Help", body),
+        |page, server| {
+            page.press(&button("Help"))?;
+            page.press(&button("I see"))?;
+            holds(page, "!document.getElementById('help').open && isTheSame")?;
+            assert_eq!(server.asked("/").len(), 1);
+            Ok(())
+        },
+    );
+}
+
+#[test]
+fn a_form_that_names_no_address_is_sent_to_the_one_of_its_page() {
+    let answer = |request: &Request| {
+        Answer::page(
+            "Day",
+            &format!(
+                r##"<h1>{} {}</h1><a href="#booking">Book below</a><form id="booking" method="post">
+                    <button>Book</button></form>"##,
+                request.method, request.address
+            ),
+        )
+    };
+    on(answer, |page, _| {
+        page.open("/day?date=2026-08-12")?;
+        starts(page)?;
+        page.press(&link("Book below"))?;
+        page.arrives_at("/day?date=2026-08-12#booking")?;
+        page.press(&button("Book"))?;
+        page.sees(&heading("POST /day?date=2026-08-12"))?;
+        holds(page, "isTheSame")
     });
 }
 
@@ -825,6 +865,63 @@ fn a_change_is_still_sent_by_the_program_when_the_server_has_new_files() {
         page.press(&link("Other"))?;
         is_loaded_anew(page)?;
         page.sees(&heading("/other"))
+    });
+}
+
+#[test]
+fn a_search_is_left_to_the_browser_when_the_server_has_new_files() {
+    let answer = |request: &Request| {
+        let version = if request.address == "/" { 1 } else { 2 };
+        Answer::page_of_version(
+            version,
+            "Desk",
+            &format!(
+                r#"<h1>{}</h1><form action="/" data-live><input name="q" aria-label="Name"></form>
+                   <form action="/find"><input name="day" aria-label="Day"><button>Find</button></form>"#,
+                request.address
+            ),
+        )
+    };
+    on(answer, |page, server| {
+        type_into(page, "Name", "Ana")?;
+        page.sees(&heading("/?q=Ana"))?;
+        type_into(page, "Day", "12")?;
+        page.press(&button("Find"))?;
+        is_loaded_anew(page)?;
+        page.sees(&heading("/find?day=12"))?;
+        assert_eq!(server.asked("/find").len(), 1);
+        Ok(())
+    });
+}
+
+#[test]
+fn a_server_in_trouble_takes_no_form_away_from_the_program() {
+    let tried = AtomicUsize::new(0);
+    let answer = move |request: &Request| match request.path() {
+        "/health" => Answer::text("fine"),
+        // What stands in front of a server answers for it when it is gone.
+        "/save" if tried.fetch_add(1, Ordering::Relaxed) == 0 => {
+            Answer::text("Bad gateway").with_status(502)
+        }
+        "/save" => Answer::page("Note", "<h1>Saved</h1>"),
+        _ => Answer::page(
+            "Note",
+            &format!(
+                r#"{BANNER}<form method="post" action="/save"><label for="note">Note</label>
+                   <input id="note" name="note"><button>Save</button></form>"#
+            ),
+        ),
+    };
+    on(answer, |page, server| {
+        page.tolerates("502")?;
+        type_into(page, "Note", "By phone")?;
+        page.press(&button("Save"))?;
+        page.sees(&text("It is not certain whether this was saved."))?;
+        page.press(&button("Save"))?;
+        page.sees(&heading("Saved"))?;
+        holds(page, "isTheSame")?;
+        assert_eq!(server.asked("/save")[1].body, "note=By+phone");
+        Ok(())
     });
 }
 

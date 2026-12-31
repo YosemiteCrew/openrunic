@@ -1,6 +1,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use openrunic_browser_tests::{Failure, Page, button, field, heading, link, selector, text};
+use serde_json::json;
 
 use crate::support::{
     Answer, Gate, Request, Server, has_focus, holds, is_loaded_anew, on, on_with, wait,
@@ -57,6 +58,22 @@ fn a_list_follows_what_somebody_types() {
         // Three letters are one question, and the address is not one page more to go back through.
         assert_eq!(server.asked("/").len(), 2);
         holds(page, "history.length === 2")
+    });
+}
+
+#[test]
+fn letters_that_are_still_being_put_together_are_not_sent() {
+    on(search, |page, server| {
+        page.press(&field("Name"))?;
+        let unfinished = json!({ "text": "a", "selectionStart": 1, "selectionEnd": 1 });
+        page.command("Input.imeSetComposition", unfinished)?;
+        holds(page, "document.getElementById('q').value === 'a'")?;
+        wait(600);
+        assert_eq!(server.asked("/").len(), 1);
+        page.command("Input.insertText", json!({ "text": "å" }))?;
+        page.arrives_at("/?q=%C3%A5&role=")?;
+        assert_eq!(server.asked("/").len(), 2);
+        Ok(())
     });
 }
 
@@ -612,6 +629,23 @@ fn changes_reach_the_server_one_after_the_other_and_the_last_one_counts() {
         page.sees(&text("In Three"))?;
         holds(page, "document.getElementById('where').value === 'Three'")?;
         assert_eq!(rooms(server), ["One", "Three"]);
+        Ok(())
+    });
+}
+
+#[test]
+fn a_choice_that_got_no_answer_stays_and_nothing_claims_that_it_was_saved() {
+    let answer = |request: &Request| match (request.path(), request.value("room").as_str()) {
+        ("/health", _) => Answer::text("fine"),
+        (_, "Two") => Answer::silence(),
+        _ => room(request),
+    };
+    on(answer, |page, server| {
+        page.tolerates("ERR_EMPTY_RESPONSE")?;
+        page.choose(&field("Room"), "Two")?;
+        page.sees(&text("It is not certain whether this was saved."))?;
+        holds(page, "document.getElementById('where').value === 'Two'")?;
+        assert_eq!(rooms(server), ["Two"]);
         Ok(())
     });
 }

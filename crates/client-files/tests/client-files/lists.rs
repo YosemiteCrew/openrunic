@@ -1,6 +1,6 @@
 use openrunic_browser_tests::{button, exactly, field, heading, link, selector, text};
 
-use crate::support::{Answer, Request, has_focus, holds, is_said, on};
+use crate::support::{Answer, Request, has_focus, holds, is_said, on, press_from_to};
 
 /// A field with a list of medicines the server has already looked for.
 fn medicines(request: &Request) -> Answer {
@@ -102,6 +102,21 @@ fn an_option_is_chosen_with_the_mouse_and_the_field_keeps_the_focus() {
         page.press(&link("Ibuprofen"))?;
         page.arrives_at("/ibuprofen")?;
         has_focus(page, "find")
+    });
+}
+
+#[test]
+fn an_option_can_be_pressed_beside_its_words() {
+    on(medicines, |page, server| {
+        page.focus(&selector("#find"))?;
+        let place = page.area_of(&selector("#b"))?;
+        let right = place.left + place.width - 5.0;
+        let beside = (right as u32, (place.top + 5.0) as u32);
+        press_from_to(page, beside, beside)?;
+        page.arrives_at("/ibuprofen")?;
+        has_focus(page, "find")?;
+        assert_eq!(server.asked("/ibuprofen").len(), 1);
+        Ok(())
     });
 }
 

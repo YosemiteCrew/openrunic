@@ -7,8 +7,9 @@ use std::thread;
 use std::time::Duration;
 
 use openrunic_browser_tests::{Browser, Failure, Page, Situation};
-use openrunic_client_files::{PROGRAM, SCRIPT};
 use serde_json::{Value, json};
+
+use crate::measured::{self, FILES};
 
 /// There is one, because starting it takes longer than most tests. It goes when the tests are over.
 static BROWSER: Mutex<Option<Browser>> = Mutex::new(None);
@@ -136,7 +137,7 @@ impl Answer {
 
     /// The same from a server that has other files.
     pub fn page_of_version(version: u32, title: &str, body: &str) -> Self {
-        let script = SCRIPT.name;
+        let script = FILES[0].name;
         let page = Self::new(
             "text/html; charset=utf-8",
             format!(
@@ -315,7 +316,7 @@ fn file(request: &Request) -> Option<Answer> {
             .contains(&path)
             .then(|| Answer::text("").with_status(204));
     };
-    let ours = [SCRIPT, PROGRAM].into_iter().find(|file| file.name == name);
+    let ours = FILES.iter().find(|file| file.name == name);
     Some(match ours {
         Some(file) => Answer::new(file.content_type, file.bytes),
         None => Answer::new("text/css", STYLES),
@@ -351,11 +352,13 @@ pub fn on_with(
     let source = json!({ "source": script });
     page.command("Page.addScriptToEvaluateOnNewDocument", source)
         .unwrap();
+    measured::begin(&mut page).unwrap();
     let result = page
         .open("/")
         .and_then(|()| starts(&mut page))
         .and_then(|()| test(&mut page, &server))
-        .and_then(|()| page.is_well());
+        .and_then(|()| page.is_well())
+        .and_then(|()| measured::end(&mut page));
     if let Err(failure) = result {
         let step = page.steps().last().cloned().unwrap_or_default();
         let words = page.words().unwrap_or_default();

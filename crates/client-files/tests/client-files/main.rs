@@ -18,6 +18,8 @@ mod lists;
 #[cfg(test)]
 mod live_forms;
 #[cfg(test)]
+mod measured;
+#[cfg(test)]
 mod palette;
 #[cfg(test)]
 mod presence;

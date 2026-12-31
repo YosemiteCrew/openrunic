@@ -715,6 +715,7 @@ other target this is an ordinary library that the workspace checks and tests lik
 
 The tests of the first part are in `tests/client`. The second part is tested in a real browser, in
 `crates/client-files/tests`, where there is one page for every line of this file.
+`cargo xtask coverage` measures both and holds them to one number.
 
 A change of the page is worked out from the outside in. Two elements are the same when they have the same
 `id`, then when they hold elements with the same `id`, then when they do the same thing; and what has the

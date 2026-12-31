@@ -47,6 +47,24 @@ fn a_button_waits_for_the_text_it_sends() {
 }
 
 #[test]
+fn enter_sends_nothing_while_the_button_for_it_waits_for_a_text() {
+    let body = r##"<form method="post" action="/note"><label for="note">Note</label>
+        <textarea id="note" name="note" data-enter></textarea><button data-needs="#note">Send</button></form>"##;
+    on(
+        move |_| Answer::page("Note", body),
+        |page, server| {
+            page.press(&field("Note"))?;
+            page.press_key("Enter")?;
+            wait(200);
+            assert!(server.asked("/note").is_empty());
+            page.type_text("a")?;
+            page.press_key("Enter")?;
+            page.wait_until("the note", |_| Ok(!server.asked("/note").is_empty()))
+        },
+    );
+}
+
+#[test]
 fn a_field_grows_with_what_is_in_it_where_the_stylesheet_cannot_do_that() {
     let body =
         r#"<label for="ask">Question</label><textarea id="ask" data-grow rows="1"></textarea>"#;
@@ -140,22 +158,47 @@ fn a_text_is_copied_and_the_button_says_so_for_a_moment() {
 }
 
 #[test]
-fn a_text_that_cannot_be_copied_is_marked_for_the_keys_that_copy() {
+fn what_is_copied_twice_is_said_twice() {
     on(
         |_| Answer::page("Invite", COPY),
         |page, _| {
             page.evaluate(
-                "Object.defineProperty(navigator, 'clipboard', { value: {
-                    writeText: async () => { throw new Error('no') } } })",
+                "Object.defineProperty(navigator, 'clipboard', { value: { writeText: async () => {} } })",
             )?;
-            page.press(&button("Copy the link"))?;
+            page.press(&selector("#copy"))?;
+            is_said(page, "Copied.")?;
+            page.press(&selector("#copy"))?;
+            // A screen reader hears of a change, and the same words once more would be none.
             holds(
                 page,
-                "getSelection().toString().trim() === 'https://example.org/invite/1'",
-            )?;
-            is_said(page, "")
+                "document.querySelector('[data-client]').textContent === 'Copied.\\u00a0'",
+            )
         },
     );
+}
+
+#[test]
+fn a_text_that_cannot_be_copied_is_marked_for_the_keys_that_copy() {
+    // The browser refuses it, or has no way to do it over a connection that is not safe.
+    for clipboard in [
+        "{ writeText: async () => { throw new Error('no') } }",
+        "undefined",
+    ] {
+        on(
+            |_| Answer::page("Invite", COPY),
+            |page, _| {
+                page.evaluate(&format!(
+                    "Object.defineProperty(navigator, 'clipboard', {{ value: {clipboard} }})"
+                ))?;
+                page.press(&button("Copy the link"))?;
+                holds(
+                    page,
+                    "getSelection().toString().trim() === 'https://example.org/invite/1'",
+                )?;
+                is_said(page, "")
+            },
+        );
+    }
 }
 
 #[test]

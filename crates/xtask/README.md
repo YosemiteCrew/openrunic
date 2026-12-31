@@ -190,6 +190,9 @@ A step calls a program and decides nothing. What there is to decide is in one of
   no number would ever show it. So is a test between the lines it tests, which would count as code that is covered, and a
   file with tests that nothing builds. A project that Sonar looks at needs a line in the report as well, because the job
   that hands the report over does not look into it.
+- **What runs in a browser counts like everything else.** `coverage` names a folder in `OPENRUNIC_CLIENT_COUNTS`, and the
+  tests of [`crates/client-files`](../client-files/README.md) write down there what their pages have counted. The tools of
+  the toolchain make the second report from that. When no page has written anything, `coverage` could not run.
 - **`migrations` goes by the name of a migration and by what it says**, and not by the folder it is in. It compares with the
   commit it is given, and by itself with where the branch left `origin/dev`.
 - **The list of what a database is given has one line for each migration**, exactly `migration!("<name>"),`, in

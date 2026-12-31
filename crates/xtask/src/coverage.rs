@@ -11,7 +11,7 @@
 //!
 //! SonarQube Cloud gets the lines of the same run, in a file for each of its projects.
 
-use crate::{Failure, blobs};
+use crate::{Failure, blobs, sonar_settings};
 use regex::Regex;
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -124,6 +124,14 @@ pub fn run(root: &Path, _arguments: &[String]) -> Result<(), Failure> {
     if files.is_empty() || projects.is_empty() {
         let why = "the report has no file in it, so no test ran or nothing was counted.";
         return Err(Failure::CouldNotRun(why.to_owned()));
+    }
+    // The job that hands these over runs nothing of ours. It would not notice that one is missing.
+    for project in sonar_settings::PROJECTS {
+        let is_scanned = root.join(sonar_settings::place(project)).exists();
+        if is_scanned && !projects.contains_key(project) {
+            let why = format!("the report has no file of the project {project} in it.");
+            return Err(Failure::CouldNotRun(why));
+        }
     }
     for (project, lines) in projects {
         let file = folder.join(format!("{project}.lcov"));

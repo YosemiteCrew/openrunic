@@ -1,6 +1,7 @@
 name: Install programs
 description: >
-  Installs programs the runner does not have, or has in another version. install.sh has the list.
+  Installs programs the runner does not have, or has in another version. The list of them is in
+  crates/ci/src/install.rs.
 
 inputs:
   programs:
@@ -10,11 +11,11 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Install ci
+      uses: ./.github/actions/ci
+
     - name: Install them
       shell: bash
       env:
         PROGRAMS: ${{ inputs.programs }}
-      run: |
-        set -euo pipefail
-        read -ra programs <<< "$PROGRAMS"
-        bash "$GITHUB_ACTION_PATH/install.sh" "${programs[@]}"
+      run: ci install "$PROGRAMS"

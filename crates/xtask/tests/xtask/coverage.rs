@@ -320,6 +320,27 @@ fn every_project_gets_the_lines_of_its_crates_with_paths_from_the_root() {
     assert_eq!(lines("web"), expected(&[web, chart]));
 }
 
+/// The job that hands them over does not look whether one is missing, and Sonar would find nothing covered.
+#[test]
+fn every_project_that_has_settings_has_to_have_lines() {
+    let files = ["api", "portal", "web"].map(|project| format!("crates/{project}/src/lib.rs"));
+    let settings = |made: Repository, file: &String| {
+        let settings = file.replace("src/lib.rs", "sonar-project.properties");
+        made.with(file, FUNCTION).with(&settings, "# Made up\n")
+    };
+    let made = files.iter().fold(Repository::new(), settings);
+    let files = files.each_ref().map(|file| all(file));
+    assert_eq!(report_on(&made, &files).code, Some(0));
+    for (missing, project) in ["api", "portal", "web"].iter().enumerate() {
+        let mut others = files.to_vec();
+        others.remove(missing);
+        let ran = report_on(&made, &others);
+        assert_eq!((ran.code, ran.out.as_str()), (Some(2), ""), "{ran:?}");
+        let why = format!("the report has no file of the project {project} in it.\n");
+        assert_eq!(ran.err, format!("coverage could not run: {why}"));
+    }
+}
+
 /// SonarQube Cloud reads the number into 32 bits, and drops the line when it does not fit.
 #[test]
 fn a_line_that_ran_billions_of_times_still_counts() {

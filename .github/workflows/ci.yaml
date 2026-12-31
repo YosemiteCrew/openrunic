@@ -136,6 +136,12 @@ jobs:
         if: ${{ !cancelled() }}
         run: xtask pipelines
 
+      # The jobs that scan hold a token and run nothing that is written here, so they cannot ask this
+      # themselves. They wait for this one, and check out the same commit.
+      - name: The settings of Sonar only say what is measured
+        if: ${{ !cancelled() }}
+        run: xtask sonar-settings
+
   files:
     name: Workflows, shell scripts and Dockerfiles
     runs-on: ubuntu-latest
@@ -586,11 +592,15 @@ jobs:
   # `main` and refuses every other branch.
   #
   # This job holds a token. So it runs nothing that this repository or one of its packages wrote: no
-  # build, no xtask, no action of ours, and nothing from a cache. It only reads the sources, and the
-  # coverage that another job measured.
+  # build, no ci, no xtask, no action of ours, and nothing from a cache. It only reads the sources, and
+  # the coverage that another job measured.
+  #
+  # A settings file can also name programs for the scanner to start. So this waits for the repository
+  # checks, which let no such setting through. `ref` is the same in both jobs, and so what they have
+  # looked at is what the scanner reads.
   sonar-scan:
     name: Sonar scan (${{ matrix.project }})
-    needs: test
+    needs: [test, repository]
     if: >-
       vars.DISABLE_SONAR != 'true' &&
       github.event.pull_request.user.login != 'dependabot[bot]' &&
@@ -619,28 +629,13 @@ jobs:
           name: coverage
           path: target/coverage
 
-      # A settings file can also name programs for the scanner to start. So it says what is measured and
-      # nothing else. The scanner runs Clippy, and with it every build script, if it finds cargo.
+      # The scanner runs Clippy, and with it every build script, if it finds cargo. So the toolchain of the
+      # runner goes, and the last line fails and says where when there is still another one. It has to stay
+      # the last: a shell goes on after a line that begins with `!`, whatever comes of it.
       - name: Leave the scanner nothing to run
-        env:
-          PROJECT: ${{ matrix.project }}
         run: |
-          settings="crates/$PROJECT/sonar-project.properties"
-          test -s "$settings"
-          test -s "target/coverage/$PROJECT.lcov"
-          LC_ALL=C awk '
-            !/^(#[ -~]*|sonar\.(projectKey|projectName|organization|sourceEncoding|sources|inclusions|exclusions|tests|test\.(inclusions|exclusions)|coverage\.exclusions|cpd\.exclusions|rust\.lcov\.reportPaths|issue\.ignore\.multicriteria[.a-zA-Z0-9]*)=[ -~]*)?$/ {
-              print "::error file=" FILENAME ",line=" FNR "::ci.yaml has no such setting on its list."
-              refused = 1
-            }
-            END { exit refused }
-          ' "$settings"
           rm -rf ~/.cargo ~/.rustup
-          hash -r
-          if command -v rustup rustc cargo; then
-            echo "::error::There is still a Rust toolchain that the scanner would use."
-            exit 1
-          fi
+          ! command -v rustup rustc cargo
 
       # What the settings file must not decide is on the command line, which comes before it: which
       # server gets the token, that Clippy stays off, and that the scanner does not set itself up from

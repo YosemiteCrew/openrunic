@@ -115,7 +115,12 @@ pub const ACTIONS: &[(&str, &str)] = &[
 ];
 
 /// The steps that are nevertheless shell, by their file and their name, each with what has to happen before that can go.
-pub const SHELL_HERE: &[(&str, &str, &str)] = &[];
+pub const SHELL_HERE: &[(&str, &str, &str)] = &[(
+    ".github/workflows/ci.yaml",
+    "Leave the scanner nothing to run",
+    "the job holds a token and runs no program of ours, so none can look whether a toolchain is left there. The step \
+     can go when the scanner does not look for cargo by itself any more",
+)];
 
 /// Looks at every file as it is staged.
 pub fn run(root: &Path, _arguments: &[String]) -> Result<(), Failure> {

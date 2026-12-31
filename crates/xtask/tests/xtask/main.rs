@@ -63,6 +63,8 @@ mod secrets;
 #[cfg(test)]
 mod server;
 #[cfg(test)]
+mod sonar_settings;
+#[cfg(test)]
 mod sonar_thresholds;
 #[cfg(test)]
 #[cfg(unix)]

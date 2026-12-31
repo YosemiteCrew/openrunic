@@ -15,7 +15,7 @@
 # Nothing is held back at the moment. An `ignore` that is added says why, and what has to happen before
 # it can go.
 #
-# What install.sh in .github/actions/install downloads is not updated from here, and neither are the
+# The programs on the list in crates/ci/src/install.rs are not updated from here, and neither are the
 # compiler, which rust-toolchain.toml names, and the images of the databases that the jobs in ci.yaml
 # start. Those are changed by hand.
 version: 2

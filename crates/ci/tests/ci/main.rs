@@ -4,7 +4,16 @@
 //! outside are programs of the test's own, first on the path.
 
 #[cfg(test)]
+#[cfg(unix)]
+mod gitleaks;
+#[cfg(test)]
+#[cfg(unix)]
+mod install;
+#[cfg(test)]
 mod program;
+#[cfg(test)]
+#[cfg(unix)]
+mod promotion;
 #[cfg(test)]
 #[cfg(unix)]
 mod runner;

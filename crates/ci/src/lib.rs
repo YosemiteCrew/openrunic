@@ -36,7 +36,7 @@ pub const TASKS: &[Task] = &[
     },
     Task {
         name: "gitleaks",
-        about: "Looks for secrets in the commits between two others: <from> <to>.",
+        about: "Looks for secrets in the commits after the first one, up to the second: <from> <to>.",
         run: gitleaks::run,
     },
     Task {

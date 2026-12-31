@@ -194,6 +194,11 @@ pub const TASKS: &[Task] = &[
         run: hooks::run,
     },
     Task {
+        name: "hook",
+        about: "What a Git hook does. The file of the hook starts this: <file> [what Git says].",
+        run: hooks::answer,
+    },
+    Task {
         name: "staged-files",
         about: "What is staged gets formatted, and there is no secret in it.",
         run: staged_files::run,

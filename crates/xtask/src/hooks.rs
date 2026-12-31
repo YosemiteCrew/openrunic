@@ -1,11 +1,12 @@
-//! `hooks`: Git runs the hooks of this repository before a commit and before a push.
+//! `hooks`: Git runs the hooks of this repository before a commit and before a push. `hook`: what one of them does.
 //!
 //! No repository can do that to a clone on its own, or cloning one would mean running whatever it
 //! brings. So everybody asks for it, once for each clone. The hooks find what CI finds, at a time
 //! when it is still quick to put right.
 
-use crate::Failure;
 use crate::repo::git;
+use crate::{Failure, commit_message, staged_files, verify};
+use std::ffi::OsStr;
 use std::path::Path;
 use std::{fs, io};
 
@@ -20,6 +21,25 @@ const FORMER: &str = ".husky/_";
 pub fn run(root: &Path, _arguments: &[String]) -> Result<(), Failure> {
     println!("hooks: {}.", install(root)?);
     Ok(())
+}
+
+/// Does what one of the hooks is for. Git starts the file of a hook, whose first line starts this with the path of that
+/// file and with what Git has to say.
+pub fn answer(root: &Path, arguments: &[String]) -> Result<(), Failure> {
+    let (file, said) = arguments.split_first().ok_or_else(|| {
+        Failure::CouldNotRun("Git starts this, with the file of a hook".to_owned())
+    })?;
+    match Path::new(file).file_name().and_then(OsStr::to_str) {
+        Some("commit-msg") => commit_message::run(root, said),
+        Some("pre-commit") => staged_files::run(root, &[]),
+        Some("pre-push") => verify::STEPS
+            .iter()
+            .filter(|step| step.starts_with("cargo clippy "))
+            .try_for_each(|step| verify::does(root, "pre-push", step)),
+        _ => Err(Failure::CouldNotRun(format!(
+            "there is nothing to do for {file}"
+        ))),
+    }
 }
 
 /// Does it, and says what came of it.

@@ -121,7 +121,8 @@ Each task is a function in the library with a line in `TASKS`. To add one, write
 | `gallery`               | nothing                                     | every component of the design system to an example of it            |
 
 - **A gate of CI is in `verify`, or `verify` says why it is not.** `STEPS` and `LEFT_OUT` are the two lists, and what is on
-  neither is refused by `pipelines`. That goes for a new task as well as for a command that a workflow gains.
+  neither is refused by `pipelines`. That goes for a new task as well as for a command that a workflow gains. Another
+  program, or an action, needs its reason in `only_rust.rs`, and `only-rust` refuses it until then.
 - **`verify` never passes over a gate because a program is missing.** It would be green because it could not look. So what
   needs a program that does not come with cargo is not in it, and `docs/quality-gates.md` has those commands.
 - **`coverage` never rounds up**, and a source file that the report leaves out is a finding. No test was built with it, so

@@ -1,6 +1,8 @@
 //! Scripts, and shell in a workflow, in small files that have it.
 
-use openrunic_xtask::only_rust::{SCRIPTS_HERE, SHELL_HERE, scripts, shell};
+use openrunic_xtask::only_rust::{
+    ACTIONS, PROGRAMS, SCRIPTS_HERE, SHELL_HERE, scripts, shell, unknown,
+};
 
 type File = (String, String);
 
@@ -16,24 +18,43 @@ fn a_script_is_known_by_its_name_or_by_its_first_line() {
         file("ops/start.sh", "echo made-up\n"),
         file("tools/count", "#!/usr/bin/env python3\n"),
         file("web/page.tsx", ""),
-        file("crates/xtask/hooks/pre-push", "#!/bin/sh\n"),
+        file(".husky/pre-push", "exec something \"$@\"\n"),
+        file(
+            "hooks/pre-push",
+            "#!/usr/bin/env -S A=${A}:/b cargo xtask hook\n# Text.\n",
+        ),
         file("crates/api/src/main.rs", "#![forbid(unsafe_code)]\n"),
         file("docs/scripts.md", "Run `start.sh`.\n"),
         file("LICENSE", "No ending, and no script.\n"),
     ];
-    let hooks = [("crates/xtask/hooks/", "Git starts them")];
     assert_eq!(
-        scripts(&files, &hooks),
+        scripts(&files, &[(".husky/", "an old clone")]),
         [
             "ops/start.sh is a script",
             "tools/count is a script",
             "web/page.tsx is a script"
         ]
     );
-    assert_eq!(
-        scripts(&files[3..], &[])[0],
-        "crates/xtask/hooks/pre-push is a script"
-    );
+    assert_eq!(scripts(&files[3..], &[]), [".husky/pre-push is a script"]);
+}
+
+/// It is what Git starts, so there is no shell between Git and the program.
+#[test]
+fn a_file_that_has_cargo_started_is_no_script_and_everything_near_that_is_one() {
+    for first in [
+        "#!/usr/bin/env -S A=cargo sh",
+        "#!/usr/bin/env -S sh cargo",
+        "#!/usr/bin/env -S",
+        "#!/usr/bin/env cargo",
+        "#!/bin/sh cargo",
+    ] {
+        let files = [file("hooks/pre-push", &format!("{first}\ncargo\n"))];
+        assert_eq!(
+            scripts(&files, &[]),
+            ["hooks/pre-push is a script"],
+            "{first}"
+        );
+    }
 }
 
 #[test]
@@ -161,17 +182,59 @@ fn the_name_of_a_step_and_its_file_are_what_an_exception_is_for() {
     );
 }
 
+/// One that nobody knows here could be another gate, or run a script that a workflow gives it.
 #[test]
-fn javascript_in_a_workflow_is_found() {
-    let text = "      - name: Look\n        uses: actions/github-script@v8\n";
+fn an_action_that_nobody_knows_is_found() {
+    let text = "\
+jobs:
+  look:
+    uses: \"somebody/else/.github/workflows/look.yml@v1\"
+    steps:
+      - uses: actions/checkout@55cc8345 # v6
+      - name: Look
+        uses: ./.github/actions/xtask
+      - name: Look again
+        uses: actions/github-script@55cc8345
+      - run: xtask phi
+";
+    let files = [
+        file(".github/workflows/a.yml", text),
+        file("docs/a.yml", "uses: somebody/there@v1\n"),
+    ];
+    let programs = [("xtask", "it is ours")];
+    let actions = [("actions/checkout", "it gets the files")];
     assert_eq!(
-        shell(&[file(".github/workflows/a.yml", text)], &[]),
-        [".github/workflows/a.yml has a step in JavaScript"]
+        unknown(&files, &programs, &actions),
+        [
+            ".github/workflows/a.yml, line 3: nothing here says what the action \
+             somebody/else/.github/workflows/look.yml does",
+            ".github/workflows/a.yml, line 9: nothing here says what the action actions/github-script does",
+        ]
     );
 }
 
 #[test]
-fn every_exception_of_this_repository_has_a_reason() {
-    assert!(SCRIPTS_HERE.iter().all(|(_, why)| why.contains(' ')));
+fn what_no_workflow_uses_any_more_leaves_the_lists() {
+    let files = [
+        file(".github/workflows/a.yml", "      - run: xtask phi\n"),
+        file("docs/a.md", "uses: actions/checkout\nrun: gh pr\n"),
+    ];
+    assert_eq!(
+        unknown(
+            &files,
+            &[("gh", "it asks GitHub"), ("xtask", "it is ours")],
+            &[("actions/checkout", "it gets the files")]
+        ),
+        [
+            "gh is on a list, and no workflow uses it",
+            "actions/checkout is on a list, and no workflow uses it"
+        ]
+    );
+}
+
+#[test]
+fn everything_on_a_list_of_this_repository_has_a_reason() {
+    let lists = [PROGRAMS, ACTIONS, SCRIPTS_HERE].concat();
+    assert!(lists.iter().all(|(_, why)| why.contains(' ')));
     assert!(SHELL_HERE.iter().all(|(_, _, why)| why.contains(' ')));
 }

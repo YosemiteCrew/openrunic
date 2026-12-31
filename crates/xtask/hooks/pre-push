@@ -1,9 +1,5 @@
-#!/bin/sh
+#!/usr/bin/env -S PATH=${PATH}:${CARGO_HOME}/bin:${HOME}/.cargo/bin cargo xtask hook
 # Before a push: everything compiles, and Clippy has nothing to say about it. CI asks for the same.
-set -e
-
-# A graphical client often starts without the folder that cargo is in.
-export PATH="$PATH:${CARGO_HOME:-$HOME/.cargo}/bin"
-cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-# What only a browser runs is left out of every other build.
-cargo clippy --package openrunic-client --target wasm32-unknown-unknown --locked -- -D warnings
+#
+# Git starts a file, and this one is not a script: its first line starts cargo, and names the folder it is in, because a
+# graphical client often starts without that. What happens then is in crates/xtask/src/hooks.rs.

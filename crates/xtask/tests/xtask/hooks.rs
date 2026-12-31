@@ -245,13 +245,16 @@ fn every_hook_can_be_started() {
     assert_eq!(names, HOOKS.map(|(name, _)| name));
 }
 
+/// The file of a hook.
+fn file_of(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("hooks")
+        .join(name)
+}
+
 /// Runs a hook as Git would, with nothing but these variables.
 fn hook(name: &str, variables: &[(&str, PathBuf)]) -> Ran {
-    let hook = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("hooks")
-        .join(name);
-    let ran = Command::new("/bin/sh")
-        .arg(hook)
+    let ran = Command::new(file_of(name))
         .arg("message")
         .env_clear()
         .envs(variables.iter().map(|(name, value)| (name, value)))
@@ -281,19 +284,31 @@ fn a_hook_that_does_not_find_cargo_stops_what_was_going_on() {
 fn a_hook_looks_for_cargo_where_rustup_puts_it() {
     let home = stand_in(".cargo/bin/cargo", "echo \"$@\"");
     let system = ("PATH", PathBuf::from("/usr/bin:/bin"));
-    let clippy = clippy().concat();
-    let told = [
-        ("commit-msg", "xtask commit-message message\n"),
-        ("pre-commit", "xtask staged-files\n"),
-        ("pre-push", &clippy),
-    ];
-    for (name, told) in told {
+    for (name, _) in HOOKS {
+        let told = &format!("xtask hook {} message\n", file_of(name).display());
         let ran = hook(name, &[system.clone(), ("HOME", home.path().to_owned())]);
-        assert_eq!((ran.code, ran.out.as_str()), (Some(0), told), "{ran:?}");
+        assert_eq!((ran.code, &ran.out), (Some(0), told), "{ran:?}");
         let moved = home.path().join(".cargo");
         let ran = hook(name, &[system.clone(), ("CARGO_HOME", moved)]);
-        assert_eq!((ran.code, ran.out.as_str()), (Some(0), told), "{ran:?}");
+        assert_eq!((ran.code, &ran.out), (Some(0), told), "{ran:?}");
     }
+}
+
+#[test]
+fn what_is_no_hook_of_this_repository_has_nothing_to_do() {
+    let repository = with_hooks();
+    let hook = |arguments: &[&str]| {
+        let ran = xtask(
+            repository.path(),
+            &[&["hook"], arguments].concat(),
+            &NOBODYS,
+        );
+        (ran.code, ran.out + &ran.err)
+    };
+    let said = "hook could not run: Git starts this, with the file of a hook\n";
+    assert_eq!(hook(&[]), (Some(2), said.to_owned()));
+    let said = "hook could not run: there is nothing to do for hooks/post-merge\n";
+    assert_eq!(hook(&["hooks/post-merge"]), (Some(2), said.to_owned()));
 }
 
 #[test]

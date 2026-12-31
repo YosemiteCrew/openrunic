@@ -1,6 +1,5 @@
-#!/bin/sh
+#!/usr/bin/env -S PATH=${PATH}:${CARGO_HOME}/bin:${HOME}/.cargo/bin cargo xtask hook
 # Before a commit: what is staged gets formatted, and is not committed with a secret in it.
-
-# A graphical client often starts without the folder that cargo is in.
-export PATH="$PATH:${CARGO_HOME:-$HOME/.cargo}/bin"
-exec cargo xtask staged-files
+#
+# Git starts a file, and this one is not a script: its first line starts cargo, and names the folder it is in, because a
+# graphical client often starts without that. What happens then is in crates/xtask/src/hooks.rs.

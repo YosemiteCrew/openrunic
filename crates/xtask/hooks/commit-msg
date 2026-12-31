@@ -1,6 +1,5 @@
-#!/bin/sh
+#!/usr/bin/env -S PATH=${PATH}:${CARGO_HOME}/bin:${HOME}/.cargo/bin cargo xtask hook
 # Before a commit: its message has the form that the notes of a release are drafted from.
-
-# A graphical client often starts without the folder that cargo is in.
-export PATH="$PATH:${CARGO_HOME:-$HOME/.cargo}/bin"
-exec cargo xtask commit-message "$1"
+#
+# Git starts a file, and this one is not a script: its first line starts cargo, and names the folder it is in, because a
+# graphical client often starts without that. What happens then is in crates/xtask/src/hooks.rs.

@@ -4,10 +4,11 @@
 //! so that a mistake in the wording of a document does not wait for every test to run. It stops at the
 //! first one that does not pass.
 //!
-//! The others are not in it, each for a reason that is written down here. One that was only skipped where
-//! its program is missing would make this green because it could not look. `cargo xtask pipelines` checks
-//! that whatever CI runs is on one of the two lists, so nobody learns of a gate from the push that fails
-//! it.
+//! The others are not in it, each for a reason that is written down: here for a command of cargo or of our
+//! own programs, and in `only_rust.rs` for any other program and for an action. One that was only skipped
+//! where its program is missing would make this green because it could not look. `cargo xtask pipelines` and
+//! `cargo xtask only-rust` check that whatever CI runs is on one of these lists, so nobody learns of a gate
+//! from the push that fails it.
 
 use crate::Failure;
 use std::env;
@@ -161,6 +162,24 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     ),
 ];
 
+/// Runs one of the steps for whoever asked for it, and fails when it does not pass.
+pub fn does(root: &Path, asked: &str, step: &str) -> Result<(), Failure> {
+    let words = step.strip_prefix("cargo ").unwrap_or(step);
+    let ran = Command::new("cargo")
+        .current_dir(root)
+        .args(words.split(' '))
+        // A link in a comment that leads nowhere is a warning, and here every warning counts.
+        .env("RUSTDOCFLAGS", "-D warnings")
+        .status()
+        .map_err(|error| Failure::CouldNotRun(format!("cargo did not start: {error}")))?;
+    if ran.success() {
+        return Ok(());
+    }
+    Err(Failure::Found(format!(
+        "{asked}: `{step}` did not pass, and nothing after it was run."
+    )))
+}
+
 /// Runs every step until one does not pass.
 pub fn run(root: &Path, _arguments: &[String]) -> Result<(), Failure> {
     // Only the last step needs it, and by then everything else has been waited for.
@@ -171,19 +190,7 @@ pub fn run(root: &Path, _arguments: &[String]) -> Result<(), Failure> {
     }
     for step in STEPS {
         println!("\nverify: {step}");
-        let words = step.strip_prefix("cargo ").unwrap_or(step);
-        let ran = Command::new("cargo")
-            .current_dir(root)
-            .args(words.split(' '))
-            // A link in a comment that leads nowhere is a warning, and here every warning counts.
-            .env("RUSTDOCFLAGS", "-D warnings")
-            .status()
-            .map_err(|error| Failure::CouldNotRun(format!("cargo did not start: {error}")))?;
-        if !ran.success() {
-            return Err(Failure::Found(format!(
-                "verify: `{step}` did not pass, and nothing after it was run."
-            )));
-        }
+        does(root, "verify", step)?;
     }
     println!(
         "\nverify: everything passed. docs/quality-gates.md has what CI looks at besides, and why \

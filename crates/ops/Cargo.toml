@@ -1,0 +1,26 @@
+[package]
+name = "openrunic-ops"
+description = "What somebody who hosts openrunic runs: setup, backup, restore, upgrade, and the checks before each"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+getrandom = { version = "0.4", features = ["std"] }
+jiff.workspace = true
+openrunic-schema.workspace = true
+openrunic-terminology.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+uuid = { workspace = true, features = ["serde"] }
+
+[dev-dependencies]
+openrunic-database.workspace = true
+tokio = { version = "1", features = ["rt"] }

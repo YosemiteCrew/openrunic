@@ -7,6 +7,19 @@ Accepted
 Supplements [ADR-0004](0004-no-ml-runtime-in-core.md) and amends exactly one clause of it, named
 below. ADR-0004 is not superseded and remains Accepted.
 
+Amended 2026-12-27 by [ADR-0009](0009-rust.md), in what the layer is built with and not in any numbered
+rule. The loop is `crates/agent` and the tools are `crates/agent-tools`.
+
+- No tool receives a database, and a test follows everything these two crates are built from and fails if
+  one of them could open one. That takes the place of the lint.
+- What speaks to an endpoint is code of our own. There is no provider library any more that could send a
+  bare model name to a gateway of its choice, so the rule about it is kept by there being nothing to ban:
+  every address that is asked is built from the one the deployer has set.
+- There is no container and no profile of its own for the assistant, and there never was one. The loop runs
+  in the API, which is what the first point under "The amendment to ADR-0004" and one of the alternatives
+  below say otherwise. What keeps an installation free of it is that nothing is there until an endpoint is
+  set: no route, no request that leaves, and nothing on a page.
+
 ## Date
 
 2026-08-13
@@ -79,8 +92,9 @@ amendment is enforced architecturally rather than asserted:
 
 1. The agent runs in a separate container that `docker compose up` does not start. It is reached
    only through `docker compose --profile agent up`.
-2. The agent-disabled configuration is a **first-class CI target**, not an afterthought. A CI job
-   runs the full test suite with no model configured and asserts every workflow completes.
+2. The agent-disabled configuration is a **first-class CI target**, not an afterthought. The tests
+   start the product with no model configured unless they are about the agent, and a working day of a
+   clinic is walked through that way in a browser on every pull request.
 3. Every agent-reachable capability has a deterministic non-agent UI path. If booking were possible
    only by asking the agent, a third-party model outage would become a clinical-availability outage,
    which is the most serious failure mode available in this design.

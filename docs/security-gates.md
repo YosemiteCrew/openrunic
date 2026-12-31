@@ -1,112 +1,162 @@
 # Security gates
 
-Every automated control that runs against a change, what it protects, and where its exception
-process lives. If you are here because a gate failed, find it in the table and read its row.
+Every automated control that keeps something harmful out of a change or a release, what it protects, and
+where its exception process lives. If you are here because a gate failed, find it in the table and read
+its row. [quality-gates.md](quality-gates.md) has the others.
 
 Nothing in this document is aspirational: each gate is a workflow in `.github/workflows/` that runs
 today.
 
 ## The gates
 
-| Gate                                             | Workflow                | Protects against                                                  | Exceptions                               |
-| ------------------------------------------------ | ----------------------- | ----------------------------------------------------------------- | ---------------------------------------- |
-| CodeQL                                           | `codeql.yml`            | Injection, unsafe deserialisation, and the rest of the SAST set   | Dismiss in the Security tab              |
-| Secret scan (Gitleaks)                           | `secret-scan.yml`       | Credentials committed to history                                  | None: rotate, do not allowlist           |
-| Dependency review                                | `dependency-review.yml` | A pull request introducing a vulnerable or badly-licensed package | Change the dependency                    |
-| SBOM, dependency vulnerabilities, licence policy | `supply-chain.yml`      | Known CVEs in dependencies; non-AGPL-compatible licences          | `.grype.yaml`, `.grant.yaml`             |
-| **Container image vulnerabilities**              | `container-scan.yml`    | CVEs in the operating-system layer of the images clinics install  | `.grype.yaml` (shared)                   |
-| **Infrastructure misconfiguration**              | `iac-scan.yml`          | Production-hostile container and Compose defaults                 | `.trivyignore`                           |
-| **Workflow security**                            | `workflow-audit.yml`    | Template injection, credential persistence, over-broad tokens     | `.github/zizmor.yml`                     |
-| **Synthetic data only**                          | `phi-guard.yml`         | Real patient data reaching the repository                         | Allowlists in `scripts/ci/phi-guard.mjs` |
-| **Release provenance**                           | `release-attest.yml`    | An operator installing an image nobody can trace                  | Not applicable                           |
-| **Exception expiry**                             | `exception-expiry.yml`  | An accepted finding outliving the reasoning that accepted it      | None, deliberately: it guards the others |
-| **Aikido coverage**                              | `aikido-coverage.yml`   | The Aikido review declining to run and reporting nothing at all   | `.github/aikido-plan.json` (see below)   |
-| PR governance                                    | `pr-governance.yml`     | Untitled or unscoped changes entering history                     | None                                     |
+| Gate                                             | Workflow                | Protects against                                                | Exceptions                                           |
+| ------------------------------------------------ | ----------------------- | --------------------------------------------------------------- | ---------------------------------------------------- |
+| CodeQL                                           | `codeql.yml`            | Injection, unsafe deserialisation, and the rest of the SAST set | Dismiss in the Security tab                          |
+| Secret scan (Gitleaks)                           | `secret-scan.yml`       | Credentials committed to history                                | `.gitleaks.toml`: rotate, do not allowlist           |
+| Secret scan (`cargo xtask secrets`)              | `secret-scan.yml`       | A credential in any file as it is now                           | None: rotate it and take it out                      |
+| Dependency review                                | `dependency-review.yml` | A pull request introducing a vulnerable package                 | Change the dependency                                |
+| SBOM, dependency vulnerabilities, licence policy | `supply-chain.yml`      | Known CVEs in dependencies; non-AGPL-compatible licences        | `.grype.yaml`, `deny.toml`                           |
+| **Container image vulnerabilities**              | `container-scan.yml`    | Known CVEs in what the images of a release are made of          | `.grype.yaml` (shared)                               |
+| **Infrastructure misconfiguration**              | `iac-scan.yml`          | Production-hostile container and Compose defaults               | `.trivyignore`; `ON_PURPOSE` in `compose.rs`         |
+| **Workflow security**                            | `workflow-audit.yml`    | Template injection, credential persistence, over-broad tokens   | `.github/zizmor.yml`                                 |
+| **Synthetic data only**                          | `phi-guard.yml`         | Real patient data reaching the repository                       | Allowlists in `crates/xtask/src/phi.rs`              |
+| **Release provenance**                           | `release-attest.yml`    | An operator installing an image nobody can trace                | Not applicable                                       |
+| **Exception expiry**                             | `exception-expiry.yml`  | An accepted finding outliving the reasoning that accepted it    | None, deliberately                                   |
+| **Aikido coverage**                              | `aikido-coverage.yml`   | The Aikido review declining to run and reporting nothing at all | `.github/aikido-plan.json` (see below)               |
+| PR governance                                    | `pr-governance.yml`     | Untitled or unscoped changes entering history                   | None                                                 |
+| Cited advisories                                 | `advisory-ids.yml`      | An exception that rests on an advisory nobody published         | Two examples, in `crates/xtask/src/advisories.rs`    |
+| Named products                                   | `forbidden-terms.yml`   | A public text that names a product of somebody else             | `crates/xtask/src/forbidden-terms-allowed-prose.txt` |
+| Promotion                                        | `promotion-guard.yaml`  | Something on `main` that did not come from `dev`                | None                                                 |
+| Scorecard                                        | `scorecard.yml`         | Settings of the repository that weaken unnoticed                | It reports, and stops nothing                        |
 
 The gates in bold are the subject of the rest of this page. The others are documented where they are
 configured.
 
 ## Container image vulnerabilities
 
-`supply-chain.yml` runs `syft scan dir:.`, which inventories the **dependency tree**. It never sees a
-built image, so the operating-system packages in the base layer - openssl, zlib, busybox, the
-packages CVEs are actually filed against - need a scan of their own.
+`supply-chain.yml` runs `syft scan dir:.`, which inventories the **dependency tree**: everything that
+`Cargo.lock` names. It never sees a built image, and what is in one is what somebody runs.
 
 That matters more here than in a typical project: openrunic ships images that clinics install and
-run on their own hardware. A vulnerable base layer is a vulnerable hospital server.
+run on their own hardware. A vulnerable image is a vulnerable hospital server.
 
-`container-scan.yml` builds every Dockerfile in the tree and runs grype over the resulting image with
+The images start from nothing, so there is no operating system in them whose packages could fall
+behind. What is in one is a program, the list of certificate authorities and the licences. The C library
+is part of the program. It comes with the compiler, stands on no list, and is replaced by raising the
+version in the Dockerfiles, which Dependabot proposes.
+
+`container-scan.yml` builds the image of every Dockerfile in the tree that a release publishes, and runs grype over it with
 `--fail-on critical`, the same threshold `supply-chain.yml` uses for dependencies. grype rather than
 another scanner so both gates share one vulnerability database, one severity vocabulary, and one
 exception file (`.grype.yaml`).
 
-It also runs weekly on a schedule, because a base layer becomes vulnerable when a CVE is published,
-not when somebody commits.
+One image is not among them. It prepares the database, `docker compose` builds it from
+`crates/api/Dockerfile` in each installation, and no release publishes it. Its packages are in `Cargo.lock`
+like all others, so `supply-chain.yml` looks at them.
+
+A program written in Rust does not say what it was built from. So the Dockerfiles build with
+`cargo auditable`, which writes the list into the program, and `cargo xtask image-contents` fails when an
+image comes without one. An image with an old package in it would otherwise look as clean as one without.
+
+It also runs weekly on a schedule, because a package becomes vulnerable when a CVE is published, not when
+somebody commits.
 
 ## Infrastructure misconfiguration
 
 Two scanners, for a reason worth knowing before you go looking for the second one:
 
 - **Trivy in config mode** covers Dockerfiles, and Kubernetes, Terraform, Helm and CloudFormation if
-  any of those arrive. It fails the build on MEDIUM and above, which catches a root user, a missing
-  `USER` directive, privileged mode and an unpinned base image tag. A missing `HEALTHCHECK` is LOW
-  and is reported without failing.
-- **`scripts/ci/compose-guard.mjs`** covers the Compose file, because Trivy has no Docker Compose
-  policy set - `trivy config docker-compose.yml` reports the file as "not scanned" - and Checkov has
-  no `docker_compose` framework either. The Compose file is what decides whether a clinic's Postgres
-  is reachable from the internet, so leaving it to nothing was not an option.
+  any of those arrive. Any finding fails the build, whatever its severity: a root user, a missing
+  `USER` directive, privileged mode, an unpinned base image tag, a missing `HEALTHCHECK`. Trivy
+  passes over a file it does not recognise, so `cargo xtask infrastructure` also fails when a Dockerfile
+  is not among the files that Trivy has read. With Trivy installed it runs here as well:
+  `RUNNER_TEMP=$(mktemp -d) cargo xtask infrastructure`.
+- **`cargo xtask compose`** covers the Compose file, because Trivy has no Docker Compose policy set -
+  `trivy config docker-compose.yml` reports the file as "not scanned" - and Checkov has no
+  `docker_compose` framework either. The Compose file is what decides whether a clinic's Postgres is
+  reachable from the internet, so leaving it to nothing was not an option. It fails on medium and
+  above, and reports the rest.
 
-What the Compose guard checks, and why each one:
+What `cargo xtask compose` finds, and why each one matters:
 
-| Check                       | Severity | Why                                                                    |
-| --------------------------- | -------- | ---------------------------------------------------------------------- |
-| `privileged-container`      | critical | Privileged is the host kernel; one application bug becomes host access |
-| `secret-in-environment`     | critical | A literal credential in a file that ships in the repository            |
-| `docker-socket-mount`       | critical | The Docker socket is root on the host by another name                  |
-| `datastore-port-published`  | high     | A database bound to every interface rather than to loopback            |
-| `host-namespace`            | high     | `network_mode`/`pid`/`ipc: host` removes the isolation                 |
-| `dangerous-capability`      | high     | `SYS_ADMIN` and friends are privileged with extra steps                |
-| `unpinned-image`            | high     | `:latest` means every clinic runs something slightly different         |
-| `no-user` / `root-user`     | high     | The container runs as root unless told otherwise                       |
-| `writable-root-filesystem`  | low      | `read_only: true` makes a foothold much harder to keep                 |
-| `no-new-privileges-missing` | low      | A setuid binary inside the container can still escalate                |
-| `no-healthcheck`            | low      | An operator cannot tell a hung container from a healthy one            |
+| Check                       | Severity | What it finds in a service                                                                                                                                                                          | Why                                                                          |
+| --------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `privileged-container`      | critical | `privileged: true`, for itself or for a command in `post_start` or `pre_stop`                                                                                                                       | Privileged is the host kernel; one application bug becomes host access       |
+| `secret-in-environment`     | critical | A value in `environment` whose name has one of `SECRET_WORDS` in it, such as `pass` or `token`, or the password in an address there, unless it is blank or meant to be replaced, such as `changeme` | The file ships in the repository, so everybody has it                        |
+| `docker-socket-mount`       | critical | `docker.sock`, `/`, `/run`, `/var` or `/var/run` in `volumes`, or as the `device` of a volume that is named there                                                                                   | The Docker socket is root on the host by another name                        |
+| `datastore-port-published`  | high     | A port of `DATASTORE_PORTS`, the usual ones of databases, caches and message brokers, in `ports` on any address but loopback                                                                        | Only the application should reach a database                                 |
+| `host-namespace`            | high     | `host` for `network_mode`, `pid`, `ipc`, `userns_mode`, `cgroup` or `uts`                                                                                                                           | It removes the isolation                                                     |
+| `unconfined-container`      | high     | An option of `security_opt` that is `unconfined` or `disable`, such as `seccomp:unconfined`                                                                                                         | It takes away a protection that Docker puts between a container and its host |
+| `dangerous-capability`      | high     | `ALL`, `SYS_ADMIN`, `SYS_MODULE`, `SYS_PTRACE`, `SYS_RAWIO`, `NET_ADMIN` or `DAC_READ_SEARCH` in `cap_add`                                                                                          | They are privileged with extra steps                                         |
+| `unpinned-image`            | high     | An `image` without a tag, with `latest`, or with a tag or digest that is not there until somebody sets a variable                                                                                   | Every clinic runs something slightly different                               |
+| `no-user` / `root-user`     | high     | No `user`, or `root` or `0`                                                                                                                                                                         | The container runs as root unless told otherwise                             |
+| `writable-root-filesystem`  | low      | No `read_only: true`                                                                                                                                                                                | It makes a foothold much harder to keep                                      |
+| `no-new-privileges-missing` | low      | No `no-new-privileges:true` in `security_opt`                                                                                                                                                       | A setuid binary inside the container can still escalate                      |
+| `no-healthcheck`            | low      | No `healthcheck`                                                                                                                                                                                    | An operator cannot tell a hung container from a healthy one                  |
 
-The guard reads the Compose file as JSON, converted by a pinned, checksum-verified `yq`. It does not
-parse YAML itself, because hand-rolled parsing is how static analysis quietly starts passing files it
-never understood. Its unit tests (`scripts/ci/compose-guard.test.mjs`) run on **every** pull request,
-so a regression in the guard is caught by the change that causes it.
+It reads a file as Docker Compose does when nobody has set a variable. What stands behind `:-` or `-`, as
+in `${NAME:-value}`, is in the file and is judged like any other value. A variable without that is blank,
+so `user: ${USER_ID}` is no `user`. One that somebody has to set, as in `${NAME:?why}`, is up to them.
+`ports` are the exception and are taken as they are written, because whether a database can be reached is
+not left to a variable.
+
+A check starts to pass files it never understood as soon as it guesses. So this one fails, whatever
+`--fail-on` says, for
+
+- anything that is not certain in the YAML, such as a key that stands twice (`crates/xtask/src/yaml.rs`)
+- a setting that is written in a way it cannot read, such as one with `${NAME:+value}`, which has that
+  value only when somebody has set the variable
+- a setting that it does not know, such as `devices`, `networks` or `secrets`, and any other option of
+  `security_opt` than those in the table. A new one gets a rule in `compose.rs`, or a place there among
+  those that open nothing
+- `extends` and `include`, which bring in settings from somewhere else
+
+What it does not see:
+
+- what somebody sets a variable to, what is in an `env_file`, and what an image brings with it
+- what is inside `build`, `deploy` and `healthcheck`, and a volume that only another file describes
+- a credential in a command, or in a variable whose name does not say so, unless it is the password in an
+  address
+- a datastore on another port than its usual one, and a capability that is not in the table
+- a tag that moves and is not `latest`
+- anything of the host in `volumes` that is not in the table, and where a relative path or a link leads
+- a file whose name does not begin with `compose` or `docker-compose`, unless it is named instead of
+  `--tracked`
+
+Its tests (`crates/xtask/tests/xtask/compose.rs`) run on **every** pull request, so a regression in
+the guard is caught by the change that causes it.
 
 Run it locally:
 
 ```bash
-yq -o=json '.' docker-compose.yml | node scripts/ci/compose-guard.mjs -
-pnpm run check:compose:test
+cargo xtask compose --tracked
 ```
 
 ## Workflow security
 
 `actionlint` checks whether a workflow is **correct**. It does not check whether a workflow is
-**safe**. This repository has roughly 1,700 lines of workflow YAML, much of it handling untrusted
-pull-request input, and the failures that matter there are template injection through
-`${{ github.event.* }}` interpolated into a `run:` block, credential persistence leaving
-`GITHUB_TOKEN` in `.git/config`, over-broad token permissions, and `pull_request_target` misuse.
+**safe**. Much of the workflow YAML here handles untrusted pull-request input, and the failures that
+matter there are template injection through `${{ github.event.* }}` interpolated into a `run:` block,
+credential persistence leaving `GITHUB_TOKEN` in `.git/config`, over-broad token permissions, and
+`pull_request_target` misuse.
 
 `workflow-audit.yml` runs zizmor at the `pedantic` persona, failing on LOW and above. Pedantic is
 deliberate: it is what enforces the conventions this repository already writes down - least-privilege
 permissions on every job, a documented reason for every permission beyond `contents: read`, and
 pinned container images.
 
-Findings that cannot be fixed from the branch that added this gate are allowlisted in
-`.github/zizmor.yml`, each with a reason and a revisit condition. So the allowlist cannot quietly
-become a graveyard, the workflow also runs the audit a second time with `--no-config` and writes the
-unfiltered result into the job summary: suppressed findings stay visible on every run, they just do
-not fail the build.
+A finding that is accepted goes into `.github/zizmor.yml`, with a reason and a revisit condition.
+There is none at the moment. So that the allowlist cannot quietly become a graveyard, the workflow
+also calls `cargo xtask workflow-audit`, which runs the audit a second time with `--no-config` and
+writes the result onto the page of the run: what that file accepts stays visible on every run, it just
+does not fail the build. The page would not show what a comment in a workflow accepts, and
+[`cargo xtask exceptions`](#exception-expiry) refuses such a comment.
 
 Run it locally:
 
 ```bash
-uvx zizmor@1.17.0 --persona=pedantic --min-severity=low .github/
+cargo install zizmor --version 1.17.0 --locked   # the version that CI runs
+zizmor --persona=pedantic --min-severity=low .github/
 ```
 
 ## Synthetic data only
@@ -116,21 +166,20 @@ real PHI or PII, in tests, fixtures, seeds, screenshots or logs. `phi-guard.yml`
 
 Contributor-facing detail - what trips it and how to write fixtures that will not - is in the
 ["Synthetic data only" section of CONTRIBUTING.md](../CONTRIBUTING.md#synthetic-data-only). The
-rationale for every rule and every allowlist entry is in `scripts/ci/phi-guard.mjs` itself.
+rationale for every rule and every allowlist entry is in `crates/xtask/src/phi.rs` itself.
 
 The design constraint worth repeating here: a naive regex sweep over a medical codebase produces
 overwhelming false positives, and a gate that cries wolf gets switched off within a week, which is
 strictly worse than no gate. So every rule answers one question - what distinguishes real patient
-data from the synthetic data this repository legitimately contains - and the guard's unit tests
+data from the synthetic data this repository legitimately contains - and the guard's tests
 assert both halves: that each rule catches its shape, and that it stays silent on the repository's
 real fixtures.
 
 ## Exception expiry
 
-Three of the gates above accept a finding rather than fixing it, through `.grype.yaml`,
-`.trivyignore` and `.grant.yaml`. Each of those files asks an entry for the same three things - a
-reason, an owner, and a date it must be looked at again - and `.trivyignore` puts the reasoning
-plainly: an exception without all three "is not an exception, it is a hole".
+Three lists of accepted findings are kept with dates: `.grype.yaml`, `.trivyignore` and `deny.toml`.
+Each of those files asks an entry for the same three things: a reason, an owner, and a date it must be
+looked at again. An exception without all three is a hole.
 
 The date was the part nothing checked. An accepted finding therefore stayed accepted forever: the
 comment said November, nobody was told when November arrived, and the exception outlived the
@@ -138,8 +187,9 @@ reasoning that justified it. That is the ordinary way a temporary suppression be
 it is worse than having no expiry field at all, because the field makes the process look rigorous
 while changing nothing.
 
-`exception-expiry.yml` runs `scripts/ci/exception-expiry.mjs` over all three and fails once a date
-has passed. Five things about it are deliberate:
+`exception-expiry.yml` runs `cargo xtask exceptions` over all three, and fails once a date has passed.
+It also looks through every text file that Git tracks for a line that tells a scanner to look away. Six
+things about it are deliberate:
 
 - **A missing date fails too.** Requiring the field only where somebody remembered it would let the
   next entry skip it, which is the one outcome that makes the gate decorative.
@@ -147,19 +197,30 @@ has passed. Five things about it are deliberate:
   found by whoever opened the next unrelated change, which is late and somebody else's problem. The
   scheduled run checks `dev` and `main` separately, because a scheduled workflow is dispatched from
   the default branch and would otherwise never see an exception that has not been promoted yet.
-- **An unreadable exception file is a failure, not an empty scan.** A missing `.trivyignore` is
-  fine, since a file that is not there has no exceptions to expire. A file that exists and cannot be
-  read - permissions, a dangling symlink - would otherwise produce "0 accepted findings, all
-  current" and exit zero, which is a gate passing because it could not do its job.
-- **An entry the script cannot parse is an error, not a skip.** Three separate fail-open bugs
-  turned up in review of this guard, and all three had one shape: something it could not read
-  became something it did not check. A suppression the scanner honours and this does not is an
-  exception with no expiry, which is the state the gate exists to make impossible.
-- **`.grant.yaml` is read only under `ignore-packages:`.** Its `allow:` list is a list of the same
-  shape, and every SPDX identifier on it would otherwise read as an undated exception. Adjacent list
-  items share the comment above them, because a run written with nothing between them is one
-  decision; a blank line or an intervening comment ends the run, so a dated entry cannot vouch for
-  an unrelated one below it.
+- **An exception file that is missing or cannot be read is a failure, not an empty scan.** It would
+  otherwise produce "0 accepted findings, all current" and exit zero, which is a gate passing because
+  it could not do its job.
+- **An entry that cannot be read is an error, not a skip.** A suppression the scanner honours and this
+  does not know of is an exception with no expiry, which is the state the gate exists to make
+  impossible. So an entry has a line of its own, and nothing on a line of a list may go on in the next.
+- **`deny.toml` is read only under `ignore` and `exceptions`, and `.grype.yaml` only under `ignore`.**
+  Nobody is asked for a date for another setting. The list of allowed licences, for one, is a policy and
+  not an exception. Adjacent entries share the comment above them, because a run written with nothing
+  between them is one decision; a blank line or an intervening comment ends the run, so a dated entry
+  cannot vouch for an unrelated one below it.
+- **A word beside a finding does not accept it.** `trivy:ignore`, `tfsec:ignore`, `hadolint ignore`,
+  `hadolint global ignore`, `zizmor: ignore`, `gitleaks:allow`, `NOSONAR`, `nosemgrep`, `nosem`,
+  `codeql[`, `lgtm[`, `NOAIKIDO` and `NO-AIKIDO` are refused, whatever reason is given with them,
+  because no list has them and nobody would read them again. A document can name one in backticks, as
+  this one does, on a line that has no `#`, `//`, `--` or `/*` before it. `nosec` is looked for in Rust
+  code only. It may stand there, with a date in the comment above it, like an entry. A file with another
+  list that a scanner finds by itself is refused too: `deny.exceptions.toml`, `trivy.yaml` and
+  `.gitleaksignore`.
+
+It knows no other list, no other word and no other file. `.hadolint.yaml`, `.github/zizmor.yml`, `.gitleaks.toml` and
+the rest of [the places where an exception can be](quality-gates.md#where-each-gates-exceptions-live)
+have no dates that it reads. It asks an entry for the date alone. Whether the reason still holds, and
+who owns it, is for whoever reads it.
 
 An expiry is not an instruction to delete the entry. It is an instruction to re-read it: confirm the
 finding is still unreachable, check whether a fix has been published since, then either remove the
@@ -232,7 +293,7 @@ carry a permanent red row on this check
 The guard excuses that, and only that: the pair `Aikido Security: Deep Review` + `skipped`, on a
 head whose **commit author** GitHub reports as a `Bot`, read from `commits/<sha>` as `.author.type`.
 It is keyed on that fact rather than on the vendor's sentence, for the same reason the draft
-exemption lives in the workflow. `BOT_EXEMPT` in `scripts/ci/aikido-coverage.mjs` is the pair;
+exemption lives in the workflow. `BOT_EXEMPT` in `crates/xtask/src/aikido_coverage.rs` is the pair;
 widening either half fails a test that asserts its membership directly.
 
 What is _not_ excused is the head. `Aikido Security: check code` is the required context on both
@@ -247,7 +308,15 @@ exemption rather than keep it.
 See [verifying-releases.md](verifying-releases.md) for the operator-facing side: what is published,
 and the exact command to verify an image before installing it.
 
-`release-attest.yml` runs on `release: published` only. It builds each image from the released tag,
-pushes it to the container registry, and records a Sigstore-signed SLSA provenance attestation bound
-to the image digest. It never runs on a pull request, and it exits cleanly when the tree has no
-Dockerfile, so it cannot fail a release that has no images.
+`release-attest.yml` runs when a release is published, or by hand from its tag. It builds the image of
+that release from the tag, refuses one that does not say what our program was built from, pushes it to
+the container registry, and records a Sigstore-signed SLSA provenance attestation bound to the image
+digest. It never runs on a pull request, and it never publishes an image under a tag that already has
+one. A release whose tag names no image publishes none.
+
+A run can break off when the registry has the image and nobody has noted which one it is. So the workflow
+also signs for the configuration of the image, and does that before the push. Whatever runs for the tag
+afterwards verifies that signature, down to the workflow, the tag and the commit, and goes on with the
+image that is there. Without it the image is refused, and so is one with another image beside it for a
+different kind of machine. `cargo test -p openrunic-ci -- releases` runs the steps that publish the
+image, with a run that is lost right after the push and with images of somebody else.

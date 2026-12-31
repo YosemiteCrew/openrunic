@@ -1,72 +1,16 @@
-# Secret-scan configuration for the Detect secrets (Gitleaks) gate.
-# .github/workflows/secret-scan.yml runs `gitleaks git` over the commits a pull
-# request adds; gitleaks auto-discovers this file at the repository root, so a
-# local run of the same command applies the same policy.
+# What Gitleaks looks for in every commit, in .github/workflows/secret-scan.yml: all the rules it comes
+# with, and one commit that it does not have to look at again.
 #
-# This file corrects a rule rather than accepting a finding, and the difference
-# decides what belongs in it. An accepted finding is a real credential-shaped
-# value somebody has judged safe, and it goes with a reason, an owner and a
-# re-review date, the way `.grype.yaml` and `.grant.yaml` entries do -
-# `scripts/ci/exception-expiry.mjs` enforces those dates. Nothing here is that.
-# Below is one string shape that cannot be a credential, allowlisted so the gate
-# stops reporting it, with no date because "are message catalogue keys still not
-# secrets" is not a question that has a different answer in six months.
+# It reads this file by itself, so the same command on your own machine finds the same.
 #
-# If this file ever grows an entry that IS a judgement about a real value, that
-# entry needs the reason, the owner and the date, and this header needs
-# rewriting to say the file now holds both kinds.
+# A value that looks like a secret and is none does not belong here. It is better written another way,
+# because every other scanner stops at it too.
 
 [extend]
 useDefault = true
 
-# Global rather than attached to `generic-api-key`, which is the rule that
-# fires. gitleaks cannot add an allowlist to a rule it inherits from the default
-# set: redefining `[[rules]] id = "generic-api-key"` REPLACES that rule rather
-# than extending it, and a replacement carrying only an allowlist has no regex
-# and therefore detects nothing - which would silently disable the most useful
-# rule in the set rather than narrow it. Verified by trying it: the six findings
-# came back unchanged.
-#
-# Global is acceptable here only because the pattern is narrow enough to be safe
-# against every rule, not because it was convenient. See below.
 [allowlist]
-  # A message catalogue key: `labelKey: 'marketing.pillar.hospitals.point1'`.
-  #
-  # Two gates want opposite things from that one line. `catalogue-drift.test.ts`
-  # scans the source for `somethingKey: 'a.b.c'` and can see a key written no
-  # other way, so the shape is required rather than incidental: a key anywhere
-  # else is invisible to it and its typo reaches a screen. The generic-api-key
-  # rule hunts for exactly `<word>Key: "<high-entropy string>"`, and a dotted key
-  # long enough to name a screen and a field clears its entropy threshold. Six
-  # of them did, on the marketing pillars.
-  #
-  # The pattern is narrow enough that it cannot hide a credential. The value has
-  # to be lowercase-initial dotted segments of letters and digits and nothing
-  # else: no underscore, hyphen, slash, plus, equals, colon or uppercase run. No
-  # API key, JWT, private key or connection string is spelled that way, and a
-  # real secret sitting next to a `labelKey:` would not match it.
-  #
-  # The quotes are optional in the pattern rather than matched as a pair,
-  # because gitleaks compiles with Go's RE2 and RE2 has no backreferences, so a
-  # pattern cannot require the closing quote to match the opening one. Nothing
-  # is lost: what makes this safe to allowlist is the shape of the value, not
-  # the punctuation around it.
-  #
-  # Checked by scanning a probe file with and without this config: a catalogue
-  # key is reported only without it, and a credential-shaped value on a
-  # `labelKey:` line is still reported with it.
-  #
-  # Owner: maintainers. No re-review date, per the header. Revisit condition: if
-  # this ever has to be widened - a different key shape, a value with a
-  # character this does not allow - that is a signal the two gates have stopped
-  # agreeing about what a catalogue key looks like, and the answer is to look at
-  # both rather than to relax this one.
-# Matched against the whole LINE rather than against the captured value, which
-# gitleaks does by default. That is deliberate and is what keeps this narrow:
-# the value on its own, `marketing.pillar.hospitals.point1`, is a shape a
-# careless credential could imitate, while the value preceded by
-# `somethingKey:` on the same line is the catalogue shape and nothing else.
-regexTarget = "line"
-regexes = [
-  '''[A-Za-z]*Key\s*:\s*["']?[a-z][a-zA-Z0-9]*(\.[a-zA-Z0-9]+)+["']?''',
-]
+  # Six names of texts, such as `labelKey: 'marketing.pillar.hospitals.point1'`, that look like a key to
+  # one of the rules. What they were in is gone. A commit never changes, so this is about those six
+  # lines and about nothing that is added later, and it has no date.
+  commits = ["f7c83e9b3f2f6dbdfe013ed5a3d9408a63abde94"]

@@ -1,0 +1,46 @@
+name: xtask
+description: >
+  Installs `xtask`, the program with this repository's own checks.
+
+# It is built once for everything it is made of, so that a check of a few seconds does not wait for a
+# compiler in each of the workflows that run one.
+#
+# It is kept only after its own tests have passed. A check whose tests are broken has no business
+# judging anything. The tests that hold this repository to a check are left to the job in ci.yaml that
+# runs every test: one wrong telephone number would otherwise fail everything that installs this, and
+# not only the workflow that looks for it.
+#
+# This is for judging a change with the change's own copy of the checks. What is kept for a pull request
+# belongs to that pull request and was built from any of its commits. So a job that holds a secret, or that
+# judges with the copy of the base branch, checks out the commit it trusts and builds from that. And a job
+# that stands for all others asks `ci`, which is built from the commit in every job.
+
+runs:
+  using: composite
+  steps:
+    - name: Look for one that is built already
+      id: kept
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        # Next to cargo, where the runner looks for programs.
+        path: ~/.cargo/bin/xtask
+        # `cargo xtask pipelines` checks that this names every crate it is built from.
+        key: xtask-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'Cargo.toml', 'Cargo.lock', 'crates/ci/**', 'crates/xtask/**') }}
+
+    - name: Test it and build it
+      if: steps.kept.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        CARGO_INCREMENTAL: 0
+        CARGO_PROFILE_DEV_DEBUG: 0
+      run: |
+        rustup toolchain install
+        cargo test --locked --package openrunic-xtask -- --skip this_repository
+        cargo install --debug --locked --path crates/xtask
+
+    - name: Keep it
+      if: steps.kept.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cargo/bin/xtask
+        key: ${{ steps.kept.outputs.cache-primary-key }}

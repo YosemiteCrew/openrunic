@@ -1,0 +1,17 @@
+[package]
+name = "openrunic-clinical-safety"
+description = "Allergy and duplicate-therapy screening at the point of prescribing, and the seam a licensed service plugs into."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

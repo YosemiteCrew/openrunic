@@ -1,0 +1,17 @@
+[package]
+name = "openrunic-growth"
+description = "Growth percentiles for the Openrunic EMR, from the CDC 2000 growth charts."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

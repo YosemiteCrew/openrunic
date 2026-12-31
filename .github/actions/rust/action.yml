@@ -1,0 +1,61 @@
+name: Rust
+description: >
+  Installs the toolchain that rust-toolchain.toml names, and brings back the packages an earlier run
+  compiled.
+
+inputs:
+  cache:
+    description: >
+      A name for the compiled packages to bring back. Jobs that compile with the same settings share
+      one. Without a name nothing is brought back and nothing is kept.
+    default: ''
+  keep:
+    description: >
+      `true` in the job that compiles the most under this name. It is the one that keeps them, and
+      only after a merge.
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    # The runner has rustup, and the file names the compiler, its parts and the targets, so a
+    # contributor and CI build with the same ones.
+    - name: Install the toolchain
+      shell: bash
+      run: rustup toolchain install
+
+    # Kept after a merge and not for each pull request. A pull request can only read what its base
+    # branch kept or what it kept itself, and ten of them with a copy each would push out the one that
+    # all the others use. The key has to match exactly here, because a store that is filled up from an
+    # older one never lets go of a package that is no longer used.
+    #
+    # Our own crates stay out. They are compiled again in every run, since Git gives each file the
+    # time it was checked out at. The two lists of paths have to be the same: they are part of what
+    # GitHub looks a store up by.
+    - name: Bring back the compiled packages, and keep them
+      if: inputs.cache != '' && inputs.keep == 'true' && github.event_name == 'push'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          target/*/build/*
+          target/*/*/build/*
+          !target/*/build/openrunic-*
+          !target/*/*/build/openrunic-*
+        key: rust-${{ inputs.cache }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'Cargo.toml', 'Cargo.lock') }}
+
+    - name: Bring back the compiled packages
+      if: inputs.cache != '' && !(inputs.keep == 'true' && github.event_name == 'push')
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          target/*/build/*
+          target/*/*/build/*
+          !target/*/build/openrunic-*
+          !target/*/*/build/openrunic-*
+        key: rust-${{ inputs.cache }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'Cargo.toml', 'Cargo.lock') }}
+        # After a change to Cargo.lock most packages are still the ones the base branch has.
+        restore-keys: rust-${{ inputs.cache }}-${{ runner.os }}-${{ runner.arch }}-

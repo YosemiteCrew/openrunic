@@ -1,20 +1,19 @@
-# Vulnerability-scan configuration for the supply-chain gate.
-# .github/workflows/supply-chain.yml runs grype over the repository SBOM with
-# --fail-on critical; grype auto-discovers this file at the repo root, so a
-# local run of the same command applies the same policy.
+# Vulnerabilities that grype finds and that are accepted.
 #
-# EXCEPTION PROCESS - accepted findings go under `ignore:` below. Every entry
-# MUST carry a comment with: the reason it is acceptable, an owner, and an
-# expiry date at which it must be re-reviewed. Example:
+# grype looks through everything this software is made of in .github/workflows/supply-chain.yml, and
+# through the finished images in container-scan.yml. Both fail for anything critical. grype reads this
+# file by itself, so the same command on your own machine has the same exceptions.
+#
+# An entry says above it why it is acceptable, who looks after it, and when it is looked at again:
 #
 # ignore:
-#   # GHSA-xxxx-xxxx-xxxx in foo@1.2.3: not reachable - the vulnerable code
-#   # path needs server-side rendering we never enable. Owner: maintainers.
-#   # Re-review by: YYYY-MM-DD. (a real date here - the placeholder is
-#   # deliberate so this example never trips the expiry guard)
+#   # GHSA-xxxx-xxxx-xxxx in foo 1.2.3: we never call the function that has it.
+#   # Owner: maintainers. Re-review by: YYYY-MM-DD.
 #   - vulnerability: GHSA-xxxx-xxxx-xxxx
 #     package:
 #       name: foo
 #       version: 1.2.3
+#
+# `cargo xtask exceptions` fails for an entry without a date, and for one whose date has passed.
 
 ignore: []

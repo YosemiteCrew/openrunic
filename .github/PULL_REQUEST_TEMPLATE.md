@@ -9,10 +9,10 @@ PRs target the dev branch.
 
 - [ ] PR title follows `type(scope): subject` with a scope from the allowed list
 - [ ] Linked to an issue (or explained below why none exists)
-- [ ] Tests pass locally (`pnpm --filter <ws> test`) and lint/type-check are clean
+- [ ] Tests pass locally (`cargo test -p openrunic-<crate>`), and Clippy and the formatter are clean
 - [ ] No real patient data (PHI/PII) anywhere in the diff, screenshots, or logs
 - [ ] No secrets or `.env` files in the diff
-- [ ] Applied Prisma migrations were not edited (new migration created if schema changed)
+- [ ] Merged migrations were not edited (new migration created if the schema changed)
 
 ## Current behavior
 

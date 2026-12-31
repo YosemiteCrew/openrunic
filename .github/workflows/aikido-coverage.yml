@@ -1,57 +1,21 @@
 name: Aikido Coverage
 
-# The Aikido contexts are posted by a GitHub App, and a review that declines
-# reports `skipped`, which is neither a failure nor a success: no red row, no
-# notification, and no entry in any list a reviewer reads. The pull request page
-# renders what it renders when the review passes. #408.
+# The checks of Aikido are posted by an app. When one of them declines to run it reports `skipped`,
+# which is neither a success nor a failure, and the page of the pull request looks as if it had passed.
+# This says so out loud: it fails when a check that has to run did not, and prints the reason the app
+# gave.
 #
-# This job makes that state announce itself. It reads the checks the Aikido app
-# posted on this head and fails when one it requires (see the plan below)
-# declined to run, printing the check's own `output.summary` - the sentence that
-# names the cause, which the conclusion does not, because `skipped` is the same
-# word for several causes, a path filter and a draft among them.
+# .github/aikido-plan.json lists the checks that have to run. One that is not on it and is skipped is
+# mentioned in the summary of the run and fails nothing. That is how it is for Deep Review: add
+# "Aikido Security: Deep Review" to the list, and this fails when that one is skipped as well.
 #
-# Not run on a draft, and that is deliberate rather than an omission. Aikido
-# skips a draft on purpose and says so in the same `skipped` conclusion; keying
-# an exemption on that prose would put an unchecked claim in the one place the
-# gate is allowed to skip itself. `pull_request.draft` is the fact, it is the
-# vendor's own stated reason, and a draft cannot merge. `ready_for_review` is a
-# trigger so the gate starts the moment the exemption stops applying, and the
-# script asks for `filter=latest` so it reads the run Aikido posted then rather
-# than the draft skip still attached to the same sha.
-#
-# Which Aikido checks have to run is declared in .github/aikido-plan.json: the
-# checks this repository's plan includes, as `{ "included": [<check name>] }`.
-# Each listed check has to be posted on the head and reach a verdict. An Aikido
-# check that is not listed and reports `skipped` is printed as a notice in the
-# job output and on the run summary, and does not fail the job; one that reports
-# any other conclusion outside the three that count as a verdict (`success`,
-# `failure`, `timed_out`) still fails it. `Aikido Security: check code` has to be
-# listed, so a skipped `check code` fails on every head, bot-authored ones
-# included. A file that is not exactly that shape fails the job and says why.
-# With no file, every Aikido check has to run, as before the file existed.
-#
-# `Aikido Security: Deep Review` is not listed in that file, so a skipped Deep
-# Review appears as a notice, except on a pull request whose head commit is
-# bot-authored, where the bot exemption below covers it. Add
-# "Aikido Security: Deep Review" to `included` in that file and a skipped Deep
-# Review fails this job again.
-#
-# No `merge_group` and no `push`: both Aikido contexts are posted by a GitHub
-# App on the pull request, and it does not scan a bare branch push. Running
-# there would fail every time and say nothing.
-#
-# scripts/ci/aikido-coverage.mjs is the implementation; its tests run first,
-# because a guard whose own tests are broken has no business reporting on a pull
-# request. The job uses the runner's system Node: the guard is dependency-free
-# by design, so there is nothing to install.
+# Not on a draft: Aikido skips those on purpose, and a draft cannot be merged. `ready_for_review` starts
+# this as soon as that is over. And only on a pull request, because the app looks at nothing else.
 
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    branches:
-      - dev
-      - main
+    branches: [dev, main]
 
 concurrency:
   group: aikido-coverage-${{ github.event.pull_request.number || github.ref }}
@@ -64,39 +28,25 @@ jobs:
     name: Aikido reviewed this pull request
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
-    # The script waits up to five minutes for the app to post. The two Aikido
-    # checks were posted 6 seconds after a pull request opened and completed 28
-    # seconds later, so the wait is headroom, not the expected cost.
-    timeout-minutes: 10
+    # It waits up to five minutes for the app.
+    timeout-minutes: 20
     permissions:
-      contents: read # read the tree; this job writes nothing back
-      checks: read # the check runs the Aikido app posted on this head
+      contents: read
+      checks: read # what the app posted on the commit
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # This job only reads the tree, so the default GITHUB_TOKEN must not
-          # be left behind in .git/config where a later step could read it.
           persist-credentials: false
 
-      - name: Test the guard itself
-        run: node --test scripts/ci/aikido-coverage.test.mjs
+      - name: Install xtask
+        uses: ./.github/actions/xtask
 
-      - name: Check Aikido actually reviewed this head
+      # Whether a bot made the commit is asked of GitHub and not taken from the event. The event names
+      # who opened the pull request, and somebody else may have pushed since.
+      - name: Check what Aikido said about this commit
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          # Aikido declines Deep Review on any head whose latest commit was
-          # authored by a bot, so every dependabot pull request was permanently
-          # red on a check nothing could turn green. The guard excuses that one
-          # context and nothing else; `check code` stays required of a bot head,
-          # where it does run. #549.
-          #
-          # The commit author is NOT passed in from here. `pull_request.user` is
-          # the pull request's author, which is a different account the moment a
-          # human pushes onto a dependabot branch, and excusing that head would
-          # silence a skip with some other cause. The script reads
-          # `commits/<sha>.author.type` instead - one request, same host, and
-          # the predicate it implements is then the one Aikido documents.
-        run: node scripts/ci/aikido-coverage.mjs "$REPO" "$HEAD_SHA"
+        run: xtask aikido-coverage "$REPO" "$HEAD_SHA"

@@ -1,21 +1,9 @@
 * text=auto eol=lf
 
-# The lockfile is machine-written and is excluded from the repository language
-# statistics so it does not drown out the source. It is deliberately NOT marked
-# `-diff`: a lockfile pins exact versions, integrity hashes, transitive
-# resolutions and any non-registry tarball URL, so its diff is the one place a
-# swapped dependency or a redirected download is visible. Suppressing it makes
-# review quieter and supply-chain tampering harder to see, which is the wrong
-# trade for software a clinic installs. `linguist-generated` already collapses
-# it by default on GitHub while leaving the diff there to expand.
-pnpm-lock.yaml linguist-generated=true
+# A machine writes it, so it does not count as source, and GitHub folds it up. It must not get `-diff`:
+# it has the exact version, the source and the checksum of every package, and only a reviewer who can see
+# the difference notices that one of them was exchanged.
+Cargo.lock linguist-generated=true
 
-# Generated Prisma client output, when it is present in a working tree.
-packages/database/src/generated/** linguist-generated=true
-
-# Migration SQL is authored by Prisma, not hand-written source.
-packages/database/prisma/migrations/** linguist-generated=true
-
-# CI plumbing is real code, but it is not the product; keep it out of the
-# language stats so they describe the application.
-scripts/ci/** linguist-vendored=true
+# Real code, and not the product. The statistics are about the product.
+crates/xtask/** linguist-vendored=true

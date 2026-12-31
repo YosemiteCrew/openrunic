@@ -18,13 +18,17 @@ For every release, CI publishes:
 | Image SBOM attestation (SPDX)          | Alongside each image, in the registry | `.github/workflows/release-attest.yml` |
 | Source-tree SBOMs (SPDX and CycloneDX) | Attached to the GitHub release        | `.github/workflows/supply-chain.yml`   |
 
+The list of attestations of this repository also names files such as `api-v0.6.0.json`. That is the
+configuration of the image, which the workflow signs for before it publishes the image, so that a run that
+broke off can go on with it. To verify an image you do not need it.
+
 Two images, one per deployable component: `ghcr.io/yosemitecrew/openrunic-api` and
 `ghcr.io/yosemitecrew/openrunic-web`.
 
 **The image tag is the git tag, verbatim.** Components are released independently under
 component-scoped tags (`api-vX.Y.Z`, `web-vX.Y.Z`, see [RELEASING.md](../RELEASING.md)), and the
-publish job tags the image with whatever the release was tagged, so the 0.5.0 API image is
-`ghcr.io/yosemitecrew/openrunic-api:api-v0.5.0` and not `:0.5.0`. The prefix repeating inside the
+publish job tags the image with whatever the release was tagged, so the 0.6.0 API image is
+`ghcr.io/yosemitecrew/openrunic-api:api-v0.6.0` and not `:0.6.0`. The prefix repeating inside the
 tag looks like a mistake and is not one: the tag is the release's own name, which is what makes an
 image traceable back to a release page without a lookup table.
 
@@ -44,7 +48,7 @@ verification is against public transparency-log data.
 
 ```bash
 gh attestation verify \
-  oci://ghcr.io/yosemitecrew/openrunic-api:api-v0.5.0 \
+  oci://ghcr.io/yosemitecrew/openrunic-api:api-v0.6.0 \
   --repo YosemiteCrew/openrunic
 ```
 
@@ -57,7 +61,7 @@ everywhere:
 
 ```bash
 DIGEST=$(docker buildx imagetools inspect \
-  ghcr.io/yosemitecrew/openrunic-api:api-v0.5.0 --format '{{.Manifest.Digest}}')
+  ghcr.io/yosemitecrew/openrunic-api:api-v0.6.0 --format '{{.Manifest.Digest}}')
 
 gh attestation verify \
   "oci://ghcr.io/yosemitecrew/openrunic-api@${DIGEST}" \
@@ -81,11 +85,12 @@ gh attestation verify \
 
 ### Without the GitHub CLI
 
-`cosign` can read the same attestation from the registry:
+`cosign`, version 3 or later, can read the same attestation from the registry. The type is the one with the `1`:
+without it, cosign looks for an older form that these images do not have.
 
 ```bash
 cosign verify-attestation \
-  --type slsaprovenance \
+  --type slsaprovenance1 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-identity-regexp '^https://github.com/YosemiteCrew/openrunic/' \
   "ghcr.io/yosemitecrew/openrunic-api@${DIGEST}"
@@ -95,9 +100,11 @@ cosign verify-attestation \
 
 Each image is published with an SPDX and a CycloneDX SBOM of the image itself, generated from the
 published digest and attached to the release as `openrunic-api-image.spdx.json` and
-`openrunic-api-image.cdx.json` (or `openrunic-web-image.*`). They list the operating-system packages
-in the image as well as the JavaScript packages it runs, so they describe what you install. Releases
-up to 0.3.0 predate them.
+`openrunic-api-image.cdx.json` (or `openrunic-web-image.*`). They list the packages that the program in
+the image was built from. There is no operating system in it that could have more. Two things are on no
+list of an image: the C library, which comes with the compiler, and the packages of the small program that
+the staff app sends to the browser, which are on the list of the source tree.
+Releases up to 0.3.0 predate them.
 
 The SPDX one is also attested against the image digest, so you can check that the SBOM belongs to
 the image you are about to run:
@@ -117,11 +124,12 @@ grype sbom:openrunic-api-image.spdx.json
 ```
 
 Each release also carries an SPDX and a CycloneDX SBOM of the source tree, attached as release
-assets. It covers every workspace and its development dependencies, not only what ships in an image.
+assets. It covers everything in `Cargo.lock`, development dependencies included, and not only what
+ships in an image.
 To see what is in a release before installing it:
 
 ```bash
-gh release download api-v0.5.0 --repo YosemiteCrew/openrunic --pattern 'openrunic.spdx.json'
+gh release download api-v0.6.0 --repo YosemiteCrew/openrunic --pattern 'openrunic.spdx.json'
 grype sbom:openrunic.spdx.json
 ```
 
@@ -150,9 +158,11 @@ Being precise about this matters more than sounding complete.
 - **Provenance says where an image came from, not that it is safe.** It proves the build ran in this
   repository from a given commit. Whether that commit is good is what code review, CodeQL, the
   dependency and container scans, and the licence policy are for.
-- **Nothing here protects you from a compromised base image at build time.** The container scan
-  (`.github/workflows/container-scan.yml`) is the control for that, and it runs on a schedule as
-  well as on every change, because a base layer can become vulnerable without anyone committing
+- **Nothing here protects you from a compromised compiler.** The images start from nothing, so there is no
+  base layer in them, but the image that compiles the programs is somebody else's. It is named by its
+  digest, so it is the same one for every build of a commit, and that is all that is checked. The container
+  scan (`.github/workflows/container-scan.yml`) looks at the finished images. It runs on a schedule as well
+  as on every change, because something wrong with a package can become known without anyone committing
   anything.
 
 ## If verification fails

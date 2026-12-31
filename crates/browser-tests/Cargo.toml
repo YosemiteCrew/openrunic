@@ -1,0 +1,54 @@
+[package]
+name = "openrunic-browser-tests"
+description = "The tests that need a real browser: the clinical day, the portal, and every component."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = ["apps"]
+# The apps, for the program that walks through them. Whoever only drives a browser with this leaves them out.
+apps = [
+    "dep:openrunic-api",
+    "dep:openrunic-api-core",
+    "dep:openrunic-app-core",
+    "dep:openrunic-portal",
+    "dep:openrunic-schema",
+    "dep:openrunic-web",
+    "dep:tokio",
+]
+
+[dependencies]
+base64 = "0.23"
+command-fds = "0.3"
+openrunic-api = { workspace = true, features = ["testing"], optional = true }
+openrunic-api-core = { workspace = true, features = ["testing"], optional = true }
+openrunic-app-core = { workspace = true, features = ["testing"], optional = true }
+openrunic-portal = { workspace = true, optional = true }
+openrunic-schema = { workspace = true, optional = true }
+openrunic-web = { workspace = true, optional = true }
+regex = "1"
+serde_json.workspace = true
+sha2 = "0.11"
+tokio = { version = "1", features = ["rt-multi-thread"], optional = true }
+
+# What the program that keeps a browser is made of. See build.rs.
+[build-dependencies]
+nix = { version = "0.32", features = ["signal"] }
+
+[dev-dependencies]
+nix = { version = "0.32", features = ["signal"] }
+openrunic-api-assistant.workspace = true
+openrunic-api-portal.workspace = true
+serde.workspace = true
+
+# The tests of the apps. They take minutes, and no part of `cargo test` does.
+[[bin]]
+name = "openrunic-browser-tests"
+path = "tests/apps/run.rs"
+required-features = ["apps"]
+
+[lints]
+workspace = true

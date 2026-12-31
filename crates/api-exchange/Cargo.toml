@@ -1,0 +1,31 @@
+[package]
+name = "openrunic-api-exchange"
+description = "What a practice exchanges with others: chart summaries, referrals, video visits and decision support"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+openrunic-adapters.workspace = true
+openrunic-api-core.workspace = true
+openrunic-ccda.workspace = true
+openrunic-cds-hooks.workspace = true
+openrunic-clinical-safety.workspace = true
+openrunic-database.workspace = true
+openrunic-fhir.workspace = true
+openrunic-schema.workspace = true
+schemars = { workspace = true, features = ["uuid1"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+uuid = { workspace = true, features = ["serde", "v7"] }
+
+[dev-dependencies]
+jiff.workspace = true
+openrunic-api-core = { workspace = true, features = ["testing"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }

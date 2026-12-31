@@ -1,0 +1,668 @@
+/* The billing screens: fee sheets, claims, remittances, and the insurance of a patient. The first part is shared
+   with the screens for statements and payments. */
+
+/* One quiet explanatory line under a heading or above a control group. */
+.or-billing__hint {
+  max-width: 68ch;
+  margin: 0 0 var(--space-3);
+  color: var(--text-secondary);
+}
+
+.or-billing__action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+/* Why the primary action is disabled, beside it rather than in a tooltip. */
+.or-billing__action-hint {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.or-billing__search,
+.or-billing__visit-select {
+  min-width: 220px;
+}
+
+/* A row of readouts: money by age, a posting summary, an AR split. */
+.or-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--space-4);
+}
+
+.or-totals {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 0;
+}
+
+.or-totals__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-4);
+  font-family: var(--font-text);
+  font-size: var(--text-small);
+}
+
+.or-totals__row dt {
+  color: var(--text-secondary);
+}
+
+.or-totals__row dd {
+  margin: 0;
+}
+
+.or-visit-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+  color: var(--text-secondary);
+}
+
+.or-field-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-4);
+  margin-bottom: var(--space-4);
+}
+
+/* A label that is longer than a phone is wide goes on a second line. */
+.or-field-row > .or-btn {
+  max-width: 100%;
+  white-space: normal;
+}
+
+.or-row-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+/* State filter chips. Pressed is a cream fill plus a terracotta edge and the
+   pressed state itself, never colour on its own. */
+.or-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.or-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-h-sm);
+  padding: 0 var(--space-3);
+  border: var(--hairline) solid var(--border-hairline);
+  border-radius: var(--radius-pill);
+  background: var(--surface-field);
+  color: var(--text-ink);
+  font-family: var(--font-text);
+  font-size: var(--text-small);
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+@media (hover: hover) {
+  .or-filter-chip:hover {
+    background: var(--surface-card);
+  }
+}
+
+.or-filter-chip[aria-pressed='true'] {
+  border-color: var(--action-accent);
+  background: var(--surface-card);
+  color: var(--action-primary);
+  font-weight: var(--wght-semibold);
+}
+
+.or-filter-chip:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* --- Billing: fee sheet --------------------------------------------------- */
+
+.or-code-picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.or-code-picker__results {
+  padding-top: var(--space-1);
+}
+
+.or-code-picker__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.or-code-picker__display {
+  flex: 1;
+  text-align: left;
+}
+
+.or-code-picker__fee {
+  color: var(--text-secondary);
+}
+
+.or-code-picker__panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.or-code-picker__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.or-dx-list,
+.or-scrub-list,
+.or-fact-list,
+.or-era-list,
+.or-area-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.or-dx-list__item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding-bottom: var(--space-3);
+  border-bottom: var(--hairline) solid var(--border-hairline);
+}
+
+.or-dx-list__item:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+/* The pointer letter, the same mark the charge line carries. */
+.or-dx-list__pointer {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-wash);
+  font-size: var(--text-small);
+  font-weight: var(--wght-semibold);
+}
+
+.or-dx-list__body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+}
+
+.or-dx-list__code {
+  font-size: var(--text-small);
+}
+
+.or-dx-list__display {
+  font-size: var(--text-caption);
+  color: var(--text-secondary);
+}
+
+.or-scrub-list__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.or-justify {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.or-justify__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.or-justify__summary {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The dx-to-charge toggle. Composed here because the library has no toggle
+   chip; raised as a proposed addition rather than forked from Button. */
+.or-justify-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--control-h-sm);
+  min-height: var(--control-h-sm);
+  padding: 0 var(--space-2);
+  border: var(--hairline) solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  background: var(--surface-field);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-small);
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+@media (hover: hover) {
+  .or-justify-chip:hover {
+    background: var(--surface-card);
+    color: var(--text-ink);
+  }
+}
+
+.or-justify-chip[aria-pressed='true'] {
+  border-color: var(--action-accent);
+  background: var(--surface-card);
+  color: var(--action-primary);
+  font-weight: var(--wght-semibold);
+}
+
+.or-justify-chip:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.or-justify-chip:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+/* A removed line stays on the sheet, struck through and restorable. */
+.or-charge-line--deleted {
+  text-decoration: line-through;
+  color: var(--text-secondary);
+}
+
+/* The sheet and what adds to it are one form, with the room between them that cards have on a page. */
+.or-fee-sheet {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+}
+
+.or-units-field {
+  width: 72px;
+  min-height: var(--control-h-sm);
+  padding: 0 var(--space-2);
+  border: var(--hairline) solid var(--border-hairline);
+  border-radius: var(--radius-field);
+  background: var(--surface-field);
+  color: var(--text-ink);
+  font-size: var(--text-small);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.or-units-field:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* The units of a charge are a field like every other. Where there is a pointer it is as small as its line. */
+.or-charge-line__units {
+  width: 72px;
+}
+
+.or-charge-line__units .or-input__shell {
+  padding: 0 var(--space-2);
+}
+
+.or-charge-line__units .or-input__control {
+  text-align: right;
+}
+
+/* What is wrong with it needs more room than the number. */
+.or-charge-line__units .or-input__message {
+  width: 18ch;
+}
+
+@media (min-width: 768px) {
+  .or-charge-line__units .or-input__shell {
+    height: var(--control-h-sm);
+  }
+
+  .or-charge-line__units .or-input__control {
+    font-size: var(--text-small);
+  }
+}
+
+/* --- Billing: claims ------------------------------------------------------ */
+
+/* The consequence sentence, left of the buttons that carry it out. */
+.or-drawer__confirm {
+  flex: 1;
+  min-width: 24ch;
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.or-claim-patient,
+.or-claim-age {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.or-claim-age {
+  font-variant-numeric: tabular-nums;
+}
+
+.or-claim-age .or-small,
+.or-claim-patient .or-caption {
+  color: var(--text-secondary);
+}
+
+.or-claim-state,
+.or-claim-line,
+.or-variance,
+.or-escalation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.or-variance {
+  max-width: 42ch;
+}
+
+.or-claim-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.or-claim-detail__summary {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+/* The lifecycle stepper: a horizontal row of named states, each saying whether
+   it has happened. Done is marked by weight and a word, not by colour alone. */
+.or-stepper {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.or-stepper__step {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 120px;
+  padding: var(--space-2) var(--space-3);
+  border-top: 2px solid var(--border-hairline);
+  color: var(--text-secondary);
+}
+
+.or-stepper__step--done {
+  border-top-color: var(--action-accent);
+  color: var(--text-ink);
+}
+
+.or-stepper__label {
+  font-family: var(--font-text);
+  font-size: var(--text-small);
+  font-weight: var(--wght-medium);
+}
+
+.or-stepper__state {
+  color: var(--text-secondary);
+}
+
+.or-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin: var(--space-3) 0 0;
+  padding: 0 0 0 var(--space-4);
+  border-left: var(--hairline) solid var(--border-hairline);
+  list-style: none;
+}
+
+.or-timeline__item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.or-timeline__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin: 0;
+}
+
+.or-timeline__label {
+  font-family: var(--font-text);
+  font-size: var(--text-small);
+  font-weight: var(--wght-semibold);
+  color: var(--text-ink);
+}
+
+.or-timeline__head .or-caption,
+.or-timeline__actor {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+/* --- Remittances ------------------------------------------------------------ */
+
+.or-era-list__button {
+  text-decoration: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  width: 100%;
+  padding: var(--space-3);
+  border: var(--hairline) solid var(--border-hairline);
+  border-left: 2px solid transparent;
+  border-radius: var(--radius-sm);
+  background: var(--surface-field);
+  color: var(--text-ink);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-out);
+}
+
+@media (hover: hover) {
+  .or-era-list__button:hover {
+    background: var(--surface-card);
+  }
+}
+
+.or-era-list__button[aria-current='true'] {
+  border-left-color: var(--action-accent);
+  background: var(--surface-card);
+}
+
+.or-era-list__button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.or-era-list__payer {
+  font-family: var(--font-text);
+  font-size: var(--text-small);
+  font-weight: var(--wght-semibold);
+}
+
+.or-era-list__meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.or-fact-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-3);
+  font-size: var(--text-small);
+}
+
+.or-fact-list__term {
+  min-width: 14ch;
+  color: var(--text-secondary);
+}
+
+.or-area-list__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-bottom: var(--space-3);
+  border-bottom: var(--hairline) solid var(--border-hairline);
+}
+
+.or-area-list__item:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.or-area-list__body {
+  min-width: 0;
+}
+
+.or-area-list__title {
+  margin: 0 0 2px;
+  font-family: var(--font-text);
+  font-size: var(--text-small);
+  font-weight: var(--wght-semibold);
+  color: var(--text-ink);
+}
+
+.or-area-list__body .or-small {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+/* --- Insurance and eligibility -------------------------------------------- */
+
+.or-coverages {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.or-coverage__head {
+  display: flex;
+  gap: var(--space-3);
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.or-coverage__head p {
+  margin: 0;
+}
+
+.or-coverage__reorder {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.or-coverage__facts,
+.or-coverage__benefits {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--space-3);
+  margin: var(--space-4) 0;
+}
+
+.or-coverage__facts dt,
+.or-coverage__facts dd,
+.or-coverage__benefits dt,
+.or-coverage__benefits dd {
+  margin: 0;
+}
+
+.or-coverage__facts dt,
+.or-coverage__benefits dt {
+  color: var(--text-secondary);
+}
+
+.or-coverage__facts dd,
+.or-coverage__benefits dd {
+  font-size: var(--text-small);
+}
+
+.or-coverage__status {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--bg-page);
+}
+
+.or-coverage__status p {
+  margin: 0;
+}
+
+.or-coverage__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.or-coverage__benefits {
+  margin-bottom: 0;
+}
+
+.or-coverage__actions {
+  margin-top: var(--space-4);
+}
+
+.or-coverage__summary {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 var(--space-4);
+}
+
+.or-coverage__summary-line {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  margin: 0;
+}

@@ -1,0 +1,186 @@
+/* What only the health record, the forms and the workspace for an expert have. What they share with the other pages of the
+   portal, such as the rows of a list and the page's own rhythm, is in the stylesheet of `openrunic-portal`. */
+
+/* A term, a value and a row --------------------------------------------------- */
+
+.portal-term {
+  display: grid;
+  gap: 2px;
+}
+
+.portal-term__plain {
+  font-size: var(--text-small);
+  color: var(--text-secondary);
+}
+
+.portal-record {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-4) 0;
+  border-bottom: var(--hairline) solid var(--border-hairline);
+}
+
+.portal-record:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.portal-record__reading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-3);
+}
+
+.portal-record__value {
+  font-family: var(--font-mono);
+  font-size: var(--text-body-lg);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-heading);
+}
+
+/* The portal breaks a text anywhere rather than let it run out of the page. Half of a number on the next line is another
+   number, so this is the one part of a value that stays whole. The unit beside it can be as long as somebody has typed it,
+   and may break. */
+.portal-record__number {
+  white-space: nowrap;
+}
+
+/* What to do about a result -------------------------------------------------- */
+
+/* Plain white paper and not the colour of a warning. An explanation is information, and dressing it as caution teaches
+   people to be afraid of their own record. */
+.portal-explainer {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-4);
+  border: var(--hairline) solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface-data);
+  color: var(--text-ink);
+}
+
+.portal-explainer__title {
+  margin: 0;
+  font-weight: var(--wght-semibold);
+}
+
+/* Answering a form ----------------------------------------------------------- */
+
+/* The rhythm of the card goes on inside the form. */
+.portal-questionnaire {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.portal-questionnaire > * {
+  min-width: 0;
+}
+
+.portal-progress {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.portal-progress__label {
+  color: var(--text-secondary);
+}
+
+/* Every engine paints the bar in a part of its own, so the same rules stand here for two of them. They only count when the
+   browser does not paint it by itself. */
+.portal-progress__track {
+  appearance: none;
+  display: block;
+  inline-size: 100%;
+  block-size: 8px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+  background: var(--surface-wash);
+}
+
+.portal-progress__track::-webkit-progress-bar {
+  border-radius: var(--radius-pill);
+  background: var(--surface-wash);
+}
+
+.portal-progress__track::-webkit-progress-value {
+  border-radius: var(--radius-pill);
+  background: var(--status-success);
+  transition: inline-size var(--dur-base) var(--ease-out);
+}
+
+.portal-progress__track::-moz-progress-bar {
+  border-radius: var(--radius-pill);
+  background: var(--status-success);
+}
+
+.portal-question {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4) 0;
+  border-bottom: var(--hairline) solid var(--border-hairline);
+}
+
+.portal-question__fieldset {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.portal-question__legend {
+  padding: 0;
+  font-weight: var(--wght-medium);
+  color: var(--text-heading);
+}
+
+.portal-question__help {
+  font-size: var(--text-small);
+  color: var(--text-secondary);
+}
+
+.portal-question__help > p {
+  margin: 0;
+}
+
+.portal-field-label {
+  font-size: var(--text-small);
+  font-weight: var(--wght-medium);
+  color: var(--text-ink);
+}
+
+.portal-textarea {
+  width: 100%;
+  min-height: 120px;
+  padding: var(--space-3);
+  resize: vertical;
+  border: var(--hairline) solid var(--border-hairline);
+  border-radius: var(--radius-field);
+  background: var(--surface-field);
+  color: var(--text-ink);
+  font: inherit;
+}
+
+.portal-textarea:hover {
+  border-color: var(--border-strong);
+}
+
+.portal-textarea[aria-invalid] {
+  border-color: var(--status-danger);
+}
+
+/* A single line. It is as high as every other control of the portal. */
+.portal-textarea--line {
+  min-height: 44px;
+}
+
+/* The workspace for an expert ------------------------------------------------ */
+
+.expert-form {
+  display: grid;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+}

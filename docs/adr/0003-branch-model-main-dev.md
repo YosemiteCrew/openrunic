@@ -33,6 +33,16 @@ unable to cover. One further parenthetical below has been overtaken by events ra
 "Tags (when releases begin)" was written before there were any, and releases begin at 0.1.0. This
 ADR is amended, not superseded, and everything else in it stands.
 
+Amended 2026-12-27 by [ADR-0009](0009-rust.md), in names only. What the text calls
+`Analyze (javascript-typescript)` is `Analyze (rust)`, and the checks that we wrote ourselves are programs
+in Rust in this repository. The scanners and actions of others run beside them as before. The names of the
+required checks have not changed. `Storybook Required` keeps its name although the components are looked
+at in a gallery of our own, because a required check that is renamed holds up every open pull request.
+[Quality gates](../quality-gates.md) has the list of today. One more thing is different: a base that does not
+have the check for product names yet gets it from a commit that its workflow names. So what the text says
+kept `No named external product` from being asked for on `main` is gone. It is still only asked for on
+`dev`, for the reason that the text gives before that.
+
 ## Date
 
 2026-08-12
@@ -105,7 +115,7 @@ Protection and gating:
     An earlier version of this document excluded "CodeQL" by naming the two `Analyze` legs and
     citing #283 as holding it unrequired on purpose. Both halves were wrong: the legs are not the
     context that fails, and #283 is `ci(repo): gate named external products on every pull
-request` - the forbidden-terms work, merged, and required here as of the same change. The
+    request` - the forbidden-terms work, merged, and required here as of the same change. The
     citation was carried from an issue body into this document without being opened. **A stated
     reason with an issue number in it reads as checked**, which is what made it survive.
 

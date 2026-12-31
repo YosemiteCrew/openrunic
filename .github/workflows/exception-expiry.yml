@@ -1,50 +1,21 @@
 name: Security Exception Expiry
 
-# Three files in this repository accept a security finding rather than fixing
-# it: .grype.yaml, .trivyignore, and the secretlint ignore. Each of their
-# headers demands a reason, an owner, and a date the entry must be looked at
-# again, and the Trivy file puts the reasoning plainly: an exception without all
-# three "is not an exception, it is a hole".
+# Every finding that was accepted and not fixed is looked at again by the date it was given.
 #
-# The date was the part nothing checked. An accepted finding therefore stayed
-# accepted forever - the comment said November, nobody was told when November
-# arrived, and the exception outlived the reasoning that justified it. That is
-# the ordinary way a temporary suppression becomes permanent, and it is worse
-# than having no expiry field at all, because the field makes the process look
-# rigorous while changing nothing.
-#
-# This runs on a schedule as well as on pull requests, and the schedule is the
-# half that matters. An expiry only reached between merges would otherwise be
-# noticed by whoever happened to open the next unrelated pull request, which is
-# both late and somebody else's problem.
-#
-# A scheduled run is dispatched from the DEFAULT branch, so a bare checkout
-# would read `main` and never see an exception that has been added or renewed on
-# `dev` but not yet promoted - which is where every exception lives first, and
-# would have made the schedule miss precisely the window it exists to cover. So
-# the scheduled job names its ref, and it checks BOTH long-lived branches:
-# `main` is what is deployed and `dev` is what is about to be, and an expiry on
-# either is worth being told about. `deferred-deps.yml` names `ref: dev` for the
-# same reason.
-#
-# scripts/ci/exception-expiry.mjs is the implementation; its tests run first,
-# because a guard whose own tests are broken has no business reporting on a pull
-# request. The job uses the runner's system Node: the guard is dependency-free
-# by design, so there is nothing to install.
+# Whoever accepts one writes down a reason, an owner and a date. If nobody asked for the date, the
+# finding would stay accepted for longer than the reason for it holds. `cargo xtask exceptions` refuses
+# an entry without one as well, and a line anywhere else that tells a scanner to look away.
 
 on:
   pull_request:
-    branches:
-      - dev
-      - main
+    branches: [dev, main]
   merge_group:
   push:
-    branches:
-      - dev
-      - main
+    branches: [dev, main]
   schedule:
-    # 07:00 UTC on Mondays. A weekly nudge is the right cadence for a field
-    # measured in months, and Monday morning is when somebody can act on it.
+    # This is the run that matters most, because a date comes without anybody changing anything.
+    # Otherwise it would be found by whoever happens to open the next pull request. On Mondays, when
+    # somebody has the week ahead to act on it.
     - cron: '0 7 * * 1'
   workflow_dispatch:
 
@@ -55,53 +26,54 @@ concurrency:
 permissions: {}
 
 jobs:
-  # The pull-request and merge-group path: check the tree as proposed.
   proposed:
     name: Accepted findings are still current
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
-      contents: read # read the tree; this job writes nothing back
+      contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # This job only reads the tree, so the default GITHUB_TOKEN must not
-          # be left behind in .git/config where a later step could read it.
           persist-credentials: false
 
-      - name: Test the guard itself
-        run: node --test scripts/ci/exception-expiry.test.mjs
+      - name: Install xtask
+        uses: ./.github/actions/xtask
 
-      - name: Check every accepted finding is still in date
-        run: node scripts/ci/exception-expiry.mjs
+      - name: Check the date of every accepted finding
+        run: xtask exceptions
 
-  # The scheduled path: one run per long-lived branch, because a scheduled
-  # workflow is dispatched from the default branch and would otherwise only ever
-  # see `main`.
+  # A scheduled run starts from the default branch and would only ever see `main`. An exception is on
+  # `dev` first, so both are looked at, and one that fails does not hide the other.
   scheduled:
     name: Accepted findings are still current (${{ matrix.branch }})
     if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
-      contents: read # read the tree; this job writes nothing back
+      contents: read
     strategy:
-      # Both branches are reported even when one fails: "dev is fine and main is
-      # not" is the interesting answer, and fail-fast would hide it.
       fail-fast: false
       matrix:
         branch: [dev, main]
     steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install xtask
+        uses: ./.github/actions/xtask
+
+      # The program that checks is the one of the default branch. Of the branch that is looked at, only
+      # the files are read.
       - name: Checkout ${{ matrix.branch }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ matrix.branch }}
           persist-credentials: false
 
-      - name: Test the guard itself
-        run: node --test scripts/ci/exception-expiry.test.mjs
-
-      - name: Check every accepted finding is still in date
-        run: node scripts/ci/exception-expiry.mjs
+      - name: Check the date of every accepted finding
+        run: xtask exceptions

@@ -4,6 +4,15 @@
 
 Accepted, with the amendments recorded under "What was built" below.
 
+Amended 2026-12-27 by [ADR-0009](0009-rust.md): the check is now where Decision 5 wanted it. Every route
+reads and writes through `Caller` in `crates/api-core/src/caller.rs`, which asks for the relationship
+before it hands out a row of a chart, so there is no call left that a new route could forget. The tests
+below that listed the routes went with the reason for them. `crates/api/tests/api/reach.rs` asks every
+published route as somebody who has no reason to open the chart. Four rules under "What was built" are of
+that day too: a list can go on without what is in closed charts and says how much that is, a search that
+names a patient is gated on that chart whatever it finds, what is only read to work something out is not
+recorded as read, and what is owed stays open to a site after the year.
+
 ## Date
 
 2026-08-25
@@ -247,7 +256,22 @@ returned: a row that names no chart (an unfiled fax) has none to check and comes
 does is refused unless the reader is in that patient's care, which turns a broad clinical search into
 a chart-scoped one. `Patient` is the one exception, and only for a search that names no chart, because
 finding a patient by name and birth date is how registration reaches a chart there is no relationship
-with yet.
+with yet. A search of chart data that names a patient is gated on that chart whatever it finds, because
+an empty answer is about somebody too.
+
+**A list can go on without what is in closed charts, and says how much that is.**
+A list of a whole practice is read to find the one that waits: a critical value that nobody has signed, an
+order that never went out, a form that a patient has sent in, a visit that nobody has billed. Refused as a
+whole, such a list is empty for everybody who does not look after each patient in it. In a practice with two
+sites that is nearly everybody who works at one of them, and what nobody can read nobody can work on.
+With `leaveOutClosed`, and always when the charges are asked for with `unbilledOnly`, a list has the rows that
+the reader may open, and says how many others there are. The screens ask in this way and show the number. That
+number says that something is there, as the refusal does, and not whose it is or what. The gate stays the
+same: it is asked about every chart, and opening one that is on the page is recorded with its reason. A
+chart that is left out has no entry. Nobody asked for it and nothing of it was shown, and an entry for each
+would bury the attempts that a reviewer looks for. A list that names a patient, a visit, an order, reports or
+the one thing that a task is about is refused as a whole all the same, because a number would be about one
+patient there. So is work on a remittance as a whole, which moves the balance of everybody in it.
 
 **The relationship check is not audited as the reader's access.**
 Deciding whether a read is allowed means querying the rows that would authorise it - an encounter, an
@@ -257,6 +281,16 @@ report among the things the reader read and inflating the per-patient disclosure
 nobody asked for. The check now runs with read-recording suppressed; the access is recorded by its
 own `chart.access` event instead. This corrected the FHIR boundary too, where the same pollution had
 shipped untested.
+
+**What is only read to work something out is not audited as read either.**
+A payment brings the balance of a statement up to date, and for that all claims, charges and payments of the
+visit are read. None of them is in the answer. An entry that named them would say that whoever took the payment
+had seen them. So `Caller::unseen` leaves them out. Opening the chart still has its `chart.access` event, and
+the statement that has changed has one of its own. The same goes for the trail itself. What a statement from an
+earlier release asked for depends on what was voided, cancelled or paid back since, and only the trail says when
+that was. `Caller::account_moves` looks up by itself what the account of a patient rests on, and gives the
+moments and the statuses of that and nothing else of an entry. So whoever may open the account needs no
+permission to read the trail for it.
 
 **A task is evidence only when somebody else produced it.**
 The ADR's table lists `Task.assigneeUserId` and says nothing about who wrote the row, which reads
@@ -302,6 +336,15 @@ one named person carrying it rather than a building full of staff. That means th
 longer subsumed by `facility-activity` for stale rows, which is correct: the provider keeps access,
 the crowd does not.
 
+**An account outlives the year.**
+A bill can be paid years after the last visit, and an insurer can ask about a claim for as long as its
+contract says. Billing has no break-glass, so past the year nobody could take that payment. And because
+a list is refused as a whole when one chart on it is closed, one old statement closed the worklist, the
+desk and the claims for everybody. So for what is owed and who pays it (charges, claims, payments and
+their parts, statements, coverage) a visit or a booking at one of the reader's sites counts however long
+ago it was. That is the source `account`. It opens nothing else of the chart, and the permission for the
+route is still needed.
+
 **Break-glass has two bounds, not one.**
 The ceiling on concurrent grants was the only bound when this was first written, and it counts
 grants that have not expired while the caller chooses the expiry. Asking for a one-minute window
@@ -316,15 +359,16 @@ would both pass it.
 
 ### The evidence table, as implemented
 
-| Source              | Evidence                                                               |
-| ------------------- | ---------------------------------------------------------------------- |
-| `own-record`        | the token's own compartment                                            |
-| `break-glass`       | an unexpired grant this reader took                                    |
-| `care-team`         | membership in force, on an active team                                 |
-| `encounter`         | `Encounter.providerId`, excluding withdrawn visits                     |
-| `appointment`       | `Appointment.providerId`, excluding cancelled and withdrawn            |
-| `assigned-task`     | `Task.assigneeUserId`, assigned by somebody else                       |
-| `facility-activity` | any encounter or appointment within the last year at the reader's site |
+| Source              | Evidence                                                                   |
+| ------------------- | -------------------------------------------------------------------------- |
+| `own-record`        | the token's own compartment                                                |
+| `break-glass`       | an unexpired grant this reader took                                        |
+| `care-team`         | membership in force, on an active team                                     |
+| `encounter`         | `Encounter.providerId`, excluding withdrawn visits                         |
+| `appointment`       | `Appointment.providerId`, excluding cancelled and withdrawn                |
+| `assigned-task`     | `Task.assigneeUserId`, assigned by somebody else                           |
+| `facility-activity` | any encounter or appointment within the last year at the reader's site     |
+| `account`           | the same however long ago, for charges, claims, payments and coverage only |
 
 `Referral.referredById`, `ConsentGrant.recordedById` and `MessageThread` participation are in the
 ADR's table and are not implemented. Each is a real relationship and none is covered by another

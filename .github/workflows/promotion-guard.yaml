@@ -12,19 +12,10 @@
 # job runs on every pull request targeting `main` and fails any whose head is
 # not `dev`.
 #
-# It fails closed twice over. A branch cut from `main` does not carry this file,
-# so the check never reports, and a required check that never reports leaves the
-# pull request unmergeable. That is the correct outcome for exactly the branch
-# shape this exists to refuse.
+# Without this file the check never reports, and a required check that never
+# reports leaves the pull request unmergeable.
 #
-# The head REPOSITORY is checked as well as the head branch, and that is not
-# belt-and-braces. A pull request's head ref is a branch name, and a branch name
-# is unique within one repository rather than across GitHub: anyone may fork this
-# repository, push a branch they have also called `dev`, and open a pull request
-# from it. Reading the name alone, that request is indistinguishable from a
-# promotion, so the guard would pass and the one route into `main` would have a
-# second entrance - one whose contents never went through the integration gate at
-# all. The name says which branch; only the repository says whose.
+# crates/ci/src/promotion.rs has what the two jobs ask, and why.
 name: Promotion guard
 
 on:
@@ -45,65 +36,33 @@ jobs:
   promotion-source:
     name: Promotion source
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
+    permissions:
+      contents: read # build the program that asks
     steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # this job reads the tree and nothing else
+
+      - name: Install ci
+        uses: ./.github/actions/ci
+
       - name: Refuse any source branch other than this repository's dev
         env:
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           BASE_REPO: ${{ github.repository }}
           ACTOR: ${{ github.actor }}
-        run: |
-          set -euo pipefail
-
-          if [ "$HEAD_REPO" = "$BASE_REPO" ] && [ "$HEAD_REF" = "dev" ]; then
-            echo "Source is $BASE_REPO:dev. This is a promotion."
-            exit 0
-          fi
-
-          # Named separately because this one looks like a promotion and is not.
-          # A fork's branch may carry any name its owner likes, `dev` included,
-          # and a check that read the name alone would call this a promotion.
-          if [ "$HEAD_REF" = "dev" ] && [ "$HEAD_REPO" != "$BASE_REPO" ]; then
-            echo "::error::This pull request merges '$HEAD_REPO:dev' into main, not '$BASE_REPO:dev'."
-            echo "::error::A branch name is unique within a repository, not across GitHub, so a fork"
-            echo "::error::branch called dev is not this repository's integration branch and has not"
-            echo "::error::been through the gate against the integrated tree."
-            echo "::error::Open this against dev instead; it reaches main with the next promotion."
-            exit 1
-          fi
-
-          # Named separately because the remedy differs. A bot pull request on
-          # main means the Dependabot configuration drifted, not that someone
-          # picked the wrong base.
-          if [ "$ACTOR" = "dependabot[bot]" ]; then
-            echo "::error::Dependabot opened this pull request against main from '$HEAD_REF'."
-            echo "::error::Dependency updates belong on dev, pooled into a single pull request."
-            echo "::error::Check target-branch in .github/dependabot.yml on the DEFAULT branch,"
-            echo "::error::and confirm Dependabot security updates are still disabled in settings"
-            echo "::error::(those ignore target-branch and always aim at the default branch)."
-            exit 1
-          fi
-
-          echo "::error::This pull request merges '$HEAD_REPO:$HEAD_REF' into main. Only dev may do that."
-          echo "::error::main is what a clinic installs, and dev is where the gate runs against"
-          echo "::error::the integrated tree. Retarget this pull request at dev; it reaches main"
-          echo "::error::with the next promotion (see RELEASING.md)."
-          exit 1
+        run: ci promotion source
 
   # A promotion carries dev into main. It is only a promotion if main has
-  # nothing of its own to lose: a change made on main alone was never built or
-  # tested together with dev, and it would also be missing from dev afterwards,
-  # so the next promotion would quietly disagree with the release before it.
-  #
-  # Counting commits cannot answer this. Every promotion is a merge commit, so
-  # main always has commits dev lacks. The question is about content: merge the
-  # two and see whether the result is anything other than dev. If it is, main
-  # holds a change dev does not, and the remedy is to bring it into dev first.
+  # nothing of its own to lose. If it has, the remedy is to bring it into dev
+  # first.
   promotion-drift:
     name: Promotion drift
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read # read both branches to compare them
     steps:
@@ -113,24 +72,11 @@ jobs:
           fetch-depth: 0 # the comparison needs the history both branches share
           persist-credentials: false # this job reads the tree and nothing else
 
+      - name: Install ci
+        uses: ./.github/actions/ci
+
       - name: Refuse a promotion while main holds changes its source lacks
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-
-          if ! merged=$(git merge-tree --write-tree "$HEAD_SHA" "$BASE_SHA"); then
-            echo "::error::main and the source branch change the same lines in different ways."
-            echo "::error::Merge main into dev in a pull request, resolve it there, then promote."
-            exit 1
-          fi
-
-          if [ "$merged" != "$(git rev-parse "${HEAD_SHA}^{tree}")" ]; then
-            echo "::error::main holds changes the source branch does not have:"
-            git diff --stat "$HEAD_SHA" "$merged"
-            echo "::error::Bring them into dev with a pull request, then promote (see RELEASING.md)."
-            exit 1
-          fi
-
-          echo "main has nothing the source branch lacks."
+        run: ci promotion drift

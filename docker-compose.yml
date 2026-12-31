@@ -1,17 +1,18 @@
 # openrunic, self-hosted.
 #
-#   pnpm setup:selfhost
-#   docker compose up --build
+#   cargo ops setup
 #
-# That is the whole install. The first command writes a .env with generated
-# secrets, and it is not optional: SESSION_COOKIE_SECRET is the one value below
-# with no default, because a web container started without it serves a sign-in
-# page that answers 503. The second builds three images, starts Postgres,
-# applies every migration, seeds a demo practice, and serves the application.
+# That is the whole install. It writes a .env with generated secrets, and that is
+# not optional: the key of the session cookie and both passwords of the database
+# have no default below, and nothing starts without them.
+# Then it builds three images, starts Postgres, applies every migration, seeds a
+# demo practice, and serves the application. Building them takes some minutes the
+# first time, because every package is compiled. From then on
+# `docker compose up --detach` starts it again.
 #
-# Nothing else needs editing first. Those defaults are for an evaluation on a
-# machine you control. Before this is reachable from any network, replace them
-# and read docs/self-hosting.md.
+# Nothing else needs editing first. The defaults of the other settings are for an
+# evaluation on a machine you control. Before this is reachable from any network,
+# read docs/self-hosting.md.
 #
 # Nothing here publishes the database port. Postgres is reachable only from the
 # other containers on this network, and the backup and restore tooling works
@@ -38,7 +39,10 @@ services:
       - no-new-privileges:true
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-openrunic}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-openrunic-evaluation-only}
+      # Required, with no default. One in this file would be a password that
+      # everybody can read; `cargo ops setup` writes a generated one into .env on
+      # a first run.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required, and has no default. `cargo ops setup` writes it into .env, or says what belongs there.}
       POSTGRES_DB: ${POSTGRES_DB:-openrunic}
       # The role the API connects as, created by the init script mounted below.
       # It is NOT this container's POSTGRES_USER, and that is the whole point:
@@ -46,12 +50,10 @@ services:
       # bypasses every row-level security policy silently. An API pointed at it
       # works perfectly and proves nothing.
       #
-      # Required, with no default, unlike POSTGRES_PASSWORD above. This role is
-      # the one that touches patient rows, so a published default would be a
-      # credential this repository ships; `pnpm setup:selfhost` writes a
-      # generated one into .env on a first run.
-      OPENRUNIC_DB_APP_USER: ${OPENRUNIC_DB_APP_USER:?required, and has no default. Run `pnpm setup:selfhost` to write a .env.}
-      OPENRUNIC_DB_APP_PASSWORD: ${OPENRUNIC_DB_APP_PASSWORD:?required, and has no default. Run `pnpm setup:selfhost` to write a .env with a generated one.}
+      # Both are required as well, for the same reason: this is the role that
+      # touches patient rows.
+      OPENRUNIC_DB_APP_USER: ${OPENRUNIC_DB_APP_USER:?required, and has no default. Run `cargo ops setup` to write a .env.}
+      OPENRUNIC_DB_APP_PASSWORD: ${OPENRUNIC_DB_APP_PASSWORD:?required, and has no default. `cargo ops setup` writes it into .env, or says what belongs there.}
       # Data checksums cost a few percent of throughput and are the difference
       # between silent bit rot and an error naming the corrupt page. They can
       # only be chosen at initdb time, which means now or never.
@@ -69,7 +71,14 @@ services:
       # `pg_isready` alone answers true while the server is still in its initdb
       # bootstrap and about to restart, so the check names the real database and
       # the real user. start_period covers first boot, when initdb runs.
-      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-openrunic} -d ${POSTGRES_DB:-openrunic}']
+      test: [
+        'CMD',
+        'pg_isready',
+        '-U',
+        '${POSTGRES_USER:-openrunic}',
+        '-d',
+        '${POSTGRES_DB:-openrunic}',
+      ]
       interval: 5s
       timeout: 5s
       retries: 20
@@ -94,7 +103,7 @@ services:
   migrate:
     build:
       context: .
-      dockerfile: apps/api/Dockerfile
+      dockerfile: crates/api/Dockerfile
       target: migrate
     image: openrunic-migrate:${OPENRUNIC_IMAGE_TAG:-local}
     restart: 'no'
@@ -110,11 +119,18 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-openrunic}:${POSTGRES_PASSWORD:-openrunic-evaluation-only}@postgres:5432/${POSTGRES_DB:-openrunic}?schema=public
-      DIRECT_URL: postgresql://${POSTGRES_USER:-openrunic}:${POSTGRES_PASSWORD:-openrunic-evaluation-only}@postgres:5432/${POSTGRES_DB:-openrunic}?schema=public
+      DATABASE_URL: postgresql://${POSTGRES_USER:-openrunic}:${POSTGRES_PASSWORD:?required, and has no default. `cargo ops setup` writes it into .env, or says what belongs there.}@postgres:5432/${POSTGRES_DB:-openrunic}?schema=public
+      DIRECT_URL: postgresql://${POSTGRES_USER:-openrunic}:${POSTGRES_PASSWORD:?required, and has no default. `cargo ops setup` writes it into .env, or says what belongs there.}@postgres:5432/${POSTGRES_DB:-openrunic}?schema=public
+      # The role the API connects as, which gets its rights here. When it does
+      # not exist, the log of this container ends with how to make it.
+      OPENRUNIC_DB_APP_USER: ${OPENRUNIC_DB_APP_USER:?required, and has no default. Run `cargo ops setup` to write a .env.}
       # if-empty seeds a demo practice into a database with no organisations and
       # does nothing otherwise. `never` turns it off for a real clinic.
       OPENRUNIC_SEED: ${OPENRUNIC_SEED:-if-empty}
+      # With `production` in .env, a first start stops until the line above says
+      # `never`, so no clinic gets invented patients because nobody thought of
+      # it. Blank is somebody who tries openrunic, and gets the demo practice.
+      OPENRUNIC_ENV: ${OPENRUNIC_ENV:-}
     deploy:
       resources:
         limits:
@@ -126,10 +142,13 @@ services:
   api:
     build:
       context: .
-      dockerfile: apps/api/Dockerfile
+      dockerfile: crates/api/Dockerfile
       target: runtime
     image: openrunic-api:${OPENRUNIC_IMAGE_TAG:-local}
     restart: unless-stopped
+    # A request that has begun may take 30 seconds to end when this is stopped, and
+    # Docker ends everything after ten unless it is told otherwise.
+    stop_grace_period: 40s
     # Same identity the image already sets. Repeating it is not redundancy: a
     # compose file that says nothing about `user` runs as whatever the image
     # happens to default to, so an image rebuilt without its USER line would
@@ -144,7 +163,9 @@ services:
       migrate:
         condition: service_completed_successfully
     environment:
-      NODE_ENV: production
+      # OPENRUNIC_ENV is not set here, and neither is it on the web container.
+      # Both then behave as they have to in a practice. `development` is for a
+      # checkout on somebody's desk.
       PORT: 4000
       # The APPLICATION role, not the owner. Row-level security is the last line
       # of tenant isolation here and a superuser bypasses every policy: pointed
@@ -155,10 +176,11 @@ services:
       #
       # `migrate` above keeps the owner, because it creates tables and grants
       # this role its privileges, and this role deliberately cannot do either.
-      DATABASE_URL: postgresql://${OPENRUNIC_DB_APP_USER:?required, and has no default. Run `pnpm setup:selfhost` to write a .env.}:${OPENRUNIC_DB_APP_PASSWORD:?required, and has no default. Run `pnpm setup:selfhost` to write a .env with a generated one.}@postgres:5432/${POSTGRES_DB:-openrunic}?schema=public
-      # There is no identity provider yet. This mode maps a handful of public
-      # demo tokens to demo users and prints a warning saying so on every boot.
-      # See docs/self-hosting.md before pointing anything real at this.
+      DATABASE_URL: postgresql://${OPENRUNIC_DB_APP_USER:?required, and has no default. Run `cargo ops setup` to write a .env.}:${OPENRUNIC_DB_APP_PASSWORD:?required, and has no default. `cargo ops setup` writes it into .env, or says what belongs there.}@postgres:5432/${POSTGRES_DB:-openrunic}?schema=public
+      # Without the identity provider that is named below, this takes a handful of
+      # public demo tokens for the people of the demo practice, and prints a
+      # warning saying so on every boot. See docs/self-hosting.md before pointing
+      # anything real at this.
       OPENRUNIC_AUTH_MODE: ${OPENRUNIC_AUTH_MODE:-demo-tokens}
       # The canonical base the Questionnaires this deployment publishes claim.
       # Passed through rather than left out: unset in the container, a published
@@ -173,10 +195,9 @@ services:
       # setting as unset rather than as a malformed URL.
       OPENRUNIC_FHIR_BASE_URL: ${OPENRUNIC_FHIR_BASE_URL:-}
       # The web addresses whose pages may call this API from a browser, comma
-      # separated. The web application runs in the browser and calls the API
-      # directly, so this has to name the address staff type to reach it. The
-      # default matches the web port published below; a stack served under a
-      # real hostname sets it in .env, for example https://emr.example.org.
+      # separated. The staff application does not need to be here: its server
+      # asks this API, and not the browser. It is for an application of your own.
+      # The default matches the web port published below.
       OPENRUNIC_ALLOWED_ORIGINS: ${OPENRUNIC_ALLOWED_ORIGINS:-http://localhost:${WEB_PORT:-3000}}
       # The identity provider, and the reason all six are named here.
       #
@@ -191,11 +212,10 @@ services:
       #
       # `:-` on all of them, never `:?`. The first three are required as a group
       # and refused half-set; the last two are an optional pair that also
-      # requires the group. Both rules live in `apps/api/src/env.ts` and both
-      # need "absent" to be expressible, which `:?` would take away. A key left
-      # blank in .env arrives as an empty string and the schema reads that as
-      # absent, so an unconfigured stack behaves exactly as it did before this
-      # block existed.
+      # requires the group. Both rules live in `crates/api-core/src/settings.rs`
+      # and both need "absent" to be expressible, which `:?` would take away. A
+      # key left blank in .env arrives as an empty string, and that is read as
+      # absent.
       OIDC_ISSUER: ${OIDC_ISSUER:-}
       OIDC_AUDIENCE: ${OIDC_AUDIENCE:-}
       OIDC_JWKS_URI: ${OIDC_JWKS_URI:-}
@@ -204,6 +224,26 @@ services:
       # publishes a launch a third-party SMART app can use.
       OIDC_AUTHORIZATION_ENDPOINT: ${OIDC_AUTHORIZATION_ENDPOINT:-}
       OIDC_TOKEN_ENDPOINT: ${OIDC_TOKEN_ENDPOINT:-}
+      # An assistant for the staff and for patients. There is none until the first
+      # two of these are set, and docs/self-hosting.md says what each is for. They
+      # are named here for the same reason as the six above.
+      OPENRUNIC_AGENT_BASE_URL: ${OPENRUNIC_AGENT_BASE_URL:-}
+      OPENRUNIC_AGENT_MODEL: ${OPENRUNIC_AGENT_MODEL:-}
+      OPENRUNIC_AGENT_API_KEY: ${OPENRUNIC_AGENT_API_KEY:-}
+      OPENRUNIC_AGENT_PROVIDER: ${OPENRUNIC_AGENT_PROVIDER:-}
+      OPENRUNIC_AGENT_APPROVAL_SECRET: ${OPENRUNIC_AGENT_APPROVAL_SECRET:-}
+      OPENRUNIC_AGENT_API_BASE_URL: ${OPENRUNIC_AGENT_API_BASE_URL:-}
+      OPENRUNIC_AGENT_PHI_EGRESS: ${OPENRUNIC_AGENT_PHI_EGRESS:-}
+      OPENRUNIC_AGENT_PHI_EGRESS_AGREEMENT: ${OPENRUNIC_AGENT_PHI_EGRESS_AGREEMENT:-}
+      OPENRUNIC_AGENT_PHI_EGRESS_RESPONSIBLE_PARTY: ${OPENRUNIC_AGENT_PHI_EGRESS_RESPONSIBLE_PARTY:-}
+      OPENRUNIC_AGENT_INPUT_PRICE_CENTS: ${OPENRUNIC_AGENT_INPUT_PRICE_CENTS:-}
+      OPENRUNIC_AGENT_OUTPUT_PRICE_CENTS: ${OPENRUNIC_AGENT_OUTPUT_PRICE_CENTS:-}
+      OPENRUNIC_AGENT_DAILY_BUDGET_CENTS: ${OPENRUNIC_AGENT_DAILY_BUDGET_CENTS:-}
+      OPENRUNIC_AGENT_MONTHLY_BUDGET_CENTS: ${OPENRUNIC_AGENT_MONTHLY_BUDGET_CENTS:-}
+      OPENRUNIC_AGENT_FALLBACK_BASE_URL: ${OPENRUNIC_AGENT_FALLBACK_BASE_URL:-}
+      OPENRUNIC_AGENT_FALLBACK_MODEL: ${OPENRUNIC_AGENT_FALLBACK_MODEL:-}
+      OPENRUNIC_AGENT_FALLBACK_API_KEY: ${OPENRUNIC_AGENT_FALLBACK_API_KEY:-}
+      OPENRUNIC_AGENT_FALLBACK_PHI_EGRESS: ${OPENRUNIC_AGENT_FALLBACK_PHI_EGRESS:-}
     ports:
       - '${API_PORT:-4000}:4000'
     deploy:
@@ -220,23 +260,12 @@ services:
   web:
     build:
       context: .
-      dockerfile: apps/web/Dockerfile
-      args:
-        # Next.js inlines NEXT_PUBLIC_* at build time, so these are build
-        # arguments and not runtime environment. Changing either one means
-        # rebuilding the image, which is why they are named here rather than
-        # quietly set in the environment block below.
-        NEXT_PUBLIC_API_MODE: ${NEXT_PUBLIC_API_MODE:-live}
-        # The browser resolves this, not the container, so it is the address the
-        # operator reaches the API on - never the compose service name.
-        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:4000}
-        # Hosted voice (text-to-speech) configuration. All three must be set
-        # together; an incomplete configuration is ignored.
-        NEXT_PUBLIC_HOSTED_VOICE_ENDPOINT: ${NEXT_PUBLIC_HOSTED_VOICE_ENDPOINT:-}
-        NEXT_PUBLIC_HOSTED_VOICE_AGREEMENT: ${NEXT_PUBLIC_HOSTED_VOICE_AGREEMENT:-}
-        NEXT_PUBLIC_HOSTED_VOICE_LANGUAGES: ${NEXT_PUBLIC_HOSTED_VOICE_LANGUAGES:-}
+      dockerfile: crates/web/Dockerfile
     image: openrunic-web:${OPENRUNIC_IMAGE_TAG:-local}
     restart: unless-stopped
+    # A request that has begun may take 30 seconds to end when this is stopped, and
+    # Docker ends everything after ten unless it is told otherwise.
+    stop_grace_period: 40s
     # Same identity the image already sets. Repeating it is not redundancy: a
     # compose file that says nothing about `user` runs as whatever the image
     # happens to default to, so an image rebuilt without its USER line would
@@ -249,37 +278,29 @@ services:
       api:
         condition: service_healthy
     environment:
-      NODE_ENV: production
       PORT: 3000
       HOSTNAME: 0.0.0.0
       # The key this deployment seals its session cookie with. `:?` and not
-      # `:-`, because there is no safe default: NODE_ENV is production here, and
-      # in production the code will not fall back to the development key that is
-      # printed in its own source, so a stack brought up without this value
-      # builds, starts, reports healthy, and answers 503 to every sign-in. A
-      # deployment that refuses to start is a five-minute problem; one that
-      # starts and rejects everybody is an afternoon of reading logs.
-      SESSION_COOKIE_SECRET: ${SESSION_COOKIE_SECRET:?required, and has no default. Run `pnpm setup:selfhost` to write a .env with a generated one.}
-      # Server-side only, and deliberately not the browser's address: the
-      # health route runs inside the network and reaches the API by service
-      # name, which is what keeps the probe free of CORS.
+      # `:-`, because there is no safe default, and the server does not start
+      # without one. This way the reason is on the screen of whoever starts the
+      # stack, and not only in the log of a container that keeps restarting.
+      SESSION_COOKIE_SECRET: ${SESSION_COOKIE_SECRET:?required, and has no default. Run `cargo ops setup` to write a .env with a generated one.}
+      # Every page asks the API from this container, by the name of its service.
+      # A browser never does, so nobody has to be told the address of the API.
       OPENRUNIC_API_INTERNAL_URL: http://api:4000
-      # Hosted voice (text-to-speech) runtime configuration. Used as fallback
-      # for the NEXT_PUBLIC_ build args when the image is rebuilt with new
-      # values. Both forms are accepted by the app.
+      # `true` makes this a demonstration, where anybody who opens it can sign in
+      # as somebody of the demo practice. See docs/demo.md.
+      OPENRUNIC_DEMO_MODE: ${OPENRUNIC_DEMO_MODE:-}
+      # Hosted voice (text-to-speech). The endpoint and the agreement have to be
+      # set together, or no hosted voice is used.
       OPENRUNIC_HOSTED_VOICE_ENDPOINT: ${OPENRUNIC_HOSTED_VOICE_ENDPOINT:-}
       OPENRUNIC_HOSTED_VOICE_AGREEMENT: ${OPENRUNIC_HOSTED_VOICE_AGREEMENT:-}
       OPENRUNIC_HOSTED_VOICE_LANGUAGES: ${OPENRUNIC_HOSTED_VOICE_LANGUAGES:-}
       # The sign-in flow, for the same reason the API block above names its own
-      # copies. `oidcWebConfig` reads these from the process and returns null -
-      # meaning "stay on the demo path" - the moment issuer, client id or
-      # redirect URI is missing. A deployment that had configured its provider
-      # and never reached this service got exactly that, silently, behind a page
-      # that still rendered a working-looking sign-in button.
-      #
-      # Runtime rather than build arguments: none of them is NEXT_PUBLIC_, so
-      # they are read server-side per request and changing one needs a restart
-      # and not a rebuild.
+      # copies. When the issuer, the client id or the redirect URI is missing, or
+      # the issuer does not begin with https://, there is no sign-in server, and
+      # the log of this container says why. Changing one needs a restart and not a
+      # rebuild.
       #
       # OIDC_ISSUER is deliberately the same value the API verifies against. A
       # deployment whose front door and whose token check disagree about the
@@ -302,21 +323,20 @@ services:
         reservations:
           memory: ${WEB_MEMORY_RESERVATION:-256m}
 
-# compose-guard reports three low-severity findings this file does not act on,
-# recorded here rather than left to look like an oversight:
+# `cargo xtask compose` reports two things of low severity that this file does
+# not act on, recorded here rather than left to look like an oversight:
 #
 #   no-healthcheck on api and web - both images carry a HEALTHCHECK instruction,
 #   which a container inherits. `depends_on: api: condition: service_healthy`
-#   below only works because of it, so the healthcheck demonstrably exists; the
-#   guard reads the compose file alone and cannot see it. On migrate the finding
+#   above only works because of it, so the healthcheck demonstrably exists; the
+#   check reads the compose file alone and cannot see it. On migrate the finding
 #   is not applicable: it runs to completion and exits.
 #
 #   writable-root-filesystem on all four - `read_only: true` needs a tmpfs for
 #   every path the process still writes, and getting that list wrong turns a
 #   hardening measure into a stack that will not boot. Postgres needs its socket
-#   directory, and Next.js writes its cache at runtime. Revisit as a change of
-#   its own, with the clinical-day drill as the proof it still starts, rather
-#   than folded into a pull request about something else.
+#   directory. Revisit as a change of its own, with a start of the whole stack as
+#   the proof, rather than folded into a pull request about something else.
 
 volumes:
   pgdata:

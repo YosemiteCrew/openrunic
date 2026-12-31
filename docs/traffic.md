@@ -25,8 +25,8 @@ days into that map. A date that is already present is **overwritten, not increme
 snapshot is at worst identical and at best more complete, because GitHub is still counting the
 current day at the moment the earlier snapshot is taken.
 
-`.github/scripts/fold-traffic.mjs` is where that happens, and it is the only place the arithmetic
-lives.
+`cargo xtask fold-traffic` (`crates/xtask/src/fold_traffic.rs`) is where that happens, and it is the
+only place the arithmetic lives.
 
 ## What the numbers mean
 
@@ -48,7 +48,7 @@ Everything is written to the **`traffic-data`** branch:
 ```text
 history/clones.json    date -> { count, uniques }
 history/views.json     date -> { count, uniques }
-badges/*.json          shields.io endpoint payloads the README points at
+badges/*.json          shields.io endpoint payloads; the README has no badge of them on purpose
 README.md              a generated summary table
 ```
 
@@ -72,6 +72,6 @@ project. It is also outside both rulesets, which is the point: the job never pus
   morning for a secret nobody has created yet is how a repository learns to ignore a red run. Once
   the secret exists, any failure after that point is real and does go red.
 - **This job lied for its entire life before 0.1.0.** The two window fetches were shell assignments
-  prefixed to the `node` command, so `set -e` tested node's status and not `gh`'s. Every 403
+  prefixed to another command, so `set -e` tested the status of that one and not `gh`'s. Every 403
   produced an empty window, a fold that wrote nothing, and a green tick. If you are reading this
   history, it starts from the day the secret was first set, not from the day the repository opened.

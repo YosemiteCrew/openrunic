@@ -1,0 +1,41 @@
+[package]
+name = "openrunic-web"
+description = "The app for the staff: its frame, signing in, and the screens of every area."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+axum = { version = "0.8", default-features = false }
+maud = "0.28"
+openrunic-api-core.workspace = true
+openrunic-api-patients.workspace = true
+openrunic-app-core.workspace = true
+openrunic-client.workspace = true
+openrunic-i18n.workspace = true
+openrunic-ui.workspace = true
+openrunic-web-admin.workspace = true
+openrunic-web-assistant.workspace = true
+openrunic-web-chart.workspace = true
+openrunic-web-claims.workspace = true
+openrunic-web-encounter.workspace = true
+openrunic-web-front-desk.workspace = true
+openrunic-web-payments.workspace = true
+openrunic-web-public.workspace = true
+openrunic-web-reports.workspace = true
+openrunic-web-worklists.workspace = true
+serde.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+openrunic-api = { workspace = true, features = ["testing"] }
+openrunic-app-core = { workspace = true, features = ["testing"] }
+openrunic-database.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

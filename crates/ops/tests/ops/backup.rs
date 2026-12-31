@@ -863,7 +863,10 @@ fn a_database_that_is_gone_comes_back_under_its_name() {
     let said = installation.run(&["restore", "--yes"]).succeeded();
 
     // There is nothing to say about one that was replaced.
-    let expected = format!("  into database {}\n\n  restored 9 rows in", database.0);
+    let expected = format!(
+        "  into database {}\n{BUILT}\n  restored 9 rows in",
+        database.0
+    );
     assert!(said.contains(&expected), "{said}");
     assert_eq!(contents(&database), before);
     assert_eq!(database.replaced(), [""; 0]);
@@ -894,7 +897,7 @@ fn a_restore_that_cannot_take_the_place_of_the_live_database_leaves_it_in_use() 
     assert_eq!(contents(&database), before);
     assert_eq!(database.replaced(), [""; 0]);
     assert_eq!(database.beside("restored"), [""; 0]);
-    assert_eq!(installation.started(), [""; 0]);
+    assert_eq!(installation.started(), GRANT[..1]);
 }
 
 #[test]

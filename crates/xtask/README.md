@@ -21,10 +21,10 @@ Each task is a function in the library with a line in `TASKS`. To add one, write
 | `forbidden-terms selftest --min-corpus <n>` | two secrets: a list of names, and lines that it has to catch            | a list that misses one of them, or catches too much             |
 | `forbidden-terms scan --dir <directory>`    | what a pull request brings in, one file for each surface                | a name on the list, and a commit that credits an assistant      |
 | `format [--check] [<file>...]`              | every Markdown, YAML, JSON and CSS file, or the named ones              | nothing. It lays them out, or with `--check` says which are not |
-| `css [<file>...]`                           | every stylesheet, or the named ones                                     | what a browser would drop, and a colour that is no token        |
+| `css [<file>...]`                           | every stylesheet, or the named ones                                     | what a browser drops, a raw colour, an exception nothing needs  |
 | `empty-files`                               | the last commit                                                         | a file with nothing in it                                       |
 | `version-claims`                            | the documents GitHub serves from the default branch, as they are staged | one that names a version                                        |
-| `exceptions [--today=YYYY-MM-DD]`           | the lists of accepted findings, and the markers in the code             | one without a date, or whose date has passed                    |
+| `exceptions [--today=YYYY-MM-DD]`           | `.grype.yaml`, `.trivyignore`, `deny.toml`, and every tracked text file | an undated or overdue entry, and a line that mutes a scanner    |
 
 - **What could not be read is not clean.** A document that was renamed, a secret that was cut short, an entry that is
   written in a way the check does not know: each is refused, and none is passed over.
@@ -50,14 +50,22 @@ Each task is a function in the library with a line in `TASKS`. To add one, write
   editor. A file that a program writes is left to that program.
 - **`css` knows what each property takes.** That is in `css/language.txt`, and a property or a word that browsers have
   since learned is one line in there. Its head says how to read it.
-- **A colour is written down in a custom property and nowhere else.** The token files consist of those. So anything that
-  is drawn has its colour from a token, and a new colour is a new token.
+- **A colour is written down in a custom property and nowhere else**, be it in hex digits or with a function such as
+  `rgb()`. The token files consist of those, so a new colour is a new token. A name such as `red` is refused even there. A
+  function may stand anywhere when it takes its colour from a `var()`, as in `rgb(from var(--ink) r g b / 50%)`. So may
+  `currentColor`, `transparent` and the colours of the system. A picture that is written out in an address can have a
+  colour in it that is not found.
 - **An exception in a stylesheet is for the next line**, and reads `/* css-allow-next-line <rule> -- <reason> */`, with
-  commas between several rules. Any other comment that tries to switch a rule off is a finding itself. So is one for
-  Stylelint, which many people know and which does nothing here.
+  commas between several rules. The reason has at least one word. Any other comment that tries to switch a rule off is a
+  finding itself. So is one for Stylelint, which many people know and which does nothing here, and one for a rule that
+  nothing on that line goes against, as when its name is misspelt.
 - **An accepted finding is current until its day is over.** The comment above it gives a reason, an owner and
-  `Re-review by: YYYY-MM-DD`, and speaks for the entries right below it as long as nothing else is between them. A scanner
-  that brings a list of its own gets an entry in `SOURCES`.
+  `Re-review by: YYYY-MM-DD`, and speaks for the entries right below it as long as nothing else is between them. Only the
+  date is checked. A scanner that brings a list of its own gets an entry in `SOURCES`.
+- **What a scanner accepts is on its list, and not beside the finding.** The words in `LOOK_AWAY` mute a scanner, and each
+  is refused in every text file, because nobody would come across it again. A document can name one in backticks, on a line
+  that has no `#`, `//`, `--` or `/*` before it. `nosec` is another matter. In Rust code it is an entry, with its date in
+  the comment above it.
 
 ## The tasks that ask a service or make something
 
@@ -77,9 +85,11 @@ Each task is a function in the library with a line in `TASKS`. To add one, write
   and the configuration file of whoever runs it is left out.
 - **Files are read as Git has them** by `advisories`, through `blobs.rs`. A file that is only lying in the folder says
   nothing about the repository.
-- **`compose` reads the files itself**, with `yaml.rs`, and takes what a service takes over from another as Docker Compose
-  does. What YAML can say and nobody here needs is refused, so that the check never judges something else than Docker
-  starts.
+- **`compose` reads the files itself**, with `yaml.rs`, as Docker Compose does when nobody has set a variable. It refuses
+  whatever it cannot be certain of: what YAML can say and nobody here needs, a setting that it does not know, and
+  `extends` and `include`, which bring in settings from somewhere else.
+  [docs/security-gates.md](../../docs/security-gates.md#infrastructure-misconfiguration) says what each rule finds, and
+  what none of them sees.
 - **`sonar-thresholds` asks which commit was analysed before it reads the numbers.** Sonar gives those of the last analysis
   there was. After a scan that came to nothing they would be the numbers of the commit before, and would pass. The
   numbers of a public project are public, so it needs no token and runs in a job without one.
@@ -151,14 +161,14 @@ A step calls a program and decides nothing. What there is to decide is in one of
 
 ## The gates as a whole
 
-| Task                    | Needs                                       | Holds                                                                                                                |
-| ----------------------- | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `verify`                | a Postgres, and what the tests start        | a change to every gate that needs no scanner, browser or internet                                                    |
-| `pipelines`             | nothing                                     | `verify` to what CI asks of every pull request, the workflows to each other, and every task to somebody who calls it |
-| `only-rust`             | nothing                                     | every file to a kind that is written down, and every step to calling programs that are on its list                   |
-| `coverage`              | the same Postgres, `cargo-llvm-cov`, Chrome | every crate by itself to 95% of its lines, functions and regions                                                     |
-| `migrations [<commit>]` | the history                                 | every migration that was merged to what it said, and has it applied                                                  |
-| `gallery`               | nothing                                     | every component of the design system to an example of it                                                             |
+| Task                    | Needs                                       | Holds                                                                                                                       |
+| ----------------------- | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `verify`                | a Postgres, and what the tests start        | a change to every gate that needs no scanner, browser or internet                                                           |
+| `pipelines`             | nothing                                     | `verify` to what CI asks of every pull request, the workflows to each other, and every task to somebody who calls it        |
+| `only-rust`             | nothing                                     | every file to a kind that is written down, and every step to calling programs that are on its list                          |
+| `coverage`              | the same Postgres, `cargo-llvm-cov`, Chrome | every crate by itself to 95% of its lines, functions and regions                                                            |
+| `migrations [<commit>]` | the history                                 | every migration that was merged to what it said, and every one there is to its line in the list of what a database is given |
+| `gallery`               | nothing                                     | every component of the design system to an example of it                                                                    |
 
 - **A gate of CI is in `verify`, or `verify` says why it is not.** `STEPS` and `LEFT_OUT` are the two lists, and what is on
   neither is refused by `pipelines`. That goes for a new task as well as for a command that a workflow gains. Another
@@ -182,6 +192,9 @@ A step calls a program and decides nothing. What there is to decide is in one of
   that hands the report over does not look into it.
 - **`migrations` goes by the name of a migration and by what it says**, and not by the folder it is in. It compares with the
   commit it is given, and by itself with where the branch left `origin/dev`.
+- **The list of what a database is given has one line for each migration**, exactly `migration!("<name>"),`, in
+  `crates/database/src/migrate.rs`. A name in a comment does not count. Apart from comments with `//`, anything else
+  between the first line of the list and its last is refused.
 
 ## How it is tested
 
@@ -190,5 +203,5 @@ argument, so a test gives the answers itself and none waits as long as the task 
 is tested with the finished program: against a server on the same machine (`server.rs`), or with a program of the test's
 own first on the path (`stand_in.rs`). The hooks are tried by committing and pushing in a repository that runs them.
 
-What `phi` and `secrets` look for may not stand in their own tests either. A value that would be taken for real has a `~`
-in it there, which is taken out before the check sees it.
+What `phi`, `secrets` and `exceptions` look for may not stand in their own tests either. A value that would be taken for
+real has a `~` in it there, which is taken out before the check sees it.

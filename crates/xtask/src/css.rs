@@ -16,6 +16,8 @@
 //! - longhands that could be one shorthand. Each of them can have its own reason in a comment
 //!   beside it.
 //!
+//! A colour in a picture that is written out in an address can be missed.
+//!
 //! The rules keep the names they have elsewhere, so that a finding can be looked up.
 
 mod language;
@@ -136,17 +138,38 @@ pub fn findings(language: &Language, css: &str) -> Vec<Finding> {
 
     let exceptions = check.exceptions();
     let found = std::mem::take(&mut check.found).into_iter();
-    let found = found.map(|(at, rule, message)| Finding {
-        line: line(css, at),
-        rule,
-        message,
+    let found: Vec<_> = found
+        .map(|(at, rule, message)| Finding {
+            line: line(css, at),
+            rule,
+            message,
+        })
+        .collect();
+    // No exception lifts what is wrong with another one.
+    let lifts = |exception: &Exception<'_>, finding: &Finding| {
+        (exception.line, exception.rule) == (finding.line, finding.rule)
+            && finding.rule != "exception"
+    };
+    // One that lifts nothing would do so for whatever is written there later, and nobody would hear of it.
+    let is_needed = |exception: &&Exception<'_>| found.iter().any(|it| lifts(exception, it));
+    let idle = exceptions.iter().filter(|exception| !is_needed(exception));
+    let idle = idle.map(|exception| Finding {
+        line: line(css, exception.at),
+        rule: "exception",
+        message: format!(
+            "nothing on the next line goes against `{}`: correct the name, or take this out",
+            exception.rule
+        ),
     });
-    let is_excepted = |finding: &Finding| exceptions.contains(&(finding.line, finding.rule));
+    let is_lifted = |finding: &&Finding| exceptions.iter().any(|it| lifts(it, finding));
     let errors = errors
         .iter()
         .map(|error| unreadable(css, error.span.start, &error.kind.to_string()));
     let found: BTreeSet<_> = found
-        .filter(|finding| !is_excepted(finding))
+        .iter()
+        .filter(|finding| !is_lifted(finding))
+        .cloned()
+        .chain(idle)
         .chain(errors)
         .collect();
     found.into_iter().collect()
@@ -184,6 +207,15 @@ struct Check<'c> {
     is_after_the_imports: bool,
     /// Where something is wrong, against which rule, and what.
     found: Vec<(usize, &'static str, String)>,
+}
+
+/// What a comment says about a rule that does not hold.
+struct Exception<'c> {
+    /// Where the comment stands.
+    at: usize,
+    /// The line that it is for.
+    line: usize,
+    rule: &'c str,
 }
 
 /// Where a statement stands.
@@ -790,19 +822,24 @@ impl<'c> Check<'c> {
         }
     }
 
-    /// The lines on which a rule does not hold, because somebody wrote down why.
-    fn exceptions(&mut self) -> BTreeSet<(usize, &'c str)> {
-        let mut exceptions = BTreeSet::new();
+    /// Where a rule does not hold, because somebody wrote down why.
+    fn exceptions(&mut self) -> Vec<Exception<'c>> {
+        let mut exceptions = Vec::new();
         for comment in self.comments.iter().filter(|comment| is_exception(comment)) {
+            let at = comment.span.start;
             let text = comment.content.trim().strip_prefix("css-allow-next-line ");
-            let Some((rules, _)) = text.and_then(|text| text.split_once(" -- ")) else {
+            let parts = text.and_then(|text| text.split_once(" -- "));
+            // A reason has a word in it. Any sign at all would otherwise be one.
+            let parts = parts.filter(|(_, reason)| reason.contains(char::is_alphabetic));
+            let Some((rules, _)) = parts else {
                 let why = "an exception is for the next line, and says for which rule and why: \
                            `css-allow-next-line <rule> -- <reason>`";
-                self.find(comment.span.start, "exception", why);
+                self.find(at, "exception", why);
                 continue;
             };
-            let next = line(self.css, comment.span.end) + 1;
-            exceptions.extend(rules.split(',').map(|rule| (next, rule.trim())));
+            let line = line(self.css, comment.span.end) + 1;
+            let rules = rules.split(',').map(str::trim);
+            exceptions.extend(rules.map(|rule| Exception { at, line, rule }));
         }
         exceptions
     }

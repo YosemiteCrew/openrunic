@@ -10,6 +10,16 @@ const LIST: &str = "crates/database/src/migrate.rs";
 const OLD: &str = "packages/database/prisma/migrations";
 const NEW: &str = "crates/database/migrations";
 
+/// The file with the list, as it is written in this repository, and these lines between its first and its last.
+fn list(lines: &str) -> String {
+    format!(
+        "pub(crate) const MIGRATIONS: &[(&str, &str)] = &[\n{lines}];\n\nconst LOCK: i64 = 1;\n"
+    )
+}
+
+/// The lines for the two migrations that were merged.
+const TWO: &str = "    migration!(\"1_init\"),\n    migration!(\"2_more\"),\n";
+
 /// A repository whose branch `merged` has two migrations.
 fn merged(folder: &str) -> Repository {
     let made = Repository::new()
@@ -21,7 +31,7 @@ fn merged(folder: &str) -> Repository {
             &format!("{folder}/2_more/migration.sql"),
             "CREATE TABLE b ();\n",
         )
-        .with(LIST, r#"["1_init", "2_more"]"#)
+        .with(LIST, list(TWO))
         .committed();
     git(made.path(), &["branch", "merged"]).unwrap();
     made
@@ -65,7 +75,7 @@ fn a_migration_can_be_added() {
     assert_eq!(check(&made), passed(2, 0));
     let made = made
         .with(&format!("{NEW}/3_last.sql"), "CREATE TABLE c ();\n")
-        .with(LIST, r#"["1_init", "2_more", "3_last"]"#);
+        .with(LIST, list(&format!("{TWO}    migration!(\"3_last\"),\n")));
     assert_eq!(check(&made), passed(2, 1));
 }
 
@@ -88,7 +98,7 @@ fn one_that_was_merged_cannot_be_edited_renamed_or_removed() {
             &format!("{NEW}/1_start/migration.sql"),
             "CREATE TABLE a ();\n",
         )
-        .with(LIST, r#"["1_start", "2_more"]"#);
+        .with(LIST, list(&TWO.replace("1_init", "1_start")));
     assert_eq!(check(&renamed), gone);
 }
 
@@ -152,12 +162,68 @@ fn a_migration_that_nothing_applies_is_found() {
             "migrations: no database is given these, because {LIST} does not name them:\n  3_last\n"
         )
     );
-    // A name that only begins like it does not count.
-    let longer = made.with(LIST, r#"["1_init", "2_more", "3_last_of_all"]"#);
-    assert_eq!(check(&longer), ran);
-    // Neither does one in a comment.
-    let comment = longer.with(LIST, "[\"1_init\", \"2_more\",\n    // \"3_last\",\n]");
-    assert_eq!(check(&comment), ran);
+    let mut made = made;
+    for lines in [
+        // A name that only begins like it does not count.
+        format!("{TWO}    migration!(\"3_last_of_all\"),\n"),
+        // Neither does one in a comment, however much it looks like an entry.
+        format!("{TWO}\n    // migration!(\"3_last\"),\n"),
+        format!("    // \"3_last\" comes after these.\n{TWO}"),
+    ] {
+        made = made.with(LIST, list(&lines));
+        assert_eq!(check(&made), ran, "{lines}");
+    }
+    // Nor does one that stands where no database looks.
+    let elsewhere = format!(
+        "{}const OLD: &[&str] = &[\n    \"3_last\",\n];\n",
+        list(TWO)
+    );
+    assert_eq!(check(&made.with(LIST, &elsewhere)), ran);
+}
+
+/// What is not an entry can take the ones around it off the list, and they would still look like entries.
+#[test]
+fn a_list_that_is_written_in_another_way_is_refused() {
+    let mut made = merged(NEW).with(&format!("{NEW}/3_last.sql"), "CREATE TABLE c ();\n");
+    let last = "    migration!(\"3_last\"),\n";
+    let refused = |why: &str| Ran {
+        code: Some(2),
+        out: String::new(),
+        err: format!("migrations could not run: {why}\n"),
+    };
+    for (lines, line) in [
+        (format!("{TWO}    /*\n{last}    */\n"), "/*"),
+        (format!("{TWO}    #[cfg(test)]\n{last}"), "#[cfg(test)]"),
+        (
+            TWO.replace("2_more\"),", "2_more\"), // \"3_last\""),
+            "migration!(\"2_more\"), // \"3_last\"",
+        ),
+        (
+            format!("{TWO}    /* migration!(\"3_last\"), */\n"),
+            "/* migration!(\"3_last\"), */",
+        ),
+        (
+            format!("{TWO}    (\"3_last\", \"\"),\n"),
+            "(\"3_last\", \"\"),",
+        ),
+    ] {
+        made = made.with(LIST, list(&lines));
+        let why = format!("cannot parse the list in {LIST} - {line}");
+        assert_eq!(check(&made), refused(&why), "{lines}");
+    }
+    // With two of them, nobody can tell which one counts, and neither with a comment that begins on the first line.
+    let begins = "const MIGRATIONS: &[(&str, &str)] = &[";
+    let why = format!("{LIST} has to have one list that begins with `{begins}`.");
+    let entries = format!("{TWO}{last}");
+    for lists in [
+        format!("/*\n{}*/\n{}", list(&entries), list(TWO)),
+        list(&entries).replace("&[\n", "&[ /*\n"),
+        "pub(crate) const MIGRATIONS: &[&str] = &[\"1_init\", \"2_more\", \"3_last\"];\n"
+            .to_owned(),
+    ] {
+        made = made.with(LIST, &lists);
+        assert_eq!(check(&made), refused(&why), "{lists}");
+    }
 }
 
 /// A workflow has no commit to name when a branch is new, and then its argument is empty.

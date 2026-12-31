@@ -21,7 +21,7 @@ today.
 | **Workflow security**                            | `workflow-audit.yml`    | Template injection, credential persistence, over-broad tokens   | `.github/zizmor.yml`                                 |
 | **Synthetic data only**                          | `phi-guard.yml`         | Real patient data reaching the repository                       | Allowlists in `crates/xtask/src/phi.rs`              |
 | **Release provenance**                           | `release-attest.yml`    | An operator installing an image nobody can trace                | Not applicable                                       |
-| **Exception expiry**                             | `exception-expiry.yml`  | An accepted finding outliving the reasoning that accepted it    | None, deliberately: it guards the others             |
+| **Exception expiry**                             | `exception-expiry.yml`  | An accepted finding outliving the reasoning that accepted it    | None, deliberately                                   |
 | **Aikido coverage**                              | `aikido-coverage.yml`   | The Aikido review declining to run and reporting nothing at all | `.github/aikido-plan.json` (see below)               |
 | PR governance                                    | `pr-governance.yml`     | Untitled or unscoped changes entering history                   | None                                                 |
 | Cited advisories                                 | `advisory-ids.yml`      | An exception that rests on an advisory nobody published         | Two examples, in `crates/xtask/src/advisories.rs`    |
@@ -121,7 +121,9 @@ pinned container images.
 A finding that is accepted goes into `.github/zizmor.yml`, with a reason and a revisit condition.
 There is none at the moment. So that the allowlist cannot quietly become a graveyard, the workflow
 also calls `cargo xtask workflow-audit`, which runs the audit a second time with `--no-config` and
-writes the unfiltered result onto the page of the run: suppressed findings stay visible on every run, they just do not fail the build.
+writes the result onto the page of the run: what that file accepts stays visible on every run, it just
+does not fail the build. The page would not show what a comment in a workflow accepts, and
+[`cargo xtask exceptions`](#exception-expiry) refuses such a comment.
 
 Run it locally:
 
@@ -148,9 +150,9 @@ real fixtures.
 
 ## Exception expiry
 
-Three of the gates above accept a finding rather than fixing it, through `.grype.yaml`,
-`.trivyignore` and `deny.toml`. Each of those files asks an entry for the same three things: a
-reason, an owner, and a date it must be looked at again. An exception without all three is a hole.
+Three lists of accepted findings are kept with dates: `.grype.yaml`, `.trivyignore` and `deny.toml`.
+Each of those files asks an entry for the same three things: a reason, an owner, and a date it must be
+looked at again. An exception without all three is a hole.
 
 The date was the part nothing checked. An accepted finding therefore stayed accepted forever: the
 comment said November, nobody was told when November arrived, and the exception outlived the
@@ -158,9 +160,9 @@ reasoning that justified it. That is the ordinary way a temporary suppression be
 it is worse than having no expiry field at all, because the field makes the process look rigorous
 while changing nothing.
 
-`exception-expiry.yml` runs `cargo xtask exceptions` over all three, and over the markers in the code
-that tell a scanner to look away, and fails once a date has passed. Five things about it are
-deliberate:
+`exception-expiry.yml` runs `cargo xtask exceptions` over all three, and fails once a date has passed.
+It also looks through every text file that Git tracks for a line that tells a scanner to look away. Six
+things about it are deliberate:
 
 - **A missing date fails too.** Requiring the field only where somebody remembered it would let the
   next entry skip it, which is the one outcome that makes the gate decorative.
@@ -173,11 +175,23 @@ deliberate:
   it could not do its job.
 - **An entry that cannot be read is an error, not a skip.** A suppression the scanner honours and this
   does not know of is an exception with no expiry, which is the state the gate exists to make
-  impossible.
-- **`deny.toml` is read only under `ignore` and `exceptions`.** Its list of allowed licences is a
-  policy and not an exception. Adjacent entries share the comment above them, because a run written
-  with nothing between them is one decision; a blank line or an intervening comment ends the run, so a
-  dated entry cannot vouch for an unrelated one below it.
+  impossible. So an entry has a line of its own, and nothing on a line of a list may go on in the next.
+- **`deny.toml` is read only under `ignore` and `exceptions`, and `.grype.yaml` only under `ignore`.**
+  Nobody is asked for a date for another setting. The list of allowed licences, for one, is a policy and
+  not an exception. Adjacent entries share the comment above them, because a run written with nothing
+  between them is one decision; a blank line or an intervening comment ends the run, so a dated entry
+  cannot vouch for an unrelated one below it.
+- **A word beside a finding does not accept it.** `trivy:ignore`, `tfsec:ignore`, `hadolint ignore`,
+  `hadolint global ignore`, `zizmor: ignore`, `gitleaks:allow`, `NOSONAR`, `nosemgrep`, `nosem`,
+  `codeql[`, `lgtm[`, `NOAIKIDO` and `NO-AIKIDO` are refused, whatever reason is given with them,
+  because no list has them and nobody would read them again. A document can name one in backticks, as
+  this one does, on a line that has no `#`, `//`, `--` or `/*` before it. `nosec` is looked for in Rust
+  code only. It may stand there, with a date in the comment above it, like an entry.
+
+It knows no other list and no other word. `.hadolint.yaml`, `.github/zizmor.yml`, `.gitleaks.toml` and
+the rest of [the places where an exception can be](quality-gates.md#where-each-gates-exceptions-live)
+have no dates that it reads. It asks an entry for the date alone. Whether the reason still holds, and
+who owns it, is for whoever reads it.
 
 An expiry is not an instruction to delete the entry. It is an instruction to re-read it: confirm the
 finding is still unreachable, check whether a fix has been published since, then either remove the

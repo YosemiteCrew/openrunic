@@ -1,4 +1,4 @@
-//! A migration that was merged stays as it is, and every migration is applied.
+//! A migration that was merged stays as it is, and every migration is on the list of what is applied.
 //!
 //! A database never runs a migration a second time. If one that was merged says something else later,
 //! only a new database gets to see it. The database of every practice stays as it was, with nothing to
@@ -21,6 +21,9 @@ pub(crate) const FOLDERS: [&str; 2] = [
 
 /// The file with the list of what a database is given. A migration that is not on it is applied to none.
 const LIST: &str = "crates/database/src/migrate.rs";
+
+/// The line that the list begins with.
+const BEGINS: &str = "const MIGRATIONS: &[(&str, &str)] = &[\n";
 
 /// The commit to compare with, which is `origin/dev` when none is named. A workflow that has none to
 /// name gives an empty argument.
@@ -86,16 +89,11 @@ pub fn run(root: &Path, arguments: &[String]) -> Result<(), Failure> {
             "{LIST} is not there, and it has the list of what a database is given."
         ));
     };
-    let is_given = |name: &str| {
-        let mut code = list
-            .lines()
-            .filter(|line| !line.trim_start().starts_with("//"));
-        code.any(|line| line.contains(&format!("\"{name}\"")))
-    };
+    let given = given(list)?;
     let forgotten: Vec<_> = here
         .iter()
         .map(|(name, _)| *name)
-        .filter(|name| !is_given(name))
+        .filter(|name| !given.contains(name))
         .collect();
     if !forgotten.is_empty() {
         return Err(Failure::Found(format!(
@@ -110,6 +108,31 @@ pub fn run(root: &Path, arguments: &[String]) -> Result<(), Failure> {
         here.iter().filter(|(name, _)| is_new(name)).count()
     );
     Ok(())
+}
+
+/// The names on the list of what a database is given.
+///
+/// Each has a line that is exactly `migration!("<name>"),`. Between them there can be empty lines and comments
+/// that begin with `//`. Anything else is refused, because it can make the lines around it count for nothing:
+/// a comment that goes over several of them, for instance, or a condition.
+fn given(list: &str) -> Result<Vec<&str>, Failure> {
+    let parts: Vec<_> = list.split(BEGINS).collect();
+    let [_, list] = parts[..] else {
+        return Err(Failure::CouldNotRun(format!(
+            "{LIST} has to have one list that begins with `{}`.",
+            BEGINS.trim_end()
+        )));
+    };
+    let lines = list.lines().map(str::trim).take_while(|line| *line != "];");
+    let entries = lines.filter(|line| !line.is_empty() && !line.starts_with("//"));
+    let names = entries.map(|line| {
+        let name = line.strip_prefix("migration!(\"");
+        let name = name.and_then(|name| name.strip_suffix("\"),"));
+        name.ok_or_else(|| {
+            Failure::CouldNotRun(format!("cannot parse the list in {LIST} - {line}"))
+        })
+    });
+    names.collect()
 }
 
 /// The name of every migration among these files, and what Git calls its contents.

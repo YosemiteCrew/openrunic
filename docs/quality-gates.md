@@ -80,7 +80,7 @@ The first column is the name of the check on the pull request. The jobs of `ci.y
 | `Synthetic data only`                                      | `phi-guard.yml`         | No file holds what looks like the details of a real person                                                                                                    | in `verify`                                                                                       |
 | `No named external product`                                | `forbidden-terms.yml`   | No change, message or description names a product on a private list                                                                                           | no                                                                                                |
 | `Cited advisories exist`                                   | `advisory-ids.yml`      | Every security advisory that a file names is a real one                                                                                                       | `cargo xtask advisories`                                                                          |
-| `Accepted findings are still current`                      | `exception-expiry.yml`  | Every accepted finding has a date by which it is looked at again, and the date has not passed                                                                 | in `verify`                                                                                       |
+| `Accepted findings are still current`                      | `exception-expiry.yml`  | Each exception in `.grype.yaml`, `.trivyignore` and `deny.toml` is dated and not overdue, and [no word](security-gates.md#exception-expiry) mutes a scanner   | in `verify`                                                                                       |
 | `Aikido reviewed this pull request`                        | `aikido-coverage.yml`   | The checks of Aikido ran. One that declines looks like one that passed                                                                                        | no                                                                                                |
 | `Validate PR title`, `Validate commit messages`            | `pr-governance.yml`     | The title and each commit read `type(scope): subject`                                                                                                         | the `commit-msg` hook                                                                             |
 | `Promotion source`, `Promotion drift`                      | `promotion-guard.yaml`  | Only `dev` is merged into `main`, and `main` has nothing that `dev` lacks                                                                                     | no                                                                                                |
@@ -290,13 +290,16 @@ condition.
 | Vulnerabilities (grype)        | `.grype.yaml`, for the source tree and for the images                    |
 | Dockerfiles and infrastructure | `.trivyignore` for Trivy, `.hadolint.yaml` for hadolint                  |
 | Workflow audit (zizmor)        | `.github/zizmor.yml`                                                     |
+| CodeQL                         | None in a file: a finding is dismissed in the Security tab               |
 | Secrets                        | `.gitleaks.toml`, `.gitguardian.yaml`, `crates/xtask/src/secrets.rs`     |
 | Synthetic data only            | `crates/xtask/src/phi.rs`                                                |
 | Aikido                         | `.github/aikido-plan.json`, see [security-gates.md](security-gates.md)   |
 
-`cargo xtask exceptions` reads `.grype.yaml`, `.trivyignore` and `deny.toml`, and looks through the code
-for the markers that a scanner obeys. It refuses an exception without a date, and fails once the date has
-passed.
+`cargo xtask exceptions` reads `.grype.yaml`, `.trivyignore` and `deny.toml`. It refuses an entry without
+a date, and fails once the date has passed. It does not read the others in this table. It also refuses a
+word in any text file that tells a scanner to look away, because that would be an exception in none of
+these places. [security-gates.md](security-gates.md#exception-expiry) has the words it knows, and the one
+that may stand in Rust code with a date.
 
 `.gitguardian.yaml` ignores **matches, never paths**. Path-ignoring a file means a real credential
 pasted there later goes unreported, and the file we would most be tempted to ignore is a test about

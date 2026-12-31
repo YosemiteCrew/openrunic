@@ -355,6 +355,29 @@ fn an_entry_that_cannot_be_read_is_refused_and_not_passed_over() {
             "ignore:\n\t- vulnerability: EXAMPLE-1\n",
             "2 - - vulnerability: EXAMPLE-1",
         ),
+        // Before the first key at the top, this is the top itself, only written further in.
+        (
+            ".grype.yaml",
+            " ignore:\n   - vulnerability: EXAMPLE-1\n",
+            "1 - ignore:",
+        ),
+        (
+            ".grype.yaml",
+            "- vulnerability: EXAMPLE-1\nignore: []\n",
+            "1 - - vulnerability: EXAMPLE-1",
+        ),
+        // A document can begin on the line of these, whatever comes before it.
+        (
+            ".grype.yaml",
+            "--- {ignore: [{vulnerability: EXAMPLE-1}]}\n",
+            "1 - --- {ignore: [{vulnerability: EXAMPLE-1}]}",
+        ),
+        (
+            ".grype.yaml",
+            "quiet: true\n--- {ignore: [{vulnerability: EXAMPLE-1}]}\n",
+            "2 - --- {ignore: [{vulnerability: EXAMPLE-1}]}",
+        ),
+        (".grype.yaml", "---\nignore: []\n", "1 - ---"),
         (".grype.yaml", "ignore : []\n", "1 - ignore : []"),
         (".grype.yaml", "ignore\n", "1 - ignore"),
         // The comment ends here for the scanner, and what comes next is an entry.
@@ -384,13 +407,89 @@ fn an_entry_that_cannot_be_read_is_refused_and_not_passed_over() {
             format!("cannot parse {file}:{line}")
         );
     }
+    let made = with(&[(".grype.yaml", " ignore:\n   - vulnerability: EXAMPLE-1\n")]);
+    let ran = xtask(made.path(), &["exceptions"], &[]);
+    let why = "exceptions could not run: cannot parse .grype.yaml:1 - ignore:\n";
+    assert_eq!((ran.code, ran.err.as_str()), (Some(2), why));
+}
+
+/// The scanner would be in the middle of it at the line that looks like the next key here, and would still
+/// go by what comes after that.
+#[test]
+fn a_value_that_goes_on_in_the_next_line_is_refused() {
+    let mut made = with(&[]);
+    let (mut said, mut expected) = (Vec::new(), Vec::new());
+    for (begins, ends) in [
+        ("\"Why.", "\""),
+        ("'Why.", "'"),
+        // The second one is a part of the text.
+        ("\"Why.\\\"", "\""),
+        ("'Why.''", "'"),
+        ("[why,", "]"),
+        ("{why: not,", "}"),
+        ("&name \"Why.", "\""),
+        ("!!str \"Why.", "\""),
+    ] {
+        for (entry, number) in [
+            (format!("- vulnerability: {begins}"), 2),
+            (
+                format!("- vulnerability: EXAMPLE-1\n    reason: {begins}"),
+                3,
+            ),
+        ] {
+            let after = format!("other: more\n    {ends}\n  - vulnerability: EXAMPLE-2\n");
+            made = made.with(".grype.yaml", format!("ignore:\n  {entry}\n{after}"));
+            said.push(checked(&made, "2026-01-01"));
+            let line = entry.lines().last().unwrap().trim();
+            let why = format!("cannot parse .grype.yaml:{number} - {line}");
+            expected.push(Err(Failure::CouldNotRun(why)));
+        }
+    }
+    assert_eq!(said, expected);
+}
+
+/// In a list of cargo-deny it would be the same, and there the end of another list can be missed as well.
+#[test]
+fn a_line_of_a_list_in_toml_is_one_entry_and_nothing_else() {
+    let mut made = with(&[]);
+    let (mut said, mut expected) = (Vec::new(), Vec::new());
+    for before in [
+        "ignore = [\n  { id = \"EXAMPLE-1\", reason = \"\"\"Why. },\n]\nother = [\n  \"\"\" },",
+        "ignore = [\n  { id = \"EXAMPLE-1\", reason = '''Why. },\n]\nother = [\n  \"''' },",
+        "other = [\n  \"a\"]\n\"ignore\" = [",
+        "other = [\n  \"a\" ] # \"\n\"ignore\" = [ # \"",
+        "other = [\n  { a = \"b\" } ]\n\"ignore\" = [",
+        "other = [\n  { a = \"b\" } ] # }\n\"ignore\" = [",
+        "other = [\n  \"\"\"\n]\nanother = [\n  \"\"\" ]\n\"ignore\" = [",
+    ] {
+        let deny = format!("[advisories]\n{before}\n  {{ id = \"EXAMPLE-2\" }},\n]\n");
+        made = made.with("deny.toml", deny);
+        said.push(checked(&made, "2026-01-01"));
+        let line = before.lines().nth(1).unwrap().trim();
+        let why = format!("cannot parse deny.toml:3 - {line}");
+        expected.push(Err(Failure::CouldNotRun(why)));
+    }
+    assert_eq!(said, expected);
+}
+
+/// Another setting can have a list too, and nothing on that is an exception.
+#[test]
+fn what_stands_under_another_key_is_no_entry() {
+    let grype = "quiet: true\nother:\n  - vulnerability: EXAMPLE-1\nignore:\n  \
+                 # Re-review by: 2027-01-01.\n  - vulnerability: EXAMPLE-2\nlast:\n- vulnerability: EXAMPLE-3\n";
+    let deny =
+        "[bans]\nskip = [\n  { crate = \"foo\", reason = \"It is \\\"old\\\".\" },\n  \"bar\"\n]\n";
+    assert_eq!(
+        entries(&[(".grype.yaml", grype), ("deny.toml", deny)]),
+        [".grype.yaml:6  EXAMPLE-2  2027-01-01"]
+    );
 }
 
 /// These are not written the way the files say that they should be, and a scanner goes by them too.
 #[test]
 fn an_entry_that_is_written_in_another_way_is_an_entry() {
-    let grype =
-        "Ignore:\n- vulnerability: EXAMPLE-1\n-   vulnerability:   EXAMPLE-2   # Why not.\n";
+    let grype = "Ignore:\n- vulnerability: EXAMPLE-1\n-   vulnerability:   EXAMPLE-2   # Why not.\n\
+                 - vulnerability: \"EXAMPLE-3\"\n  package:\n    version: '1.10'\n  reason: It isn't \"reached\".\n";
     let trivy = "  AVD-DS-0026\nAVD-DS-0002 exp:2027-01-01\r\nsome-secret-rule\n";
     let deny = "ignore = []\nexceptions = [\n{ crate = \"some-package\", allow = [\"MIT\"] }\n]\n";
     assert_eq!(
@@ -402,6 +501,7 @@ fn an_entry_that_is_written_in_another_way_is_an_entry() {
         [
             ".grype.yaml:2  EXAMPLE-1  undated",
             ".grype.yaml:3  EXAMPLE-2  undated",
+            ".grype.yaml:4  \"EXAMPLE-3\"  undated",
             ".trivyignore:1  AVD-DS-0026  undated",
             ".trivyignore:2  AVD-DS-0002  undated",
             ".trivyignore:3  some-secret-rule  undated",
@@ -513,6 +613,146 @@ fn a_marker_counts_only_in_code() {
     }
     // This is a film, and there is no text in it.
     assert_eq!(entries(&[("a.rs", &format!("\0{marked}"))]), [""; 0]);
+}
+
+/// What tells a scanner to look away, and what the report calls it. The `~` is taken out, and without it these
+/// would be refused here as well.
+fn words() -> [(String, String); 14] {
+    let words = [
+        ("tri~vy:ignore:AVD-DS-0026", "tri~vy:ignore"),
+        (
+            "tri~vy:exp:2030-01-01:ignore:AVD-DS-0026",
+            "tri~vy:exp:2030-01-01:ignore",
+        ),
+        ("tf~sec:ignore:AVD-DS-0026", "tf~sec:ignore"),
+        ("hado~lint ignore=DL3006", "hado~lint ignore"),
+        (
+            "hado~lint  global\tignore=DL3006",
+            "hado~lint  global\tignore",
+        ),
+        ("ziz~mor: ignore[unpinned-uses]", "ziz~mor: ignore"),
+        ("git~leaks:allow", "git~leaks:allow"),
+        ("NO~SONAR", "NO~SONAR"),
+        ("no~semgrep: a-rule", "no~semgrep"),
+        ("no~sem", "no~sem"),
+        ("code~ql[rust/a-rule]", "code~ql["),
+        ("lg~tm [rust/a-rule]", "lg~tm ["),
+        ("NO~AIKIDO", "NO~AIKIDO"),
+        ("NO~-AIKIDO", "NO~-AIKIDO"),
+    ];
+    words.map(|(word, name)| (word.replace('~', ""), name.replace('~', "")))
+}
+
+/// Every line that is refused in these files because it tells a scanner to look away, and as what.
+fn looks_away(files: &[(&str, &str)]) -> Vec<String> {
+    match checked(&with(files), "2020-01-01") {
+        Ok(()) => vec![],
+        Err(Failure::Found(report)) => {
+            let lines = report.lines().filter_map(|line| line.strip_prefix("  "));
+            lines.map(str::to_owned).collect()
+        }
+        Err(refused) => panic!("{files:?} is refused: {refused:?}"),
+    }
+}
+
+/// It would accept something without a date, and no list would have it.
+#[test]
+fn a_line_that_tells_a_scanner_to_look_away_is_refused_in_every_file() {
+    let words = words();
+    let lines = words.iter().map(|(word, _)| format!("a\n# {word}\n"));
+    let text: String = lines.collect();
+    // In the order that Git has them in.
+    let files = [
+        ".env.example",
+        ".github/workflows/a.yml",
+        "Dockerfile",
+        "a.css",
+        "a.rs",
+        "a.sql",
+        "docs/a.md",
+        "z.toml",
+    ];
+    let mut expected = Vec::new();
+    for path in files {
+        let names = words.iter().enumerate();
+        expected.extend(names.map(|(nth, (_, name))| format!("{path}:{}  {name}", 2 * nth + 2)));
+    }
+    let files = files.map(|path| (path, text.as_str()));
+    assert_eq!(looks_away(&files), expected);
+}
+
+/// A scanner goes by it with a reason in front as well, and some do outside of a comment.
+#[test]
+fn it_makes_no_difference_where_on_the_line_it_stands() {
+    let (mut text, mut expected) = (String::new(), Vec::new());
+    for (word, name) in words() {
+        for line in [
+            word.clone(),
+            format!("a = 1 {word}"),
+            format!("\"{word}\""),
+            format!("a();#{word}"),
+            format!("a(); // {word}"),
+            format!("a(); -- {word}"),
+            format!("a(); /*{word}*/"),
+            format!("a <!-- {word} -->"),
+            format!("a(); // Testina Patientsson has read it: {word}"),
+            // In a comment, the backticks make no difference to a scanner.
+            format!("a();# `{word}`"),
+            format!("a(); // `{word}`"),
+            format!("a(); -- `{word}`"),
+            format!("a(); /* A reason. `{word}` */"),
+        ] {
+            text += &format!("{line}\n");
+            expected.push(format!("a:{}  {name}", expected.len() + 1));
+        }
+        for (word, name) in [
+            (word.to_uppercase(), name.to_uppercase()),
+            (word.to_lowercase(), name.to_lowercase()),
+        ] {
+            text += &format!("{word}\n");
+            expected.push(format!("a:{}  {name}", expected.len() + 1));
+        }
+    }
+    assert_eq!(looks_away(&[("a", &text)]), expected);
+}
+
+/// Or nobody could write down that it is refused.
+#[test]
+fn a_document_may_name_it_in_backticks() {
+    let mut text = "hadolint finds nothing to ignore. Trivy: ignore the first line.\n\
+                    gitleaks allows a list. nosemantics. CodeQL (see [the list](a.md)).\n"
+        .to_owned();
+    for (word, _) in words() {
+        text += &format!("`{word}` is refused.\n| Dockerfiles | A list, and never `{word}` |\n");
+    }
+    assert_eq!(looks_away(&[("docs/a.md", &text)]), [""; 0]);
+}
+
+#[test]
+fn a_report_says_what_to_do_about_each_kind() {
+    let [(first, id), .., (second, other)] = words();
+    let file = format!("FROM a\n# {first} It only runs once.\n\n#{second}\n");
+    let look_away = format!(
+        "exception-expiry: 2 line(s) tell a scanner to look away\n\n  \
+         deploy/Dockerfile:2  {id}\n  deploy/Dockerfile:4  {other}\n\n\
+         Nobody is told when it is time to read such a line again, so none is accepted, whatever\n\
+         the reason. Correct what the scanner finds, or accept it where that is done for this\n\
+         scanner. docs/quality-gates.md has the list of those places.\n"
+    );
+    let made = with(&[("deploy/Dockerfile", &file)]);
+    let ran = xtask(made.path(), &["exceptions"], &[]);
+    assert_eq!((ran.code, ran.out.as_str()), (Some(1), ""));
+    assert_eq!(ran.err, look_away);
+
+    let made = made.with(".trivyignore", "AVD-DS-0002\n");
+    let ran = xtask(made.path(), &["exceptions"], &[]);
+    assert_eq!((ran.code, ran.out.as_str()), (Some(1), ""));
+    let (entries, lines) = ran.err.split_once("\n\nexception-expiry: ").unwrap();
+    assert!(
+        entries
+            .starts_with("exception-expiry: 1 exception(s) need attention\n\n  .trivyignore:1  ")
+    );
+    assert_eq!(format!("exception-expiry: {lines}"), look_away);
 }
 
 /// All of the above would also pass if this repository wrote its exceptions in a way that is not read.

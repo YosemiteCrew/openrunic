@@ -1,8 +1,8 @@
 //! What a stylesheet may say, and what is wrong with it otherwise.
 
-use crate::support::Repository;
+use crate::support::{Repository, xtask};
 use openrunic_xtask::Failure;
-use openrunic_xtask::css::{Language, findings, run};
+use openrunic_xtask::css::{Finding, Language, findings, run};
 use std::collections::BTreeSet;
 use std::fs;
 use std::sync::LazyLock;
@@ -153,15 +153,15 @@ const WRONG_DECLARATIONS: &[(&str, &str)] = &[
     ("function-name-case", "transform: translatex(1px)"),
     ("function-url-quotes", "background: url(x.png)"),
     ("function-url-quotes", "--icon: url( x.png )"),
-    ("hue-degree-notation", "color: hsl(120 50% 50%)"),
-    ("hue-degree-notation", "color: hsla(120, 50%, 50%, 0.5)"),
-    ("hue-degree-notation", "color: oklch(50% 0.1 120)"),
+    ("hue-degree-notation", "--ink: hsl(120 50% 50%)"),
+    ("hue-degree-notation", "--ink: hsla(120, 50%, 50%, 0.5)"),
+    ("hue-degree-notation", "--ink: oklch(50% 0.1 120)"),
     ("hue-degree-notation", "color: hsl(from var(--ink) 120 s l)"),
     ("length-zero-no-unit", "margin: 0px auto"),
     ("length-zero-no-unit", "border-radius: 0.0rem"),
     ("length-zero-no-unit", "font: 0em/0em serif"),
-    ("lightness-notation", "color: oklch(0.5 0.1 120deg)"),
-    ("lightness-notation", "color: lab(50 40 59.5)"),
+    ("lightness-notation", "--ink: oklch(0.5 0.1 120deg)"),
+    ("lightness-notation", "--ink: lab(50 40 59.5)"),
     (
         "named-grid-areas-no-invalid",
         "grid-template-areas: \"a b\" \"a\"",
@@ -272,9 +272,16 @@ const RIGHT_DECLARATIONS: &[&str] = &[
     "--gap: calc(var(--a)*-1)",
     "--gap: 0px",
     "transform: translateX(1px) translateY(1px) scaleX(2) rotateZ(1deg) skewY(1deg)",
-    "color: hsl(120deg 50% 50%)",
+    "--ink: hsl(120deg 50% 50%)",
+    "--ink: oklch(50% 0.1 120deg)",
+    // The colour is that of a token.
     "color: hsl(from var(--ink) h s l)",
-    "color: oklch(50% 0.1 120deg)",
+    "color: color(from var(--ink) srgb r g b / 50%)",
+    "color: rgb(var(--ink-numbers) / 50%)",
+    "color: rgba(var(--ink-numbers), 0.5)",
+    "color: color(srgb var(--ink-numbers))",
+    "color: hsl(calc(var(--hue) + 10deg) 50% 50%)",
+    "color: color-mix(in srgb, var(--ink) 20%, transparent)",
     "flex: 1 1 0px",
     "line-height: 0em",
     "width: calc(100% - (0px + 1em))",
@@ -769,6 +776,84 @@ fn what_only_looks_wrong_is_left_alone() {
 
 /// What can be set to what is in a long list, and the notation of that list is read by a program.
 /// These are one of each kind of thing in it.
+/// A number in a function is as much a literal as a hex digit is.
+#[test]
+fn a_colour_that_is_made_of_numbers_is_a_raw_one() {
+    let functions = [
+        ("color", "srgb 1 0 0"),
+        ("device-cmyk", "0 1 1 0"),
+        ("hsl", "120deg 50% 50%"),
+        ("hsla", "120deg, 50%, 50%, 0.5"),
+        ("hwb", "120deg 0% 0%"),
+        ("ictcp", "0.5 0 0"),
+        ("jzazbz", "0.5 0 0"),
+        ("jzczhz", "0.5 0 0deg"),
+        ("lab", "50% 40 59.5"),
+        ("lch", "50% 30 120deg"),
+        ("oklab", "50% 0.1 0.1"),
+        ("oklch", "50% 0.1 120deg"),
+        ("rgb", "46 33 26"),
+        ("rgba", "46, 33, 26, 0.5"),
+    ];
+    let raw = |function: &str| Finding {
+        line: 2,
+        rule: "declaration-property-value-disallowed-list",
+        message: format!(
+            "use a design token, not a raw `{function}()` colour. The token files are in \
+             crates/ui/styles/tokens"
+        ),
+    };
+    let (mut said, mut expected) = (Vec::new(), Vec::new());
+    for (function, numbers) in functions {
+        let colour = format!("{function}({numbers})");
+        for declaration in [
+            format!("color: {colour}"),
+            format!("box-shadow: 0 0 0 1px {colour}"),
+            format!("color: var(--ink, {colour})"),
+            format!("color: color-mix(in srgb, {colour} 20%, var(--ink))"),
+        ] {
+            said.push(findings(&LANGUAGE, &in_a_rule(&declaration)));
+            expected.push(vec![raw(function)]);
+        }
+        // This is where a colour is written down.
+        said.push(findings(&LANGUAGE, &in_a_rule(&format!("--ink: {colour}"))));
+        expected.push(vec![]);
+    }
+    assert_eq!(said, expected);
+    // A token that says how much one sees through a colour does not say which one it is.
+    for (function, numbers) in [
+        ("rgb", "0 0 0 / var(--shade)"),
+        ("rgba", "0, 0, 0, var(--shade)"),
+        ("rgb", "none none none / var(--shade)"),
+        ("color", "srgb 1 0 0 / var(--shade)"),
+        ("rgb", "from currentColor r g b / var(--shade)"),
+        ("rgb", ""),
+    ] {
+        let css = in_a_rule(&format!("--a: 1; color: {function}({numbers})"));
+        let said = findings(&LANGUAGE, &css);
+        assert!(
+            said.contains(&raw(function)),
+            "{function}({numbers}): {said:?}"
+        );
+    }
+
+    // A function that the language gains has to be on the list as well, unless it takes whole colours.
+    let list = include_str!("../../src/css/language.txt");
+    let names = |line: &'static str| {
+        let parts = line
+            .split(" | ")
+            .map(|part| part.trim_matches(['<', '>', '(', ')']));
+        parts.collect::<BTreeSet<_>>()
+    };
+    let known = list
+        .lines()
+        .find_map(|line| line.strip_prefix("<color-function> = "));
+    let mut looked_at: BTreeSet<_> = functions.iter().map(|(name, _)| *name).collect();
+    looked_at.remove("device-cmyk");
+    looked_at.extend(["alpha", "hdr-color"]);
+    assert_eq!(names(known.unwrap()), looked_at);
+}
+
 #[test]
 fn a_value_has_to_be_what_its_property_takes() {
     let cases: &[(&str, &[&str], &[&str])] = &[
@@ -1036,13 +1121,15 @@ fn an_exception_is_for_one_line_and_gives_its_reason() {
     let over_two_lines =
         css("/* css-allow-next-line color-named -- The printer\n     only knows this one. */");
     assert_eq!(found(&over_two_lines), [(5, "color-named")]);
-    let for_two_rules =
-        css("/* css-allow-next-line function-name-case, color-named -- A reason. */");
-    assert_eq!(found(&for_two_rules), [(4, "color-named")]);
+    let for_two_rules = "a {\n  /* css-allow-next-line color-named, number-max-precision -- A reason. */\n  \
+                         border: 0.33333px solid red;\n}\n";
+    assert_eq!(found(for_two_rules), []);
 
     for comment in [
         "/* css-allow-next-line color-named */",
         "/* css-allow-next-line color-named -- */",
+        "/* css-allow-next-line color-named -- . */",
+        "/* css-allow-next-line color-named -- 1 -- 2 */",
         "/* css-allow-next-line -- A reason. */",
         "/* css-allow color-named -- A reason. */",
         "/* css-allow */",
@@ -1064,13 +1151,57 @@ fn an_exception_is_for_one_line_and_gives_its_reason() {
     let as_shown = css(&format!("/* {comment} */"));
     assert_eq!(found(&as_shown), [(4, "color-named")]);
 
-    let of_another_rule = css("/* css-allow-next-line function-name-case -- A reason. */");
-    assert_eq!(
-        found(&of_another_rule),
-        [(3, "color-named"), (4, "color-named")]
-    );
     let only_an_exception = "a {\n  /* css-allow-next-line color-named -- A reason. */\n}\n";
-    assert_eq!(found(only_an_exception), [(1, "block-no-empty")]);
+    assert_eq!(
+        found(only_an_exception),
+        [(1, "block-no-empty"), (2, "exception")]
+    );
+}
+
+/// It would stay there and lift the rule for whatever is written below it next, or it lifts nothing and
+/// whoever wrote it believes that it does.
+#[test]
+fn an_exception_that_nothing_needs_is_a_finding() {
+    let css = |exception: &str| format!("a {{\n  /* {exception} */\n  color: red;\n}}\n");
+    let idle = |rule: &str, line: usize| Finding {
+        line,
+        rule: "exception",
+        message: format!(
+            "nothing on the next line goes against `{rule}`: correct the name, or take this out"
+        ),
+    };
+    let red = Finding {
+        line: 3,
+        rule: "color-named",
+        message: "use a design token, not the named colour `red`".to_owned(),
+    };
+    let said = |css: &str| findings(&LANGUAGE, css);
+    let needed = "css-allow-next-line color-named -- A reason.";
+    assert_eq!(said(&css(needed)), []);
+
+    // The rule holds on that line, there is no such rule, and there is none at all.
+    for rule in ["number-max-precision", "color-name", "Color-named", ""] {
+        let exception = format!("css-allow-next-line {rule} -- A reason.");
+        let expected = [idle(rule, 2), red.clone()];
+        assert_eq!(said(&css(&exception)), expected, "{rule}");
+    }
+    // One of two rules is needed, and the other is not.
+    let half = "css-allow-next-line color-named, color-name -- A reason.";
+    assert_eq!(said(&css(half)), [idle("color-name", 2)]);
+    // The line that needs it comes one later.
+    let too_early = format!("a {{\n  /* {needed} */\n\n  color: red;\n}}\n");
+    let late = Finding {
+        line: 4,
+        ..red.clone()
+    };
+    assert_eq!(said(&too_early), [idle("color-named", 2), late]);
+    // Nothing lifts what is wrong with an exception, or the first of two would speak for the second.
+    let lifted = "css-allow-next-line exception -- A reason.";
+    for second in ["css-allow-next-line color-name -- A reason.", "css-allow"] {
+        let both = format!("a {{\n  /* {lifted} */\n  /* {second} */\n  top: 0;\n}}\n");
+        let lines: Vec<_> = said(&both).iter().map(|it| (it.line, it.rule)).collect();
+        assert_eq!(lines, [(2, "exception"), (3, "exception")], "{second}");
+    }
 }
 
 /// A name that is written wrong would refuse a value that is right, and nobody would know why.
@@ -1167,6 +1298,23 @@ fn every_stylesheet_that_could_be_committed_is_checked() {
     assert_eq!(named(&["b/c.css", "d.md"]), Ok(()));
     assert_eq!(named(&["d.md"]), Ok(()));
     assert!(matches!(named(&["b/new.css"]), Err(Failure::Found(_))));
+}
+
+#[test]
+fn the_program_names_the_file_and_the_rule_and_ends_with_a_failure() {
+    let css = ".a {\n  color: rgb(0 0 0);\n}\n\n\
+               /* css-allow-next-line color-name -- A reason. */\n.b {\n  top: 0;\n}\n";
+    let made = Repository::new().with("a.css", css);
+    let ran = xtask(made.path(), &["css"], &[]);
+    assert_eq!((ran.code, ran.out.as_str()), (Some(1), ""));
+    assert_eq!(
+        ran.err,
+        "css: these stylesheets need a correction:\n  \
+         a.css:2: use a design token, not a raw `rgb()` colour. The token files are in \
+         crates/ui/styles/tokens [declaration-property-value-disallowed-list]\n  \
+         a.css:5: nothing on the next line goes against `color-name`: correct the name, or take \
+         this out [exception]\n"
+    );
 }
 
 /// At the end of the file, where it is missing, nobody could tell which one it was.

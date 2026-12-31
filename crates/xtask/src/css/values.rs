@@ -154,20 +154,62 @@ fn annotations(value: &Value<'_>) -> Found {
         .collect()
 }
 
-/// Colour reaches a component through a design token, never as a literal. A custom property is
-/// where a token gets its colour, so the line is drawn there, and not by the names of files: it
-/// then holds for every property and for every stylesheet that is still to come.
+/// Colour reaches a component through a design token, never as a literal, whether that is in hex
+/// digits or in the numbers of a function. A custom property is where a token gets its colour, so
+/// the line is drawn there, and not by the names of files: it then holds for every property and
+/// for every stylesheet that is still to come.
 ///
 /// Whether a custom property of a single component invents a colour of its own is a question for
 /// the review, because no program can answer it.
 fn raw_colours(value: &Value<'_>) -> Found {
-    let why =
-        "use a design token, not a raw hex colour. The token files are in crates/ui/styles/tokens";
-    let mut words = value.words.iter().filter(|word| has_hex_colour(word.text));
-    let word = words.next().filter(|_| !value.is_custom());
-    word.map(|word| (word.start, why.to_owned()))
+    // `color-mix()` and its like take whole colours, and each of those is looked at by itself.
+    const TAKE_NUMBERS: &[&str] = &[
+        "color",
+        "device-cmyk",
+        "hsl",
+        "hsla",
+        "hwb",
+        "ictcp",
+        "jzazbz",
+        "jzczhz",
+        "lab",
+        "lch",
+        "oklab",
+        "oklch",
+        "rgb",
+        "rgba",
+    ];
+    if value.is_custom() {
+        return Vec::new();
+    }
+    let raw = value.words.iter().enumerate().find_map(|(nth, word)| {
+        if has_hex_colour(word.text) {
+            return Some((word, "hex".to_owned()));
+        }
+        let name = word.name();
+        let is_raw = word.kind == Kind::Function
+            && TAKE_NUMBERS.contains(&name.as_str())
+            && !begins_with_a_token(inside(value.words, nth));
+        is_raw.then(|| (word, format!("`{name}()`")))
+    });
+    let why = |what| {
+        format!(
+            "use a design token, not a raw {what} colour. The token files are in \
+             crates/ui/styles/tokens"
+        )
+    };
+    raw.map(|(word, what)| (word.start, why(what)))
         .into_iter()
         .collect()
+}
+
+/// Whether a function takes its colour from a token. That is so when there is a `var()` in the first
+/// argument that is more than a name, which `from` and a colour space are. One in a later argument
+/// may only say how much is seen through the colour.
+fn begins_with_a_token(arguments: &[Word<'_>]) -> bool {
+    let is_name = |item: &&[Word<'_>]| item.iter().all(|word| word.kind == Kind::Name);
+    let first = items(arguments).into_iter().find(|item| !is_name(item));
+    first.is_some_and(|item| item.iter().any(|word| word.is("var(")))
 }
 
 /// Whether there is a colour in this. An address may have one in the picture that is written out in

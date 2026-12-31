@@ -12,6 +12,14 @@
 //!
 //! What this cannot read it refuses, and never passes over. An entry that a scanner goes by and this
 //! check does not see is accepted for ever.
+//!
+//! A word beside a finding that tells a scanner to look away accepts it as well. It is on no list, so it is
+//! refused, whatever reason is given with it. Only `nosec` may stand in Rust code, and it needs its date like
+//! an entry.
+//!
+//! This knows the lists in `SOURCES` and the words in `LOOK_AWAY`, and nothing else. There are scanners with
+//! another file for what they accept, and it does not ask for a date there. docs/quality-gates.md says where
+//! the exceptions of each gate are.
 
 use crate::{Failure, blobs};
 use jiff::{Timestamp, civil::Date, tz::Offset};
@@ -59,6 +67,21 @@ const SOURCES: [Source; 4] = [
     },
 ];
 
+/// What tells a scanner to look away from a line or from the ones after it. Capitals make no difference here.
+///
+/// A pair of brackets that does nothing keeps a word from being found in this list itself.
+const LOOK_AWAY: [&str; 9] = [
+    r"(?:trivy|tfsec):(?:\S*:)?ignore",
+    r"hadolint\s+(?:global\s+)?ignore",
+    r"zizmor:\s*ignore",
+    r"gitleaks:(?:allow)",
+    r"(?:NO)SONAR",
+    r"(?:no)sem(?:grep)?\b",
+    r"codeql\s*\[",
+    r"lgtm\s*\[",
+    r"NO-?AIKIDO",
+];
+
 /// Something that was accepted.
 struct Accepted {
     file: String,
@@ -69,8 +92,8 @@ struct Accepted {
     date: Option<Date>,
 }
 
-/// Looks at the lists of the scanners and at the markers in the code. `--today=YYYY-MM-DD` tells what
-/// will be due on another day.
+/// Looks at the lists of the scanners, and in every file for what tells one of them to look away.
+/// `--today=YYYY-MM-DD` tells what will be due on another day.
 pub fn run(root: &Path, arguments: &[String]) -> Result<(), Failure> {
     let today = match arguments {
         // The same day for everybody, wherever this runs.
@@ -97,7 +120,8 @@ pub fn run(root: &Path, arguments: &[String]) -> Result<(), Failure> {
             _ => listed(&text, source)?,
         });
     }
-    accepted.extend(marked(root)?);
+    let (marked, refused) = marked(root)?;
+    accepted.extend(marked);
 
     let mut due = Vec::new();
     for entry in &accepted {
@@ -111,21 +135,35 @@ pub fn run(root: &Path, arguments: &[String]) -> Result<(), Failure> {
             entry.file, entry.line, entry.id, entry.what
         ));
     }
-    if due.is_empty() {
+    let mut problems = Vec::new();
+    if !due.is_empty() {
+        problems.push(format!(
+            "exception-expiry: {} exception(s) need attention\n\n{}\
+             Re-read each one: is the finding still unreachable, and has a fix been published\n\
+             since? Then either delete the exception or renew it with a fresh date and a note\n\
+             saying what you checked. Renewing without re-reading is the thing this prevents.",
+            due.len(),
+            due.concat()
+        ));
+    }
+    if !refused.is_empty() {
+        problems.push(format!(
+            "exception-expiry: {} line(s) tell a scanner to look away\n\n{}\n\
+             Nobody is told when it is time to read such a line again, so none is accepted, whatever\n\
+             the reason. Correct what the scanner finds, or accept it where that is done for this\n\
+             scanner. docs/quality-gates.md has the list of those places.",
+            refused.len(),
+            refused.concat()
+        ));
+    }
+    if problems.is_empty() {
         println!(
             "exception-expiry: {} accepted finding(s), all current as of {today}.",
             accepted.len()
         );
         return Ok(());
     }
-    Err(Failure::Found(format!(
-        "exception-expiry: {} exception(s) need attention\n\n{}\
-         Re-read each one: is the finding still unreachable, and has a fix been published\n\
-         since? Then either delete the exception or renew it with a fresh date and a note\n\
-         saying what you checked. Renewing without re-reading is the thing this prevents.",
-        due.len(),
-        due.concat()
-    )))
+    Err(Failure::Found(problems.join("\n\n")))
 }
 
 /// What one of the lists says.
@@ -152,11 +190,15 @@ fn read(root: &Path, file: &str) -> Result<String, Failure> {
 }
 
 /// Everything that one of the lists accepts.
+///
+/// Whatever a line of the list says has to end on it. Otherwise a scanner could still be in the middle of that
+/// when a line comes which looks like the next key here, and it would go by the entries after it.
 fn listed(text: &str, source: &Source) -> Result<Vec<Accepted>, Failure> {
     let lines: Vec<_> = text.lines().collect();
     let accepts = source.accepts;
     let mut accepted = Vec::new();
-    let mut is_listed = source.list.is_none();
+    // Whether a line further in is on the list. Before the first key at the top there is no telling.
+    let mut is_listed = source.list.is_none().then_some(true);
     for (index, line) in lines.iter().enumerate() {
         let about = line.trim();
         let number = index + 1;
@@ -172,17 +214,20 @@ fn listed(text: &str, source: &Source) -> Result<Vec<Accepted>, Failure> {
             continue;
         }
         let is_read = if let Some(list) = source.list
-            && !line.starts_with([' ', '-'])
+            && (!line.starts_with([' ', '-']) || line.starts_with("---"))
         {
             // A key at the top, and the list goes on until the next one. An entry on the line of the
-            // key itself would have no comment above it that is its own.
+            // key itself would have no comment above it that is its own, and neither would one on the
+            // line of `---`, with which a document can begin.
             key(line).is_some_and(|(name, value)| {
-                is_listed = name.eq_ignore_ascii_case(list);
+                let is_wanted = name.eq_ignore_ascii_case(list);
+                is_listed = Some(is_wanted);
                 let value = value.split('#').next().unwrap_or_default().trim();
-                !is_listed || matches!(value, "" | "[]")
+                !is_wanted || matches!(value, "" | "[]")
             })
-        } else if !is_listed {
-            true
+        } else if is_listed != Some(true) {
+            // More about another key. Without one above it, this is the top itself, written further in.
+            is_listed.is_some()
         } else if let Some(id) = accepts(line) {
             accepted.push(Accepted {
                 file: source.file.to_owned(),
@@ -194,7 +239,7 @@ fn listed(text: &str, source: &Source) -> Result<Vec<Accepted>, Failure> {
             true
         } else {
             // More about the entry above, like `    fix-state: unknown`.
-            key(about).is_some()
+            key(about).is_some_and(|(_, value)| ends_here(value))
         };
         if !is_read {
             return Err(not_read(source, number, about));
@@ -205,8 +250,9 @@ fn listed(text: &str, source: &Source) -> Result<Vec<Accepted>, Failure> {
 
 /// Everything that a list in a TOML file accepts.
 ///
-/// It begins with `name = [`, it ends with `]`, and every entry in between has a line of its own. TOML
-/// has other ways of writing the same, and none of them is known here.
+/// It begins with `name = [`, it ends with `]`, and every entry in between has a line of its own and ends on
+/// it. That goes for every other list as well. If the end of one were missed, so would be the beginning of the
+/// next. TOML has other ways of writing the same, and none of them is known here.
 fn in_brackets(text: &str, source: &Source, wanted: &str) -> Result<Vec<Accepted>, Failure> {
     let lines: Vec<_> = text.lines().collect();
     let mut accepted = Vec::new();
@@ -232,7 +278,10 @@ fn in_brackets(text: &str, source: &Source, wanted: &str) -> Result<Vec<Accepted
                 });
                 true
             }),
-            (Some(_), _) => about.starts_with(['"', '{']),
+            (Some(_), _) => {
+                let item = about.strip_suffix(',').unwrap_or(about);
+                is_text(item, '"') || in_braces(item).is_some()
+            }
             (None, Some((name, "["))) => {
                 list = Some(name);
                 is_name(name)
@@ -269,21 +318,42 @@ fn is_name(text: &str) -> bool {
     text.starts_with(char::is_alphabetic) && text.chars().all(is_plain)
 }
 
+/// Whether a value in a YAML file ends on its line. In quotes or in brackets it can go on in the next one, also
+/// with something in front of them, as in `&name "` and `!!str "`.
+fn ends_here(value: &str) -> bool {
+    let value = value.trim();
+    let is_plain = !value.starts_with(['"', '\'', '[', '{', '&', '!']);
+    is_plain || is_text(value, '"') || is_text(value, '\'')
+}
+
+/// Whether this is a text in these quotes and nothing else. With another quote in it, it may end elsewhere.
+fn is_text(item: &str, quote: char) -> bool {
+    let inside = item.strip_prefix(quote);
+    let inside = inside.and_then(|inside| inside.strip_suffix(quote));
+    inside.is_some_and(|inside| !inside.contains([quote, '\\']))
+}
+
+/// What is in a table in a TOML file, if this is one table and nothing else.
+fn in_braces(item: &str) -> Option<&str> {
+    let inside = item.strip_prefix('{')?.strip_suffix('}')?;
+    // Between three quotes a text can go on in the next line, and the last brace here would belong to it.
+    let goes_on = inside.contains(r#"""""#) || inside.contains("'''");
+    (!goes_on && !inside.contains(['{', '}'])).then_some(inside)
+}
+
 /// `- vulnerability: EXAMPLE-1`
 fn vulnerability(line: &str) -> Option<&str> {
     let item = line.trim_start().strip_prefix('-')?.trim_start();
-    first_word(item.strip_prefix("vulnerability:")?)
+    let id = item.strip_prefix("vulnerability:")?;
+    first_word(id).filter(|_| ends_here(id))
 }
 
 /// `{ id = "EXAMPLE-1", reason = "why" },`, or a package by the name of `crate`.
 fn table(line: &str) -> Option<&str> {
     let line = line.trim();
-    let inside = line.strip_suffix(',').unwrap_or(line);
-    let inside = inside.strip_prefix('{')?.strip_suffix('}')?;
+    let inside = in_braces(line.strip_suffix(',').unwrap_or(line))?;
     let value = |name| Some(inside.split_once(name)?.1.split_once('"')?.0);
-    let id = value(" id = \"").or_else(|| value(" crate = \""))?;
-    // With another one on the same line, only the first would be found.
-    (!inside.contains(['{', '}'])).then_some(id)
+    value(" id = \"").or_else(|| value(" crate = \""))
 }
 
 /// What a line begins with, unless it is a comment.
@@ -292,33 +362,43 @@ fn first_word(line: &str) -> Option<&str> {
     (!word.starts_with('#')).then_some(word)
 }
 
-/// Everything that is accepted by a marker in the code.
+/// Everything that is accepted by a marker in the code, and every line that is refused because it tells a
+/// scanner to look away.
 ///
-/// It can be on any line of any file. A list of the files would be kept by whoever adds the next one,
-/// who is the very person that would have to know of the list.
-fn marked(root: &Path) -> Result<Vec<Accepted>, Failure> {
+/// Either can be on any line of any file that is not a binary one. A list of the files would be kept by whoever
+/// adds the next one, who is the very person that would have to know of the list.
+fn marked(root: &Path) -> Result<(Vec<Accepted>, Vec<String>), Failure> {
     // Only at the start of a comment. A sentence about the marker is not one.
     let marker = Regex::new(r"(?://|/\*)\s*nosec(?-u:\b)")?;
-    let mut files = blobs::tracked(root)?;
-    // An example of a marker in a document is not one, and `only-rust` refuses a script in any other language.
-    files.retain(|file| file.path.ends_with(".rs"));
-    let mut accepted = Vec::new();
+    // It counts wherever it stands on the line, because not every scanner asks whether that is in a comment.
+    // In backticks it is a word that a document explains, unless a comment can have begun before it. There a
+    // scanner takes no notice of them.
+    let words = LOOK_AWAY.join("|");
+    let look_away = Regex::new(&format!(r"(?i)(?:(?:#|//|--|/\*).*?|^|[^`])({words})"))?;
+    let files = blobs::tracked(root)?;
+    let (mut accepted, mut refused) = (Vec::new(), Vec::new());
     for (file, text) in files.iter().zip(blobs::texts(root, &files)?) {
+        // An example of `nosec` in a document is not one, and `only-rust` refuses a script in any other language.
+        let is_code = file.path.ends_with(".rs");
         let text = text.unwrap_or_default();
         let lines: Vec<_> = text.lines().collect();
         for (index, line) in lines.iter().enumerate() {
-            if marker.is_match(line) {
+            let number = index + 1;
+            if is_code && marker.is_match(line) {
                 accepted.push(Accepted {
                     file: file.path.clone(),
-                    line: index + 1,
+                    line: number,
                     what: "scanner suppression",
                     id: "nosec".to_owned(),
                     date: date_above(&lines, index, "//", |line| marker.is_match(line)),
                 });
             }
+            if let Some(word) = look_away.captures(line).and_then(|found| found.get(1)) {
+                refused.push(format!("  {}:{number}  {}\n", file.path, word.as_str()));
+            }
         }
     }
-    Ok(accepted)
+    Ok((accepted, refused))
 }
 
 /// The date in the comment right above an entry.

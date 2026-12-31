@@ -104,7 +104,9 @@ fn besides(ask: &str) -> Value {
         }
         "POST /immunisations/registry/acknowledge" => {
             let answer = r"MSH|^~\&|IIS|OR|OPENRUNIC|SPR|20241018120000||ACK^V04^ACK|A1|T|2.5.1";
-            json!({ "acknowledgement": format!("{answer}\rMSA|AA|M1\r") })
+            // A dose that was changed after the registry was told stays as it is. So it is told after everything else here.
+            let told = Instant::from(*Instant::now() + SignedDuration::from_hours(24));
+            json!({ "acknowledgement": format!("{answer}\rMSA|AA|M1\r"), "reportedAt": told })
         }
         "POST /ccd/import" => {
             json!({ "document": r#"<ClinicalDocument xmlns="urn:hl7-org:v3"></ClinicalDocument>"# })

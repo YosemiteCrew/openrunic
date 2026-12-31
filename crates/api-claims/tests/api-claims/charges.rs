@@ -3,14 +3,18 @@
 use openrunic_api_claims::{charges::ChargeAnswer, path};
 use openrunic_api_core::testing::Answered;
 use openrunic_api_payments::path::{PAYMENTS, STATEMENTS};
+use openrunic_database::Filter;
 use openrunic_database::tables::clinical::{Encounter, EncounterStatus};
 use openrunic_database::tables::financial::{
-    ChargeItem, ChargeItemStatus, ClaimLine, ClaimStatus, Statement,
+    ChargeItem, ChargeItemStatus, Claim, ClaimLine, ClaimStatus, Statement,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::support::{Office, changes_only, just, listed, refused, says, told, with, wrong};
+
+const ON_A_CLAIM: &str = "This visit is billed already, and the claim has a copy of its charges. Ask whoever bills it to \
+    change them.";
 
 /// Everything there is to say about a charge besides whose it is and where.
 fn everything(office: &Office) -> Value {
@@ -222,6 +226,78 @@ async fn whoever_may_not_read_claims_does_not_learn_what_nobody_has_billed() {
     assert_eq!(listed(&clinician.get(&hers).await), [office.charge]);
     let unbilled = clinician.get(&format!("{hers}&unbilledOnly=true")).await;
     refused(&unbilled, 403);
+}
+
+/// The claim has a copy of the charges, and nobody shows it to them. So what they add would be billed to the patient, and
+/// what they take off would still be asked of the payer.
+#[tokio::test]
+async fn whoever_may_not_read_claims_leaves_the_charges_of_a_billed_visit_alone() {
+    use ClaimStatus::{
+        Acknowledged, Denied, Draft, Paid, Partial, Rebilled, Rejected, Scrubbed, Submitted, Void,
+    };
+    let office = Office::open().await;
+    let (clinician, biller) = (office.demo.signed_in_as("clinician"), office.biller());
+    // The demo practice has billed her other visit.
+    let visit = json!({
+        "facilityId": office.site, "patientId": office.patient, "providerId": office.provider,
+        "class": "AMBULATORY", "status": "COMPLETED", "startedAt": "2026-08-01T09:00:00.000Z",
+    });
+    let visit = office.demo.insert::<Encounter>(&visit).await.unwrap().id;
+    let new_charge = with(office.new_charge(), json!({ "encounterId": visit }));
+    let claim = office.claim_in(Draft).await.id;
+    let voided = json!({ "status": "VOIDED", "voidReason": "Twice." });
+    for (status, stands) in [
+        (Draft, true),
+        (Scrubbed, true),
+        (Submitted, true),
+        (Acknowledged, true),
+        (Rejected, true),
+        (Denied, true),
+        (Paid, true),
+        (Partial, true),
+        (Rebilled, false),
+        (Void, false),
+    ] {
+        let practice = office.demo.open().await.unwrap();
+        let this = Filter::default().is("id", claim);
+        let changed = json!({ "status": status, "encounterId": visit });
+        practice.update::<Claim>(&this, &changed).await.unwrap();
+        practice.commit().await.unwrap();
+
+        for (person, is_refused) in [(&clinician, stands), (&biller, false)] {
+            let charge = async |more: Value| {
+                let charge = with(new_charge.clone(), more);
+                office.demo.insert::<ChargeItem>(&charge).await.unwrap().id
+            };
+            let (open, over) = (charge(json!({})).await, charge(voided.clone()).await);
+            let (more, reason) = (
+                json!({ "modifiers": ["25"] }),
+                json!({ "voidReason": "Twice." }),
+            );
+            for (answer, expected) in [
+                (person.post(path::CHARGES, &new_charge).await, 201),
+                (person.patch(&path::charge(open), &more).await, 200),
+                (person.post(&path::void_charge(open), &reason).await, 200),
+                (just(person, &path::restore_charge(over)).await, 200),
+            ] {
+                if is_refused {
+                    assert_eq!(refused(&answer, 409).detail, ON_A_CLAIM, "{status:?}");
+                } else {
+                    assert_eq!(answer.status, expected, "{status:?}: {answer}");
+                }
+            }
+            let kept: ChargeItem = office.row(open).await;
+            let changed = (
+                kept.status == ChargeItemStatus::Voided,
+                kept.modifiers.len(),
+            );
+            assert_eq!(
+                changed,
+                if is_refused { (false, 0) } else { (true, 1) },
+                "{status:?}"
+            );
+        }
+    }
 }
 
 #[tokio::test]

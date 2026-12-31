@@ -20,7 +20,7 @@ use openrunic_database::{
             ConditionClinicalStatus, ConditionVerificationStatus, Encounter, EncounterClass,
             EncounterStatus, Immunization, ImmunizationStatus, MedicationRequest,
             MedicationRequestStatus, MedicationStatement, MedicationStatementStatus, Observation,
-            ObservationCategory, ObservationStatus,
+            ObservationCategory, ObservationStatus, ReactionSeverity,
         },
         orders::{
             AbnormalFlag, DiagnosticReport, DiagnosticReportStatus, Referral, ReferralStatus,
@@ -336,6 +336,21 @@ fn remarked(display: &str, remark: &str) -> String {
     format!("{display} ({remark})")
 }
 
+/// What happened, and how bad it was. The document has no other place for the second, and "unable to assess" stands beside
+/// it: that is how bad the next time may be.
+fn reaction(text: Option<String>, severity: Option<ReactionSeverity>) -> Option<String> {
+    let Some(severity) = severity else {
+        return text;
+    };
+    let severity = match severity {
+        ReactionSeverity::Mild => "mild",
+        ReactionSeverity::Moderate => "moderate",
+        ReactionSeverity::Severe => "severe",
+    };
+    let text = tidy(text).unwrap_or_else(|| "Reaction not described".to_owned());
+    Some(remarked(&text, severity))
+}
+
 async fn allergies(caller: &mut Caller, theirs: &Filter) -> Result<Vec<ccda::Allergy>, Problem> {
     let rows: Vec<AllergyIntolerance> = caller.all(theirs, &[Order::Falling("recordedAt")]).await?;
     let allergy = |row: AllergyIntolerance| ccda::Allergy {
@@ -348,7 +363,7 @@ async fn allergies(caller: &mut Caller, theirs: &Filter) -> Result<Vec<ccda::All
                 .or(Some(system::RXNORM)),
             row.substance_display,
         ),
-        reaction: row.reaction_text,
+        reaction: reaction(row.reaction_text, row.severity),
         // That nobody could tell how bad it is does not make it harmless.
         criticality: Some(match row.criticality {
             AllergyCriticality::High => ccda::Criticality::High,

@@ -6,6 +6,7 @@ What to warn a prescriber about before they sign, and what nobody checked.
 | -------------------------------------------------- | --------------------------------------------------- |
 | Does this medication match something on the chart? | `screen_against_allergies(&medication, &allergies)` |
 | Is the patient already taking this, or its class?  | `screen_for_duplicates(&medication, &current)`      |
+| Are two entries about one medicine?                | `is_same_medicine(one, other)`                      |
 | Which checks does this installation not carry out? | `MedicationSafetyPort::missing_capabilities`        |
 
 Pure and IO-free. The chart is passed in and the findings come back; reading the one and showing the

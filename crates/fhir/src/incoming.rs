@@ -5,10 +5,10 @@
 //! in the wrong shape is refused, because nobody would notice that a number is missing until somebody
 //! wants to call.
 
-use std::{fmt, sync::LazyLock};
+use std::{cmp::Ordering, fmt, sync::LazyLock};
 
 use openrunic_database::tables::registration::AdministrativeGender;
-use openrunic_schema::{Issue, Reader};
+use openrunic_schema::{Instant, Issue, Reader};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -73,6 +73,7 @@ struct Identifier {
     r#type: Concept,
     system: Option<String>,
     value: Option<String>,
+    period: Period,
 }
 
 /// In a list of names FHIR has null for one that is not known, so that the next keeps its place.
@@ -85,6 +86,7 @@ struct Name {
     given: Vec<Option<String>>,
     prefix: Vec<Option<String>>,
     suffix: Vec<Option<String>>,
+    period: Period,
 }
 
 #[derive(Default, Deserialize, JsonSchema)]
@@ -93,6 +95,7 @@ struct Contact {
     r#use: Option<String>,
     system: Option<String>,
     value: Option<String>,
+    period: Period,
 }
 
 #[derive(Default, Deserialize, JsonSchema)]
@@ -104,6 +107,44 @@ struct Address {
     state: Option<String>,
     postal_code: Option<String>,
     country: Option<String>,
+    period: Period,
+}
+
+/// During which time something is true.
+#[derive(Default, Deserialize, JsonSchema)]
+#[serde(default)]
+struct Period {
+    start: Option<String>,
+    end: Option<String>,
+}
+
+impl Period {
+    /// Whether it had ended by this moment. An end can be known to the year, the month or the day, and all of that is still
+    /// within the period.
+    fn is_over(&self, now: Instant) -> bool {
+        self.end.as_deref().and_then(|end| compared(end, now)) == Some(Ordering::Less)
+    }
+
+    /// Whether it had not begun by this moment.
+    fn is_to_come(&self, now: Instant) -> bool {
+        self.start.as_deref().and_then(|start| compared(start, now)) == Some(Ordering::Greater)
+    }
+}
+
+/// Whether a date is before, at or after this moment, as exactly as it is known: to the year, the month, the day or the
+/// second. Nothing when it is no date of FHIR, because then nobody can say.
+fn compared(date: &str, now: Instant) -> Option<Ordering> {
+    let today = now.day().to_string();
+    let has_its_shape = |(one, other): (u8, u8)| match other {
+        b'-' => one == b'-',
+        _ => one.is_ascii_digit(),
+    };
+    let is_known_to_the_day =
+        matches!(date.len(), 4 | 7 | 10) && date.bytes().zip(today.bytes()).all(has_its_shape);
+    match today.get(..date.len()) {
+        Some(today) if is_known_to_the_day => Some(date.cmp(today)),
+        _ => date.parse().ok().map(|date: Instant| date.cmp(&now)),
+    }
 }
 
 #[derive(Default, Deserialize, JsonSchema)]
@@ -154,9 +195,9 @@ struct Coding {
 /// the same rules as for a patient who was typed in. A name that is missing is empty here, so that those
 /// rules have something to refuse.
 ///
-/// FHIR has lists where we have one column. The first that is still true counts: not a maiden name, nor
+/// FHIR has lists where we have one column. The first that is true at this moment counts: not a maiden name, nor
 /// an address that somebody moved away from. One that is only for a time, such as the name a newborn is
-/// given on the ward, counts when there is no other.
+/// given on the ward, counts when there is no other, and so does one that is still to come, such as the next address.
 ///
 /// The record number is the exception, because everything else on a chart is found by it. Two that could
 /// both be the one are refused, whichever comes first.
@@ -165,13 +206,13 @@ struct Coding {
 ///
 /// When the document is not a patient at all, or says what a chart cannot. All that is wrong with it is
 /// reported at once, and by where it is in the document.
-pub fn read_patient(mut resource: Value) -> Result<Value, PatientError> {
+pub fn read_patient(mut resource: Value, now: Instant) -> Result<Value, PatientError> {
     if resource.get("resourceType").and_then(Value::as_str) != Some("Patient") {
         return Err(PatientError::NotAPatient);
     }
     leave_out_nothing(&mut resource);
     let mut sent = SHAPE.read(resource).map_err(PatientError::Refused)?;
-    sent.keep_what_is_true();
+    sent.keep_what_is_true(now);
     let numbers = sent.record_numbers();
     let mrn = *numbers.first().ok_or(PatientError::NoRecordNumber)?;
     let problems = sent.problems();
@@ -228,17 +269,28 @@ pub fn read_patient(mut resource: Value) -> Result<Value, PatientError> {
 }
 
 impl Incoming {
-    /// Leaves out what is no longer true, and puts last what is only true for a time. FHIR says so in
-    /// the `use` of a name, a number or an address, and one that says neither can be relied on.
-    fn keep_what_is_true(&mut self) {
-        fn keep<T>(all: &mut Vec<T>, purpose: impl Fn(&T) -> &Option<String>) {
-            all.retain(|one| !is(purpose(one), "old") && !is(purpose(one), "maiden"));
-            all.sort_by_key(|one| is(purpose(one), "temp"));
-        }
-        keep(&mut self.identifier, |number| &number.r#use);
-        keep(&mut self.name, |name| &name.r#use);
-        keep(&mut self.telecom, |contact| &contact.r#use);
-        keep(&mut self.address, |place| &place.r#use);
+    /// Leaves out what is no longer true, and puts last what is only true for a time, and after that what is not true yet.
+    /// FHIR says so in the `use` of a name, a number or an address or with its period, and one that says neither can be
+    /// relied on.
+    fn keep_what_is_true(&mut self, now: Instant) {
+        let is_true = |purpose: &Option<String>, period: &Period| {
+            !is(purpose, "old") && !is(purpose, "maiden") && !period.is_over(now)
+        };
+        let rank = |purpose: &Option<String>, period: &Period| {
+            (period.is_to_come(now), is(purpose, "temp"))
+        };
+        self.identifier
+            .retain(|one| is_true(&one.r#use, &one.period));
+        self.name.retain(|one| is_true(&one.r#use, &one.period));
+        self.telecom.retain(|one| is_true(&one.r#use, &one.period));
+        self.address.retain(|one| is_true(&one.r#use, &one.period));
+        self.identifier
+            .sort_by_key(|one| rank(&one.r#use, &one.period));
+        self.name.sort_by_key(|one| rank(&one.r#use, &one.period));
+        self.telecom
+            .sort_by_key(|one| rank(&one.r#use, &one.period));
+        self.address
+            .sort_by_key(|one| rank(&one.r#use, &one.period));
     }
 
     /// Every number that could be the record number, which is one unless whoever sent this left it open.

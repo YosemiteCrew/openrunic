@@ -1,5 +1,6 @@
 //! Rows to write, and a way to find out what a resource does not say about one.
 
+use openrunic_schema::Instant;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
@@ -15,6 +16,11 @@ pub const ANOTHER_ROW: &str = "019f7285-0000-7000-8000-000000000009";
 
 /// When the rows here last changed.
 pub const CHANGED: &str = "2026-08-17T10:00:00.000Z";
+
+/// The moment at which something is read here.
+pub fn now() -> Instant {
+    CHANGED.parse().unwrap()
+}
 
 /// A row, with the columns every table has.
 pub fn row(columns: Value) -> Value {

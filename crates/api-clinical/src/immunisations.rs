@@ -153,7 +153,7 @@ pub struct ImmunisationChange {
     pub details: ImmunisationDetails,
     /// When the registry was told, for a practice that reports in another way than with the messages of this API. Those
     /// set it by themselves once the registry has accepted them. A dose that has it is not waiting to be reported any
-    /// more.
+    /// more, until something else about it is changed: then the registry has to be told again.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reported_to_registry_at: Option<Instant>,
 }
@@ -297,6 +297,11 @@ async fn change(
     let mut dose = caller.hold::<Immunization>(id).await?;
     if change.status == Some(ImmunizationStatus::Completed) {
         dose = dose.emptying("refusalReasonCode");
+    }
+    // What the registry has is what the record said before. So the dose waits to be reported again, unless this change is
+    // about that.
+    if change.reported_to_registry_at.is_none() {
+        dose = dose.emptying("reportedToRegistryAt");
     }
     Ok(Json(caller.update(dose, &change).await?.into()))
 }

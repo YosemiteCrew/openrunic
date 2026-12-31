@@ -45,6 +45,10 @@ assistant is not a second door with a lock of its own.
   many more there are. It has a name of its own for the model, which reads nothing else about it.
 - **Beside an open chart everything is about its patient.** The visits and appointments are asked for with the number of
   that patient, so "the last visit" cannot be that of somebody else. Without an open chart every row says whose it is.
+- **What is current is for the API to say.** An illness that has come back is a current problem and one that was ruled out is
+  not, whatever its state says, so the brief before a visit asks with `currentOnly`. Each problem has how it goes on, and each
+  medicine its last day, because a list often calls something active that is over.
+- **The denials of a period are those that were decided then.** A payer decides weeks after the claim was recorded.
 - **A colleague is found by name.** Nobody types a number, and a model that has to give one makes one up. "Dr." in front
   of the name is no part of it. When several have the name, the answer is who they are, and has no times.
 - **A draft changes nothing.** A tool that is not a read gives back a `Draft`: what a person will
@@ -64,7 +68,8 @@ assistant is not a second door with a lock of its own.
 - **A patient is shown less.** Severity, criticality, measured values and what a clinician wrote are
   left out, and ADR-0006 says why for each. A diagnosis that was ruled out, a vaccine that was not
   given and a bill nobody has sent are left out as the portal's screens leave them out, because
-  nothing else in the row would say so. Every row names the chart it is from, because that is what
+  nothing else in the row would say so. One that is only suspected says so, and a medicine whose last day is over is not one
+  that they are taking. When the practice has prescribed it again since, whether to take it is a question for the practice. Every row names the chart it is from, because that is what
   is compared with the chart the reader signed in to.
 - **`audit.query` is in the list and nobody sees it.** It names a permission that the platform does
   not have yet. It begins to work on the day the permission does.

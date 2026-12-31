@@ -20,7 +20,8 @@
 //! chart and no others, by the same code the screens go through, and a filter here would be a second
 //! version of that rule.
 
-use openrunic_schema::Instant;
+use openrunic_clinical_safety::is_same_medicine;
+use openrunic_schema::{Day, Instant};
 use schemars::JsonSchema;
 use serde::{Deserialize, de::DeserializeOwned};
 
@@ -35,11 +36,11 @@ const MOST_OF_A_RECORD: usize = 40;
 const MOST_VISITS: usize = 20;
 const MOST_BILLS: usize = 12;
 
-/// Lists one part of the reader's health record.
+/// Lists one part of the reader's health record. A medicine whose last day is over by `now` is not one that they take.
 ///
 /// When this goes wrong the list is empty, which the reader can check on the screen beside it.
 #[must_use]
-pub fn record_list() -> Tool {
+pub fn record_list(now: fn() -> Instant) -> Tool {
     let definition = Definition {
         id: RECORD,
         tier: Tier::Read,
@@ -50,7 +51,9 @@ pub fn record_list() -> Tool {
         most_rows: MOST_OF_A_RECORD,
         open_chart_only: true,
     };
-    Tool::new(definition, record)
+    Tool::new(definition, move |asked, context| {
+        record(asked, context, now())
+    })
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -83,9 +86,19 @@ struct Condition {
 #[serde(rename_all = "camelCase")]
 struct Medicine {
     id: String,
+    rxnorm_code: Nullable<String>,
     display: String,
     status: String,
     effective_start: Nullable<String>,
+    effective_end: Nullable<Day>,
+}
+
+/// What the practice has prescribed, and the list of their medicines says nothing newer about.
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+struct Prescription {
+    rxnorm_code: Nullable<String>,
+    display: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -106,7 +119,11 @@ struct Vaccination {
     administered_at: String,
 }
 
-async fn record(asked: WhichPart, context: Context) -> Result<Retrieval<Owned<Card>>, Error> {
+async fn record(
+    asked: WhichPart,
+    context: Context,
+    now: Instant,
+) -> Result<Retrieval<Owned<Card>>, Error> {
     let context = &context;
     match asked.part {
         Part::Conditions => {
@@ -127,6 +144,8 @@ async fn record(asked: WhichPart, context: Context) -> Result<Retrieval<Owned<Ca
                 )
             };
             let path = "/bff/v0/medications/statements";
+            let prescribed = prescribed(context).await?;
+            let medicine = |row| medicine(row, &prescribed, now);
             part(context, "medicines", path, is_so, medicine).await
         }
         Part::Allergies => {
@@ -141,13 +160,28 @@ async fn record(asked: WhichPart, context: Context) -> Result<Retrieval<Owned<Ca
     }
 }
 
+/// What the practice has prescribed and the list of their medicines is older than. Nobody is shown these, so the check on
+/// everything a tool gives back does not see whose they are.
+async fn prescribed(context: &Context) -> Result<Vec<Prescription>, Error> {
+    let query = vec![("besideTheList", true.to_string())];
+    let request = Request::get("/bff/v0/medications/prescriptions", query);
+    let page: Page<Owned<Prescription>> = context.read(RECORD, "a list", request).await?;
+    let chart = context.principal().chart.map(|chart| chart.to_string());
+    let rows = page.data.into_iter();
+    rows.map(|one| match Some(&one.patient_id) == chart.as_ref() {
+        true => Ok(one.row),
+        false => Err(Error::OtherChart(RECORD)),
+    })
+    .collect()
+}
+
 /// Reads one part of the record and puts each row that is so on a card.
 async fn part<Row: DeserializeOwned + JsonSchema>(
     context: &Context,
     name: &str,
     path: &str,
     is_so: fn(&Row) -> bool,
-    card: fn(Row) -> Card,
+    card: impl Fn(Row) -> Card,
 ) -> Result<Retrieval<Owned<Card>>, Error> {
     let query = vec![("pageSize", MOST_OF_A_RECORD.to_string())];
     let page = context
@@ -163,7 +197,7 @@ fn shown<Row>(
     name: &str,
     page: Page<Owned<Row>>,
     is_so: impl Fn(&Row) -> bool,
-    card: fn(Row) -> Card,
+    card: impl Fn(Row) -> Card,
 ) -> Retrieval<Owned<Card>> {
     let chart = context.principal().chart.map(|chart| chart.to_string());
     let found = page.data.len();
@@ -171,26 +205,53 @@ fn shown<Row>(
     // turn with it, and could not if it was left out here.
     let is_shown = |row: &Owned<Row>| is_so(&row.row) || chart.as_ref() != Some(&row.patient_id);
     let cards = page.data.into_iter().filter(is_shown);
-    let cards: Vec<_> = cards.map(|row| row.map(card)).collect();
+    let cards: Vec<_> = cards.map(|row| row.map(&card)).collect();
     let left_out = found - cards.len();
     Retrieval::new(name, page.page.total.saturating_sub(left_out), cards)
 }
 
 fn condition(row: Condition) -> Card {
+    // Without this a suspicion would be a diagnosis.
+    let is_suspected = row.verification_status != "CONFIRMED";
     Card::new("Condition", row.id, "display", &row.display)
         .with("Status", in_plain_words(&row.clinical_status))
+        .with_known(
+            "Certainty",
+            is_suspected.then_some("Suspected, not confirmed"),
+        )
         .with("Written down on", day_of(&row.recorded_at))
 }
 
-fn medicine(row: Medicine) -> Card {
-    // What is treated is the illness.
+/// A medicine, in the words that the screen has for it. One that is over on the list and was `prescribed` since is neither
+/// over nor to be taken as far as anybody knows here.
+fn medicine(row: Medicine, prescribed: &[Prescription], now: Instant) -> Card {
+    let last = row.effective_end.0;
+    // Nobody may have written down that a course is over.
     let status = match row.status.as_str() {
-        "ACTIVE" => "Being taken",
-        other => in_plain_words(other),
+        "ACTIVE" | "UNKNOWN" if last.is_some_and(|last| last.is_over(now)) => "COMPLETED",
+        status => status,
+    };
+    let is_this = |one: &Prescription| {
+        let theirs = (one.rxnorm_code.0.as_deref(), one.display.as_str());
+        is_same_medicine(theirs, (row.rxnorm_code.0.as_deref(), &row.display))
+    };
+    const NOBODY_KNOWS: &str = "Ask your practice whether to take it";
+    let (status, last) = match status {
+        // What is treated is the illness.
+        "ACTIVE" => ("Being taken", last),
+        _ if prescribed.iter().any(is_this) => (NOBODY_KNOWS, None),
+        "UNKNOWN" => (NOBODY_KNOWS, last),
+        // It would read as if they were to take it until then.
+        "COMPLETED" | "STOPPED" => (
+            in_plain_words(status),
+            last.filter(|last| *last <= now.day()),
+        ),
+        _ => (in_plain_words(status), last),
     };
     Card::new("Medicine", row.id, "display", &row.display)
         .with("Status", status)
         .with_known("Started on", row.effective_start.0.as_deref().map(day_of))
+        .with_known("Last day", last.map(|last| last.to_string()))
 }
 
 fn allergy(row: Allergy) -> Card {

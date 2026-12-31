@@ -29,9 +29,11 @@
 //! caller, and is worth doing: "who overrode what, and why" is the question asked after harm, and it
 //! is not answerable from a prescription alone.
 
+mod medicine;
 mod port;
 mod screen;
 
+pub use medicine::is_same_medicine;
 pub use port::{BuiltInSafety, MedicationSafetyPort, SafetyCapability, ScreenRequest, Screening};
 pub use screen::{
     Criticality, DuplicateFinding, MatchKind, ProposedMedication, RecordedAllergy, SafetyAction,

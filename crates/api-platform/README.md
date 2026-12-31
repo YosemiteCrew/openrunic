@@ -115,6 +115,10 @@ the number, and so does one that has not loaded a value set, with its address. T
 and their charts are read to the end. A report about the first ones, or from half of the codes, would look
 like any other.
 
+**Care in a hospice counts for as long as it goes on.** Patients in hospice or palliative care are left out of both measures.
+That care often began before the period, so it is asked for by whether it overlaps the period, and not by its first day. One
+that is on hold goes on.
+
 **A value set is loaded when it is known which codes it means,** for the list of measures as well as for the
 report. A code that a rule lists counts as it stands there and needs no row, because a chart has the same two
 things of it: the system and the code. Which codes a family or a whole system has is known only from those that

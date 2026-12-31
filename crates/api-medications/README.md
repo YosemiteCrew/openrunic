@@ -72,9 +72,10 @@ let server = Server::new(database, sign_in, routes()).with(Arc::new(Network::fro
 - **What was prescribed here counts as taken.** A prescription that is signed, sent, active or on hold is held against a
   medicine like an entry of the list, unless the list has said since then that the patient does not take it. What the list
   has only put on hold goes on one day, so it counts. One that is named in `prescriptionId` is not held against itself.
-- **`besideTheList=true` answers with what somebody has to be shown beside the list,** for one patient: what the practice
-  has prescribed and the list does not have, each medicine once. What the list has put on hold since then stands there
-  already. The rule is in one place, `screening` of `openrunic-api-core`, so nobody who shows both lists has to work it
+- **`besideTheList=true` answers with what somebody has to be shown beside the list,** for one patient, who does not have
+  to be named when they ask themselves: what the practice has prescribed and the list does not have, each medicine once. What the list has put on hold since then stands there
+  already. An entry whose last day was over when the prescription was given is about an earlier time, whatever it says. So
+  the prescription is in the answer, and its directions are the ones that count. The rule is in one place, `screening` of `openrunic-api-core`, so nobody who shows both lists has to work it
   out again.
 - **A medicine is held against everything on the chart,** and not against a first page of it. Allergies that are
   over, and those to something else than a medicine, are left out: a warning that is wrong too often is not read

@@ -75,6 +75,12 @@ Medicines and prescriptions are another group, and so is what is sent to an immu
   was not is taken away, and so is one that comes with the same change.
 - **A problem that comes back loses the day on which it was over,** unless the same change says a new one. A chart that
   has both would say of a problem that it is there and that it is not.
+- **What a patient has now is one question.** `currentOnly=true` lists the problems that are active or have come back, and
+  none that was ruled out or entered in error. `clinicalStatus=ACTIVE` leaves out a relapse and has what was ruled out.
+- **A diagnosis of a visit stays one.** The charges of the visit say by number which of its diagnoses they are for, and the
+  numbers go by the order in which those were recorded. If one became a surgery, or a surgery one of them, each charge
+  behind it would be for something else. So such a change of the `category` is refused for whatever names a visit.
+- **A dose that is changed waits for the registry again.** It loses `reportedToRegistryAt`, unless the change brings one.
 - **What was said about a wrong value goes with it.** When a reading gets another value or another unit, the code that
   called the old one high goes. With another number, code, or yes or no the code, the yes or no and the words that stood
   beside the old one go as well. All of it stays when the change brings it.

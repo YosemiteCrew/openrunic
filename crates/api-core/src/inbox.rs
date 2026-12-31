@@ -6,12 +6,12 @@
 //! see whether there is something new in it.
 
 use openrunic_database::{
-    Filter, Order,
+    Error, Filter, Order, Practice,
     tables::{
         Table,
         forms::FormSubmission,
         inbox::{Message, MessageThread, Task, TaskAssigneeType, TaskStatus, TaskType},
-        practice::{User, UserStatus},
+        practice::{RoleAssignment, User, UserFacility, UserStatus},
     },
 };
 use serde_json::json;
@@ -28,6 +28,21 @@ pub const OPEN: [TaskStatus; 3] = [TaskStatus::Open, TaskStatus::InProgress, Tas
 /// The team that gets what is for nobody in particular. A team is a name and no row, and every item of a team is in the
 /// inbox of everybody who works here.
 const TEAM: &str = "nursing";
+
+/// Where the practice has put somebody down: at the sites of their own, and at those that one of their roles is narrowed to.
+/// Nothing stands for every site. That is where somebody works who has a role in the whole practice and no site of their own.
+async fn sites_of(practice: &Practice, user: Uuid) -> Result<Option<Vec<Uuid>>, Error> {
+    let theirs = Filter::default().is("userId", user);
+    let mut sites: Vec<Uuid> = practice
+        .values::<UserFacility, _>("facilityId", &theirs)
+        .await?;
+    let roles: Vec<Option<Uuid>> = practice
+        .values::<RoleAssignment, _>("facilityId", &theirs)
+        .await?;
+    sites.extend(roles.iter().flatten());
+    let is_everywhere = sites.is_empty() && roles.contains(&None);
+    Ok((!is_everywhere).then_some(sites))
+}
 
 /// A patient has written in this conversation, and somebody has to read it.
 ///
@@ -71,11 +86,13 @@ pub async fn patient_wrote(caller: &mut Caller, thread: &MessageThread) -> Resul
     let chart = Vec::from_iter(thread.patient_id);
     let mut shut_out = Vec::new();
     for user in have_it.into_iter().chain(last) {
+        let sites = sites_of(practice, user).await?;
         let reader = Reader {
             user: Some(user),
             own_chart: None,
-            // Which sites are theirs only their own sign-in says. So here every site is one of theirs.
-            sites: None,
+            // Only their own sign-in could say more than what the practice has on record. Where that is nothing, the team
+            // gets what they have no other reason to open.
+            sites: sites.as_deref(),
             now,
         };
         let reasons = reader.reasons(practice, &chart, false).await?;

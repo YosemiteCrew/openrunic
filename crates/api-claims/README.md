@@ -63,6 +63,12 @@ Payments that patients make, statements and collections are in
   (`statusSince`, `serviceDate`). Both are in every answer about a claim, so a list of claims is one question and
   not one for each row. A claim can come to the same state twice, and then the entry that was written last counts.
 - **A rejected claim was not decided on.** The payer could not read it. That is why it has no `adjudicatedAt`.
+- **A denial belongs to the time of the decision.** With `window=adjudicatedAt` a period is about when the payer decided,
+  and the claim itself can be months older. For one that was decided on before it was recorded here nobody has said when that
+  was, so the moment of recording counts.
+- **Whoever may not read claims leaves the charges of a billed visit alone.** The claim has a copy of them. Nobody tells a
+  clinician that there is one, so what they add would be asked of the patient, and what they take off would still be asked
+  of the payer. While a claim for the visit stands, that is a 409 that says whom to ask. Whoever bills can still do both.
 - **What nobody has billed is one question.** `unbilledOnly=true` lists the charges that are open and in no claim that
   stands. A claim that was voided or replaced does not stand. The charges of a visit that was cancelled or entered in
   error stay open, and are not among them: nobody owes anything for such a visit. It takes `claim.read` as well, because
@@ -72,6 +78,10 @@ Payments that patients make, statements and collections are in
 - **A remittance is posted once.** It is held while that happens. Of two people who post it at the same time
   one makes the payment, and the other is told that it is posted. The payment, its parts and the new state
   are written together or not at all.
+- **A line without what the payer allows gets what is left to the patient when nothing was paid.** A remittance on paper
+  often does not say it. As nothing, a service that the patient has to pay altogether would look like one that the payer has
+  refused. A line on which something was paid stays without it, and with that without a verdict: what was paid and what is
+  left to the patient would always add up to what they are compared with.
 - **A line that pays nobody is left out and counted.** Nobody has found its claim, or the payer paid nothing
   for it. It is no reason to keep the rest of the money waiting.
 - **What is somebody's work is said by one function,** `RemittanceLineAnswer::is_exception`: a line that nobody has

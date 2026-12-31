@@ -480,6 +480,37 @@ async fn hospice_care_takes_a_patient_out_of_the_measure() {
     assert_eq!(measured.counted().await, [6, 2, 4, 0]);
 }
 
+/// It goes on for months. Whoever was in it when the year began is not treated by numbers in that year either.
+#[tokio::test]
+async fn hospice_care_that_began_before_the_period_and_goes_on_in_it_counts() {
+    let measured = Measured::new().await;
+    let mut excluded = 0;
+    for (number, (care, counts)) in (1..).zip([
+        (json!({ "status": "IN_PROGRESS" }), true),
+        (json!({ "status": "ON_HOLD" }), true),
+        (json!({ "performedEnd": "2026-01-01T00:00:00Z" }), true),
+        (json!({ "performedEnd": "2026-03-04T09:00:00Z" }), true),
+        (json!({ "performedEnd": "2025-12-31T23:59:59Z" }), false),
+        // An end that is known counts more than a state that nobody has changed.
+        (
+            json!({ "status": "IN_PROGRESS", "performedEnd": "2025-12-01T09:00:00Z" }),
+            false,
+        ),
+        // Nobody has said when it was over, and it is.
+        (json!({ "status": "COMPLETED" }), false),
+        (
+            json!({ "status": "IN_PROGRESS", "performedStart": "2027-01-01T00:00:00Z" }),
+            false,
+        ),
+    ]) {
+        let patient = measured.under_control().await;
+        let care = with(json!({ "performedStart": "2025-11-01T09:00:00Z" }), care);
+        measured.procedure(patient, "HOSP", care.clone()).await;
+        excluded += u32::from(counts);
+        assert_eq!(measured.counted().await[..2], [number, excluded], "{care}");
+    }
+}
+
 /// Not the day the row was made: a practice that brought its charts along from somewhere else would
 /// otherwise have no patient with a diagnosis from before.
 #[tokio::test]

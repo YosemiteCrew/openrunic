@@ -9,7 +9,7 @@ resource that the API accepts, a `Patient`.
 | --------- | ----------------------------------------------------------------------------------- |
 | write     | one function for each resource, such as `encounter(&row)`                           |
 | compile   | `form(&row)`, the form that a questionnaire and the answers to it are written from  |
-| read      | `read_patient(resource)`, which gives the columns of a patient or says why not      |
+| read      | `read_patient(resource, now)`, which gives the columns of a patient or says why not |
 | answer    | `searchset(..)` for what a search found, `operation_outcome(..)` for what was wrong |
 
 Rows go in and JSON comes out. Who may see a row, how it is found and what can be searched for belong
@@ -117,10 +117,12 @@ the wrong shape is refused, because nobody would notice that a number is missing
 call. The shape is checked first, and everything that is wrong with it is reported at once, by where it
 is: `telecom.0.value`.
 
-Where FHIR has a list and the chart has one place, the first that is still true counts. A name before a
+Where FHIR has a list and the chart has one place, the first that is true now counts. A name before a
 marriage, an address somebody moved away from and a number that was replaced are not taken for the
-current ones. One that is only for a time, such as the name a newborn is given on the ward, counts when
-there is no other.
+current ones, whether their `use` says so or the end of their `period`. An end that is only a year or a
+month is over when that is. One that is only for a time, such as the name a newborn is given on the ward,
+counts when there is no other, and so does one that is still to come, such as the address of next month. An
+end or a beginning that is no date of FHIR says nothing about either.
 
 The record number does not go by its place, because everything else on a chart is found by it. It is the
 one with the system of ours, or else the one of type `MR`. One that is only for a time or marked as

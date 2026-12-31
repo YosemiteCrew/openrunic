@@ -63,6 +63,9 @@ pub enum ClaimWindow {
     CreatedAt,
     /// When it was submitted.
     SubmittedAt,
+    /// When the payer decided on it. For a claim that was decided on before it was recorded here, that is when it was
+    /// recorded.
+    AdjudicatedAt,
 }
 
 /// What a list of claims can be sorted by.
@@ -583,9 +586,10 @@ pub(crate) fn routes() -> Vec<Route> {
     let id = "Claim id (UUIDv7).";
     vec![
         CLAIMS.list(list).describe(
-            "This list is the accounts-receivable work queue: `status` plus a window on `createdAt` or \
-             `submittedAt`, oldest first by default, because the oldest unpaid claim is the one \
-             costing money. Creating a claim writes its lines in the same request and derives \
+            "This list is the accounts-receivable work queue: `status` plus a window on `createdAt`, \
+             `submittedAt` or `adjudicatedAt`, oldest first by default, because the oldest unpaid claim is \
+             the one costing money. A claim that was recorded as decided already counts for `adjudicatedAt` \
+             by when it was recorded. Creating a claim writes its lines in the same request and derives \
              `totals.chargedCents` from them.",
         ),
         CLAIMS.create(record),
@@ -674,19 +678,27 @@ async fn list(
     caller: &mut Caller,
     Query(query): Query<ClaimQuery>,
 ) -> Result<Json<Page<ClaimAnswer>>, Problem> {
-    let moment = match query.window {
-        ClaimWindow::CreatedAt => "createdAt",
-        ClaimWindow::SubmittedAt => "submittedAt",
+    use ClaimStatus::{Denied, Paid, Partial};
+
+    let within = |moment| Filter::default().within(moment, query.from, query.to);
+    let period = match query.window {
+        ClaimWindow::CreatedAt => within("createdAt"),
+        ClaimWindow::SubmittedAt => within("submittedAt"),
+        ClaimWindow::AdjudicatedAt => {
+            let recorded_as_decided = within("createdAt")
+                .is_set("adjudicatedAt", false)
+                .is_one_of("status", [Paid, Partial, Denied]);
+            Filter::default().either([within("adjudicatedAt"), recorded_as_decided])
+        }
     };
-    let filter = Filter::default()
+    let filter = period
         .maybe_is("patientId", query.patient_id)
         .maybe_is("payerId", query.payer_id)
         .maybe_is("encounterId", query.encounter_id)
         .given(query.encounter_ids, |filter, visits| {
             filter.is_one_of("encounterId", visits)
         })
-        .maybe_is("status", query.status)
-        .within(moment, query.from, query.to);
+        .maybe_is("status", query.status);
     let order = match query.sort {
         ClaimSort::CreatedAt => query.order.of("createdAt"),
         ClaimSort::SubmittedAt => query.order.of("submittedAt"),

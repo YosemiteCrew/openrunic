@@ -34,14 +34,16 @@ async fn a_denied_claim_comes_with_its_kind_and_with_what_to_look_at() {
     let (from, to) = ("2026-01-01T00:00:00.000Z", "2026-02-01T00:00:00.000Z");
     let sent = json!({ "from": from, "to": to });
     let found = run(&tools::denial_triage(), testing::principal(), &api, sent).await;
+    // The claim itself can be from long before the period.
     let request = format!(
-        "GET /bff/v0/claims pageSize=20 leaveOutClosed=true status=DENIED from={from} to={to}"
+        "GET /bff/v0/claims pageSize=20 leaveOutClosed=true status=DENIED from={from} to={to} \
+         window=adjudicatedAt"
     );
     assert_eq!(asked(&api), [request]);
     assert_eq!(
         found.unwrap(),
         json!({
-            "queryRan": format!("claim status=denied from={from} to={to}"),
+            "queryRan": format!("claim status=denied from={from} to={to} window=adjudicatedAt"),
             "total": 1,
             "shown": 1,
             "rows": [{
@@ -68,6 +70,33 @@ async fn a_denied_claim_comes_with_its_kind_and_with_what_to_look_at() {
             }]
         })
     );
+}
+
+/// Without a period there is nothing to say what it is a period of.
+#[tokio::test]
+async fn all_denied_claims_are_asked_for_without_saying_which_day_counts() {
+    for (sent, period, window) in [
+        (json!({}), "", ""),
+        (
+            json!({ "from": "2026-01-01T00:00:00.000Z" }),
+            " from=2026-01-01T00:00:00.000Z",
+            " window=adjudicatedAt",
+        ),
+        (
+            json!({ "to": "2026-02-01T00:00:00.000Z" }),
+            " to=2026-02-01T00:00:00.000Z",
+            " window=adjudicatedAt",
+        ),
+    ] {
+        let api = api([("/bff/v0/claims", page([]))]);
+        let found = run(&tools::denial_triage(), testing::principal(), &api, sent).await;
+        let request = format!(
+            "GET /bff/v0/claims pageSize=20 leaveOutClosed=true status=DENIED{period}{window}"
+        );
+        assert_eq!(asked(&api), [request]);
+        let query_ran = format!("claim status=denied{period}{window}");
+        assert_eq!(found.unwrap()["queryRan"], query_ran);
+    }
 }
 
 #[tokio::test]

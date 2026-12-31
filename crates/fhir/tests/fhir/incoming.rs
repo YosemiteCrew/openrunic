@@ -1,6 +1,8 @@
 use openrunic_fhir::{PatientError, read_patient};
 use serde_json::{Value, json};
 
+use crate::support::now;
+
 /// A patient from another system, with the least there can be.
 fn from_elsewhere(more: Value) -> Value {
     let mut patient = json!({
@@ -16,7 +18,7 @@ fn from_elsewhere(more: Value) -> Value {
 }
 
 fn columns_of(more: Value) -> Value {
-    read_patient(from_elsewhere(more)).unwrap()
+    read_patient(from_elsewhere(more), now()).unwrap()
 }
 
 #[test]
@@ -49,7 +51,7 @@ fn anything_but_a_patient_is_refused() {
         json!([]),
         json!("Patient"),
     ] {
-        assert_eq!(read_patient(other), Err(PatientError::NotAPatient));
+        assert_eq!(read_patient(other, now()), Err(PatientError::NotAPatient));
     }
     assert_eq!(
         PatientError::NotAPatient.to_string(),
@@ -67,7 +69,7 @@ fn a_patient_without_a_record_number_is_refused() {
         json!([{ "system": "https://openrunic.org/fhir/sid/mrn", "value": "" }]),
     ] {
         assert_eq!(
-            read_patient(from_elsewhere(json!({ "identifier": identifiers }))),
+            read_patient(from_elsewhere(json!({ "identifier": identifiers })), now()),
             Err(PatientError::NoRecordNumber)
         );
     }
@@ -108,8 +110,9 @@ fn which_number_is_the_record_number_does_not_depend_on_its_place() {
         let kind = json!({ "coding": [{ "code": "MR" }] });
         json!({ "use": purpose, "type": kind, "value": value })
     };
-    let read =
-        |identifiers: Value| read_patient(from_elsewhere(json!({ "identifier": identifiers })));
+    let read = |identifiers: Value| {
+        read_patient(from_elsewhere(json!({ "identifier": identifiers })), now())
+    };
 
     for (meant, other) in [
         (ours("", "OR-1"), theirs("usual", "ELSE-1")),
@@ -153,7 +156,7 @@ fn which_number_is_the_record_number_does_not_depend_on_its_place() {
 
 /// What is wrong with a patient, and where.
 fn problems_with(more: Value) -> Vec<(String, String)> {
-    match read_patient(from_elsewhere(more)) {
+    match read_patient(from_elsewhere(more), now()) {
         Err(PatientError::Refused(issues)) => issues
             .into_iter()
             .map(|issue| (issue.path, issue.message))
@@ -338,6 +341,93 @@ fn a_code_counts_when_it_is_from_the_list_we_keep() {
     assert_eq!(status_in("https://example.org/marital-status"), None);
 }
 
+/// Many programs say nothing in the `use` of an address that somebody moved away from, and only when that was.
+#[test]
+fn what_has_a_period_that_is_over_is_not_kept() {
+    let mrn = "https://openrunic.org/fhir/sid/mrn";
+    for (end, is_over) in [
+        ("2025", true),
+        ("2026", false),
+        ("2026-07", true),
+        ("2026-08", false),
+        ("2026-08-16", true),
+        ("2026-08-17", false),
+        ("2027-01-01", false),
+        ("2026-08-17T09:59:59Z", true),
+        ("2026-08-17T10:00:00Z", false),
+        // It is the same moment as nine o'clock in the time of the server.
+        ("2026-08-17T11:00:00+02:00", true),
+        ("2026-08-17T11:00:00-02:00", false),
+        // Nobody can say when these are, so they are no reason to leave anything out.
+        ("2026-08-17T25:00:00Z", false),
+        ("12/31/2099", false),
+        ("1.8.2026", false),
+        ("20260801", false),
+        ("2026/08/01", false),
+    ] {
+        let period = json!({ "start": "2019-01-01", "end": end });
+        let columns = columns_of(json!({
+            "identifier": [
+                { "system": mrn, "value": "OR-1", "period": period },
+                { "system": mrn, "value": if is_over { "OR-2" } else { "OR-1" } },
+            ],
+            "name": [
+                { "family": "Exempel", "given": ["Provia"], "period": period },
+                { "family": "Patientsson", "given": ["Testina"] },
+            ],
+            "telecom": [
+                { "system": "phone", "use": "mobile", "value": "555-0101", "period": period },
+                { "system": "phone", "use": "mobile", "value": "555-0102" },
+            ],
+            "address": [
+                { "city": "Shelbyville", "period": period },
+                { "city": "Springfield", "period": { "start": "2026-08-17" } },
+            ],
+        }));
+        let kept = ["mrn", "familyName", "phoneMobile", "city"].map(|name| &columns[name]);
+        let expected = match is_over {
+            true => ["OR-2", "Patientsson", "555-0102", "Springfield"],
+            false => ["OR-1", "Exempel", "555-0101", "Shelbyville"],
+        };
+        assert_eq!(kept, expected, "{end}");
+    }
+}
+
+/// A hospital can send the address to which somebody moves next month before the one where they live.
+#[test]
+fn what_is_still_to_come_counts_when_there_is_nothing_else() {
+    let next = |start: &str| json!({ "city": "Shelbyville", "period": { "start": start } });
+    let present = json!({ "city": "Springfield", "period": { "end": "2026-08-31" } });
+    let on_the_ward = json!({ "city": "Capital City", "use": "temp" });
+    let city = |all: Value| columns_of(json!({ "address": all }))["city"].clone();
+    for (start, is_to_come) in [
+        ("2027", true),
+        ("2026", false),
+        ("2026-09", true),
+        ("2026-08", false),
+        ("2026-08-18", true),
+        ("2026-08-17", false),
+        ("2026-08-17T10:00:01Z", true),
+        ("2026-08-17T10:00:00Z", false),
+        // Nobody can say when that is.
+        ("9/1/2026", false),
+    ] {
+        let expected = if is_to_come {
+            "Springfield"
+        } else {
+            "Shelbyville"
+        };
+        assert_eq!(city(json!([next(start), present])), expected, "{start}");
+        let expected = if is_to_come {
+            "Capital City"
+        } else {
+            "Shelbyville"
+        };
+        assert_eq!(city(json!([next(start), on_the_ward])), expected, "{start}");
+        assert_eq!(city(json!([next(start)])), "Shelbyville", "{start}");
+    }
+}
+
 #[test]
 fn what_is_no_longer_true_is_not_kept() {
     let columns = columns_of(json!({
@@ -494,10 +584,13 @@ fn everything_in_the_wrong_shape_is_named_at_once() {
 
 #[test]
 fn a_refusal_can_be_read_in_one_line() {
-    let refused = read_patient(from_elsewhere(json!({
-        "deceasedBoolean": true,
-        "link": [{ "type": "replaced-by" }],
-    })));
+    let refused = read_patient(
+        from_elsewhere(json!({
+            "deceasedBoolean": true,
+            "link": [{ "type": "replaced-by" }],
+        })),
+        now(),
+    );
 
     assert_eq!(
         refused.unwrap_err().to_string(),

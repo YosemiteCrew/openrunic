@@ -83,12 +83,17 @@ pub fn without(mut value: Value, names: &[&str]) -> Value {
     value
 }
 
-/// An API that has these, by path, and says of everything else that there is no such thing.
+/// Where the prescriptions are.
+pub const PRESCRIPTIONS: &str = "/bff/v0/medications/prescriptions";
+
+/// An API that has these, by path, and says of everything else that there is no such thing. Nothing was prescribed unless
+/// it is among them.
 pub fn api<const N: usize>(answers: [(&'static str, Value); N]) -> Arc<RecordedApi> {
     RecordedApi::new(move |request| {
         let answer = answers.iter().find(|(path, _)| request.path == *path);
         match answer {
             Some((_, answer)) => Ok(answer.clone()),
+            None if request.path == PRESCRIPTIONS => Ok(page([])),
             None => Err(refusal(request, 404)),
         }
     })

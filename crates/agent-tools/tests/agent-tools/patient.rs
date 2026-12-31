@@ -13,7 +13,8 @@ use openrunic_agent_tools::{
 use serde_json::{Value, json};
 
 use super::support::{
-    OTHER_PATIENT, RECORD, api, asked, fields, now, page, patient, run, source, with, without,
+    OTHER_PATIENT, PRESCRIPTIONS, RECORD, api, asked, fields, now, page, patient, run, source,
+    with, without,
 };
 
 fn condition() -> Value {
@@ -33,9 +34,11 @@ fn medicine() -> Value {
         "id": RECORD,
         "patientId": PATIENT,
         "display": "Levothyroxine 50 microgram tablets",
+        "rxnormCode": null,
         "sigText": "Take one tablet each morning before food.",
         "status": "ACTIVE",
-        "effectiveStart": "2024-11-02"
+        "effectiveStart": "2024-11-02",
+        "effectiveEnd": null
     })
 }
 
@@ -96,7 +99,7 @@ fn bill() -> Value {
 
 /// Everything a patient can ask for, where it is asked for, and a row of what is there.
 fn questions() -> [(Tool, Value, &'static str, Value); 8] {
-    let part = |part: &str| (tools::record_list(), json!({ "part": part }));
+    let part = |part: &str| (tools::record_list(now), json!({ "part": part }));
     let visits = |when: &str| (tools::visits_list(now), json!({ "when": when }));
     let bills = |which: &str| (tools::bills_list(), json!({ "which": which }));
     [
@@ -120,6 +123,9 @@ fn questions() -> [(Tool, Value, &'static str, Value); 8] {
 fn has(path: &'static str, rows: impl IntoIterator<Item = Value>) -> Arc<RecordedApi> {
     let rows = page(rows);
     RecordedApi::new(move |request| {
+        if request.path == PRESCRIPTIONS {
+            return Ok(page([]));
+        }
         assert_eq!(request.path, path);
         let cancelled = ("status", "CANCELLED".to_owned());
         let nothing = || page([]);
@@ -226,7 +232,11 @@ async fn no_request_says_whose_records_it_wants() {
         let asked = asked(&api);
         assert!(!asked.is_empty());
         for asked in asked {
-            assert!(asked.starts_with(&format!("GET {path} ")), "{asked}");
+            let known = [path, PRESCRIPTIONS].map(|path| format!("GET {path} "));
+            assert!(
+                known.iter().any(|known| asked.starts_with(known)),
+                "{asked}"
+            );
             assert!(!asked.contains("patientId"), "{asked}");
             assert!(!asked.contains(&PATIENT.to_string()), "{asked}");
         }
@@ -393,7 +403,7 @@ async fn a_medicine_without_a_start_has_no_line_for_it() {
     );
     let api = api([("/bff/v0/medications/statements", page([medicine]))]);
     let shown = run(
-        &tools::record_list(),
+        &tools::record_list(now),
         patient(),
         &api,
         json!({ "part": "medicines" }),
@@ -572,6 +582,128 @@ async fn an_amount_is_written_with_its_currency() {
     }
 }
 
+/// Many a list says of a course that is over that they take it, because nobody has written down that it was.
+#[tokio::test]
+async fn a_course_that_is_over_is_not_being_taken() {
+    // It is nine in the morning of the second of March in UTC.
+    for (status, last, words, says_when) in [
+        ("ACTIVE", "2026-02-28", "Finished", true),
+        ("UNKNOWN", "2026-02-28", "Finished", true),
+        // Where it is still the first, they take it on the last day itself.
+        ("ACTIVE", "2026-03-01", "Being taken", true),
+        ("ACTIVE", "2026-03-02", "Being taken", true),
+        ("STOPPED", "2026-03-01", "Stopped", true),
+        ("ON_HOLD", "2026-03-09", "Paused", true),
+        (
+            "UNKNOWN",
+            "2026-03-09",
+            "Ask your practice whether to take it",
+            true,
+        ),
+        // It would read as if they were to take it until then.
+        ("STOPPED", "2026-03-09", "Stopped", false),
+        ("COMPLETED", "2026-03-09", "Finished", false),
+    ] {
+        let row = with(
+            medicine(),
+            json!({ "status": status, "effectiveStart": null, "effectiveEnd": last }),
+        );
+        let api = api([("/bff/v0/medications/statements", page([row]))]);
+        let sent = json!({ "part": "medicines" });
+        let shown = run(&tools::record_list(now), patient(), &api, sent).await;
+        let mut expected = vec![format!("Status: {words}")];
+        expected.extend(says_when.then(|| format!("Last day: {last}")));
+        assert_eq!(
+            fields(&shown.unwrap()["rows"][0]),
+            expected,
+            "{status} {last}"
+        );
+    }
+}
+
+/// The list of their medicines is not changed by a prescription. So it can say of one that it is over, or for how long they
+/// take it, when they were told to take it again.
+#[tokio::test]
+async fn a_medicine_that_was_prescribed_again_is_a_question_for_the_practice() {
+    let ask = "Status: Ask your practice whether to take it";
+    for (status, last, expected) in [
+        ("STOPPED", Some("2026-02-01"), vec![ask]),
+        ("COMPLETED", None, vec![ask]),
+        ("ON_HOLD", None, vec![ask]),
+        ("ACTIVE", Some("2026-02-01"), vec![ask]),
+        (
+            "ACTIVE",
+            Some("2026-03-02"),
+            vec!["Status: Being taken", "Last day: 2026-03-02"],
+        ),
+    ] {
+        let row = with(
+            medicine(),
+            json!({ "status": status, "effectiveStart": null, "effectiveEnd": last }),
+        );
+        let coded = with(row.clone(), json!({ "rxnormCode": "966221" }));
+        let prescribed = |code: Option<&str>, name: &str| json!({ "patientId": PATIENT, "display": name, "rxnormCode": code });
+        let other = prescribed(Some("855332"), "Warfarin 5 mg");
+        let again = prescribed(None, "Levothyroxine 50 microgram tablets");
+        let by_its_code = prescribed(Some("966221"), "Euthyrox");
+        for (row, again) in [(row.clone(), again), (coded, by_its_code)] {
+            let api = api([
+                ("/bff/v0/medications/statements", page([row])),
+                (PRESCRIPTIONS, page([other.clone(), again])),
+            ]);
+            let sent = json!({ "part": "medicines" });
+            let shown = run(&tools::record_list(now), patient(), &api, sent).await;
+            assert_eq!(fields(&shown.unwrap()["rows"][0]), expected, "{status}");
+            let about = format!("GET {PRESCRIPTIONS} besideTheList=true");
+            assert!(asked(&api).contains(&about), "{:?}", asked(&api));
+        }
+        let row = with(row, json!({ "rxnormCode": "966221" }));
+        let api = api([
+            ("/bff/v0/medications/statements", page([row])),
+            (PRESCRIPTIONS, page([other])),
+        ]);
+        let sent = json!({ "part": "medicines" });
+        let shown = run(&tools::record_list(now), patient(), &api, sent).await;
+        assert_ne!(fields(&shown.unwrap()["rows"][0])[0], ask, "{status}");
+    }
+}
+
+/// Nobody is shown what was prescribed. It decides what is said about the medicine all the same.
+#[tokio::test]
+async fn a_prescription_of_another_chart_ends_the_turn() {
+    let prescribed =
+        json!({ "patientId": OTHER_PATIENT, "display": "Warfarin", "rxnormCode": null });
+    let api = api([
+        ("/bff/v0/medications/statements", page([medicine()])),
+        (PRESCRIPTIONS, page([prescribed])),
+    ]);
+    let sent = json!({ "part": "medicines" });
+    let error = run(&tools::record_list(now), patient(), &api, sent).await;
+    let error = error.unwrap_err();
+    assert!(error.ends_turn());
+    assert_eq!(error.code(), "AGENT_COMPARTMENT_VIOLATION");
+}
+
+#[tokio::test]
+async fn what_is_only_suspected_is_not_told_as_a_diagnosis() {
+    for (certainty, is_suspected) in [
+        ("CONFIRMED", false),
+        ("UNCONFIRMED", true),
+        ("PROVISIONAL", true),
+        ("DIFFERENTIAL", true),
+    ] {
+        let row = with(condition(), json!({ "verificationStatus": certainty }));
+        let api = api([("/bff/v0/problems", page([row]))]);
+        let sent = json!({ "part": "conditions" });
+        let shown = run(&tools::record_list(now), patient(), &api, sent).await;
+        let shown = shown.unwrap();
+        let lines = fields(&shown["rows"][0]);
+        let says_so = "Certainty: Suspected, not confirmed";
+        let says_so = lines.iter().any(|line| line == says_so);
+        assert_eq!(says_so, is_suspected, "{certainty}: {lines:?}");
+    }
+}
+
 #[tokio::test]
 async fn medicines_and_allergies_have_words_of_their_own() {
     let medicines = ("medicines", "/bff/v0/medications/statements");
@@ -620,7 +752,7 @@ async fn medicines_and_allergies_have_words_of_their_own() {
     ] {
         let api = api([(path, page([row]))]);
         let shown = run(
-            &tools::record_list(),
+            &tools::record_list(now),
             patient(),
             &api,
             json!({ "part": part }),
@@ -686,7 +818,7 @@ async fn a_status_is_said_in_words_and_an_unknown_one_is_only_recorded() {
         let condition = with(condition(), json!({ "clinicalStatus": status }));
         let api = api([("/bff/v0/problems", page([condition]))]);
         let sent = json!({ "part": "conditions" });
-        let shown = run(&tools::record_list(), patient(), &api, sent)
+        let shown = run(&tools::record_list(now), patient(), &api, sent)
             .await
             .unwrap();
         assert_eq!(fields(&shown["rows"][0])[0], format!("Status: {words}"));
@@ -697,9 +829,9 @@ async fn a_status_is_said_in_words_and_an_unknown_one_is_only_recorded() {
 async fn a_patient_cannot_ask_for_anything_else() {
     let api = RecordedApi::empty();
     for (tool, wrong) in [
-        (tools::record_list(), json!({ "part": "results" })),
+        (tools::record_list(now), json!({ "part": "results" })),
         (
-            tools::record_list(),
+            tools::record_list(now),
             json!({ "part": "conditions", "patientId": OTHER_PATIENT }),
         ),
         (tools::visits_list(now), json!({ "when": "2026-05-22" })),

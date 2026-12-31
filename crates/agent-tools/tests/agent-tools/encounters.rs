@@ -51,6 +51,7 @@ fn problem() -> Value {
         "code": "I10",
         "codeSystem": "ICD-10-CM",
         "display": "Essential (primary) hypertension",
+        "clinicalStatus": "RECURRENCE",
         "verificationStatus": "CONFIRMED",
         "onsetDate": "2025-01-15"
     })
@@ -63,7 +64,8 @@ fn medicine() -> Value {
         "display": "Lisinopril 10mg tablet",
         "sigText": "Take 1 tablet by mouth daily",
         "source": "PATIENT_REPORTED",
-        "effectiveStart": "2025-02-01"
+        "effectiveStart": "2025-02-01",
+        "effectiveEnd": "2026-08-31"
     })
 }
 
@@ -166,10 +168,8 @@ async fn a_brief_holds_what_is_on_record_and_where_each_of_it_is() {
         asked(&api),
         [
             visit.clone(),
-            list(
-                "problems",
-                "clinicalStatus=ACTIVE pageSize=50 sort=recordedAt"
-            ),
+            // So is what they suffer from now. An illness that has come back is not `ACTIVE`.
+            list("problems", "currentOnly=true pageSize=50 sort=recordedAt"),
             list(
                 "medications/statements",
                 "status=ACTIVE pageSize=50 sort=reportedAt"
@@ -235,6 +235,7 @@ async fn a_brief_holds_what_is_on_record_and_where_each_of_it_is() {
                     "Problem", "problem-1", "Essential (primary) hypertension", "display",
                     &[
                         ("code", "ICD-10-CM I10"),
+                        ("clinicalStatus", "RECURRENCE"),
                         ("verificationStatus", "CONFIRMED"),
                         ("onsetDate", "2025-01-15"),
                     ],
@@ -245,6 +246,7 @@ async fn a_brief_holds_what_is_on_record_and_where_each_of_it_is() {
                         ("sigText", "Take 1 tablet by mouth daily"),
                         ("source", "PATIENT_REPORTED"),
                         ("effectiveStart", "2025-02-01"),
+                        ("effectiveEnd", "2026-08-31"),
                     ],
                 )),
                 section("active-allergies", card(
@@ -337,7 +339,11 @@ async fn every_record_of_a_list_is_shown_and_not_only_the_latest() {
     assert_eq!(source(&section["items"][0]), "Problem/problem-1/display");
     assert_eq!(source(&section["items"][1]), "Problem/problem-2/display");
     // What is not on record is left out, and not shown as nothing.
-    let known = ["code: ICD-10-CM I10", "verificationStatus: CONFIRMED"];
+    let known = [
+        "code: ICD-10-CM I10",
+        "clinicalStatus: RECURRENCE",
+        "verificationStatus: CONFIRMED",
+    ];
     assert_eq!(fields(&section["items"][1]), known);
 }
 
@@ -346,7 +352,7 @@ async fn a_line_that_nobody_filled_in_is_left_out() {
     let api = chart(
         visit(),
         json!({
-            "medications/statements": [with(medicine(), json!({ "sigText": null, "effectiveStart": null }))],
+            "medications/statements": [with(medicine(), json!({ "sigText": null, "effectiveStart": null, "effectiveEnd": null }))],
             "allergies": [with(allergy(), json!({ "severity": null, "reactionText": null }))],
             "observations": [with(blood_pressure(), json!({ "interpretationCode": null, "unit": null }))]
         }),

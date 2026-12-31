@@ -100,7 +100,10 @@ report are listed in `openrunic-api-inbox`.
 - **Building a message for the registry records nothing.** Nobody here can tell a message that was sent from one that
   was thrown away. A dose counts as reported when the registry has said so with `AA`, or when somebody who reports in
   another way has written that moment into it. After any other answer it
-  stays on the list, where somebody sees it.
+  stays on the list, where somebody sees it. A dose that is changed after it was reported is on the list again, because the
+  registry has what the record said before: a dose that nobody was given, or the wrong lot. One that is changed after the
+  message was sent and before the answer is recorded stays there for the same reason, so `reportedAt` is the moment at
+  which the message was sent.
 - **A message is about one patient and about every dose that was named.** If one of them is missing there is no
   message. Otherwise the answer for five doses would be recorded although four were sent.
 - **A dose is reported for the day that it was at the practice.** A registry reads the day and pays no heed to an
@@ -116,7 +119,7 @@ report are listed in `openrunic-api-inbox`.
   well, and a registry reads an older list. One that has no counterpart there goes out as it is, without the name
   of a list.
 - **The answer of the registry says which doses were recorded,** and not which ones somebody asked for. One that is
-  not there is left out. One in a chart that whoever is asking may not open keeps all of them back. The number of
+  not there is left out, and so is one that was changed after the registry was told. One in a chart that whoever is asking may not open keeps all of them back. The number of
   the message that the answer quotes is compared with nothing, because a message that was built is not kept.
 
 ## Tests

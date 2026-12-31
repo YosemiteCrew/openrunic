@@ -305,13 +305,16 @@ pub(crate) fn routes() -> Vec<Route> {
              visit are kept back all the same. `from` is inclusive and `to` exclusive on the service \
              date, so one day is `[day, next day)`.",
         ),
-        CHARGES.create(record),
+        CHARGES.create(record).says(409, HIDDEN_CLAIM),
         CHARGES.read(read),
-        CHARGES.update(change).describe(
-            "Corrects the charge in its place. When it costs more again, a statement that a payment has \
-             brought up to date in the meantime asks for that in the same step, up to what the patient was \
-             told.",
-        ),
+        CHARGES
+            .update(change)
+            .describe(
+                "Corrects the charge in its place. When it costs more again, a statement that a payment \
+                 has brought up to date in the meantime asks for that in the same step, up to what the \
+                 patient was told.",
+            )
+            .says(409, HIDDEN_CLAIM),
         Route::new(
             Method::POST,
             path::void_charge("{id}"),
@@ -405,6 +408,7 @@ async fn record(
     caller: &mut Caller,
     Body(new): Body<NewCharge>,
 ) -> Result<Created<ChargeAnswer>, Problem> {
+    on_no_hidden_claim(caller, new.encounter_id).await?;
     let charge: ChargeItem = caller.insert(&new).await?;
     Ok(Created::at(path::charge(charge.id), charge.into()))
 }
@@ -415,6 +419,7 @@ async fn change(
     Change(change): Change<ChargeChange>,
 ) -> Result<Json<ChargeAnswer>, Problem> {
     let (left, charge) = LeftBefore::of(caller, id).await?;
+    on_no_hidden_claim(caller, charge.encounter_id).await?;
     let changed = caller.update(charge, &change).await?;
     left.ask_again(caller).await?;
     Ok(Json(changed.into()))
@@ -427,6 +432,7 @@ async fn void(
     MaybeBody(void): MaybeBody<ChargeVoid>,
 ) -> Result<Json<ChargeAnswer>, Problem> {
     let charge = caller.hold::<ChargeItem>(id).await?;
+    on_no_hidden_claim(caller, charge.encounter_id).await?;
     let to = ChargeItemStatus::Voided;
     transition("charge", charge.status, to, next(charge.status))?;
     let voided = json!({
@@ -441,6 +447,7 @@ async fn void(
 /// again. Another charge like it would be another service to both. Who had voided it is in the trail.
 async fn restore(caller: &mut Caller, Id(id): Id) -> Result<Json<ChargeAnswer>, Problem> {
     let (left, charge) = LeftBefore::of(caller, id).await?;
+    on_no_hidden_claim(caller, charge.encounter_id).await?;
     let to = ChargeItemStatus::Open;
     transition("charge", charge.status, to, next(charge.status))?;
     let charge = charge.emptying("voidReason").emptying("voidedById");
@@ -448,6 +455,28 @@ async fn restore(caller: &mut Caller, Id(id): Id) -> Result<Json<ChargeAnswer>, 
     left.ask_again(caller).await?;
     Ok(Json(restored.into()))
 }
+
+/// A claim has a copy of the charges of its visit, and would say something else than they do after a change. Whoever may
+/// read claims knows of it, and has to be able to correct what the payer has turned down. Anybody else is told.
+async fn on_no_hidden_claim(caller: &mut Caller, visit: Uuid) -> Result<(), Problem> {
+    if caller.may(Permission::ClaimRead) {
+        return Ok(());
+    }
+    let standing = Filter::default()
+        .is("encounterId", visit)
+        .is_one_of("status", STANDING);
+    let claims: Vec<Claim> = caller.unseen().all(&standing, &[]).await?;
+    match claims.is_empty() {
+        true => Ok(()),
+        false => Err(Problem::conflict(ON_A_CLAIM)),
+    }
+}
+
+const HIDDEN_CLAIM: &str =
+    "The visit is on a claim that stands, and whoever asks may not read claims.";
+
+const ON_A_CLAIM: &str = "This visit is billed already, and the claim has a copy of its charges. Ask whoever bills it to \
+    change them.";
 
 /// Where a charge can go from here. Whether it was billed before it was voided is not kept, because a claim says which charges
 /// it is about. One that was billed to the patient without a claim counts as not billed yet when it is restored.

@@ -21,7 +21,8 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use crate::support::{
-    Chart, actions, days_ago, demo, entries_of, exampla, nurseman, site, testina,
+    Chart, actions, days_ago, demo, entries_of, exampla, join_care_team, newcomer, nurseman, site,
+    testina,
 };
 
 pub type Fields = Map<String, Value>;
@@ -225,7 +226,7 @@ pub async fn kinds(demo: &Demo) -> [Kind; 6] {
                 &a_problem,
                 json!({
                     "encounterId": visit,
-                    "category": "ENCOUNTER_DIAGNOSIS",
+                    "category": "DENTAL",
                     "codeSystem": "http://snomed.info/sct",
                     "snomedCode": "195967001",
                     "clinicalStatus": "RECURRENCE",
@@ -265,8 +266,14 @@ pub async fn kinds(demo: &Demo) -> [Kind; 6] {
             narrowings: vec![
                 about(other.patient),
                 at(another_visit),
-                same("category", "ENCOUNTER_DIAGNOSIS", "PROBLEM_LIST_ITEM"),
+                same("category", "DENTAL", "PROBLEM_LIST_ITEM"),
                 same("clinicalStatus", "RECURRENCE", "ACTIVE"),
+                (
+                    "currentOnly",
+                    json!("true"),
+                    "verificationStatus",
+                    json!("REFUTED"),
+                ),
                 same("code", "J45.909", "J45.90"),
             ],
         },
@@ -793,6 +800,133 @@ async fn a_vaccine_that_was_given_after_all_has_no_reason_why_it_was_not() {
         let answer = clinician.patch(&address, &change).await;
         let changed: Value = answer.json().unwrap();
         assert_eq!(changed["refusalReasonCode"], reason, "{change}");
+    }
+}
+
+/// The registry has what the record said when it was told. So whoever takes a dose back, or puts its lot right, has something
+/// to tell it again.
+#[tokio::test]
+async fn a_dose_that_is_changed_after_it_was_reported_waits_to_be_reported_again() {
+    let demo = demo().await;
+    let clinician = demo.signed_in_as("clinician");
+    let given = json!({
+        "patientId": testina(&demo).await, "cvxCode": "115", "display": "Tetanus",
+        "administeredAt": "2026-08-12T09:10:00.000Z",
+    });
+    let (first, second) = (
+        json!("2026-08-13T12:00:00.000Z"),
+        json!("2026-08-14T12:00:00.000Z"),
+    );
+    for (change, reported) in [
+        (json!({ "status": "ENTERED_IN_ERROR" }), Value::Null),
+        (json!({ "lotNumber": "LOT-4417" }), Value::Null),
+        // Whoever says when the registry was told means this change.
+        (
+            json!({ "lotNumber": "LOT-4417", "reportedToRegistryAt": second }),
+            second.clone(),
+        ),
+        (json!({ "reportedToRegistryAt": second }), second.clone()),
+    ] {
+        let dose: Value = clinician
+            .post(path::IMMUNISATIONS, &given)
+            .await
+            .json()
+            .unwrap();
+        let address = path::immunisation(text(&dose["id"]));
+        let told = json!({ "reportedToRegistryAt": first });
+        let told: Value = clinician.patch(&address, &told).await.json().unwrap();
+        assert_eq!(told["reportedToRegistryAt"], first);
+        let changed: Value = clinician.patch(&address, &change).await.json().unwrap();
+        assert_eq!(changed["reportedToRegistryAt"], reported, "{change}");
+    }
+}
+
+/// What came back is there again, and what was ruled out is not there whatever its state says.
+#[tokio::test]
+async fn what_a_patient_has_now_is_one_question() {
+    let demo = demo().await;
+    let clinician = demo.signed_in_as("clinician");
+    let patient = newcomer(&demo).await;
+    join_care_team(&demo, patient, clinician.user).await;
+    let mut now = Vec::new();
+    let mut all = Vec::new();
+    for (state, certainty, is_current) in [
+        ("ACTIVE", "CONFIRMED", true),
+        ("RECURRENCE", "CONFIRMED", true),
+        ("RELAPSE", "CONFIRMED", true),
+        ("ACTIVE", "UNCONFIRMED", true),
+        ("ACTIVE", "PROVISIONAL", true),
+        ("ACTIVE", "DIFFERENTIAL", true),
+        ("ACTIVE", "REFUTED", false),
+        ("RELAPSE", "ENTERED_IN_ERROR", false),
+        ("REMISSION", "CONFIRMED", false),
+        ("INACTIVE", "CONFIRMED", false),
+        ("RESOLVED", "CONFIRMED", false),
+    ] {
+        let new = json!({
+            "patientId": patient, "code": "J45.909", "display": format!("{state} {certainty}"),
+            "clinicalStatus": state, "verificationStatus": certainty,
+        });
+        let answer = clinician.post(path::PROBLEMS, &new).await;
+        assert_eq!(answer.status, 201, "{answer}");
+        all.push(new["display"].clone());
+        if is_current {
+            now.push(new["display"].clone());
+        }
+    }
+    for (more, expected) in [
+        ("&currentOnly=true", &now),
+        ("&currentOnly=false", &all),
+        ("", &all),
+    ] {
+        let address = format!(
+            "{}?patientId={patient}&pageSize=50&order=asc{more}",
+            path::PROBLEMS
+        );
+        let page: Value = clinician.get(&address).await.json().unwrap();
+        let found: BTreeSet<_> = page["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| text(&row["display"]))
+            .collect();
+        assert_eq!(found, expected.iter().map(text).collect(), "{more}");
+        assert_eq!(page["page"]["total"], expected.len(), "{more}");
+    }
+}
+
+/// A charge says for which of the diagnoses of its visit it is, by their numbers.
+#[tokio::test]
+async fn no_diagnosis_joins_those_of_a_visit_afterwards_or_leaves_them() {
+    let demo = demo().await;
+    let clinician = demo.signed_in_as("clinician");
+    let [_, _, problems, ..] = kinds(&demo).await;
+    let at_a_visit = with(
+        &problems.least,
+        json!({ "encounterId": problems.everything["encounterId"] }),
+    );
+    for (from, to, status) in [
+        ("ENCOUNTER_DIAGNOSIS", "SURGERY", 422),
+        ("PROBLEM_LIST_ITEM", "ENCOUNTER_DIAGNOSIS", 422),
+        ("ENCOUNTER_DIAGNOSIS", "ENCOUNTER_DIAGNOSIS", 200),
+        ("SURGERY", "PROBLEM_LIST_ITEM", 200),
+    ] {
+        let of_this_kind = |least: &Fields| with(least, json!({ "category": from }));
+        let change = json!({ "category": to });
+        let (one, before) = record(&clinician, &problems, &of_this_kind(&at_a_visit)).await;
+        let answer = clinician.patch(&one, &change).await;
+        assert_eq!(answer.status, status, "{from} to {to}: {answer}");
+        if status == 422 {
+            assert_eq!(answer.problem().unwrap().errors[0].path, "category");
+            assert_eq!(clinician.get(&one).await.json::<Fields>().unwrap(), before);
+        }
+        // Nothing points at one that names no visit.
+        let (one, _) = record(&clinician, &problems, &of_this_kind(&problems.least)).await;
+        assert_eq!(
+            clinician.patch(&one, &change).await.status,
+            200,
+            "{from} to {to}"
+        );
     }
 }
 

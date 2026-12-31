@@ -1411,6 +1411,7 @@ version = "0.6.0"
 dependencies = [
  "jiff",
  "openrunic-agent-tools",
+ "openrunic-clinical-safety",
  "openrunic-schema",
  "reqwest",
  "schemars",

@@ -533,21 +533,35 @@ impl Wanted<'_> {
         .await
     }
 
-    /// Procedures, which is where hospice care is found.
+    /// Procedures, which is where hospice care is found. That goes on for months, so what began before the period and goes on
+    /// in it counts from the first moment of the period.
     async fn procedures(
         &self,
         caller: &mut Caller,
     ) -> Result<HashMap<Uuid, Vec<CodedEvent>>, Problem> {
-        use ProcedureStatus::{EnteredInError, NotDone, Preparation};
+        use ProcedureStatus::{EnteredInError, InProgress, NotDone, OnHold, Preparation};
         let filter = self
             .has_code("codeSystem", "code")
             .is_none_of("status", [Preparation, NotDone, EnteredInError]);
-        let filter = self.during(filter, "performedStart");
+        let ReportQuery {
+            period_start,
+            period_end,
+        } = *self.period;
+        let any = Filter::default;
+        let filter = filter
+            .within("performedStart", None::<Instant>, Some(period_end))
+            .either([
+                any().within("performedStart", Some(period_start), None::<Instant>),
+                any().within("performedEnd", Some(period_start), None::<Instant>),
+                any()
+                    .is_one_of("status", [InProgress, OnHold])
+                    .is_set("performedEnd", false),
+            ]);
         self.read(caller, filter, |row: Procedure| {
             let event = CodedEvent {
                 system: row.code_system,
                 code: row.code,
-                at: *row.performed_start,
+                at: *row.performed_start.max(period_start),
             };
             Some((row.patient_id, event))
         })

@@ -9,7 +9,9 @@
 //! [`Patient`](openrunic_database::tables::registration::Patient) first, which refuses somebody who does not
 //! look after them.
 
-use openrunic_clinical_safety::{Criticality, ProposedMedication, RecordedAllergy};
+use openrunic_clinical_safety::{
+    Criticality, ProposedMedication, RecordedAllergy, is_same_medicine,
+};
 use openrunic_database::{
     Filter, Order,
     tables::clinical::{
@@ -139,8 +141,9 @@ pub async fn only_prescribed(
         .collect())
 }
 
-/// What this practice has prescribed and the list of their medicines does not say that they take, the latest first. With
-/// the active entries of that list it is everything that they have at the moment.
+/// What this practice has prescribed and the patient has beside the list of their medicines, the latest first. With the
+/// active entries of that list it is everything that they have at the moment. A medicine that is in both was prescribed
+/// after the last day of the entry, so the directions of the prescription count.
 ///
 /// # Errors
 ///
@@ -151,15 +154,7 @@ pub async fn beside_what_they_take(
 ) -> Result<Vec<MedicationRequest>, Problem> {
     let theirs = Filter::default().is("patientId", patient);
     let listed: Vec<MedicationStatement> = caller.all(&theirs, &[]).await?;
-    let mut prescribed = only_prescribed(caller, patient, &listed, &[]).await?;
-    let is_taken = |one: &MedicationRequest| {
-        let mut taken = listed
-            .iter()
-            .filter(|entry| entry.status == MedicationStatementStatus::Active);
-        taken.any(|entry| is_about(entry, one))
-    };
-    prescribed.retain(|one| !is_taken(one));
-    Ok(prescribed)
+    only_prescribed(caller, patient, &listed, &[]).await
 }
 
 /// An entry on the list of what somebody takes: a row of the database, or the answer of the API about it.
@@ -247,16 +242,6 @@ pub fn beside_the_list<'a, P: Prescribed>(listed: &[impl Listed], written: &'a [
 /// Whether an entry of the list is about the medicine of a prescription.
 pub fn is_about(entry: &impl Listed, prescription: &impl Prescribed) -> bool {
     is_same_medicine(entry.medicine(), prescription.medicine())
-}
-
-/// Whether two entries are about one medicine. The codes say so, because one name can stand for several strengths. The
-/// names do when one of the two has no code, and a blank one is none.
-fn is_same_medicine(one: (Option<&str>, &str), other: (Option<&str>, &str)) -> bool {
-    let codes = [one.0, other.0].map(|code| code.filter(|code| !code.trim().is_empty()));
-    match codes {
-        [Some(one), Some(other)] => one == other,
-        _ => one.1.trim().to_lowercase() == other.1.trim().to_lowercase(),
-    }
 }
 
 /// Whether an entry of the list counts and the prescription of the same medicine does not. An active one says the same

@@ -641,6 +641,29 @@ async fn an_answer_that_comes_twice_changes_nothing_but_the_time() {
     }
 }
 
+/// The registry has what the record said when the message was made. Nobody would tell it of the change.
+#[tokio::test]
+async fn a_dose_that_was_changed_on_the_way_waits_for_the_next_message() {
+    let clinic = Clinic::open().await;
+    let doctor = clinic.doctor();
+    let mut doses = Vec::new();
+    // It was told at ten.
+    for changed in ["09:59:59.999Z", "10:00:00.000Z", "10:00:00.001Z"] {
+        let changed: Instant = format!("2026-08-15T{changed}").parse().unwrap();
+        let more = json!({ "updatedAt": changed });
+        doses.push(dose(&clinic, more).await.id);
+    }
+    let answer = answer_about(&doses, AcknowledgementCode::Accepted, None);
+    for _ in 0..2 {
+        // The same answer can be recorded again.
+        let told = doctor.post(path::REGISTRY_ACKNOWLEDGEMENT, &answer).await;
+        says(&told, 200, &json!({ "reported": doses[..2] }));
+        let left = pending(&doctor, "?limit=500").await;
+        let waits: Vec<_> = doses.iter().map(|dose| left.contains(dose)).collect();
+        assert_eq!(waits, [false, false, true]);
+    }
+}
+
 /// A registry that does not know a code leaves it out, or turns the whole message away.
 #[tokio::test]
 async fn how_and_where_a_dose_was_given_is_said_in_the_codes_of_a_registry() {

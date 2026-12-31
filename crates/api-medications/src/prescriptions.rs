@@ -42,7 +42,8 @@ pub struct PrescriptionQuery {
     pub status: Option<MedicationRequestStatus>,
     /// Only what counts at the moment beside the list of their medicines, each medicine once and the latest first: it is
     /// signed and was not cancelled, and the list does not have the medicine or says nothing newer about it. It needs
-    /// `patientId`, takes no notice of the other filters, and has everything on one page.
+    /// `patientId`, unless whoever asks is the patient, takes no notice of the other filters, and has everything on one
+    /// page.
     pub beside_the_list: Option<Flag>,
     /// What to sort by.
     #[serde(default)]
@@ -504,7 +505,7 @@ async fn list(
     Query(query): Query<PrescriptionQuery>,
 ) -> Result<Json<Page<PrescriptionAnswer>>, Problem> {
     if query.beside_the_list == Some(Flag::True) {
-        let Some(patient) = query.patient_id else {
+        let Some(patient) = query.patient_id.or(caller.principal().own_chart) else {
             return Err(Problem::invalid(
                 "patientId",
                 "`besideTheList` is about the medicines of one patient",

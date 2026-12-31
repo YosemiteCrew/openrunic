@@ -18,6 +18,7 @@ use openrunic_database::{
     },
 };
 use openrunic_hl7v2::{Acknowledgement, AcknowledgementCode, MessageHeader, ProcessingId};
+use openrunic_schema::Instant;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -81,13 +82,15 @@ impl Chart {
         })
     }
 
-    /// A dose nobody has told the registry about.
+    /// A dose nobody has told the registry about. It was recorded an hour before the registry is told of anything here.
     pub fn new_dose(&self) -> Value {
+        let recorded: Instant = "2026-08-15T09:00:00.000Z".parse().unwrap();
         json!({
             "patientId": self.patient,
             "cvxCode": "150",
             "display": "Influenza, injectable",
             "administeredAt": "2025-10-12T09:00:00.000Z",
+            "updatedAt": recorded,
         })
     }
 

@@ -1,8 +1,8 @@
 //! Problems: what a patient has or had, and what a visit found.
 
 use openrunic_api_core::{
-    Body, Caller, Change, Created, Direction, Id, Json, Page, Paging, Permission, Problem, Query,
-    Resource, Route,
+    Body, Caller, Change, Created, Direction, Flag, Id, Json, Page, Paging, Permission, Problem,
+    Query, Resource, Route,
 };
 use openrunic_database::{
     Filter,
@@ -32,6 +32,8 @@ pub struct ProblemQuery {
     pub category: Option<ConditionCategory>,
     /// In this state.
     pub clinical_status: Option<ConditionClinicalStatus>,
+    /// Only what the patient has now: what is active or has come back, and was neither ruled out nor entered in error.
+    pub current_only: Option<Flag>,
     /// With this code.
     #[schemars(length(min = 1, max = 64))]
     pub code: Option<String>,
@@ -123,6 +125,11 @@ impl Rules for NewProblem {
         broken.unless(in_order, "abatementDate", OVER_AFTER_IT_BEGAN);
     }
 }
+
+/// A charge names the diagnoses that it is for by their places in the list of its visit. With one more or one less in
+/// between, it would name others.
+const NUMBERED: &str = "The diagnoses of a visit are numbered, and its charges point at those numbers, so none can join \
+    or leave them. Record another problem of the other kind instead.";
 
 const OVER_AFTER_IT_BEGAN: &str = "abatementDate must not precede onsetDate";
 
@@ -236,8 +243,9 @@ const PROBLEMS: Resource = Resource {
 pub(crate) fn routes() -> Vec<Route> {
     vec![
         PROBLEMS.list(list).describe(
-            "The problem list is `patientId` plus `clinicalStatus=ACTIVE`; a visit's diagnoses are \
-             `patientId` plus `category=ENCOUNTER_DIAGNOSIS`.",
+            "What a patient has now is `patientId` plus `currentOnly=true`. Not everything of that is \
+             `ACTIVE`, because an illness can come back, and what was ruled out can still be. A visit's \
+             diagnoses are `patientId` plus `category=ENCOUNTER_DIAGNOSIS`.",
         ),
         PROBLEMS.create(record),
         PROBLEMS.read(read),
@@ -249,12 +257,17 @@ async fn list(
     caller: &mut Caller,
     Query(query): Query<ProblemQuery>,
 ) -> Result<Json<Page<ProblemAnswer>>, Problem> {
-    let filter = Filter::default()
+    let mut filter = Filter::default()
         .maybe_is("patientId", query.patient_id)
         .maybe_is("encounterId", query.encounter_id)
         .maybe_is("category", query.category)
         .maybe_is("clinicalStatus", query.clinical_status)
         .maybe_is("code", query.code);
+    if query.current_only == Some(Flag::True) {
+        filter = filter
+            .is_one_of("clinicalStatus", GOING_ON)
+            .is_none_of("verificationStatus", UNTRUE);
+    }
     let order = match query.sort {
         ProblemSort::RecordedAt => query.order.of("recordedAt"),
         ProblemSort::CreatedAt => query.order.of("createdAt"),
@@ -279,15 +292,23 @@ async fn record(
     Ok(Created::at(path::problem(problem.id), problem.into()))
 }
 
+/// The states of a problem that somebody has now.
+const GOING_ON: [ConditionClinicalStatus; 3] = [
+    ConditionClinicalStatus::Active,
+    ConditionClinicalStatus::Recurrence,
+    ConditionClinicalStatus::Relapse,
+];
+
+/// What a problem is called that they never had, whatever its state says.
+const UNTRUE: [ConditionVerificationStatus; 2] = [
+    ConditionVerificationStatus::Refuted,
+    ConditionVerificationStatus::EnteredInError,
+];
+
 /// Whether somebody has a problem in this state now.
 #[must_use]
 pub fn goes_on(status: ConditionClinicalStatus) -> bool {
-    matches!(
-        status,
-        ConditionClinicalStatus::Active
-            | ConditionClinicalStatus::Recurrence
-            | ConditionClinicalStatus::Relapse
-    )
+    GOING_ON.contains(&status)
 }
 
 async fn change(
@@ -296,6 +317,13 @@ async fn change(
     Change(change): Change<ProblemChange>,
 ) -> Result<Json<ProblemAnswer>, Problem> {
     let mut problem = caller.hold::<Condition>(id).await?;
+    let is_diagnosis = |kind| kind == ConditionCategory::EncounterDiagnosis;
+    let joins_or_leaves = change
+        .category
+        .is_some_and(|new| is_diagnosis(new) != is_diagnosis(problem.category));
+    if joins_or_leaves && problem.encounter_id.is_some() {
+        return Err(Problem::invalid("category", NUMBERED));
+    }
     // The day it began cannot be changed, so the day it was over has to fit the one that is there.
     let both = change.details.abatement_date.zip(problem.onset_date);
     if both.is_some_and(|(over, began)| over < began) {

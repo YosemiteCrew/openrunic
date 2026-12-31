@@ -66,6 +66,7 @@ fn allergy() -> Value {
         "substanceCodeSystem": "http://www.nlm.nih.gov/research/umls/rxnorm",
         "criticality": "HIGH",
         "reactionText": "Anaphylaxis",
+        "severity": "SEVERE",
         "onsetDate": "2019-05-04",
     })
 }
@@ -230,7 +231,7 @@ async fn everything_in_the_chart_arrives_as_it_was_written() {
     let expected = ccda::Allergy {
         id: unique(allergy.id),
         substance: CodedValue::coded("7980", ccda::RXNORM.oid, "Penicillin"),
-        reaction: Some("Anaphylaxis".to_owned()),
+        reaction: Some("Anaphylaxis (severe)".to_owned()),
         criticality: Some(ccda::Criticality::High),
         status: Status::Active,
         onset: day("2019-05-04"),
@@ -656,6 +657,55 @@ async fn an_allergy_that_nobody_could_assess_is_not_called_harmless() {
         let mut allergies = document.allergies.into_iter();
         let written = allergies.find(|allergy| allergy.substance.display == recorded_as);
         assert_eq!(written.unwrap().criticality, Some(expected));
+    }
+}
+
+/// "Unable to assess" is about the next time. How bad the last one was somebody has seen, and there is no other place for it.
+#[tokio::test]
+async fn a_reaction_says_how_bad_it_was() {
+    let demo = demo().await;
+    let clinician = demo.signed_in_as("clinician");
+    let patient = patient_of_the_clinician(&demo).await;
+    for (number, (text, severity, expected)) in [
+        (json!("Hives"), json!("MILD"), Some("Hives (mild)")),
+        (
+            json!("Wheezing"),
+            json!("MODERATE"),
+            Some("Wheezing (moderate)"),
+        ),
+        (
+            json!("Anaphylaxis"),
+            json!("SEVERE"),
+            Some("Anaphylaxis (severe)"),
+        ),
+        (
+            json!(null),
+            json!("SEVERE"),
+            Some("Reaction not described (severe)"),
+        ),
+        (
+            json!("  "),
+            json!("SEVERE"),
+            Some("Reaction not described (severe)"),
+        ),
+        (json!("Hives"), json!(null), Some("Hives")),
+        (json!(null), json!(null), None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let substance = format!("Substance {number}");
+        let changes =
+            json!({ "substanceDisplay": substance, "reactionText": text, "severity": severity });
+        recorded::<AllergyIntolerance>(&demo, patient, allergy(), changes).await;
+        let (document, _) = received(&clinician, patient).await;
+        let mut allergies = document.allergies.into_iter();
+        let written = allergies.find(|allergy| allergy.substance.display == substance);
+        assert_eq!(
+            written.unwrap().reaction.as_deref(),
+            expected,
+            "{text} {severity}"
+        );
     }
 }
 

@@ -1,6 +1,6 @@
 use std::{borrow::Cow, fmt, ops::Deref, str::FromStr};
 
-use jiff::{Timestamp, civil::Date, tz::Offset};
+use jiff::{SignedDuration, Timestamp, civil::Date, tz::Offset};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 
@@ -32,6 +32,16 @@ impl Day {
             Timestamp::MAX
         };
         begins.unwrap_or(end).into()
+    }
+
+    /// Whether this day is over by then for everybody, wherever they are.
+    ///
+    /// It ends twelve hours later in the far west of the world than in UTC. Somebody in Chicago still has the evening of
+    /// their last day before them when it is over in UTC, and with it the last dose.
+    #[must_use]
+    pub fn is_over(self, now: Instant) -> bool {
+        const EVERYWHERE: SignedDuration = SignedDuration::from_hours(24 + 12);
+        now.duration_since(*self.begins()) >= EVERYWHERE
     }
 }
 

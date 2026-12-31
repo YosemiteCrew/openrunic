@@ -359,6 +359,7 @@ async fn the_claim_that_has_waited_longest_comes_first() {
         "totalChargedCents": 200,
         "createdAt": "2025-03-03T08:00:00.000Z",
         "submittedAt": "2025-03-04T08:00:00.000Z",
+        "adjudicatedAt": "2025-03-06T08:00:00.000Z",
     }))
     .await;
     let found =
@@ -391,6 +392,19 @@ async fn the_claim_that_has_waited_longest_comes_first() {
     assert_eq!(theirs(period).await, [draft]);
     let submitted = "&window=submittedAt&from=2025-03-04T08:00:00Z&to=2025-03-05T08:00:00Z";
     assert_eq!(theirs(submitted).await, [paid]);
+    let decided = async |from: u8| {
+        let to = from + 1;
+        let period = format!("&from=2025-03-0{from}T00:00:00Z&to=2025-03-0{to}T00:00:00Z");
+        theirs(&format!("&window=adjudicatedAt{period}")).await
+    };
+    assert_eq!(decided(6).await, [paid]);
+    // That is when it was recorded, and the decision came later.
+    assert!(decided(3).await.is_empty());
+    // This one was decided on before it was recorded, and nobody has said when. The other has no decision yet.
+    assert_eq!(decided(1).await, [denied]);
+    assert!(decided(2).await.is_empty());
+    let any_time = theirs("&window=adjudicatedAt").await;
+    assert_eq!(any_time, [denied, draft, paid]);
 }
 
 #[tokio::test]

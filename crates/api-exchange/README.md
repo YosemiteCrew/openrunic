@@ -37,7 +37,8 @@ How a document is written and read is in [`openrunic-ccda`](../ccda/README.md), 
   vaccine that was refused, a problem that was ruled out, a medicine that nobody has taken and whatever was
   entered by mistake are not in it, because in a list they look like the real ones.
 - **What is not certain says so in its name.** The document has no other place for it. A problem that is not
-  confirmed ends in "(not confirmed)", so nobody can copy it without that.
+  confirmed ends in "(not confirmed)", so nobody can copy it without that. A reaction to an allergy ends in how bad it was,
+  such as "Anaphylaxis (severe)", because the criticality beside it can be "unable to assess".
 - **What this practice has prescribed is among the medicines.** Often it is written down nowhere else. A prescription
   counts from its signature until it is cancelled, and two of the same medicine count once. What the list of the
   patient's medicines says about that medicine counts more. One that is on the list goes out the way it is there, and

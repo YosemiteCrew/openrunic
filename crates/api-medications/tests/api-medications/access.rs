@@ -224,6 +224,25 @@ async fn patients_see_their_own_medicines_and_nobody_elses() {
     }
     assert_eq!(Medicines::of(&demo, own).await, mine);
     assert_eq!(Medicines::of(&demo, somebody_else).await, theirs);
+
+    // Whose list it is held against is known as well.
+    let name = json!({ "display": "Ramipril", "rxnormCode": null, "status": "TRANSMITTED" });
+    let also = [(own, "mine"), (somebody_else, "theirs")];
+    for (whose, sig) in also {
+        let row = with(name.clone(), json!({ "sigText": sig }));
+        prescribed(&demo, whose, row).await;
+    }
+    let beside = format!("{}?besideTheList=true", path::PRESCRIPTIONS);
+    for asks in [beside.clone(), format!("{beside}&patientId={own}")] {
+        let page: openrunic_api_core::Page<Value> = listed(&patient, &asks).await;
+        let theirs = |row: &&Value| row["display"] == json!("Ramipril");
+        let found: Vec<_> = page.data.iter().filter(theirs).collect();
+        assert_eq!(found.len(), 1, "{asks}");
+        assert_eq!(found[0]["sigText"], json!("mine"), "{asks}");
+        assert!(page.data.iter().all(|row| row["patientId"] == json!(own)));
+    }
+    let asks = format!("{beside}&patientId={somebody_else}");
+    assert_eq!(patient.get(&asks).await.status, 404);
 }
 
 /// Whatever somebody may do in their own practice, here they find nothing.

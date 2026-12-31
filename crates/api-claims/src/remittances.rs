@@ -153,6 +153,7 @@ pub struct NewRemittanceLine {
     #[schemars(range(min = -2_147_483_647))]
     pub charged_cents: Option<i32>,
     /// How much of that the contract with the payer allows. It is below nothing in a line that takes back an earlier one.
+    /// When it is left out and the payer pays nothing, it is what the payer leaves to the patient.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = -2_147_483_647))]
     pub allowed_cents: Option<i32>,
@@ -563,7 +564,15 @@ async fn record(
         mut remittance,
         lines,
     } = new;
-    let lines = lines.unwrap_or_default();
+    let mut lines = lines.unwrap_or_default();
+    for line in &mut lines {
+        // Many a payer does not name it. Without it, what is left to the patient altogether would look like something that was
+        // refused. Nobody would take what was paid for that. It stays without a verdict, because a sum of what was paid and
+        // what is left would always match.
+        let is_unpaid = line.paid_cents.is_none_or(|paid| paid == 0);
+        let left = line.patient_responsibility_cents.filter(|_| is_unpaid);
+        line.allowed_cents = line.allowed_cents.or(left);
+    }
     // A payer that takes back more than it pays sends nothing. It keeps the rest from what it pays next.
     let arrived = || paid(&lines).map(|paid| paid.max(0));
     remittance.total_paid_cents = remittance.total_paid_cents.or_else(arrived);

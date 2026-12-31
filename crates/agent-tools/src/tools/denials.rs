@@ -92,10 +92,14 @@ struct Evidence {
 }
 
 async fn triage(asked: Denials, context: Context) -> Result<Retrieval<Denial>, Error> {
-    let terms = given([
+    let mut terms = given([
         ("from", asked.from.map(|from| from.to_string())),
         ("to", asked.to.map(|to| to.to_string())),
     ]);
+    // The denials of a week are those that the payer has decided on in it, however old the claims are.
+    if !terms.is_empty() {
+        terms.push(("window", "adjudicatedAt".to_owned()));
+    }
     let query_ran = format!("claim status=denied{}", written(&terms));
     let mut query = of_many(MOST_ROWS);
     query.push(("status", "DENIED".to_owned()));

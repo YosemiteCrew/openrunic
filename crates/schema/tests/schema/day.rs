@@ -105,6 +105,24 @@ fn a_day_begins_at_midnight_in_utc() {
     assert_eq!(ends, [Timestamp::MIN, Timestamp::MAX].map(Instant::from));
 }
 
+/// Twelve hours behind UTC is as far behind as it gets anywhere.
+#[test]
+fn a_day_is_over_when_it_has_ended_everywhere() {
+    for (moment, is_over) in [
+        ("2026-08-16T23:59:59Z", false),
+        ("2026-08-17T10:00:00Z", false),
+        // It is the evening of the day in Chicago.
+        ("2026-08-18T00:00:00Z", false),
+        ("2026-08-18T11:59:59.999Z", false),
+        ("2026-08-18T12:00:00Z", true),
+        ("2027-08-17T00:00:00Z", true),
+    ] {
+        let moment: Instant = moment.parse().unwrap();
+        assert_eq!(day("2026-08-17").is_over(moment), is_over, "{moment}");
+    }
+    assert!(!day("9999-12-31").is_over(Timestamp::MAX.into()));
+}
+
 #[test]
 fn a_day_is_published_with_its_format() {
     let published = document::<Day>();

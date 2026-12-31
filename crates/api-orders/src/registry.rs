@@ -164,7 +164,7 @@ pub struct RegistryAcknowledgement {
     /// The acknowledgement, exactly as it came.
     #[schemars(length(min = 1, max = 1_000_000))]
     pub acknowledgement: String,
-    /// When the registry was told.
+    /// When the registry was told, which is when the message was sent. A dose that was changed since then stays on the list.
     pub reported_at: Instant,
 }
 
@@ -179,7 +179,7 @@ pub struct RegistryOutcome {
     /// The code it said that with. `AA` is the only one that means yes.
     pub acknowledgement_code: String,
     /// The doses that are recorded as reported now. When the registry refuses, there are none, and all
-    /// of them stay on the list.
+    /// of them stay on the list. So does one that was changed after the registry was told.
     pub reported: Vec<Uuid>,
     /// What else the registry said.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -533,7 +533,8 @@ async fn acknowledge(
 /// Takes the doses off the list, and says which ones, in the order in which they were named.
 ///
 /// A dose that is not there is not among them. So the answer says what was recorded, and not what
-/// somebody asked for.
+/// somebody asked for. Neither is one that was changed after the registry was told: it has what the record said before, and
+/// the next message says what is right.
 async fn mark_as_reported(
     caller: &mut Caller,
     told: &RegistryAcknowledgement,
@@ -543,6 +544,10 @@ async fn mark_as_reported(
     let reported = json!({ "reportedToRegistryAt": told.reported_at });
     let mut marked = HashSet::new();
     for dose in caller.hold_all::<Immunization>(&filter).await? {
+        // A change takes the mark away, so one that still has it is as the registry knows it.
+        if dose.reported_to_registry_at.is_none() && dose.updated_at > told.reported_at {
+            continue;
+        }
         marked.insert(dose.id);
         caller.update(dose, &reported).await?;
     }

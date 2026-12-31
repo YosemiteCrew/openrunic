@@ -2,7 +2,9 @@ use openrunic_database::tables::registration::Patient;
 use openrunic_fhir::{patient, read_patient};
 use serde_json::{Value, json};
 
-use crate::support::{CHANGED, PATIENT, ROW, SITE, lost, read, row, sent, sparse, values, with};
+use crate::support::{
+    CHANGED, PATIENT, ROW, SITE, lost, now, read, row, sent, sparse, values, with,
+};
 
 fn a_patient() -> Value {
     row(json!({
@@ -277,7 +279,7 @@ fn what_was_written_can_be_read_back() {
             let written = sent(patient(&known));
 
             assert_eq!(
-                read_patient(written),
+                read_patient(written, now()),
                 Ok(carried(&sent(&known))),
                 "{column}"
             );
@@ -294,14 +296,14 @@ fn a_death_of_which_only_the_day_is_known_has_that_day_and_no_time() {
     );
     let sent = sent(patient(&read(&known)));
     assert_eq!(sent["deceasedDateTime"], "2026-01-01");
-    let columns = read_patient(sent).unwrap();
+    let columns = read_patient(sent, now()).unwrap();
     assert_eq!(columns["deceasedAt"], "2026-01-01T00:00:00Z");
 }
 
 #[test]
 fn a_second_line_of_an_address_without_a_first_is_the_only_one() {
     let row = with(&a_patient(), json!({ "addressLine1": null }));
-    let read = read_patient(sent(patient(&read(&row)))).unwrap();
+    let read = read_patient(sent(patient(&read(&row))), now()).unwrap();
 
     assert_eq!(read["addressLine1"], "Flat 2");
     assert_eq!(read.get("addressLine2"), None);

@@ -479,8 +479,9 @@ async fn what_counts_beside_the_list_comes_in_one_answer() {
     written("Lisinopril", "SIGNED", 2).await;
     written("Metformin", "ACTIVE", 4).await;
     says("metformin", "ACTIVE", None).await;
-    // This one was to end before the prescription was written, and says all the same that they take it.
-    written("Warfarin", "SIGNED", 5).await;
+    // This one was to end before the prescription was written, and says all the same that they take it. How they are to
+    // take it now is on the prescription.
+    let anew = written("Warfarin", "SIGNED", 5).await;
     says("Warfarin", "ACTIVE", Some("2026-03-04")).await;
     written("Ramipril", "SIGNED", 6).await;
     says("Ramipril", "STOPPED", None).await;
@@ -490,13 +491,14 @@ async fn what_counts_beside_the_list_comes_in_one_answer() {
     let list = format!("{}?patientId={patient}&besideTheList=", path::PRESCRIPTIONS);
     for more in ["", "&pageSize=1&page=2", "&status=DRAFT&order=asc"] {
         let page = listed::<Answer>(&clinician, &format!("{list}true{more}")).await;
-        assert_eq!(page.data, [later.clone(), earlier.clone()], "{more}");
-        assert_eq!((page.page.page, page.page.total), (1, 2), "{more}");
-        // What was only read to find these two was shown to nobody.
+        let shown = [anew.clone(), later.clone(), earlier.clone()];
+        assert_eq!(page.data, shown, "{more}");
+        assert_eq!((page.page.page, page.page.total), (1, 3), "{more}");
+        // What was only read to find these was shown to nobody.
         let read = entries(&demo, "phi.read").await.pop().unwrap();
         let named = read.metadata.unwrap()["targets"].take();
         let of_her = |one: &Answer| json!({ "type": "MedicationRequest", "id": one.id, "patientId": patient });
-        assert_eq!(named, json!([of_her(&later), of_her(&earlier)]), "{more}");
+        assert_eq!(named, json!(shown.each_ref().map(of_her)), "{more}");
     }
     let all = listed::<Answer>(&clinician, &format!("{list}false")).await;
     assert_eq!(all.data.len(), 9);

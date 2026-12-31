@@ -46,7 +46,7 @@ pub fn staff() -> Vec<Tool> {
 #[must_use]
 pub fn patient() -> Vec<Tool> {
     vec![
-        tools::record_list(),
+        tools::record_list(Instant::now),
         tools::visits_list(Instant::now),
         tools::bills_list(),
     ]

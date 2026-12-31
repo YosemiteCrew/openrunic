@@ -91,6 +91,7 @@ struct Problem {
     code: String,
     code_system: String,
     display: String,
+    clinical_status: String,
     verification_status: String,
     onset_date: Nullable<String>,
 }
@@ -103,9 +104,10 @@ struct Medicine {
     sig_text: Nullable<String>,
     source: String,
     effective_start: Nullable<String>,
+    effective_end: Nullable<String>,
 }
 
-/// What this practice has prescribed, and nobody has written on the list of what they take.
+/// What this practice has prescribed, and the list of what they take does not have or has only for an earlier time.
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct Prescription {
@@ -161,10 +163,12 @@ async fn prepare(asked: EncounterReference, context: Context) -> Result<Brief, E
     };
     let (problems, medicines, prescriptions, allergies, immunisations, observations, encounters) =
         try_join!(
-            list.active(
+            // An illness that has come back is not `ACTIVE`, and one that was ruled out can be.
+            list.read(
                 "problems",
                 "/bff/v0/problems",
-                "clinicalStatus",
+                vec![("currentOnly", true.to_string())],
+                50,
                 "recordedAt"
             ),
             list.active(
@@ -318,6 +322,7 @@ fn section(name: &str, items: impl Iterator<Item = Card>) -> Section {
 fn problem(row: Problem) -> Card {
     Card::new("Problem", row.id, "display", &row.display)
         .with("code", format!("{} {}", row.code_system, row.code))
+        .with("clinicalStatus", row.clinical_status)
         .with("verificationStatus", row.verification_status)
         .with_known("onsetDate", row.onset_date.0)
 }
@@ -327,6 +332,8 @@ fn medicine(row: Medicine) -> Card {
         .with_known("sigText", row.sig_text.0)
         .with("source", row.source)
         .with_known("effectiveStart", row.effective_start.0)
+        // It can be over while the list still says that they take it.
+        .with_known("effectiveEnd", row.effective_end.0)
 }
 
 fn prescription(row: Prescription) -> Card {

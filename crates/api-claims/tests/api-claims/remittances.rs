@@ -152,6 +152,71 @@ async fn a_remittance_pays_what_its_lines_add_up_to() {
     assert_eq!(second, &expected);
 }
 
+/// Whoever types a remittance in from paper often finds no such amount. A service that is left to the patient altogether
+/// would look like one that the payer has refused, and one that was paid for would match whatever was paid.
+#[tokio::test]
+async fn a_line_without_what_the_payer_allows_gets_what_is_left_to_the_patient_when_nothing_was_paid()
+ {
+    let office = Office::open().await;
+    let biller = office.biller();
+    let claim = office.claim_in(ClaimStatus::Submitted).await.id;
+    for (amounts, allowed, is_refused, variance) in [
+        (
+            json!({ "patientResponsibilityCents": 12_500 }),
+            12_500,
+            false,
+            Some(0),
+        ),
+        (
+            json!({ "paidCents": 0, "patientResponsibilityCents": 12_500 }),
+            12_500,
+            false,
+            Some(0),
+        ),
+        // Nobody can tell whether that is as much as it should be.
+        (json!({ "paidCents": 1_250 }), 0, false, None),
+        (
+            json!({ "paidCents": 9_000, "patientResponsibilityCents": 1_000 }),
+            0,
+            false,
+            None,
+        ),
+        // One line takes back what another had paid.
+        (
+            json!({ "paidCents": -9_000, "patientResponsibilityCents": -1_000 }),
+            0,
+            false,
+            None,
+        ),
+        // What the payer says counts, and so does it when it says that it allows nothing.
+        (
+            json!({ "allowedCents": 8_000, "patientResponsibilityCents": 500 }),
+            8_000,
+            false,
+            Some(-7_500),
+        ),
+        (
+            json!({ "allowedCents": 0, "paidCents": 0, "patientResponsibilityCents": 500 }),
+            0,
+            true,
+            None,
+        ),
+        (json!({}), 0, true, None),
+    ] {
+        let line = json!({ "claimId": claim, "sequence": 1, "code": "DEMO-VISIT-3", "chargedCents": 12_500 });
+        let new = json!({ "payerId": office.payer, "lines": [with(line, amounts.clone())] });
+        let recorded: RemittanceAnswer = told(&biller.post(path::REMITTANCES, &new).await, 201);
+        let answer = biller.get(&path::remittance_lines(recorded.id)).await;
+        let page: Page<RemittanceLineAnswer> = told(&answer, 200);
+        let line = &page.data[0];
+        assert_eq!(
+            (line.allowed_cents, line.is_refused(), line.variance()),
+            (allowed, is_refused, variance),
+            "{amounts}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_line_says_whose_claim_it_is_and_what_the_claim_expects() {
     let office = Office::open().await;

@@ -85,7 +85,7 @@ async fn register(
     AnyJson(sent): AnyJson,
 ) -> Result<Response, Problem> {
     permits(caller, Patient::KIND, Interaction::Create, "create")?;
-    let columns = read_patient(sent).map_err(|error| match error {
+    let columns = read_patient(sent, caller.now()).map_err(|error| match error {
         PatientError::NotAPatient => {
             Problem::malformed("The request body must be a FHIR Patient resource.")
         }

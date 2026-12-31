@@ -12,7 +12,7 @@ use std::{
 use openrunic_clinical_safety::{
     BuiltInSafety, Criticality, MatchKind, MedicationSafetyPort, ProposedMedication,
     RecordedAllergy, SafetyAction, SafetyCapability, SafetyFinding, ScreenRequest, ScreenResult,
-    Screening, screen_against_allergies, screen_for_duplicates,
+    Screening, is_same_medicine, screen_against_allergies, screen_for_duplicates,
 };
 use serde_json::json;
 
@@ -539,4 +539,20 @@ fn accepts_an_implementation_that_checks_more_than_this_one() {
             SafetyCapability::Pregnancy
         ]
     );
+}
+
+/// One name can stand for several strengths, and one medicine can have several names.
+#[test]
+fn two_entries_are_about_one_medicine_by_their_codes_and_without_one_by_their_names() {
+    let coded = (Some("855332"), "Warfarin 5 mg");
+    for (other, is_same) in [
+        ((Some("855332"), "Coumadin 5 mg"), true),
+        ((Some("855296"), "Warfarin 5 mg"), false),
+        ((None, " WARFARIN 5 mg "), true),
+        ((Some(" "), "Warfarin 5 mg"), true),
+        ((None, "Warfarin"), false),
+    ] {
+        assert_eq!(is_same_medicine(coded, other), is_same, "{other:?}");
+        assert_eq!(is_same_medicine(other, coded), is_same, "{other:?}");
+    }
 }

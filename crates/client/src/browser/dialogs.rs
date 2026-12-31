@@ -262,6 +262,11 @@ pub fn settle(arrival: &Arrival, place: Place) {
         }
         return;
     }
+    // A part of the page may have led it on already, as a button does that waits for the text of a field.
+    if super::page::focused().is_some_and(|now| whole.contains(Some(&now)) && can_have_focus(&now))
+    {
+        return;
+    }
     let next = (!arrival.is_another_page).then(|| place.next()).flatten();
     let next = next.filter(|next| whole.contains(Some(next)) && can_have_focus(next));
     if let Some(next) = next.or(front).or_else(|| first(&document(), "main")) {

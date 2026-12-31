@@ -130,6 +130,30 @@ fn the_next_question_can_be_begun_before_the_answer_to_this_one() {
     });
 }
 
+/// The button cannot be pressed without a question, so it loses the focus when the field is empty again.
+#[test]
+fn whoever_presses_the_button_writes_the_next_question_in_the_same_field() {
+    let answer = |request: &Request| match request.path() {
+        "/ask" => Answer::in_pieces(&[(0, BEGUN)]),
+        _ => Answer::page(
+            "Assistant",
+            r##"<h1>Assistant</h1><div id="messages"></div>
+                <form id="ask" method="post" action="/ask" data-stream><label for="question">Question</label>
+                <textarea id="question" name="question"></textarea>
+                <div><button type="button" data-stop hidden>Stop</button>
+                <button data-needs="#question">Ask</button></div></form>"##,
+        ),
+    };
+    on(answer, |page, _| {
+        page.press(&selector("#question"))?;
+        page.type_text("When is it?")?;
+        page.press(&button("Ask"))?;
+        page.sees(&selector("#q1"))?;
+        page.sees_disabled(&button("Ask"))?;
+        has_focus(page, "question")
+    });
+}
+
 /// What is said when an answer ends before it is complete.
 const IF_IT_ENDS: &str = r##"<template data-into="#a1" data-how="append" data-when="stopped"><p>Stopped.</p></template>
     <template data-into="#a1" data-how="append" data-when="lost"><p>Broken off.</p></template>"##;

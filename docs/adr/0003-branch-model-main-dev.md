@@ -38,7 +38,9 @@ Amended 2026-12-27 by [ADR-0009](0009-rust.md), in names only. What the text cal
 in Rust in this repository. The scanners and actions of others run beside them as before. The names of the
 required checks have not changed. `Storybook Required` keeps its name although the components are looked
 at in a gallery of our own, because a required check that is renamed holds up every open pull request.
-[Quality gates](../quality-gates.md) has the list of today.
+[Quality gates](../quality-gates.md) has the list of today. One more thing is different: what the text says
+kept `No named external product` from being asked for on `main` is gone, because that check reads no file
+of the base any more. It is still only asked for on `dev`, for the reason that the text gives before that.
 
 ## Date
 

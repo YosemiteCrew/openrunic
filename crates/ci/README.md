@@ -24,6 +24,8 @@ which stands for all others of its workflow, get their answer from here as well.
 
 One job is given a secret and runs `xtask`: `forbidden-terms.yml`. It builds the check from what was merged before, and no
 step that builds is given the secret. Three others run `xtask` and may write one thing, which is what a scanner has found.
+And the images of a release are built with all their packages in the job that publishes them. `docker build` does that in
+containers of its own, and gives them no token.
 
 What it needs of other programs it starts: `git`, `gh`, `docker`, `curl`, `tar` and `sha256sum`, all of which every runner
 of GitHub has, `gitleaks` and `syft`, which it has installed itself before, and for the licences the `cargo` and the

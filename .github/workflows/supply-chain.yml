@@ -63,13 +63,8 @@ jobs:
           syft scan dir:. -o spdx-json=target/sbom/openrunic.spdx.json \
             -o cyclonedx-json=target/sbom/openrunic.cdx.json
 
-      # Not before the list is made, because it is built in the folder that is listed.
-      - name: Install xtask
-        uses: ./.github/actions/xtask
-
-      - name: Refuse a list that lacks a package
-        run: xtask packages-listed target/sbom/openrunic.spdx.json
-
+      # Before anything of ours is built with the packages of others, because what is kept is attached to a release.
+      # When a package is missing in it, this job fails, and then nothing is attached.
       - name: Keep the lists
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -77,6 +72,13 @@ jobs:
           path: target/sbom/
           if-no-files-found: error
           retention-days: 90
+
+      # Not before the list is made, because it is built in the folder that is listed.
+      - name: Install xtask
+        uses: ./.github/actions/xtask
+
+      - name: Refuse a list that lacks a package
+        run: xtask packages-listed target/sbom/openrunic.spdx.json
 
   vulnerabilities:
     name: Vulnerability scan (grype)

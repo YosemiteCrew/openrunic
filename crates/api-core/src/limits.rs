@@ -589,6 +589,7 @@ impl Kept for PaymentAllocation {
 /// An insurer pays for many patients at once, so an allocation says itself whose it is.
 impl PartOf<Payment> for PaymentAllocation {
     const COLUMN: &str = "paymentId";
+    const LIST: Option<&str> = Some("allocations");
 }
 
 impl Kept for Remittance {

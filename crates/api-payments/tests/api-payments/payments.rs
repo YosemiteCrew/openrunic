@@ -321,6 +321,7 @@ async fn a_payment_cannot_point_at_what_is_not_there_or_is_somebody_elses() {
         charge(&demo).await,
         claim_line(&demo).await,
     );
+    let theirs = claim_about(&demo, patient).await;
     let biller = demo.signed_in_as("biller");
     let nobody = Uuid::now_v7();
     let applied = |to: Value| json!({ "allocations": [to] });
@@ -336,33 +337,41 @@ async fn a_payment_cannot_point_at_what_is_not_there_or_is_somebody_elses() {
         (
             applied(json!({ "patientId": patient, "claimId": nobody, "amountCents": 1 })),
             422,
-            Some("claimId"),
+            Some("allocations.0.claimId"),
         ),
         (
             applied(json!({ "patientId": patient, "claimLineId": nobody, "amountCents": 1 })),
             422,
-            Some("claimLineId"),
+            Some("allocations.0.claimLineId"),
         ),
         (
             applied(json!({ "patientId": patient, "chargeItemId": nobody, "amountCents": 1 })),
             422,
-            Some("chargeItemId"),
+            Some("allocations.0.chargeItemId"),
+        ),
+        (
+            json!({ "allocations": [
+                { "patientId": patient, "claimId": theirs, "amountCents": 1 },
+                { "patientId": patient, "claimId": nobody, "amountCents": 1 },
+            ] }),
+            422,
+            Some("allocations.1.claimId"),
         ),
         // It would be on the statement of neither, and one of them would be asked for the money again.
         (
             applied(json!({ "patientId": patient, "claimId": claim, "amountCents": 1 })),
             422,
-            Some("claimId"),
+            Some("allocations.0.claimId"),
         ),
         (
             applied(json!({ "patientId": patient, "chargeItemId": charge, "amountCents": 1 })),
             422,
-            Some("chargeItemId"),
+            Some("allocations.0.chargeItemId"),
         ),
         (
             applied(json!({ "patientId": patient, "claimLineId": line, "amountCents": 1 })),
             422,
-            Some("claimLineId"),
+            Some("allocations.0.claimLineId"),
         ),
     ];
     for (except, expected, field) in ways {

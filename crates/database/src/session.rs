@@ -1,18 +1,20 @@
 use std::{
     collections::{BTreeMap, HashMap},
     ops::Range,
+    pin::pin,
     sync::Arc,
     time::Duration,
 };
 
 use bytes::{BufMut, BytesMut};
 use deadpool_postgres::{Hook, HookError, Manager, Object, Pool, Runtime};
+use futures_util::TryStreamExt;
 use openrunic_schema::Instant;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 use tokio::{runtime::Handle, sync::OnceCell, time::timeout};
 use tokio_postgres::{
-    NoTls,
+    NoTls, Row,
     types::{Format, IsNull, ToSql, Type, to_sql_checked},
 };
 use uuid::Uuid;
@@ -293,6 +295,30 @@ impl Practice {
         let mut statement = self.about::<T>("SELECT to_json(t)::text FROM (SELECT * FROM ");
         statement.filter(filter).part(order, range).push(") AS t");
         self.rows(&statement).await
+    }
+
+    /// Reads every row that matches, in no order, and keeps none of them. For what only a program can tell of a row, when
+    /// nobody knows how many there are.
+    ///
+    /// # Errors
+    ///
+    /// When the database refuses or cannot be reached, and with the first error of `seen`.
+    pub async fn each<T: Table, E: From<Error>>(
+        &self,
+        filter: &Filter,
+        mut seen: impl FnMut(T) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let mut statement = self.about::<T>("SELECT to_json(t)::text FROM ");
+        statement.filter(filter);
+        let values = statement.values.iter();
+        let values = values.map(|value| (value.as_deref().map(Text), Type::UNKNOWN));
+        let rows = self.connection.query_typed_raw(&statement.sql, values);
+        // The database waits with the next ones until these are read.
+        let mut rows = pin!(within(self.silence, rows).await?);
+        while let Some(row) = within(self.silence, rows.try_next()).await? {
+            seen(json(&row)?)?;
+        }
+        Ok(())
     }
 
     /// How many rows match.
@@ -640,14 +666,15 @@ impl Practice {
             .collect();
         let rows = self.connection.query_typed(&statement.sql, &values);
         let rows = within(self.silence, rows).await?;
-        rows.iter()
-            .map(|row| {
-                // An empty column is empty as JSON too, instead of `null`.
-                let json: Option<&str> = row.try_get(0)?;
-                Ok(serde_json::from_str(json.unwrap_or("null"))?)
-            })
-            .collect()
+        rows.iter().map(json).collect()
     }
+}
+
+/// What a row says that is one column of JSON.
+fn json<T: DeserializeOwned>(row: &Row) -> Result<T, Error> {
+    // An empty column is empty as JSON too, instead of `null`.
+    let json: Option<&str> = row.try_get(0)?;
+    Ok(serde_json::from_str(json.unwrap_or("null"))?)
 }
 
 impl Drop for Practice {

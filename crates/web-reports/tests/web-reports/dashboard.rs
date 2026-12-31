@@ -517,12 +517,19 @@ async fn whoever_may_see_nothing_of_it_is_told_so_and_not_that_there_is_nothing(
 
 #[tokio::test]
 async fn a_practice_that_has_not_begun_is_led_to_the_schedule() {
-    let (_, _, mut visitor) = nothing_yet("admin").await;
+    let (api, _server, mut visitor) = nothing_yet("admin").await;
     visitor.open("/reports").await;
     visitor.sees("Nothing to report yet");
     let way = visitor.find(Role::Link.named("Go to the schedule"));
     assert_eq!(way.attribute("href"), Some("/schedule"));
     visitor.does_not_see("Visits today");
+
+    // One result that waits is something to do, also when nobody has come yet.
+    let page = json!({ "page": 1, "pageSize": 1, "total": 1, "totalPages": 1 });
+    api.answers("GET", RESULTS, &json!({ "data": [], "page": page }));
+    visitor.open("/reports").await;
+    visitor.does_not_see("Nothing to report yet");
+    assert_eq!(counted_results(&visitor), [1, 1]);
 }
 
 #[tokio::test]

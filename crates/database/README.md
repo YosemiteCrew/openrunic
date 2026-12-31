@@ -21,6 +21,7 @@ practice.commit().await?;
 | Question                                          | Entry point                                                                |
 | ------------------------------------------------- | -------------------------------------------------------------------------- |
 | Which rows are there?                             | `Practice::list`, `find`, `count`, with a `Filter` and an `Order`          |
+| What does each of very many rows say?             | `Practice::each`, which reads them one after the other and keeps none      |
 | Add a row, or change some                         | `Practice::insert`, `update`; the answer is the row as the database has it |
 | Change a row that nobody else changes meanwhile   | `Practice::hold`, and then `update`                                        |
 | Is it there already?                              | `Error::taken`, which names the constraint                                 |

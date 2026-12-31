@@ -1,10 +1,16 @@
 //! Results: what comes back from the laboratory, who looks at it, and what is off their list then.
 
-use openrunic_api_core::testing::Person;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering::Relaxed},
+};
+
+use openrunic_api_core::testing::{Demo, Person};
 use openrunic_api_core::{Actor, Kind, Page, Principal};
 use openrunic_api_orders::{
     path,
     results::{AnalyteAnswer, ReportAnswer},
+    routes,
 };
 use openrunic_database::tables::{
     inbox::{Task, TaskStatus},
@@ -13,8 +19,15 @@ use openrunic_database::tables::{
         ServiceRequestStatus, Specimen,
     },
 };
+use openrunic_database::testing::{APPLICATION, address, administer};
 use openrunic_schema::Instant;
 use serde_json::{Value, json};
+use tokio::{
+    io::{self, AsyncReadExt as _, AsyncWriteExt as _},
+    net::{TcpListener, TcpStream},
+    spawn,
+};
+use url::Url;
 use uuid::Uuid;
 
 use crate::support::{Clinic, NOBODY, changes_only, finds, just, refused, says, told, with, wrong};
@@ -758,14 +771,27 @@ async fn the_reports_that_are_not_normal_can_be_listed_by_themselves() {
         json!([potassium(0, 4.2, critical)]),
         json!([potassium(0, 9.1, taken_back)]),
     ];
-    let words = ["", "<3.5", "<= 3.5", ">5.1", "≥5.1", "< 4.2", "haemolysed"];
-    let codes = ["", "N", " N ", "H", " LL", "<", ">", "TOX"];
+    let words = [
+        "",
+        "<3.5",
+        "<= 3.5",
+        ">5.1",
+        "≥5.1",
+        " >5.2 mmol/L",
+        "< 4.2",
+        "haemolysed",
+        "3.5 > x",
+        "5.1 < x",
+    ];
+    let codes = ["", "N", " N ", "H", "\u{a0}LL\t", "h", "<", " > ", "TOX"];
     for value in [3.4, 3.5, 4.2, 5.1, 5.2] {
         for beside in words.map(|words| codes.map(|code| (words, code))).concat() {
             let (words, code) = beside;
-            let analyte = json!({ "valueText": words, "interpretationCode": code });
+            // What is written for it can also stand where a code would.
+            let written = ["valueText", "valueCode"][results.len() / 4 % 2];
+            let analyte = json!({ written: words, "interpretationCode": code });
             let mut left_out = Vec::new();
-            left_out.extend(words.is_empty().then_some("valueText"));
+            left_out.extend(words.is_empty().then_some(written));
             left_out.extend(code.is_empty().then_some("interpretationCode"));
             // Not every value has both of its limits.
             left_out.extend(["referenceLow", "referenceHigh"].get(results.len() % 4));
@@ -788,6 +814,106 @@ async fn the_reports_that_are_not_normal_can_be_listed_by_themselves() {
         let listed = every(&doctor, &format!("&flagged={flagged}")).await;
         assert_eq!(listed.iter().collect::<Vec<_>>(), expected);
     }
+}
+
+/// The same practice behind a wire that counts what comes back from the database.
+async fn over_a_wire(clinic: &Clinic) -> (Demo, Arc<AtomicUsize>) {
+    let mut address = Url::parse(&address(APPLICATION).await.unwrap()).unwrap();
+    let host = address.host_str().unwrap().to_owned();
+    let database = (host, address.port().unwrap_or(5432));
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    address.set_host(Some("127.0.0.1")).unwrap();
+    address.set_port(Some(port)).unwrap();
+    let all: Arc<AtomicUsize> = Arc::default();
+    let came = Arc::clone(&all);
+    spawn(async move {
+        while let Ok((server, _)) = listener.accept().await {
+            let database = TcpStream::connect(&database).await.unwrap();
+            let (mut asks, mut hears) = server.into_split();
+            let (mut answers, mut takes) = database.into_split();
+            spawn(async move { io::copy(&mut asks, &mut takes).await });
+            let came = Arc::clone(&came);
+            spawn(async move {
+                let mut some = vec![0; 1 << 16];
+                while let Ok(length @ 1..) = answers.read(&mut some).await {
+                    came.fetch_add(length, Relaxed);
+                    hears.write_all(&some[..length]).await.unwrap();
+                }
+            });
+        }
+    });
+    let far = clinic.demo.reaching(address.as_str(), routes()).await;
+    (far.unwrap(), all)
+}
+
+/// Writes these reports so many times more, each with its values.
+async fn again(reports: &[ReportAnswer], times: usize) {
+    let ids = reports.iter().map(|report| format!("'{}'", report.id));
+    let ids = ids.collect::<Vec<_>>().join(", ");
+    let script = format!(
+        r#"WITH made AS (
+            SELECT gen_random_uuid() AS new, "id" AS old
+            FROM "DiagnosticReport", generate_series(1, {times}) WHERE "id" IN ({ids})
+        ), reports AS (
+            INSERT INTO "DiagnosticReport"
+            SELECT (jsonb_populate_record(report, jsonb_build_object('id', new))).*
+            FROM made JOIN "DiagnosticReport" AS report ON report."id" = old
+        )
+        INSERT INTO "ResultObservation"
+        SELECT (jsonb_populate_record(value,
+            jsonb_build_object('id', gen_random_uuid(), 'diagnosticReportId', new))).*
+        FROM made JOIN "ResultObservation" AS value ON value."diagnosticReportId" = old"#
+    );
+    let database = address(APPLICATION).await.unwrap();
+    administer(&database, &script).await.unwrap();
+}
+
+/// A practice has years of results. What a server reads to say how many of them are not normal must not grow with them.
+#[tokio::test]
+async fn however_many_reports_there_are_their_values_are_judged_in_the_database() {
+    let clinic = Clinic::open().await;
+    let before = every(&clinic.doctor(), "").await;
+    let is_flagged = |report: &&ReportAnswer| report.flag() != AbnormalFlag::Normal;
+    let before = before.iter().filter(is_flagged).count() as u64;
+    let coded = |code: &str| json!({ "interpretationCode": code });
+    let mut reports = Vec::new();
+    for (value, more) in [
+        (4.2, json!({})),
+        // Neither is out of its limits, and many results are like the second.
+        (5.1, json!({})),
+        (5.1, json!({ "valueText": "<5.1" })),
+        (4.2, json!({ "abnormalFlag": "CRITICAL" })),
+        (4.2, coded("HH")),
+        (5.2, json!({})),
+        (3.4, json!({ "valueText": "3.4 mmol/L" })),
+        (5.1, coded(">")),
+        // The laboratory has marked it, so nobody has to read what is written there.
+        (5.1, with(coded("H"), json!({ "valueText": ">5.1" }))),
+    ] {
+        let results = json!({ "results": [potassium(0, value, more)] });
+        let new = with(clinic.testina.new_report(), results);
+        reports.push(told(&clinic.doctor().post(path::RESULTS, &new).await, 201));
+    }
+    let flagged = reports.iter().filter(is_flagged).count() as u64;
+    assert_eq!(flagged, 6);
+
+    let (far, came) = over_a_wire(&clinic).await;
+    let doctor = far.signed_in_as("clinician");
+    let counted = async || {
+        let before = came.load(Relaxed);
+        let address = format!("{}?pageSize=1&flagged=true", path::RESULTS);
+        let found: Page<ReportAnswer> = told(&doctor.get(&address).await, 200);
+        (found.page.total, came.load(Relaxed) - before)
+    };
+    // The first question also opens the connections.
+    counted().await;
+    let (total, few) = counted().await;
+    assert_eq!(total, before + flagged);
+    again(&reports, 500).await;
+    let (total, many) = counted().await;
+    assert_eq!(total, before + 501 * flagged);
+    assert!(many < few + 1_000, "{few} bytes, and then {many}");
 }
 
 #[tokio::test]

@@ -375,22 +375,29 @@ async fn a_patient_reads_only_the_values_of_a_report_that_are_settled() {
         }
     }
 
-    // Asking for what is not normal must not tell a patient of a value that they do not see yet.
-    let value = json!({ "sequence": 0, "code": "2823-3", "display": "Potassium", "valueNumber": 6.9,
-        "abnormalFlag": "CRITICAL", "status": "PRELIMINARY", "effectiveAt": "2026-08-12T08:00:00.000Z" });
-    let early = with(clinic.testina.new_report(), json!({ "results": [value] }));
-    let early: ReportAnswer = told(&doctor.post(path::RESULTS, &early).await, 201);
-    for (person, flagged, expected) in [
-        (&doctor, true, vec![report.id, early.id]),
-        (&doctor, false, vec![]),
-        (&testina, true, vec![report.id]),
-        (&testina, false, vec![early.id]),
+    // Asking for what is not normal must not tell a patient of a value that they do not see yet, whether its flag says so
+    // or what is written for it.
+    for says in [
+        json!({ "abnormalFlag": "CRITICAL" }),
+        json!({ "valueText": ">6.9", "referenceHigh": 6.9 }),
     ] {
-        let both = format!("{}?ids={},{}", path::RESULTS, report.id, early.id);
-        let list = format!("{both}&flagged={flagged}&sort=createdAt&order=asc");
-        let found: Page<ReportAnswer> = told(&person.get(&list).await, 200);
-        let found: Vec<_> = found.iter().map(|report| report.id).collect();
-        assert_eq!(found, expected, "{flagged}");
+        let value = json!({ "sequence": 0, "code": "2823-3", "display": "Potassium", "valueNumber": 6.9,
+            "status": "PRELIMINARY", "effectiveAt": "2026-08-12T08:00:00.000Z" });
+        let early = json!({ "results": [with(value, says)] });
+        let early = with(clinic.testina.new_report(), early);
+        let early: ReportAnswer = told(&doctor.post(path::RESULTS, &early).await, 201);
+        for (person, flagged, expected) in [
+            (&doctor, true, vec![report.id, early.id]),
+            (&doctor, false, vec![]),
+            (&testina, true, vec![report.id]),
+            (&testina, false, vec![early.id]),
+        ] {
+            let both = format!("{}?ids={},{}", path::RESULTS, report.id, early.id);
+            let list = format!("{both}&flagged={flagged}&sort=createdAt&order=asc");
+            let found: Page<ReportAnswer> = told(&person.get(&list).await, 200);
+            let found: Vec<_> = found.iter().map(|report| report.id).collect();
+            assert_eq!(found, expected, "{flagged}");
+        }
     }
 }
 

@@ -24,13 +24,16 @@ enum Condition {
     /// Two columns of the same row, with the operator between them.
     Beside(&'static str, &'static str, &'static str),
     OneOf(&'static str, Vec<String>),
+    /// The same, whatever blanks there are around what the column holds.
+    Trimmed(&'static str, Vec<String>),
     NoneOf(&'static str, Vec<String>),
     Set(&'static str, bool),
     Either(Vec<Filter>),
+    Except(Filter),
     /// The column, the table it points at and that table's column for the practice.
     Whose(&'static str, [&'static str; 2], Filter),
-    /// A column of another table, that table and its column for the practice.
-    Unnamed(&'static str, [&'static str; 2], Filter),
+    /// Whether there is such a row at all, a column of another table, that table and its column for the practice.
+    Named(bool, &'static str, [&'static str; 2], Filter),
 }
 
 impl Filter {
@@ -72,6 +75,17 @@ impl Filter {
             column,
             values.into_iter().filter_map(text).collect(),
         ))
+    }
+
+    /// The column holds one of these, with or without blanks around it.
+    #[must_use]
+    pub fn is_one_of_trimmed(
+        self,
+        column: &'static str,
+        values: impl IntoIterator<Item = &'static str>,
+    ) -> Self {
+        let values = values.into_iter().map(str::to_owned).collect();
+        self.and(Condition::Trimmed(column, values))
     }
 
     /// The column holds something, and none of these.
@@ -116,14 +130,11 @@ impl Filter {
         })
     }
 
-    /// The number in this column is as low as the one in the column `low` or lower, or as high as the one in `high` or
-    /// higher. A limit that is empty is none.
+    /// The column compares like this with another one of the same row: `"<"` for a number that is below its limit. A column
+    /// with nothing in it compares with none.
     #[must_use]
-    pub fn is_at_a_limit(self, column: &'static str, [low, high]: [&'static str; 2]) -> Self {
-        let limits = [("<=", low), (">=", high)];
-        self.either(limits.map(|(operator, limit)| {
-            Self::default().and(Condition::Beside(column, operator, limit))
-        }))
+    pub fn beside(self, column: &'static str, operator: &'static str, other: &'static str) -> Self {
+        self.and(Condition::Beside(column, operator, other))
     }
 
     /// The column has this in it somewhere, in capitals or not.
@@ -155,8 +166,8 @@ impl Filter {
     /// The values this names for a column, with [`is`](Self::is) or [`is_one_of`](Self::is_one_of).
     ///
     /// For whoever has to know what is being asked for before it is asked, such as whether
-    /// somebody may see a site they name. What is inside [`either`](Self::either),
-    /// [`whose`](Self::whose) or [`unnamed_by`](Self::unnamed_by) is not among them.
+    /// somebody may see a site they name. What is inside [`either`](Self::either), [`except`](Self::except) or a condition
+    /// on another table is not among them.
     pub fn names(&self, column: &str) -> impl Iterator<Item = &str> {
         let conditions = self.0.iter().flat_map(move |condition| match condition {
             Condition::Compare(of, "=", value) if *of == column => value.as_slice(),
@@ -173,17 +184,32 @@ impl Filter {
         self.and(Condition::Whose(column, [T::NAME, T::PRACTICE], filter))
     }
 
+    /// A row of another table for which this holds names this one in that column: the reports that a critical value
+    /// belongs to.
+    #[must_use]
+    pub fn named_by<T: Table>(self, column: &'static str, filter: Self) -> Self {
+        let other = [T::NAME, T::PRACTICE];
+        self.and(Condition::Named(true, column, other, filter))
+    }
+
     /// No row of another table for which this holds names this one in that column: the charges that no
     /// line of a claim is about.
     #[must_use]
     pub fn unnamed_by<T: Table>(self, column: &'static str, filter: Self) -> Self {
-        self.and(Condition::Unnamed(column, [T::NAME, T::PRACTICE], filter))
+        let other = [T::NAME, T::PRACTICE];
+        self.and(Condition::Named(false, column, other, filter))
     }
 
     /// At least one of these holds.
     #[must_use]
     pub fn either(self, filters: impl IntoIterator<Item = Self>) -> Self {
         self.and(Condition::Either(filters.into_iter().collect()))
+    }
+
+    /// This does not hold. It does not either when it compares a column that has nothing in it, so such a row stays.
+    #[must_use]
+    pub fn except(self, filter: Self) -> Self {
+        self.and(Condition::Except(filter))
     }
 }
 
@@ -208,6 +234,14 @@ fn list(values: &[String]) -> String {
     });
     let quoted: Vec<_> = quoted.collect();
     format!("{{{}}}", quoted.join(","))
+}
+
+/// Every blank that [`str::trim`] takes away. Postgres takes away the one between words, unless it is told.
+fn blanks() -> String {
+    // The last one there is has this number.
+    ('\0'..='\u{3000}')
+        .filter(|sign| sign.is_whitespace())
+        .collect()
 }
 
 /// Text with what means something to `ILIKE` made to mean itself.
@@ -316,6 +350,14 @@ impl Statement {
                 .push(" = ANY (")
                 .value(Some(list(values)))
                 .push(")"),
+            Condition::Trimmed(column, values) => self
+                .push("btrim(")
+                .column(table, column)
+                .push(", ")
+                .value(Some(blanks()))
+                .push(") = ANY (")
+                .value(Some(list(values)))
+                .push(")"),
             Condition::NoneOf(column, values) => {
                 // By itself, the second half holds for an empty column when the list is empty.
                 self.condition(table, &Condition::Set(column, true))
@@ -341,8 +383,13 @@ impl Statement {
                 let inner = self.from(other, table);
                 self.conditions(&inner, filter).push(")")
             }
-            Condition::Unnamed(column, other, filter) => {
-                self.push("NOT EXISTS (SELECT");
+            Condition::Except(filter) => {
+                self.push("(TRUE").conditions(table, filter);
+                self.push(") IS NOT TRUE")
+            }
+            Condition::Named(is_there, column, other, filter) => {
+                let test = if *is_there { "EXISTS" } else { "NOT EXISTS" };
+                self.push(test).push(" (SELECT");
                 let inner = self.from(other, table);
                 self.push(" AND ")
                     .column(&inner, column)

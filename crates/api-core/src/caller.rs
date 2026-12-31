@@ -848,20 +848,26 @@ impl Caller {
         }
     }
 
-    /// Which of the rows that `of` holds for have a part like this: the reports with a value that is out of its limits. What
-    /// the database can tell of a part is asked for with `parts`, and `is_it` says the rest.
+    /// The rows that have a part like this: the reports with a critical value. A part that patients do not get to see says
+    /// nothing to them this way either.
+    #[must_use]
+    pub fn with_a_part<Whole: Kept, T: PartOf<Whole>>(&self, parts: Filter) -> Filter {
+        Filter::default().named_by::<T>(T::COLUMN, self.for_reader::<Whole, T>(parts))
+    }
+
+    /// Which of the rows that `of` holds for have a part like this, when that cannot be asked
+    /// [the database](Self::with_a_part): `is_it` says it of every part that matches `parts`.
     ///
     /// Nobody is shown any of these rows, and whoever asks may not be allowed to see each of them. So what comes back is
-    /// only good for the filter of a [`list`](Self::list), which looks after that. A part that patients do not get to see
-    /// says nothing to them this way either.
+    /// only good for the filter of a [`list`](Self::list), which looks after that.
     ///
-    /// All parts that match are read in one go. That is little as long as `of` is about what somebody still has to do. For
-    /// everything that a practice has recorded in ten years, this would be a question for the database.
+    /// The parts are read one after the other, and only the identifiers of the rows are kept. So `parts` should leave out all
+    /// that the database can tell by itself.
     ///
     /// # Errors
     ///
     /// When the database does not answer.
-    pub async fn with_a_part<Whole: Kept, T: PartOf<Whole>>(
+    pub async fn with_a_part_that<Whole: Kept, T: PartOf<Whole>>(
         &mut self,
         of: Filter,
         parts: Filter,
@@ -869,12 +875,14 @@ impl Caller {
     ) -> Result<BTreeSet<Uuid>, Problem> {
         let filter = self.for_reader::<Whole, T>(parts.whose::<Whole>(T::COLUMN, of));
         let practice = self.practice().await?;
-        let mut parts: Vec<T> = practice.list(&filter, &[], 0..u32::MAX).await?;
-        parts.retain(is_it);
         let mut wholes = BTreeSet::new();
-        for part in parts {
-            wholes.extend(identifier::<T>(&columns(&part)?, T::COLUMN)?);
-        }
+        let look = |part: T| {
+            if is_it(&part) {
+                wholes.extend(identifier::<T>(&columns(&part)?, T::COLUMN)?);
+            }
+            Ok::<_, Problem>(())
+        };
+        practice.each(&filter, look).await?;
         Ok(wholes)
     }
 

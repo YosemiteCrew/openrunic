@@ -1021,6 +1021,79 @@ async fn a_row_can_be_found_by_the_row_it_points_at() {
 }
 
 #[tokio::test]
+async fn a_row_can_be_found_because_of_what_stands_beside_a_number() {
+    let opened = Opened::new().await;
+    let open = opened.open().await;
+    for (name, number, low, code) in [
+        ("above", 3.6, Some(3.5), Some("\u{a0}HH\t")),
+        ("at", 3.5, Some(3.5), Some("HH")),
+        ("below", 3.4, Some(3.5), Some("H H")),
+        ("open", 3.4, None, None),
+        ("small", 9.9, Some(3.5), Some("hh")),
+    ] {
+        let value = json!({
+            "patientId": opened.patient.id,
+            "category": "LABORATORY",
+            "code": "2823-3",
+            "display": name,
+            "effectiveAt": "2026-08-12T08:00:00.000Z",
+            "valueNumber": number,
+            "referenceLow": low,
+            "interpretationCode": code,
+        });
+        open.insert::<Observation>(&value).await.unwrap();
+    }
+    let found = async |filter: Filter| {
+        let order = [Order::Rising("display")];
+        let found: Vec<Observation> = open.list(&filter, &order, 0..9).await.unwrap();
+        let names = found.into_iter().map(|value| value.display);
+        names.collect::<Vec<_>>()
+    };
+    let beside = |operator| Filter::default().beside("valueNumber", operator, "referenceLow");
+    assert_eq!(found(beside("<")).await, ["below"]);
+    assert_eq!(found(beside("=")).await, ["at"]);
+    let coded = Filter::default().is_one_of_trimmed("interpretationCode", ["HH", "LL"]);
+    assert_eq!(found(coded.clone()).await, ["above", "at"]);
+    // Where nothing stands there is nothing to compare, so these are among the others both times.
+    let others = Filter::default().except(beside("<"));
+    assert_eq!(found(others).await, ["above", "at", "open", "small"]);
+    let others = Filter::default().except(coded);
+    assert_eq!(found(others).await, ["below", "open", "small"]);
+}
+
+#[tokio::test]
+async fn rows_can_be_read_one_after_the_other() {
+    let opened = Opened::new().await;
+    let open = opened.open().await;
+    for number in ["OR-100483", "OR-100484"] {
+        open.insert::<Patient>(&new_patient(number)).await.unwrap();
+    }
+    let mut numbers = Vec::new();
+    let look = |patient: Patient| {
+        numbers.push(patient.mrn);
+        Ok::<_, Error>(())
+    };
+    open.each(&EVERYONE(), look).await.unwrap();
+    numbers.sort_unstable();
+    assert_eq!(numbers, ["OR-100482", "OR-100483", "OR-100484"]);
+
+    // Somebody who has seen enough is shown no more.
+    let mut seen = 0;
+    let look = |_: Patient| {
+        seen += 1;
+        Err(Error::Busy)
+    };
+    let error = open.each(&EVERYONE(), look).await.unwrap_err();
+    assert!(matches!(error, Error::Busy), "{error}");
+    assert_eq!(seen, 1);
+    assert_eq!(open.count::<Patient>(&EVERYONE()).await.unwrap(), 3);
+    let mistaken = Filter::default().is("roomRef", "room-17");
+    let nobody = |_: Patient| Ok::<_, Error>(());
+    let error = open.each(&mistaken, nobody).await.unwrap_err();
+    assert!(error.to_string().contains("(42703)"), "{error}");
+}
+
+#[tokio::test]
 async fn a_row_can_be_found_because_no_other_points_at_it() {
     let opened = Opened::new().await;
     let open = opened.open().await;
@@ -1053,10 +1126,16 @@ async fn a_row_can_be_found_because_no_other_points_at_it() {
             .map(|appointment| appointment.id)
             .collect::<Vec<_>>()
     };
+    let named = async |visits: Filter| {
+        let filter = Filter::default().named_by::<TelehealthVisit>("appointmentId", visits);
+        open.count::<Appointment>(&filter).await.unwrap()
+    };
     assert_eq!(unnamed(EVERYONE()).await, booked[2..]);
+    assert_eq!(named(EVERYONE()).await, 2);
     // Only the rows for which the condition holds count, and one that nothing names is always there.
     let first = Filter::default().is("roomRef", "room-17");
     assert_eq!(unnamed(first.clone()).await, booked[1..]);
+    assert_eq!(named(first.clone()).await, 1);
     // The condition can go on to the row that the other one names.
     let later = Filter::default().after("start", "2026-08-17T12:00:00.000Z");
     let later = Filter::default().whose::<Appointment>("appointmentId", later);

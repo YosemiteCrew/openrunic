@@ -786,36 +786,66 @@ async fn list(
 }
 
 /// Of these reports those that [`ReportAnswer::flag`] calls normal, or with `true` the others.
-///
-/// Only the values of reports without a flag of their own have to be looked at, and of these only what could be further
-/// from normal than the report says.
 async fn as_flagged(
     caller: &mut Caller,
     reports: Filter,
     flagged: bool,
 ) -> Result<Filter, Problem> {
     let normal = AbnormalFlag::Normal;
-    // A database cannot read the words beside a number. They can say that it is above its limit, but never of one that has
-    // not reached it.
-    let candidates = Filter::default().either([
+    let [known, unknown] = not_normal();
+    let known = Filter::default().either([
         Filter::default().is_none_of("abnormalFlag", [normal]),
-        Filter::default().is_none_of("interpretationCode", ["N"]),
-        Filter::default().is_at_a_limit("valueNumber", ["referenceLow", "referenceHigh"]),
+        caller.with_a_part::<DiagnosticReport, ResultObservation>(known),
     ]);
+    let others = reports.clone().except(known.clone());
     let is_flagged = |value: &ResultObservation| distance(value).is_some_and(|flag| flag != normal);
-    let of = reports.clone().is("abnormalFlag", normal);
-    let by_a_value = caller
-        .with_a_part::<DiagnosticReport, _>(of, candidates, is_flagged)
+    let read = caller
+        .with_a_part_that::<DiagnosticReport, _>(others, unknown, is_flagged)
         .await?;
+    let all = Filter::default().either([known, Filter::default().is_one_of("id", read)]);
     Ok(if flagged {
-        reports.either([
-            Filter::default().is_none_of("abnormalFlag", [normal]),
-            Filter::default().is_one_of("id", by_a_value),
-        ])
+        reports.either([all])
     } else {
-        let normal = reports.is("abnormalFlag", normal);
-        normal.is_none_of("id", by_a_value)
+        reports.except(all)
     })
+}
+
+/// The values of which the database can tell by itself that they are not normal, and those of which it cannot tell and that
+/// have to be read.
+///
+/// Together with [`distance`] for the second ones this is what `distance` says of all of them. A practice has years of
+/// results, and what is read has to stay little. So the second ones are only those with a sign in their words, as in ">500",
+/// that have reached a limit. What a laboratory has marked, or what is out of its limits without such words, is known.
+fn not_normal() -> [Filter; 2] {
+    let any = Filter::default;
+    let coded = |codes: &[&'static str]| {
+        any().is_one_of_trimmed("interpretationCode", codes.iter().copied())
+    };
+    let written = |sign| ["valueText", "valueCode"].map(|column| any().contains(column, sign));
+    let is_below = |operator| any().beside("valueNumber", operator, "referenceLow");
+    let is_above = |operator| any().beside("valueNumber", operator, "referenceHigh");
+
+    let has_a_sign = any().either(["<", ">", "≤", "≥"].map(written).into_iter().flatten());
+    let [abnormal, critical] = [AbnormalFlag::Abnormal, AbnormalFlag::Critical];
+    let known = any().either([
+        any().is_none_of("abnormalFlag", [AbnormalFlag::Normal]),
+        coded(abnormal.codes()),
+        coded(critical.codes()),
+        // "<" stands for a value below the number, and such a one is never known to be too high.
+        any().except(has_a_sign.clone()).either([
+            is_below("<").except(coded(&[">"])),
+            is_below("=").either([coded(&["<"])]),
+            is_above(">").except(coded(&["<"])),
+            is_above("=").either([coded(&[">"])]),
+        ]),
+    ]);
+    let unknown = has_a_sign.either([
+        is_below("<"),
+        is_below("=").either(written("<").into_iter().chain([coded(&["<"])])),
+        is_above(">"),
+        is_above("=").either(written(">").into_iter().chain([coded(&[">"])])),
+    ]);
+    [known, unknown].map(|values| values.is_none_of("status", TAKEN_BACK))
 }
 
 /// Reports with what their analytes say, so that whoever has a list of them can tell which one cannot wait.

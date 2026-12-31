@@ -68,6 +68,10 @@ report are listed in `openrunic-api-inbox`.
 - **That normal begins at zero does not say that nothing can be below it.** An osmolal gap can be, and no field says of
   what else that is true. So nobody can tell whether `<5` is within 0 and 10. It is normal when there is only a highest
   limit, or when the laboratory says so with the code `N`.
+- **The database says which reports are not normal.** A practice has years of results, and the first page of the staff
+  app counts them each time it is opened. So `not_normal` in `src/results.rs` says as conditions what `distance` says of a
+  value, and a test holds the two against each other. What the database cannot read is a sign in words, such as `>500`. A
+  value with one that has reached a limit is read, one after the other.
 - **What was measured comes with what it was the last three times,** in whichever report that was. A value that
   was taken back is left out, and so is one from a report that was taken back.
 - **A number that the table cannot keep is refused.** It has room for so many digits and decimals, and a trace of

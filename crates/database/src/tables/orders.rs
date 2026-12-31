@@ -137,17 +137,23 @@ pub enum AbnormalFlag {
 }
 
 impl AbnormalFlag {
-    /// How far from normal a value is by the code of the laboratory. `HU` and `LU` are far from it and not critical yet, and
-    /// `H>` and `L<` are what they were called before. `None` when the code says something else: that the value has risen, or
-    /// that it is off the scale. Another program can have sent it with blanks around it.
+    /// The codes with which a laboratory says that a value is as far from normal as this. `HU` and `LU` are far from it and
+    /// not critical yet, and `H>` and `L<` are what they were called before.
+    #[must_use]
+    pub const fn codes(self) -> &'static [&'static str] {
+        match self {
+            Self::Normal => &["N"],
+            Self::Abnormal => &["A", "H", "HU", "H>", "L", "LU", "L<"],
+            Self::Critical => &["AA", "HH", "LL"],
+        }
+    }
+
+    /// How far from normal a value is by the code of the laboratory. `None` when the code says something else: that the value
+    /// has risen, or that it is off the scale. Another program can have sent it with blanks around it.
     #[must_use]
     pub fn by_code(code: &str) -> Option<Self> {
-        match code.trim() {
-            "N" => Some(Self::Normal),
-            "A" | "H" | "HU" | "H>" | "L" | "LU" | "L<" => Some(Self::Abnormal),
-            "AA" | "HH" | "LL" => Some(Self::Critical),
-            _ => None,
-        }
+        let mut flags = [Self::Normal, Self::Abnormal, Self::Critical].into_iter();
+        flags.find(|flag| flag.codes().contains(&code.trim()))
     }
 }
 

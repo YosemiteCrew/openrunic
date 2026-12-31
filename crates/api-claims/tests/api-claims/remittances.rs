@@ -582,7 +582,7 @@ async fn posting_makes_one_payment_and_divides_it_over_the_claims() {
         .demo
         .insert(&with(line, json!({ "claimId": claim.id })))
         .await;
-    let line: openrunic_database::tables::financial::ClaimLine = line.unwrap();
+    let line: ClaimLine = line.unwrap();
     let paid = json!({
         "claimLineId": line.id, "adjustmentGroupCode": "CO", "adjustmentReasonCode": "45",
     });
@@ -857,6 +857,8 @@ async fn a_transfer_is_divided_to_the_cent() {
         office.claim_in(ClaimStatus::Acknowledged).await.id,
         office.claim_in(ClaimStatus::Paid).await.id,
     ];
+    let billed = with(office.new_line(1, 15_000), json!({ "claimId": claims[0] }));
+    let _: ClaimLine = office.demo.insert(&billed).await.unwrap();
     let line = |place: i32, claim: Option<Uuid>, [asked, allowed, paid, left]: [i32; 4]| {
         json!({
             "sequence": place, "claimId": claim, "matched": claim.is_some(), "chargedCents": asked,

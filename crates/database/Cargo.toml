@@ -17,6 +17,7 @@ testing = ["openrunic-schema/testing", "tokio/sync", "uuid/v4"]
 [dependencies]
 bytes = "1"
 deadpool-postgres = "0.15"
+futures-util = { version = "0.3", default-features = false }
 jiff.workspace = true
 openrunic-schema.workspace = true
 percent-encoding = "2"

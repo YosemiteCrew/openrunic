@@ -363,6 +363,14 @@ async fn what_the_check_did_not_look_at_is_said_when_it_found_nothing() {
         (&asked["patientId"], &asked["display"]),
         (&json!(patient), &json!("Metformin 500 mg oral tablet"))
     );
+
+    // Nobody looked at the allergies this time, so nothing is said about how well that works.
+    let mut others = answer(vec![], ["allergy", "renal"]);
+    others["checked"] = json!(["drug-drug"]);
+    practice.api.answers("POST", path::SCREEN, &others);
+    visitor.open(&at(patient, "/medications/new")).await;
+    records(&mut visitor, "Atorvastatin 20 mg oral tablet").await;
+    visitor.sees("Checked: interactions with other medications. Not checked: allergies and renal.");
 }
 
 /// What the API says about a medicine that it has held against the allergies.

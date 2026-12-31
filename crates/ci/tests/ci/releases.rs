@@ -87,7 +87,7 @@ const CARGO: &str = r#"test "$*" = "metadata --no-deps --format-version 1"
 cat "$here/crates""#;
 
 /// GitHub: who has signed for what, the tags, the releases with their files, and the runs of the other workflows. In
-/// the place of a file is the state it is in. One whose upload broke off is not among the files of its release.
+/// the place of a file is the state it is in, and how large it is. One whose upload broke off is on the list as well.
 ///
 /// The real one does nothing without a token, and most of what it does is about the repository in `GH_REPO`.
 const GH: &str = r#"test "$GH_TOKEN" = made-up
@@ -116,7 +116,10 @@ case "$1 $2" in
 "release view")
   if ! test -d "$here/releases/$3"; then echo 'release not found' >&2; exit 1; fi
   for file in "$here/releases/$3"/*; do
-    if test -e "$file" && test "$(cat "$file")" = uploaded; then jq -n --arg name "${file##*/}" '{$name}'; fi
+    if test -e "$file"; then
+      jq -n --arg name "${file##*/}" --arg is "$(cat "$file")" \
+        '$is | split(" ") | {$name, state: .[0], size: (.[1] | tonumber)}'
+    fi
   done | jq -s '{assets: ., isDraft: false}' | jq -r "$7" ;;
 "release create")
   test -e "$here/tags/$3"
@@ -126,7 +129,7 @@ case "$1 $2" in
   release="$here/releases/$3"
   shift 3
   for file; do
-    if test "$file" != --clobber; then test -s "$file"; echo uploaded > "$release/${file##*/}"; fi
+    if test "$file" != --clobber; then echo "uploaded $(($(wc -c < "$file")))" > "$release/${file##*/}"; fi
   done ;;
 "run list")
   runs="$here/runs/$4-$6"
@@ -662,7 +665,7 @@ fn a_release_only_gets_the_lists_of_its_own_code() {
     let world = World::new()
         .with("artifacts/sbom/openrunic.spdx.json", "every package")
         .with("artifacts/sbom/openrunic.cdx.json", "every package")
-        .with("releases/api-v0.6.0/openrunic.spdx.json", "starter");
+        .with("releases/api-v0.6.0/openrunic.spdx.json", "starter 0");
     let (said, told) = world.run(LISTS, "publish-release-sboms", "refs/heads/main", "1");
     assert_eq!(told, None);
     assert!(
@@ -670,7 +673,7 @@ fn a_release_only_gets_the_lists_of_its_own_code() {
         "{said}"
     );
     let list = world.0.read("releases/api-v0.6.0/openrunic.spdx.json");
-    assert_eq!(list, "starter");
+    assert_eq!(list, "starter 0");
 }
 
 /// The files that a release has when nothing is missing.
@@ -702,7 +705,7 @@ fn a_release_is_made_once_however_often_it_is_started() {
     for component in ["api", "web"] {
         let release = format!("releases/{component}-v0.6.0");
         for file in files(component) {
-            fs::write(world.0.path().join(&release).join(file), "uploaded").unwrap();
+            fs::write(world.0.path().join(&release).join(file), "uploaded 7").unwrap();
         }
     }
     assert!(world.release());
@@ -735,14 +738,16 @@ fn a_release_that_is_started_again_goes_on_where_something_broke_off() {
         ),
     ];
     // Whatever has only one of its two files has not finished, whichever of them that is. One whose upload broke
-    // off is none.
+    // off is none, and neither is an empty one.
     let there = [
-        ("api-v0.6.0/openrunic-api-image.spdx.json", "uploaded"),
-        ("api-v0.6.0/openrunic-api-image.cdx.json", "starter"),
-        ("api-v0.6.0/openrunic.spdx.json", "uploaded"),
-        ("api-v0.6.0/openrunic.cdx.json", "uploaded"),
-        ("web-v0.6.0/openrunic-web-image.spdx.json", "uploaded"),
-        ("web-v0.6.0/openrunic.cdx.json", "uploaded"),
+        ("api-v0.6.0/openrunic-api-image.spdx.json", "uploaded 7"),
+        ("api-v0.6.0/openrunic-api-image.cdx.json", "starter 0"),
+        ("api-v0.6.0/openrunic.spdx.json", "uploaded 7"),
+        ("api-v0.6.0/openrunic.cdx.json", "uploaded 7"),
+        ("web-v0.6.0/openrunic-web-image.spdx.json", "uploaded 7"),
+        ("web-v0.6.0/openrunic-web-image.cdx.json", "uploaded 0"),
+        ("web-v0.6.0/openrunic.spdx.json", "starter 7"),
+        ("web-v0.6.0/openrunic.cdx.json", "uploaded 7"),
     ];
     let mut world = World::new();
     for (of, runs) in runs {

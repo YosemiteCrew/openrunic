@@ -217,13 +217,13 @@ fn publish(version: &str) -> Result<(), Failure> {
 /// Starts the two workflows that belong to a release, for each tag.
 ///
 /// Only while one of their files is missing. Those are the last thing either of them does, so when all are there it has
-/// finished.
+/// finished. One whose upload broke off is missing: GitHub lists it as well, but there is nothing in it.
 fn start(version: &str) -> Result<(), Failure> {
     for (component, tag) in COMPONENTS.iter().zip(tags_of(version)) {
-        // A file whose upload broke off is not among them.
+        let whole = r#".assets[] | select(.state == "uploaded" and .size > 0) | .name"#;
         let mut gh = Command::new("gh");
         gh.args(["release", "view", &tag, "--json", "assets"]);
-        let files = said(gh.args(["--jq", ".assets[].name"]))?;
+        let files = said(gh.args(["--jq", whole]))?;
         let has_file = |name: String| files.lines().any(|file| file == name);
         // A list is one file as SPDX and one as CycloneDX.
         let has_list = |name: &str| {

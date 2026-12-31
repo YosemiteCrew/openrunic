@@ -17,9 +17,9 @@ use tokio::{
 use tokio_rustls::{
     TlsAcceptor,
     rustls::{
-        ServerConfig,
-        crypto::aws_lc_rs::default_provider,
-        pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject},
+        ServerConfig, SignatureScheme,
+        crypto::aws_lc_rs::{default_provider, sign::any_supported_type},
+        pki_types::{CertificateDer, PrivateKeyDer, alg_id::RSA_PKCS1_SHA256, pem::PemObject},
     },
     server,
 };
@@ -32,8 +32,12 @@ struct Encrypted {
     folder: PathBuf,
 }
 
-/// Encrypts with a certificate for this name, made in this folder with this kind of key and signature.
-fn acceptor(folder: &Path, name: &str, kind: &str) -> (TlsAcceptor, CertificateDer<'static>) {
+/// A certificate for this name with its key, made in this folder with this kind of key and signature.
+fn certificate(
+    folder: &Path,
+    name: &str,
+    kind: &str,
+) -> (CertificateDer<'static>, PrivateKeyDer<'static>) {
     let request = format!(
         "[req]\nprompt = no\ndistinguished_name = who\nx509_extensions = what\n\
          [who]\nCN = {name}\n[what]\nsubjectAltName = DNS:{name}\n"
@@ -47,15 +51,45 @@ fn acceptor(folder: &Path, name: &str, kind: &str) -> (TlsAcceptor, CertificateD
         .expect("this test makes its certificates with the openssl command");
     let said = String::from_utf8_lossy(&made.stderr);
     assert!(made.status.success(), "{said}");
-    let certificate = CertificateDer::from_pem_file(folder.join("certificate")).unwrap();
-    let key = PrivateKeyDer::from_pem_file(folder.join("key")).unwrap();
+    (
+        CertificateDer::from_pem_file(folder.join("certificate")).unwrap(),
+        PrivateKeyDer::from_pem_file(folder.join("key")).unwrap(),
+    )
+}
+
+/// The same certificate, signed anew without the parameter of its signature. It says nothing, and some leave it out.
+fn without_parameter(
+    certificate: &CertificateDer<'_>,
+    key: &PrivateKeyDer<'_>,
+) -> CertificateDer<'static> {
+    let of = |length: u8| [&[0x30, length], &RSA_PKCS1_SHA256[..length.into()]].concat();
+    let (with, without) = (of(13), of(11));
+    let length = u16::from_be_bytes([certificate[6], certificate[7]]);
+    let inside = &certificate[8..][..length.into()];
+    let at = inside.windows(with.len()).position(|part| part == with);
+    let (before, after) = inside.split_at(at.unwrap());
+    let inside = long(0x30, &[before, &without, &after[with.len()..]].concat());
+    let key = any_supported_type(key).unwrap();
+    let signer = key.choose_scheme(&[SignatureScheme::RSA_PKCS1_SHA256]);
+    let signature = signer.unwrap().sign(&inside).unwrap();
+    let signature = long(3, &[&[0], &*signature].concat());
+    long(0x30, &[inside, without, signature].concat()).into()
+}
+
+/// One thing in a certificate, of a length that takes two bytes.
+fn long(kind: u8, inside: &[u8]) -> Vec<u8> {
+    let [high, low] = u16::try_from(inside.len()).unwrap().to_be_bytes();
+    [&[kind, 0x82, high, low], inside].concat()
+}
+
+fn acceptor(certificate: CertificateDer<'static>, key: PrivateKeyDer<'static>) -> TlsAcceptor {
     let config = ServerConfig::builder_with_provider(Arc::new(default_provider()))
         .with_safe_default_protocol_versions()
         .unwrap()
         .with_no_client_auth()
-        .with_single_cert(vec![certificate.clone()], key)
+        .with_single_cert(vec![certificate], key)
         .unwrap();
-    (TlsAcceptor::from(Arc::new(config)), certificate)
+    TlsAcceptor::from(Arc::new(config))
 }
 
 /// Whoever wants encryption says so first, in the clear, and waits for a yes.
@@ -79,7 +113,8 @@ impl Encrypted {
     /// Starts one that shows a certificate for this name.
     async fn named(name: &str) -> Self {
         let folder = folder();
-        let (acceptor, _) = acceptor(&folder, name, "-newkey rsa:2048");
+        let (certificate, key) = certificate(&folder, name, "-newkey rsa:2048");
+        let acceptor = acceptor(certificate, key);
         let address = testing::address(testing::APPLICATION).await.unwrap();
         let (login, rest) = address.split_once('@').unwrap();
         let (server, database) = rest.split_once('/').unwrap();
@@ -175,11 +210,14 @@ async fn ask(client: &mut server::TlsStream<TcpStream>, step: u32, words: &str) 
     client.flush().await
 }
 
-/// What a client binds the proof of its password to when the server shows a certificate of this kind, which
-/// comes with it. This is the first half of what Postgres and its clients say to each other.
-async fn bound_to(kind: &str) -> (Vec<u8>, CertificateDer<'static>) {
+/// What a client binds the proof of its password to when the server shows this certificate. This is the first half of what
+/// Postgres and its clients say to each other.
+async fn bound_to(certificate: &CertificateDer<'static>, key: PrivateKeyDer<'static>) -> Vec<u8> {
     let folder = folder();
-    let (acceptor, certificate) = acceptor(&folder, "localhost", kind);
+    let shown = BASE64_STANDARD.encode(certificate);
+    let shown = format!("-----BEGIN CERTIFICATE-----\n{shown}\n-----END CERTIFICATE-----\n");
+    fs::write(folder.join("certificate"), shown).unwrap();
+    let acceptor = acceptor(certificate.clone(), key);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let server = tokio::spawn(async move {
@@ -202,7 +240,15 @@ async fn bound_to(kind: &str) -> (Vec<u8>, CertificateDer<'static>) {
 
     let proof = server.await.unwrap().unwrap();
     let bound = proof.split(',').next().unwrap().strip_prefix("c=").unwrap();
-    (BASE64_STANDARD.decode(bound).unwrap(), certificate)
+    BASE64_STANDARD.decode(bound).unwrap()
+}
+
+/// A certificate of this kind for the server of these tests.
+fn of_this_computer(kind: &str) -> (CertificateDer<'static>, PrivateKeyDer<'static>) {
+    let folder = folder();
+    let made = certificate(&folder, "localhost", kind);
+    fs::remove_dir_all(&folder).unwrap();
+    made
 }
 
 /// Somebody in between who shows another certificate can do nothing with the proof.
@@ -220,7 +266,8 @@ async fn the_proof_of_the_password_is_good_for_the_certificate_of_the_server_onl
             "-newkey rsa:2048 -sigopt rsa_padding_mode:pss -sigopt rsa_pss_saltlen:-1",
             "-newkey ec -pkeyopt ec_paramgen_curve:P-256",
         ] {
-            let (bound, certificate) = bound_to(&format!("{key} -{name}")).await;
+            let (certificate, its_key) = of_this_computer(&format!("{key} -{name}"));
+            let bound = bound_to(&certificate, its_key).await;
             let expected = [b"p=tls-server-end-point,,", &*hash(&certificate)].concat();
             assert_eq!(bound, expected, "{key} -{name}");
         }
@@ -228,7 +275,16 @@ async fn the_proof_of_the_password_is_good_for_the_certificate_of_the_server_onl
 }
 
 #[tokio::test]
+async fn a_certificate_that_leaves_out_the_parameter_of_its_signature_is_part_of_the_proof() {
+    let (certificate, key) = of_this_computer("-newkey rsa:2048 -sha256");
+    let certificate = without_parameter(&certificate, &key);
+    let bound = bound_to(&certificate, key).await;
+    let hash = Sha256::digest(&certificate);
+    assert_eq!(bound, [b"p=tls-server-end-point,,", &*hash].concat());
+}
+
+#[tokio::test]
 async fn a_certificate_that_is_signed_without_a_hash_is_no_part_of_the_proof() {
-    let (bound, _) = bound_to("-newkey ed25519").await;
-    assert_eq!(bound, b"n,,");
+    let (certificate, key) = of_this_computer("-newkey ed25519");
+    assert_eq!(bound_to(&certificate, key).await, b"n,,");
 }

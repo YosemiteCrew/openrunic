@@ -284,6 +284,20 @@ async fn an_open_dialog_is_all_there_is() {
 }
 
 #[tokio::test]
+async fn of_two_dialogs_that_are_open_the_later_one_is_on_top() {
+    let mut visitor = shown(html! {
+        dialog aria-label="Refund" data-modal open {
+            form method="dialog" { button { "Keep the payment" } }
+        }
+        dialog aria-label="Why" data-modal open { form method="dialog" { button { "Close" } } }
+    })
+    .await;
+    visitor.finds_no("Keep the payment");
+    visitor.press("Close").await;
+    assert_eq!(visitor.find("Keep the payment").name(), "Keep the payment");
+}
+
+#[tokio::test]
 async fn a_browser_opens_and_closes_things_by_itself() {
     let mut visitor = shown(html! {
         details { summary { "History" } p { "Seen in May." } }

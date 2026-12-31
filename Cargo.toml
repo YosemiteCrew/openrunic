@@ -34,6 +34,10 @@ redundant_else = "deny"
 unused_rounding = "deny"
 wildcard_imports = "deny"
 
+# The tests spend most of their time in packages of others, which read JSON, HTML and what the database says.
+[profile.dev.package."*"]
+opt-level = 1
+
 # Whoever signs in to Postgres hashes the password 4,096 times, and the tests sign in thousands of times.
 [profile.dev.package.postgres-protocol]
 opt-level = 3

@@ -24,6 +24,9 @@ pub(super) struct Document {
     elements: Vec<NodeId>,
     /// The first element with each id, which is the one a browser finds.
     ids: HashMap<String, NodeId>,
+    /// What covers the page while it is open, in the order of the page. Whether something can be reached is asked
+    /// about every element, so the page is not searched for this each time.
+    covers: Vec<NodeId>,
     /// What was typed into a field.
     typed: HashMap<NodeId, String>,
     /// Boxes, options and radio buttons that were switched on or off.
@@ -139,6 +142,7 @@ impl Document {
             html: Html::parse_document(html),
             elements: Vec::new(),
             ids: HashMap::new(),
+            covers: Vec::new(),
             typed: HashMap::new(),
             switched: HashMap::new(),
             opened: HashMap::new(),
@@ -151,6 +155,7 @@ impl Document {
     fn look_around(&mut self) {
         self.elements.clear();
         self.ids.clear();
+        self.covers.clear();
         let mut waiting = vec![self.html.tree.root()];
         while let Some(node) = waiting.pop() {
             if element(node).is_some() {
@@ -165,6 +170,9 @@ impl Document {
             let node = self.html.tree.get(*id);
             if let Some(name) = node.and_then(|node| attribute(node, "id")) {
                 self.ids.entry(name.to_owned()).or_insert(*id);
+            }
+            if node.is_some_and(|node| has(node, "data-modal")) {
+                self.covers.push(*id);
             }
         }
     }
@@ -306,11 +314,10 @@ impl Document {
     pub fn dialog(&self) -> Option<Node<'_>> {
         let is_open = |node: &Node| {
             let was_opened = self.opened.get(&node.id()) == Some(&true);
-            (tag(*node) == "dialog" || was_opened)
-                && has(*node, "data-modal")
-                && self.closed_by(*node).is_none()
+            (tag(*node) == "dialog" || was_opened) && self.closed_by(*node).is_none()
         };
-        self.elements().filter(is_open).last()
+        let mut covers = self.covers.iter().filter_map(|id| self.node(*id));
+        covers.rfind(is_open)
     }
 
     fn closed_by(&self, node: Node) -> Option<&'static str> {

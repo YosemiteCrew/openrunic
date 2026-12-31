@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use axum::Router;
 use axum::http::Request;
+use axum::response;
 use axum::routing::{get, post};
 use maud::html;
 use openrunic_app_core::testing::{self, Role, Server, StandIn, Visitor};
@@ -724,6 +725,33 @@ async fn with_the_program_every_piece_of_the_answer_stands_where_it_belongs() {
     visitor.stops_at("Four");
     let said = complaint_of(visitor.press("Ask")).await;
     assert!(said.contains("“Four” never stood on the page"), "{said}");
+}
+
+#[tokio::test]
+async fn a_dialog_that_an_answer_has_replaced_covers_nothing_any_more() {
+    let page = async |_: Visit| -> Answer {
+        let body = html! {
+            button { "Beside" }
+            div id="place" {
+                dialog aria-label="Assistant" data-modal open {
+                    form method="post" action="/" data-stream { button { "Ask" } }
+                }
+            }
+        };
+        Ok(Page::new("Test", body))
+    };
+    let answer = async || {
+        let piece = r##"<template data-into="#place" data-how="replace">Done.</template>"##;
+        ([("x-openrunic-stream", "1")], response::Html(piece))
+    };
+    let app = testing::app(Router::new().route("/", get(page).post(answer)));
+    let mut visitor = Server::new(app, &StandIn::start().await).signed_in("clinician");
+    visitor.takes_pieces();
+    visitor.open("/").await;
+    visitor.finds_no("Beside");
+    visitor.press("Ask").await;
+    visitor.sees("Done.");
+    assert_eq!(visitor.find("Beside").name(), "Beside");
 }
 
 #[tokio::test]

@@ -637,6 +637,31 @@ fn whoever_has_a_text_that_is_not_saved_is_asked_before_they_are_signed_out() {
     });
 }
 
+/// Nothing on the page goes on while the browser waits for an answer, and by then nobody may be there any more.
+#[test]
+fn a_question_that_stood_open_for_too_long_leaves_no_record_on_the_screen() {
+    let answer = |request: &Request| match request.path() {
+        "/sign-out" => signed_out(),
+        "/session" => Answer::text("").with_status(204),
+        "/health" => Answer::text("fine"),
+        _ => refused(request),
+    };
+    on_with(CLOCK, answer, |page, server| {
+        page.tolerates("422")?;
+        page.press(&field("Text"))?;
+        page.type_text("Rash")?;
+        page.sees(&text("Refused."))?;
+        page.evaluate("addEventListener('beforeunload', () => { later += 900 * 1000 })")?;
+        page.stays_when_asked(true);
+        page.press(&button("Sign out"))?;
+        page.sees(&heading("Sign in"))?;
+        let asked = server.asked("/sign-out");
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].value("reason"), "idle");
+        Ok(())
+    });
+}
+
 #[test]
 fn whoever_stayed_for_a_text_leaves_no_record_behind_when_they_sign_out_elsewhere() {
     let has_ended = AtomicBool::new(false);

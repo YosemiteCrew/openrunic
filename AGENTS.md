@@ -221,9 +221,9 @@ Before declaring a task finished, run and pass, scoped to what you changed:
   change it in `crates/xtask/src/css` and say why. A comment that lifts one for the next line,
   `/* css-allow-next-line <rule> -- <reason> */`, is acceptable only for a single genuine exception.
 - **No colour literals in CSS.** Colour reaches a component through a design token, never as a hex
-  value or a named colour; `cargo xtask css` enforces this for every property that is not a custom
-  property definition. If a value seems to need a new colour, propose a token in
-  `crates/ui/styles/tokens/colors.css` in the pull request rather than inlining it.
+  value, a named colour or one made of numbers, as with `rgb()`; `cargo xtask css` enforces this for
+  every property that is not a custom property definition. If a value seems to need a new colour, propose
+  a token in `crates/ui/styles/tokens/colors.css` in the pull request rather than inlining it.
 - Keep files formatted (the pre-commit hook formats staged files; do not fight or bypass it). CI checks
   this independently, so a `--no-verify` commit does not get past it.
 - Workflows, Dependabot config, and CI files are governance-sensitive; do not modify them unless

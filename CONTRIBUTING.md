@@ -245,10 +245,10 @@ commit with `--no-verify` fails there instead.
 one of them, and the README of `crates/xtask` has its rules. Two are worth knowing before you write any
 CSS:
 
-- **No colour literals.** A hex value or a named colour is rejected in any property that is not a
-  custom property definition. Colour reaches a component through a token. If you need a colour that
-  no token provides, propose the token in `crates/ui/styles/tokens/colors.css` as part of your
-  PR rather than writing the value where it is used.
+- **No colour literals.** A hex value, a named colour or one made of numbers, as with `rgb()`, is
+  rejected in any property that is not a custom property definition. Colour reaches a component through a
+  token. If you need a colour that no token provides, propose the token in
+  `crates/ui/styles/tokens/colors.css` as part of your PR rather than writing the value where it is used.
 - **BEM class names**: `block`, `block__element`, `block--modifier`, kebab-case within each part.
 
 A genuine one-off exception is a comment on the line before that names the rule and gives a reason:

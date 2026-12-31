@@ -592,6 +592,11 @@ async fn posting_makes_one_payment_and_divides_it_over_the_claims() {
     let before = Instant::now();
     let answer = just(&biller, &path::post_remittance(remittance.id)).await;
     let posted: PostedRemittance = told(&answer, 200);
+    // What the claim asked for was only looked at, to find out what the money is for.
+    assert_eq!(
+        shown(&office).await,
+        ["Claim", "Remittance", "RemittanceLine"]
+    );
     let at = posted.remittance.posted_at.unwrap();
     assert!((before..=Instant::now()).contains(&at), "{answer}");
     let expected = RemittanceAnswer {

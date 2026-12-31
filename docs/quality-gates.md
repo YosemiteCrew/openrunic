@@ -115,6 +115,10 @@ that counts what runs in it. `coverage` puts together what every page has counte
 `client` to the bar with all of its files. [The README of `crates/client-files`](../crates/client-files/README.md#how-much-of-the-program-they-reach)
 says how that works, and how to see the lines that no test reaches.
 
+What only runs while something is built is in no number: the `build.rs` of `i18n`, of `client-files` and
+of `browser-tests`. When one of them goes wrong there is no build, and what they make is what the tests
+of these crates work with.
+
 The number is `BAR` in `crates/xtask/src/coverage.rs`. It is never lowered to get a change through.
 
 ## The Sonar bar, and why it is not a quality gate
@@ -124,7 +128,7 @@ Every project is held to three numbers:
 | Measure                                | Limit  |
 | -------------------------------------- | ------ |
 | `coverage`                             | >= 95% |
-| `duplicated_lines_density`             | 0%     |
+| `duplicated_lines`                     | 0      |
 | `violations` (open issues of any kind) | 0      |
 
 There are three projects: `yosemitecrew_openrunic_Web` and `_Portal` for the crates of the two apps,
@@ -152,10 +156,13 @@ What the three measures mean depends on what is analysed:
 
 - A push to `main` analyses the main branch, and all three are figures for the whole branch: the
   project as a whole must sit at 95% coverage, zero duplication and zero open issues.
-- The analysis of a pull request publishes `coverage` and `duplicated_lines_density` for the whole
+- The analysis of a pull request publishes `coverage` and `duplicated_lines` for the whole
   project as of its last commit, while `violations` counts the issues open on the pull request itself.
   So a pull request holds the whole project to coverage and duplication and itself to zero issues, and
   the condition of zero issues on the whole branch is carried by the push to `main`.
+
+Of the lines that are there twice it is the number that counts and not the share. Sonar publishes the
+share with one digit, so a large project can have dozens of such lines and 0.0%.
 
 A measure that the analysis did not publish fails the check. Sonar publishes no `coverage` at all
 when it found no report, and reading that as zero, or as fine, would turn a broken pipeline into a

@@ -232,6 +232,15 @@ fn mapping<'a>(place: &str, value: Option<&'a Value>) -> Result<&'a Map<String, 
     }
 }
 
+/// What is in a list, which is nothing when it is not there.
+fn list<'a>(place: &str, value: Option<&'a Value>) -> Result<&'a [Value], String> {
+    match value {
+        None => Ok(&[]),
+        Some(Value::Array(list)) => Ok(list),
+        Some(_) => Err(unreadable(place)),
+    }
+}
+
 /// Refuses a setting that is not among the known ones. This check would pass it, whatever it says.
 fn refuse_unknown(
     place: &str,
@@ -310,6 +319,43 @@ fn secrets(environment: &Value) -> Option<Vec<String>> {
     Some(secrets)
 }
 
+/// Whether a service is privileged. A command that is started in it can be so by itself.
+fn is_privileged(place: &str, service: &Map<String, Value>) -> Result<bool, String> {
+    let of = |place: &str, settings| flag(settings, "privileged").ok_or_else(|| unreadable(place));
+    let mut is_privileged = of(&format!("{place}.privileged"), service)?;
+    for key in ["post_start", "pre_stop"] {
+        let place = format!("{place}.{key}");
+        for hook in list(&place, set(service, key))? {
+            let hook = mapping(&place, Some(hook))?;
+            refuse_unknown(&place, hook, IN_A_HOOK)?;
+            is_privileged |= of(&place, hook)?;
+        }
+    }
+    Ok(is_privileged)
+}
+
+/// What `security_opt` takes away of what Docker puts between a container and its host, and whether it keeps a program
+/// from gaining privileges.
+fn protections(place: &str, options: &[Value]) -> Result<(Vec<String>, bool), String> {
+    let (mut taken_away, mut is_confined) = (Vec::new(), false);
+    for option in options {
+        let option = text(option).ok_or_else(|| unreadable(place))?;
+        let option: String = option.to_ascii_lowercase().split_whitespace().collect();
+        // Docker takes `=` as well, and an option alone is one that is on.
+        match option.split_once([':', '=']).unwrap_or((&option, "true")) {
+            // The last one counts.
+            ("no-new-privileges", value) => is_confined = value == "true",
+            (_, "unconfined" | "disable") => taken_away.push(format!(
+                "sets `{option}`, which takes away a protection that Docker puts between a \
+                 container and its host."
+            )),
+            // A profile stands in another file, and it can allow everything.
+            _ => return Err(unknown(&format!("`{option}` in {place}"))),
+        }
+    }
+    Ok((taken_away, is_confined))
+}
+
 fn check_service(
     name: &str,
     service: &Value,
@@ -323,27 +369,13 @@ fn check_service(
     refuse_unknown(&place, service, IN_A_SERVICE)?;
     let refused = |key: &str| unreadable(&format!("{place}.{key}"));
     let text = |key: &str, value: &Value| text(value).ok_or_else(|| refused(key));
-    let list = |key: &str| match set(service, key) {
-        None => Ok([].as_slice()),
-        Some(Value::Array(list)) => Ok(list.as_slice()),
-        Some(_) => Err(refused(key)),
-    };
+    let list = |key: &str| list(&format!("{place}.{key}"), set(service, key));
     let mut findings = Findings::new();
     let mut found = |severity, rule, message: &str| {
         findings.push((severity, rule, message.to_owned()));
     };
 
-    let mut is_privileged = flag(service, "privileged").ok_or_else(|| refused("privileged"))?;
-    // A command that is started in it can be so by itself.
-    for key in ["post_start", "pre_stop"] {
-        let place = format!("{place}.{key}");
-        for hook in list(key)? {
-            let hook = mapping(&place, Some(hook))?;
-            refuse_unknown(&place, hook, IN_A_HOOK)?;
-            is_privileged |= flag(hook, "privileged").ok_or_else(|| refused(key))?;
-        }
-    }
-    if is_privileged {
+    if is_privileged(&place, service)? {
         found(
             Severity::Critical,
             "privileged-container",
@@ -435,24 +467,10 @@ fn check_service(
              mutable makes a foothold much harder to keep.",
         );
     }
-    let mut is_confined = false;
-    for option in list("security_opt")? {
-        let option = text("security_opt", option)?.to_ascii_lowercase();
-        let option: String = option.split_whitespace().collect();
-        // Docker takes `=` as well, and an option alone is one that is on.
-        match option.split_once([':', '=']).unwrap_or((&option, "true")) {
-            // The last one counts.
-            ("no-new-privileges", value) => is_confined = value == "true",
-            (_, "unconfined" | "disable") => {
-                let message = format!(
-                    "sets `{option}`, which takes away a protection that Docker puts between a \
-                     container and its host."
-                );
-                found(Severity::High, "unconfined-container", &message);
-            }
-            // A profile stands in another file, and it can allow everything.
-            _ => return Err(unknown(&format!("`{option}` in {place}.security_opt"))),
-        }
+    let options = list("security_opt")?;
+    let (taken_away, is_confined) = protections(&format!("{place}.security_opt"), options)?;
+    for message in taken_away {
+        found(Severity::High, "unconfined-container", &message);
     }
     if !is_confined {
         found(

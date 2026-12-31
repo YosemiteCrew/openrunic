@@ -11,7 +11,7 @@ use std::time::Duration;
 fn measures(changed: &str, value: Option<&str>) -> BTreeMap<String, String> {
     let mut measures = BTreeMap::from([
         ("coverage", "96.0"),
-        ("duplicated_lines_density", "0.0"),
+        ("duplicated_lines", "0"),
         ("violations", "0"),
     ]);
     match value {
@@ -71,7 +71,7 @@ mod waiting {
     #[test]
     fn a_pull_request_is_named_and_the_main_branch_is_not() {
         let measures = "https://sonarcloud.io/api/measures/component?component=made-up%3AWeb\
-                        &metricKeys=coverage%2Cduplicated_lines_density%2Cviolations";
+                        &metricKeys=coverage%2Cduplicated_lines%2Cviolations";
         let only_coverage = BTreeMap::from([("coverage".to_owned(), "96.0".to_owned())]);
         let (found, asked) = looked(Some("53"), &[pull_request("new")], 1);
         assert_eq!(found, Ok(only_coverage.clone()));
@@ -169,9 +169,9 @@ mod holding_to_the_bar {
         for (metric, value, why) in [
             ("coverage", "94.9", "coverage 94.9% is below the 95% floor"),
             (
-                "duplicated_lines_density",
-                "0.1",
-                "duplicated lines 0.1% exceeds the 0% ceiling",
+                "duplicated_lines",
+                "1",
+                "1 duplicated line(s), and the ceiling is 0.",
             ),
             (
                 "violations",
@@ -187,7 +187,7 @@ mod holding_to_the_bar {
     #[test]
     fn every_breach_is_reported_and_not_only_the_first() {
         let mut worst = measures("coverage", Some("10"));
-        worst.insert("duplicated_lines_density".into(), "5".into());
+        worst.insert("duplicated_lines".into(), "5".into());
         worst.insert("violations".into(), "7".into());
         assert_eq!(breaches(&worst).len(), 3);
     }
@@ -195,7 +195,7 @@ mod holding_to_the_bar {
     /// No coverage at all is what comes of a report that was not found.
     #[test]
     fn a_measure_that_was_not_published_is_neither_a_zero_nor_a_pass() {
-        for metric in ["coverage", "duplicated_lines_density", "violations"] {
+        for metric in ["coverage", "duplicated_lines", "violations"] {
             for value in [
                 None,
                 Some(""),
@@ -310,7 +310,7 @@ mod running {
               *'&pullRequest=53"'*)
                 case $asked in *made-up_Web*) coverage=COVERAGE ;; *) coverage=100.0 ;; esac
                 echo '{"component":{"measures":[{"metric":"coverage","value":"'$coverage'"},
-                  {"metric":"duplicated_lines_density","value":"0.0"},
+                  {"metric":"duplicated_lines","value":"0"},
                   {"metric":"violations","value":"0"}]}}' ;;
               *'/measures/component'*) echo '{"component":{}}' ;;
               *) printf '{"errors":[{"msg":"No such project"}]}\n404'; exit ;;
@@ -324,7 +324,7 @@ mod running {
     fn figures(project: &str, coverage: &str) -> String {
         format!(
             "sonar-thresholds: {project}\n  analysed:    new, pull request 53\n  \
-             coverage:    {coverage}%  (floor 95%)\n  duplication: 0.0%  (ceiling 0%)\n  \
+             coverage:    {coverage}%  (floor 95%)\n  duplicates:  0  (ceiling 0)\n  \
              issues:      0  (ceiling 0)\n  \
              dashboard:   https://sonarcloud.io/dashboard?id={project}&pullRequest=53\n"
         )

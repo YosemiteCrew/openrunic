@@ -235,19 +235,38 @@ pub fn commands(run: &str) -> Vec<Command> {
     commands
 }
 
+/// Whether a backslash takes away what the next sign means. In double quotes it is one itself, unless it stands before
+/// something that means something there, and in single quotes always.
+fn takes_away(quote: Option<char>, next: Option<&char>) -> bool {
+    next.is_some_and(|next| match quote {
+        None => true,
+        Some('"') => "$`\"\\\n".contains(*next),
+        Some(_) => false,
+    })
+}
+
+/// Whether only a shell can do what a sign asks for where it stands. `rest` is what comes after it.
+fn needs_a_shell(sign: char, quote: Option<char>, rest: &Peekable<Chars>) -> bool {
+    match sign {
+        // The value of a variable is all that a step may ask for.
+        '$' => quote != Some('\'') && !is_variable(rest.clone()),
+        '`' => quote != Some('\''),
+        '|' | '&' | ';' | '<' | '>' | '(' | ')' => quote.is_none(),
+        _ => false,
+    }
+}
+
+/// Goes past what comes next, for as long as it is this.
+fn pass(rest: &mut Peekable<Chars>, is_this: impl Fn(&char) -> bool) {
+    while rest.next_if(&is_this).is_some() {}
+}
+
 /// The next command. It goes up to the end of a line, where no quote is open.
 fn next_command(rest: &mut Peekable<Chars>) -> Command {
     let (mut written, mut words, mut shell) = (String::new(), Vec::new(), None);
     let (mut word, mut quote): (Option<String>, Option<char>) = (None, None);
     while let Some(sign) = rest.next() {
-        // In double quotes a backslash is one, unless it stands before something that means something there.
-        let next = rest.peek().copied();
-        let takes_away = match quote {
-            None => next.is_some(),
-            Some('"') => next.is_some_and(|next| "$`\"\\\n".contains(next)),
-            Some(_) => false,
-        };
-        if sign == '\\' && takes_away {
+        if sign == '\\' && takes_away(quote, rest.peek()) {
             // At the end of a line it only takes away the end of the line.
             if let Some(literal) = rest.next().filter(|literal| *literal != '\n') {
                 word.get_or_insert_default().push(literal);
@@ -268,18 +287,11 @@ fn next_command(rest: &mut Peekable<Chars>) -> Command {
             }
             // Only at the beginning of a word is it one that a person reads.
             if sign == '#' && word.is_none() {
-                while rest.next_if(|sign| *sign != '\n').is_some() {}
+                pass(rest, |sign| *sign != '\n');
                 continue;
             }
         }
-        let needs_a_shell = match sign {
-            // The value of a variable is all that a step may ask for.
-            '$' => quote != Some('\'') && !is_variable(rest.clone()),
-            '`' => quote != Some('\''),
-            '|' | '&' | ';' | '<' | '>' | '(' | ')' => quote.is_none(),
-            _ => false,
-        };
-        if needs_a_shell && shell.is_none() {
+        if shell.is_none() && needs_a_shell(sign, quote, rest) {
             shell = Some(sign);
         }
         written.push(sign);
@@ -305,9 +317,6 @@ fn is_variable(mut rest: Peekable<Chars>) -> bool {
     if rest.next_if(is_letter).is_none() {
         return false;
     }
-    while rest
-        .next_if(|sign| is_letter(sign) || sign.is_ascii_digit())
-        .is_some()
-    {}
+    pass(&mut rest, |sign| is_letter(sign) || sign.is_ascii_digit());
     !has_braces || rest.next() == Some('}')
 }

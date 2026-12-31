@@ -32,12 +32,13 @@ const DEADLINE: Duration = Duration::from_secs(300);
 const INTERVAL: Duration = Duration::from_secs(5);
 
 /// The measures the bar is written in: coverage, duplication and issues.
-const METRICS: [&str; 3] = ["coverage", "duplicated_lines_density", "violations"];
+const METRICS: [&str; 3] = ["coverage", "duplicated_lines", "violations"];
 
-/// The least share of lines that tests cover and the greatest share that is there twice, in percent,
-/// and the greatest number of open issues.
+/// The least share of lines that tests cover, in percent, and the greatest numbers of lines that are
+/// there twice and of open issues. The share that is there twice is published with one digit, so a
+/// large project can have dozens of such lines and 0.0%.
 const COVERAGE: f64 = 95.0;
-const DUPLICATION: f64 = 0.0;
+const DUPLICATES: f64 = 0.0;
 const ISSUES: f64 = 0.0;
 
 /// What was analysed.
@@ -143,7 +144,7 @@ pub fn breaches(measures: &BTreeMap<String, String>) -> Vec<String> {
         let value = measures.get(metric)?.parse::<f64>().ok();
         value.filter(|value| value.is_finite())
     };
-    let [Some(coverage), Some(duplication), Some(issues)] = METRICS.map(value) else {
+    let [Some(coverage), Some(duplicates), Some(issues)] = METRICS.map(value) else {
         let missing = METRICS.into_iter().filter(|metric| value(metric).is_none());
         let why = "was not published by this analysis. That is a broken pipeline rather than a \
                    clean project, so it fails here instead of passing quietly.";
@@ -155,9 +156,9 @@ pub fn breaches(measures: &BTreeMap<String, String>) -> Vec<String> {
             "coverage {coverage}% is below the {COVERAGE}% floor"
         ));
     }
-    if duplication > DUPLICATION {
+    if duplicates > DUPLICATES {
         breaches.push(format!(
-            "duplicated lines {duplication}% exceeds the {DUPLICATION}% ceiling"
+            "{duplicates} duplicated line(s), and the ceiling is {DUPLICATES}."
         ));
     }
     if issues > ISSUES {
@@ -254,14 +255,14 @@ fn show(analysis: &Analysis, measures: &BTreeMap<String, String>) {
         pull_request,
     } = analysis;
     let shown = |metric: &str| measures.get(metric).map_or("(none)", String::as_str);
-    let [coverage, duplication, issues] = METRICS.map(shown);
+    let [coverage, duplicates, issues] = METRICS.map(shown);
     let of_pull_request = pull_request
         .as_ref()
         .map(|number| format!("&pullRequest={number}"));
     println!("sonar-thresholds: {project}");
     println!("  analysed:    {commit}, {}", analysis.place());
     println!("  coverage:    {coverage}%  (floor {COVERAGE}%)");
-    println!("  duplication: {duplication}%  (ceiling {DUPLICATION}%)");
+    println!("  duplicates:  {duplicates}  (ceiling {DUPLICATES})");
     println!("  issues:      {issues}  (ceiling {ISSUES})");
     println!(
         "  dashboard:   {SERVER}/dashboard?id={project}{}",

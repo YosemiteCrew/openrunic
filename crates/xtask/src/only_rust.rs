@@ -26,10 +26,7 @@ pub const KINDS: &[(&str, &str)] = &[
     (".jsonl", "data that a program reads line by line"),
     (".lock", "which packages are built in, for cargo"),
     (".md", "a text for people"),
-    (
-        ".properties",
-        "the texts of the apps, or settings of SonarQube Cloud",
-    ),
+    (".properties", "the texts of the apps, or settings of Sonar"),
     (".rs", "Rust"),
     (".sql", "a step to another form of the database"),
     (".svg", "a picture"),
@@ -38,19 +35,13 @@ pub const KINDS: &[(&str, &str)] = &[
     (".woff2", "a font"),
     (".xml", "a document that a test reads"),
     (".yaml", "a workflow of GitHub"),
-    (
-        ".yml",
-        "a workflow or a setting of GitHub, or a Compose file",
-    ),
+    (".yml", "a workflow or setting of GitHub, or a Compose file"),
     // These have no ending, or are one.
     ("/.dockerignore", "what an image is built without"),
     ("/.editorconfig", "settings of an editor"),
     ("/.gitattributes", "settings of Git"),
     ("/.gitignore", "what Git does not look at"),
-    (
-        "/.trivyignore",
-        "what a scanner has found and somebody has accepted",
-    ),
+    ("/.trivyignore", "what was found and somebody has accepted"),
     ("/CODEOWNERS", "who is asked about a change"),
     ("/Dockerfile", "how an image is built, for Docker"),
     ("/LICENSE", "a text for people"),

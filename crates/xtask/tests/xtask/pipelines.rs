@@ -315,11 +315,20 @@ fn a_job_whose_failure_stops_nobody_is_found() {
         );
     }
     let unknown = aggregate.replace("out lint", "out lint --may-be-left-out test");
+    let left_out =
+        format!("{PATH}: `CI Required` passes when `test` is left out, and nothing here says why");
+    assert_eq!(looked_at(&unknown), [left_out.as_str()]);
+    // It may be for another check, and that says nothing about this one.
+    let of_another = [
+        known[0],
+        ("Storybook Required", "test", "it is not always there"),
+    ];
     assert_eq!(
-        looked_at(&unknown),
-        [format!(
-            "{PATH}: `CI Required` passes when `test` is left out, and nothing here says why"
-        )]
+        aggregates(&file(&unknown), &of_another),
+        [
+            left_out.as_str(),
+            "`test` may be left out for `Storybook Required`, and that does not let it"
+        ]
     );
     assert_eq!(
         looked_at(&aggregate.replace(" --may-be-left-out lint", "")),

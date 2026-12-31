@@ -741,12 +741,12 @@ fn a_release_that_is_started_again_goes_on_where_something_broke_off() {
     // off is none, and neither is an empty one.
     let there = [
         ("api-v0.6.0/openrunic-api-image.spdx.json", "uploaded 7"),
-        ("api-v0.6.0/openrunic-api-image.cdx.json", "starter 0"),
+        ("api-v0.6.0/openrunic-api-image.cdx.json", "starter 7"),
         ("api-v0.6.0/openrunic.spdx.json", "uploaded 7"),
         ("api-v0.6.0/openrunic.cdx.json", "uploaded 7"),
         ("web-v0.6.0/openrunic-web-image.spdx.json", "uploaded 7"),
-        ("web-v0.6.0/openrunic-web-image.cdx.json", "uploaded 0"),
-        ("web-v0.6.0/openrunic.spdx.json", "starter 7"),
+        ("web-v0.6.0/openrunic-web-image.cdx.json", "starter 0"),
+        ("web-v0.6.0/openrunic.spdx.json", "uploaded 0"),
         ("web-v0.6.0/openrunic.cdx.json", "uploaded 7"),
     ];
     let mut world = World::new();

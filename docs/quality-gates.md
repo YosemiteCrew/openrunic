@@ -171,7 +171,9 @@ verdict.
 The scanner holds a token, so the job it runs in builds and runs nothing from this repository. It
 reads the sources and the coverage that another job measured. It waits for `Repository checks` as well,
 where `cargo xtask sonar-settings` refuses a settings file with anything in it that is not on its list.
-Clippy runs in a job of its own, where every warning is an error.
+Clippy runs in a job of its own, where every warning is an error. Many of Sonar's rules for Rust name a
+lint of Clippy, and some report only what Clippy finds. Six of those lints are not among Clippy's `all`,
+so the root `Cargo.toml` names them, and that job looks for them as well.
 
 To move a number, change it in `crates/xtask/src/sonar_thresholds.rs` and in this table together. To
 exempt a specific finding, the exclusion goes in the `sonar-project.properties` of its project, for

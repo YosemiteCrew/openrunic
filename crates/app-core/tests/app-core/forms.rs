@@ -4,7 +4,7 @@ use axum::Router;
 use axum::http::Request;
 use axum::routing::{get, post};
 use maud::html;
-use openrunic_app_core::testing::{self, Role, Server, StandIn, Visitor};
+use openrunic_app_core::testing::{self, Element, Role, Server, StandIn, Visitor};
 use openrunic_app_core::{
     Answer, Asked, Change, Form, Message, Mistakes, Page, PostForm, Reply, Visit, field, name, rows,
 };
@@ -453,11 +453,7 @@ async fn every_mistake_stands_at_its_field_and_above_the_form_with_a_way_there()
     let summary = visitor.find(Role::Alert);
     summary.says("Fix these first");
     // In the order of the page, and not in the one in which they were found.
-    let links: Vec<_> = summary
-        .all(Role::Link)
-        .iter()
-        .map(|link| link.name())
-        .collect();
+    let links: Vec<_> = summary.all(Role::Link).iter().map(Element::name).collect();
     assert_eq!(links, ["Family name", "What they need", "Units"]);
     for mistake in [
         "Family name: Enter a family name.",

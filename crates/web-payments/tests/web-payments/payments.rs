@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use openrunic_api_payments::path;
-use openrunic_app_core::testing::{Role, Visitor};
+use openrunic_app_core::testing::{Element, Role, Visitor};
 use openrunic_database::Filter;
 use openrunic_database::tables::financial::{
     ChargeItem, Claim, PaymentAllocation, PaymentMethod, PaymentSource, PaymentStatus, Statement,
@@ -43,7 +43,7 @@ async fn the_desk_opens_on_whoever_owes_the_most() {
     let names: Vec<_> = patients
         .all(Role::Option)
         .iter()
-        .map(|option| option.name())
+        .map(Element::name)
         .collect();
     assert_eq!(
         names,
@@ -549,7 +549,7 @@ async fn two_people_who_press_at_the_same_moment_do_not_take_the_same_money_twic
     });
     assert_eq!(office.payments().await.len(), before + 1);
     let mut both = [first, second];
-    both.sort_by_key(|visitor| visitor.status());
+    both.sort_by_key(Visitor::status);
     let [taken, refused] = both;
     taken.find(Role::Dialog).says("214.00 US dollars");
     assert_eq!(refused.status(), 422);

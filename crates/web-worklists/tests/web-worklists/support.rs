@@ -7,7 +7,7 @@ use openrunic_api_inbox::path::TASKS;
 use openrunic_api_orders::path::{RESULTS, analytes, result};
 use openrunic_api_patients::path::PATIENTS;
 use openrunic_api_platform::path::{ME, user};
-use openrunic_app_core::testing::{self, Role, Server, StandIn, Visitor};
+use openrunic_app_core::testing::{self, Element, Role, Server, StandIn, Visitor};
 use openrunic_database::Filter;
 use openrunic_database::tables::Table;
 use openrunic_database::tables::clinical::Encounter;
@@ -331,7 +331,7 @@ pub fn problem(status: u16, title: &str, detail: &str) -> Value {
 pub fn rows(visitor: &Visitor, list: &str) -> Vec<String> {
     let list = visitor.find(Role::List.named(list));
     let rows = list.all(Role::ListItem);
-    rows.iter().map(|row| row.text()).collect()
+    rows.iter().map(Element::text).collect()
 }
 
 /// The questions that the API was asked about one path, as their queries.

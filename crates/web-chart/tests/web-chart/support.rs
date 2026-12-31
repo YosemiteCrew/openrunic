@@ -1,7 +1,7 @@
 //! A chart to test with: the pages, and the API of the demo practice behind them.
 
 use openrunic_api_core::testing::Demo;
-use openrunic_app_core::testing::{self, Role, Server, StandIn, Visitor};
+use openrunic_app_core::testing::{self, Element, Role, Server, StandIn, Visitor};
 use openrunic_database::Filter;
 use openrunic_database::tables::Table;
 use openrunic_database::tables::care::{CareTeam, CareTeamParticipant};
@@ -264,11 +264,7 @@ pub fn region(visitor: &Visitor, name: &str) -> String {
 
 /// The names of the tabs, each with its number right behind it: `Visits10`.
 pub fn tabs(visitor: &Visitor) -> Vec<String> {
-    visitor
-        .all(Role::Tab)
-        .iter()
-        .map(|tab| tab.name())
-        .collect()
+    visitor.all(Role::Tab).iter().map(Element::name).collect()
 }
 
 /// A row with everything in `different` in place of what it would have.

@@ -12,7 +12,7 @@ use openrunic_database::tables::financial::StatementStatus;
 use openrunic_database::tables::registration::SensitivityClass;
 use openrunic_database::tables::scheduling::AppointmentStatus;
 use openrunic_i18n::{Language, counted, say};
-use openrunic_schema::Day;
+use openrunic_schema::{Day, Instant};
 use openrunic_ui::{Badge, BadgeTone, Card, Tag};
 use uuid::Uuid;
 
@@ -92,7 +92,7 @@ pub(crate) fn beside(visit: &Visit, record: &Record) -> Html {
 
 fn identity(t: Language, patient: &PatientAnswer, today: Day) -> Html {
     let name = &patient.name;
-    let died = patient.deceased_at.map(|at| at.day());
+    let died = patient.deceased_at.map(Instant::day);
     let legal = (name.called() != name.given).then(|| {
         say!(
             t,

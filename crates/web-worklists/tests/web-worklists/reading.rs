@@ -2,7 +2,7 @@
 
 use openrunic_api_orders::path::{analytes, order, result};
 use openrunic_api_platform::path::user;
-use openrunic_app_core::testing::{Role, StandIn, Visitor};
+use openrunic_app_core::testing::{Element, Role, StandIn, Visitor};
 use serde_json::{Value, json};
 
 use crate::support::{
@@ -75,7 +75,7 @@ async fn every_value_stands_beside_what_is_normal_and_what_it_was() {
     let head: Vec<_> = table
         .all(Role::ColumnHeader)
         .iter()
-        .map(|column| column.text())
+        .map(Element::text)
         .collect();
     assert_eq!(
         head,

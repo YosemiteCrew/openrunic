@@ -1,7 +1,7 @@
 //! What becomes of a change when somebody else was faster, or when there is nothing to change.
 
 use axum::http::Request;
-use openrunic_app_core::testing::{Role, Visitor};
+use openrunic_app_core::testing::{Element, Role, Visitor};
 use openrunic_database::Filter;
 use openrunic_database::tables::clinical::{AllergyIntolerance, Immunization, Observation};
 use serde_json::{Value, json};
@@ -361,7 +361,7 @@ async fn only_what_is_there_can_have_been_a_mistake() {
     {
         let states = |visitor: &Visitor| {
             let states = visitor.find(Role::Combobox.named(list)).all(Role::Option);
-            states.iter().map(|state| state.name()).collect::<Vec<_>>()
+            states.iter().map(Element::name).collect::<Vec<_>>()
         };
         let mistake = "Entered in error".to_owned();
         let mut visitor = practice.clinician(address).await;

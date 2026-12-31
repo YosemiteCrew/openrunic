@@ -1,7 +1,7 @@
 //! Finding a free time, with a sentence or with the fields.
 
 use openrunic_api_patients::path::APPOINTMENTS;
-use openrunic_app_core::testing::{Role, Visitor};
+use openrunic_app_core::testing::{Element, Role, Visitor};
 use openrunic_database::Filter;
 use openrunic_database::tables::practice::Facility;
 use serde_json::json;
@@ -14,7 +14,7 @@ const ASK: &str = "Ask for a slot";
 /// The free times that are offered.
 fn free(visitor: &Visitor) -> Vec<String> {
     let buttons = visitor.all(Role::Button);
-    let names = buttons.iter().map(|button| button.name());
+    let names = buttons.iter().map(Element::name);
     let times = names.filter_map(|name| name.strip_prefix("Book ").map(str::to_owned));
     times.collect()
 }
@@ -32,7 +32,7 @@ fn fields(visitor: &Visitor) -> [String; 4] {
 /// What somebody has to look at before they book.
 fn questions(visitor: &Visitor) -> Vec<String> {
     let said = visitor.all(Role::Status);
-    let said = said.iter().map(|said| said.text());
+    let said = said.iter().map(Element::text);
     said.filter(|said| said.contains("Check this before booking"))
         .collect()
 }

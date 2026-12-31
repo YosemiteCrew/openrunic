@@ -5,7 +5,7 @@ use openrunic_api_core::{Actor, DEMO_FACILITY, Principal};
 use openrunic_api_forms::path::{complete_submission, definition, submission};
 use openrunic_api_inbox::path::{TASKS, complete_task, messages, task, thread};
 use openrunic_api_platform::path::user;
-use openrunic_app_core::testing::{Role, StandIn};
+use openrunic_app_core::testing::{Element, Role, StandIn};
 use openrunic_database::Filter;
 use openrunic_database::tables::clinical::Encounter;
 use openrunic_database::tables::forms::{FormDefinition, FormSubmission};
@@ -521,7 +521,7 @@ async fn the_answers_stand_where_their_questions_do() {
     let headings: Vec<String> = dialog
         .all(Role::Heading)
         .iter()
-        .map(|it| it.text())
+        .map(Element::text)
         .collect();
     assert_eq!(
         headings,

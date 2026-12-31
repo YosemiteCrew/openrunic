@@ -1,6 +1,6 @@
 //! The first page.
 
-use openrunic_app_core::testing::{Role, Visitor};
+use openrunic_app_core::testing::{Element, Role, Visitor};
 
 use crate::support::{levels, names, page_of, practice};
 
@@ -62,11 +62,7 @@ async fn every_part_of_the_administration_is_a_link_with_one_sentence() {
 /// Where the visitor is, and the address of the way back.
 fn way(visitor: &Visitor) -> (Vec<String>, Option<String>) {
     let way = visitor.find(Role::Navigation.named("Breadcrumb"));
-    let steps = way
-        .all(Role::ListItem)
-        .iter()
-        .map(|step| step.text())
-        .collect();
+    let steps = way.all(Role::ListItem).iter().map(Element::text).collect();
     let back = visitor.find(
         Role::Link
             .named("Admin")

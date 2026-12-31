@@ -1,6 +1,6 @@
 //! The page: whose chart it is, its ten sections, and what can be done from it.
 
-use openrunic_app_core::testing::{Role, Visitor};
+use openrunic_app_core::testing::{Element, Role, Visitor};
 use openrunic_database::tables::registration::Patient;
 use serde_json::json;
 
@@ -137,7 +137,7 @@ async fn a_chart_opens_on_the_summary_and_every_section_has_an_address() {
         let on = tabs
             .iter()
             .filter(|tab| tab.attribute("aria-selected") == Some("true"));
-        on.map(|tab| tab.name()).collect::<Vec<_>>()
+        on.map(Element::name).collect::<Vec<_>>()
     };
     assert_eq!(selected(&visitor), ["Summary"]);
     let visits = tabs(&visitor).swap_remove(1);
@@ -300,11 +300,7 @@ async fn every_section_and_the_note_can_be_reached_by_a_command() {
     let practice = practice().await;
     let mut visitor = practice.clinician(&at(practice.tess, "")).await;
     let list = visitor.find(Role::Listbox.named("Commands"));
-    let commands: Vec<_> = list
-        .all(Role::Option)
-        .iter()
-        .map(|command| command.name())
-        .collect();
+    let commands: Vec<_> = list.all(Role::Option).iter().map(Element::name).collect();
     assert_eq!(
         commands,
         [

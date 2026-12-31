@@ -2,7 +2,7 @@
 
 use openrunic_api_portal::path;
 use openrunic_api_portal::statements::{Owed, StatementAnswer};
-use openrunic_app_core::testing::{Role, StandIn, Visitor};
+use openrunic_app_core::testing::{Element, Role, StandIn, Visitor};
 
 use crate::support::{id, money, offers, signed_in, statement, statement_in_full};
 
@@ -88,7 +88,7 @@ async fn the_lines_of_a_statement_are_in_plain_words_with_the_code_beside_them()
     visitor.sees("Statement ST-2 Issued August 1, 2026");
     let table = visitor.find(Role::Table.named("Charges on statement ST-2"));
     let columns = table.all(Role::ColumnHeader);
-    let columns: Vec<_> = columns.iter().map(|column| column.name()).collect();
+    let columns: Vec<_> = columns.iter().map(Element::name).collect();
     assert_eq!(
         columns,
         ["What it was for", "Code", "Quantity", "Amount (USD)"]

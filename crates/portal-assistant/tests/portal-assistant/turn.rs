@@ -1,6 +1,6 @@
 //! What stands in a turn: what was looked for, the answer, the records behind it, and what is said when there is none.
 
-use openrunic_app_core::testing::Role;
+use openrunic_app_core::testing::{Element, Role};
 use serde_json::{Value, json};
 
 use crate::support::{
@@ -262,7 +262,7 @@ async fn what_goes_wrong_several_times_is_said_once() {
     ];
     let visitor = after(&events).await;
     let alerts = visitor.all(Role::Alert);
-    let alerts: Vec<_> = alerts.iter().map(|alert| alert.text()).collect();
+    let alerts: Vec<_> = alerts.iter().map(Element::text).collect();
     assert_eq!(alerts.len(), 3, "{alerts:?}");
     assert!(
         alerts[0].starts_with("The assistant asked for something it is not allowed to look at.")

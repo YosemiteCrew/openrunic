@@ -2,7 +2,7 @@
 
 use jiff::SignedDuration;
 use openrunic_api_patients::path::PATIENTS;
-use openrunic_app_core::testing::{Role, Visitor};
+use openrunic_app_core::testing::{Element, Role, Visitor};
 use openrunic_database::tables::registration::{AdministrativeGender, SensitivityClass};
 use serde_json::{Value, json};
 
@@ -43,7 +43,7 @@ async fn the_form_is_in_four_groups_and_says_which_can_wait() {
     let groups: Vec<_> = visitor
         .all(Role::Heading)
         .iter()
-        .map(|heading| heading.name())
+        .map(Element::name)
         .collect();
     assert_eq!(
         groups,
@@ -88,11 +88,7 @@ async fn every_mistake_is_listed_and_leads_to_its_field() {
     assert_eq!(visitor.status(), 422);
 
     let summary = visitor.find(Role::Alert);
-    let listed: Vec<_> = summary
-        .all(Role::Link)
-        .iter()
-        .map(|link| link.name())
-        .collect();
+    let listed: Vec<_> = summary.all(Role::Link).iter().map(Element::name).collect();
     let mistakes = [
         (
             "Medical record number",

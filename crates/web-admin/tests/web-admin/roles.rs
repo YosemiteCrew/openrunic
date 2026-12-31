@@ -1,6 +1,6 @@
 //! What each role allows.
 
-use openrunic_app_core::testing::{Role, Visitor};
+use openrunic_app_core::testing::{Element, Role, Visitor};
 use openrunic_database::tables::practice::RolePermission;
 
 use crate::support::{names, practice};
@@ -46,12 +46,7 @@ async fn nothing_on_it_can_be_changed_and_it_says_so() {
     dialog.says("would not change authorisation");
     dialog.says("What somebody can open is decided when they sign in");
     dialog.says("This is what the practice has on record for each of them.");
-    assert!(
-        dialog
-            .all(Role::Checkbox)
-            .iter()
-            .all(|cell| cell.is_disabled())
-    );
+    assert!(dialog.all(Role::Checkbox).iter().all(Element::is_disabled));
     assert!(visitor.find("Save role permissions").is_disabled());
 }
 

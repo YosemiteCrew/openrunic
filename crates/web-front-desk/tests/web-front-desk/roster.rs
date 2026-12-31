@@ -2,7 +2,7 @@
 
 use openrunic_api_core::Principal;
 use openrunic_api_patients::path::PATIENTS;
-use openrunic_app_core::testing::{Role, Visitor};
+use openrunic_app_core::testing::{Element, Role, Visitor};
 use openrunic_database::Filter;
 use openrunic_database::tables::practice::Facility;
 use openrunic_database::tables::registration::Patient;
@@ -22,7 +22,7 @@ async fn everybody_is_in_a_table_whose_columns_say_what_they_are() {
     let columns: Vec<_> = table
         .all(Role::ColumnHeader)
         .iter()
-        .map(|column| column.name())
+        .map(Element::name)
         .collect();
     let expected = [
         "Patient",
@@ -48,7 +48,7 @@ async fn a_row_says_who_it_is_and_leads_to_the_chart_and_the_coverage() {
     let mut visitor = desk.at("/patients").await;
 
     let row = visitor.find(Role::Row.named("OR-900001"));
-    let cells: Vec<_> = row.all(Role::Cell).iter().map(|cell| cell.text()).collect();
+    let cells: Vec<_> = row.all(Role::Cell).iter().map(Element::text).collect();
     let expected = [
         "Exampleson, Tess",
         "OR-900001",
@@ -146,7 +146,7 @@ async fn what_is_not_known_about_somebody_is_said_and_not_left_empty() {
     );
     visitor.open("/patients").await;
     let row = visitor.find(Role::Row.named("OR-1"));
-    let cells: Vec<_> = row.all(Role::Cell).iter().map(|cell| cell.text()).collect();
+    let cells: Vec<_> = row.all(Role::Cell).iter().map(Element::text).collect();
     assert_eq!(cells[4..6], ["Unknown", "Not recorded"]);
 }
 
@@ -213,11 +213,7 @@ async fn a_view_changes_who_is_listed_and_says_what_it_shows() {
     visitor.finds_no(Role::Link.named("Exampleson, Xanthippa"));
 
     let views = visitor.find(Role::Group.named("Saved views"));
-    let views: Vec<_> = views
-        .all(Role::Button)
-        .iter()
-        .map(|view| view.name())
-        .collect();
+    let views: Vec<_> = views.all(Role::Button).iter().map(Element::name).collect();
     assert_eq!(
         views,
         [
@@ -364,10 +360,7 @@ async fn everything_on_the_page_is_a_command_as_well() {
     let (_, _, mut visitor) = nobody_yet("/patients").await;
     let commands = |visitor: &openrunic_app_core::testing::Visitor| -> Vec<_> {
         let list = visitor.find(Role::Listbox.named("Commands"));
-        list.all(Role::Option)
-            .iter()
-            .map(|command| command.name())
-            .collect()
+        list.all(Role::Option).iter().map(Element::name).collect()
     };
     let expected = [
         "Show all patients",

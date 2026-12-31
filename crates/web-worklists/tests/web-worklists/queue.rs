@@ -5,7 +5,7 @@ use openrunic_api_inbox::path::TASKS;
 use openrunic_api_orders::path::{RESULTS, result};
 use openrunic_api_patients::path::PATIENTS;
 use openrunic_api_platform::path::ME;
-use openrunic_app_core::testing::{Role, StandIn, Visitor};
+use openrunic_app_core::testing::{Element, Role, StandIn, Visitor};
 use openrunic_database::Filter;
 use openrunic_database::tables::inbox::Task;
 use openrunic_database::tables::orders::DiagnosticReport;
@@ -76,11 +76,7 @@ async fn the_queue_is_ones_own_until_somebody_picks_another() {
     let mut visitor = clinic.doctor("/results").await;
     let whose = visitor.find("Assignment");
     assert_eq!(whose.chosen(), "Mine");
-    let options: Vec<_> = whose
-        .all(Role::Option)
-        .iter()
-        .map(|option| option.text())
-        .collect();
+    let options: Vec<_> = whose.all(Role::Option).iter().map(Element::text).collect();
     assert_eq!(options, ["Mine", "Team pool", "Everyone"]);
 
     visitor.choose("Assignment", "Team pool");
@@ -111,7 +107,7 @@ async fn the_palette_changes_the_queue_and_signs() {
     let commands = |visitor: &Visitor| -> Vec<_> {
         let list = visitor.find(Role::Listbox.named("Commands"));
         let options = list.all(Role::Option);
-        options.iter().map(|command| command.name()).collect()
+        options.iter().map(Element::name).collect()
     };
     let expected = [
         "Sign the open result",

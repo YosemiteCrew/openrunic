@@ -3,7 +3,7 @@
 use openrunic_api_claims::path;
 use openrunic_api_claims::remittances::RemittanceLineAnswer;
 use openrunic_api_core::Page;
-use openrunic_app_core::testing::{Role, Visitor};
+use openrunic_app_core::testing::{Element, Role, Visitor};
 use openrunic_database::Filter;
 use openrunic_database::tables::financial::{
     Claim, Payment, PaymentAllocation, PaymentMethod, Remittance, RemittanceLine, RemittanceStatus,
@@ -339,13 +339,13 @@ async fn the_list_leads_to_every_remittance_and_marks_the_open_one() {
         let mut links = links
             .iter()
             .filter(|link| link.attribute("aria-current") == Some("true"));
-        links.next().map(|link| link.text()).unwrap_or_default()
+        links.next().map(Element::text).unwrap_or_default()
     };
     assert!(current(&visitor).contains("EFT-8841207"));
     let link = visitor
         .all(Role::Link)
         .iter()
-        .map(|link| link.name())
+        .map(Element::name)
         .find(|name| name.contains("EFT-8839002"))
         .unwrap();
     visitor.press(&link).await;

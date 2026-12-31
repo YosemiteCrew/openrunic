@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use maud::html;
-use openrunic_app_core::testing::{Role, Visitor};
+use openrunic_app_core::testing::{Element, Role, Visitor};
 use openrunic_app_core::{Command, Link, Page};
 use openrunic_ui::{Icon, Press};
 use serde_json::json;
@@ -30,7 +30,7 @@ fn options(visitor: &Visitor) -> Vec<String> {
         .find(Role::Listbox.named("Results"))
         .all(Role::Option)
         .iter()
-        .map(|option| option.name())
+        .map(Element::name)
         .collect()
 }
 
@@ -40,7 +40,7 @@ fn groups(visitor: &Visitor) -> Vec<String> {
         .find(Role::Listbox.named("Results"))
         .all(Role::Group)
         .iter()
-        .map(|group| group.name())
+        .map(Element::name)
         .collect()
 }
 
@@ -83,7 +83,7 @@ async fn every_screen_is_in_it_under_a_name_of_its_own() {
             place.attribute("id").unwrap().to_owned()
         };
         (
-            places.iter().map(|place| place.name()).collect(),
+            places.iter().map(Element::name).collect(),
             places.iter().map(id).collect(),
         )
     };

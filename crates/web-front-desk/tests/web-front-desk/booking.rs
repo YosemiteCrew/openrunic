@@ -2,7 +2,7 @@
 
 use jiff::{SignedDuration, Timestamp};
 use openrunic_api_patients::path::{APPOINTMENTS, PATIENTS};
-use openrunic_app_core::testing::{Role, Visitor};
+use openrunic_app_core::testing::{Asked, Element, Role, Visitor};
 use openrunic_database::Filter;
 use openrunic_database::tables::practice::Facility;
 use openrunic_database::tables::scheduling::{Appointment, AppointmentStatus};
@@ -20,7 +20,7 @@ const ELEVEN: &str =
 fn booked(clinic: &Clinic) -> Vec<Value> {
     let asked = clinic.api.asked();
     let sent = asked.iter().filter(|asked| asked.method == "POST");
-    sent.map(|asked| asked.json()).collect()
+    sent.map(Asked::json).collect()
 }
 
 /// The appointment that the API gives back for one that starts at eleven.
@@ -32,7 +32,7 @@ fn answer(clinic: &mut Clinic, different: Value) -> Value {
 /// The first button that offers a time.
 fn offered(visitor: &Visitor) -> String {
     let buttons = visitor.all(Role::Button);
-    let mut names = buttons.iter().map(|button| button.name());
+    let mut names = buttons.iter().map(Element::name);
     names.find(|name| name.starts_with("Book ")).unwrap()
 }
 
@@ -56,7 +56,7 @@ async fn somebody_is_booked_into_a_free_time_and_the_day_has_them() {
     let question = visitor.find(Role::Dialog.named(QUESTION));
     question.says("Booking holds the slot immediately.");
     let choices = visitor.find("Patient").all(Role::Option);
-    let choices: Vec<_> = choices.iter().map(|choice| choice.name()).collect();
+    let choices: Vec<_> = choices.iter().map(Element::name).collect();
     let (first, other) = (&choices[0], &choices[1]);
     let given = |choice: &str| {
         let (_, given) = choice.split_once(", ").unwrap();
@@ -97,7 +97,7 @@ async fn somebody_is_booked_into_a_free_time_and_the_day_has_them() {
     let start = &time["Book ".len()..]["11:00".len()..];
     let clinician = start.strip_prefix(" with ").unwrap();
     let buttons = visitor.all(Role::Button);
-    let mut names = buttons.iter().map(|button| button.name());
+    let mut names = buttons.iter().map(Element::name);
     assert!(names.any(|name| {
         name.contains(&format!("Acute visit, {clinician}, Booked")) && name.contains(&other_name)
     }));
@@ -249,7 +249,7 @@ async fn a_clinician_who_is_at_another_site_then_is_not_booked() {
     visitor.press(&time).await;
     let question = visitor.find(Role::Dialog.named(QUESTION));
     let buttons = question.all(Role::Button);
-    let mut buttons = buttons.iter().map(|button| button.name());
+    let mut buttons = buttons.iter().map(Element::name);
     let book = buttons.find(|name| name.starts_with("Book ")).unwrap();
 
     let start: Timestamp = start.parse().unwrap();

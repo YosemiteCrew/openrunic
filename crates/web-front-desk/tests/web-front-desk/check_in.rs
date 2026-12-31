@@ -2,7 +2,7 @@
 
 use jiff::SignedDuration;
 use openrunic_api_patients::path;
-use openrunic_app_core::testing::{Role, Visitor};
+use openrunic_app_core::testing::{Asked, Element, Role, Visitor};
 use openrunic_database::Filter;
 use openrunic_database::tables::scheduling::{Appointment, AppointmentStatus};
 use serde_json::{Value, json};
@@ -21,14 +21,14 @@ fn of(visit: &str) -> String {
 fn changed(clinic: &Clinic) -> Vec<Value> {
     let asked = clinic.api.asked();
     let sent = asked.iter().filter(|asked| asked.method == "PATCH");
-    sent.map(|asked| asked.json()).collect()
+    sent.map(Asked::json).collect()
 }
 
 /// Asks whether to check in the first one who is still expected, and gives what the visit and the button are called.
 async fn asks(visitor: &mut Visitor) -> [String; 2] {
     let named = |visitor: &Visitor, is_it: fn(&str) -> bool| {
         let buttons = visitor.all(Role::Button);
-        let mut names = buttons.iter().map(|button| button.name());
+        let mut names = buttons.iter().map(Element::name);
         names.find(|name| is_it(name)).unwrap()
     };
     let visit = named(visitor, |name| name.ends_with(", Booked"));

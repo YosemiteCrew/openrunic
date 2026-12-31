@@ -2,7 +2,7 @@
 
 use openrunic_api_portal::appointments::{AppointmentAnswer, AppointmentsAnswer, VisitMode};
 use openrunic_api_portal::path;
-use openrunic_app_core::testing::{Role, Visitor};
+use openrunic_app_core::testing::{Element, Role, Visitor};
 
 use crate::support::{appointments, id, offers, signed_in, video_call, visit};
 
@@ -31,7 +31,7 @@ async fn what_is_booked_is_apart_from_what_has_happened() {
     ))
     .await;
     let headings = visitor.find(Role::Main).all(Role::Heading);
-    let headings: Vec<_> = headings.iter().map(|heading| heading.text()).collect();
+    let headings: Vec<_> = headings.iter().map(Element::text).collect();
     assert_eq!(
         headings,
         [

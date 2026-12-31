@@ -404,7 +404,7 @@ fn an_address_is_as_much_of_one_as_is_known() {
         look(&document.write(&[]), |root| {
             let home = one(root, "recordTarget/patientRole/addr");
             assert_eq!(attribute(home, "use"), Some("HP"));
-            let parts = home.children().filter(|node| node.is_element());
+            let parts = home.children().filter(roxmltree::Node::is_element);
             let said = parts.map(|part| {
                 let said = part.text().or(attribute(part, "nullFlavor"));
                 format!("{} {}", part.tag_name().name(), said.unwrap())

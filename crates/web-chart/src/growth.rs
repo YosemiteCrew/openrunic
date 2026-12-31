@@ -8,6 +8,7 @@ use openrunic_api_clinical::path;
 use openrunic_app_core::{Answer, Visit, format};
 use openrunic_growth::Measure;
 use openrunic_i18n::{Language, Message, message, say};
+use openrunic_schema::Instant;
 use openrunic_ui::{Card, Column, Table};
 
 use crate::record::{Record, today};
@@ -26,7 +27,7 @@ pub(crate) async fn panel(visit: &Visit, record: &Record) -> Answer<Html> {
     let t = visit.t;
     let patient = &record.patient;
     // Whoever died as a child never grew up.
-    let died = patient.deceased_at.map(|died| died.day());
+    let died = patient.deceased_at.map(Instant::day);
     let last = died.unwrap_or_else(|| today(visit));
     let lived = last.since((jiff::Unit::Year, *patient.birth_date));
     if lived.is_ok_and(|lived| i32::from(lived.get_years()) >= UNTIL) {

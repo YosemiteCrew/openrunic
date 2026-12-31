@@ -3,7 +3,7 @@
 use jiff::SignedDuration;
 use openrunic_api_inbox::path::complete_task;
 use openrunic_api_orders::path::{RESULTS, result, review_result};
-use openrunic_app_core::testing::{Role, Visitor};
+use openrunic_app_core::testing::{Element, Role, Visitor};
 use openrunic_database::Filter;
 use openrunic_database::tables::inbox::{Task, TaskStatus};
 use serde_json::{Value, json};
@@ -479,7 +479,7 @@ async fn several_are_signed_together_and_never_one_that_is_out_of_range() {
     let panels: Vec<_> = question
         .all(Role::ListItem)
         .iter()
-        .map(|row| row.text())
+        .map(Element::text)
         .collect();
     let expected = [
         "Mockford, Sampleton Basic metabolic panel",

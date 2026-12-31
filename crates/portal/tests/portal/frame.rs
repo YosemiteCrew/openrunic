@@ -3,7 +3,7 @@
 use axum::http::Request;
 use openrunic_api_portal::home::HomeAnswer;
 use openrunic_api_portal::path;
-use openrunic_app_core::testing::{Role, Visitor};
+use openrunic_app_core::testing::{Element, Role, Visitor};
 use serde_json::json;
 
 use crate::support::{
@@ -88,7 +88,7 @@ async fn the_navigation_says_where_somebody_is_and_not_with_a_colour_alone() {
         let here = links
             .iter()
             .filter(|link| link.attribute("aria-current") == Some("page"));
-        let here: Vec<_> = here.map(|link| link.name()).collect();
+        let here: Vec<_> = here.map(Element::name).collect();
         let expected: Vec<_> = section.iter().map(|name| (*name).to_owned()).collect();
         assert_eq!(here, expected, "{address}");
     }

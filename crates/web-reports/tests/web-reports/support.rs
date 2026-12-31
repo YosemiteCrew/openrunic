@@ -10,7 +10,7 @@ use openrunic_api_patients::path::{APPOINTMENTS, PATIENTS};
 use openrunic_api_payments::path::WORKLIST;
 use openrunic_api_platform::path::{FACILITIES, USERS};
 use openrunic_app_core::format::Money;
-use openrunic_app_core::testing::{self, Server, StandIn, Visitor};
+use openrunic_app_core::testing::{self, Asked, Server, StandIn, Visitor};
 use openrunic_database::Filter;
 use openrunic_database::tables::Table;
 use openrunic_database::tables::forms::FormDefinition;
@@ -66,7 +66,7 @@ impl Practice {
     pub fn sent(&self) -> Vec<Value> {
         let asked = self.api.asked();
         let sent = asked.iter().filter(|asked| asked.method != "GET");
-        sent.map(|asked| asked.json()).collect()
+        sent.map(Asked::json).collect()
     }
 }
 

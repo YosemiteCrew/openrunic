@@ -3,7 +3,7 @@
 use openrunic_api_inbox::path::TASKS;
 use openrunic_api_patients::path::PATIENTS;
 use openrunic_api_platform::path::ME;
-use openrunic_app_core::testing::{Role, Visitor};
+use openrunic_app_core::testing::{Element, Role, Visitor};
 use openrunic_database::tables::inbox::Task;
 use serde_json::{Value, json};
 
@@ -15,7 +15,7 @@ const ITEMS: &str = "Inbox items";
 fn streams(visitor: &Visitor) -> Vec<String> {
     let group = visitor.find(Role::Group.named("Filter by stream"));
     let buttons = group.all(Role::Button);
-    buttons.iter().map(|button| button.name()).collect()
+    buttons.iter().map(Element::name).collect()
 }
 
 /// The one of these buttons that is pressed in.
@@ -23,7 +23,7 @@ fn picked(visitor: &Visitor) -> Vec<String> {
     let group = visitor.find(Role::Group.named("Filter by stream"));
     let mut buttons = group.all(Role::Button);
     buttons.retain(|button| button.attribute("aria-pressed") == Some("true"));
-    buttons.iter().map(|button| button.name()).collect()
+    buttons.iter().map(Element::name).collect()
 }
 
 #[tokio::test]
@@ -133,11 +133,7 @@ async fn everything_that_can_be_picked_is_a_command_as_well() {
     let clinic = clinic().await;
     let mut visitor = clinic.doctor("/inbox").await;
     let list = visitor.find(Role::Listbox.named("Commands"));
-    let commands: Vec<_> = list
-        .all(Role::Option)
-        .iter()
-        .map(|command| command.name())
-        .collect();
+    let commands: Vec<_> = list.all(Role::Option).iter().map(Element::name).collect();
     let expected = [
         "Show results in the inbox",
         "Show messages in the inbox",
@@ -475,8 +471,8 @@ async fn an_item_offers_only_what_can_be_done_with_it() {
         .all(Role::ListItem)
         .iter()
         .map(|row| {
-            let mut names: Vec<_> = row.all(Role::Link).iter().map(|link| link.name()).collect();
-            names.extend(row.all(Role::Button).iter().map(|button| button.name()));
+            let mut names: Vec<_> = row.all(Role::Link).iter().map(Element::name).collect();
+            names.extend(row.all(Role::Button).iter().map(Element::name));
             names
         })
         .collect();

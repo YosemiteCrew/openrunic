@@ -1,7 +1,7 @@
 //! What a patient cannot tolerate: the section, and what can be written into it.
 
 use axum::http::Request;
-use openrunic_app_core::testing::{Role, Visitor};
+use openrunic_app_core::testing::{Element, Role, Visitor};
 use openrunic_database::Filter;
 use openrunic_database::tables::clinical::{
     AllergyCategory, AllergyCriticality, AllergyIntolerance, AllergyType,
@@ -43,7 +43,7 @@ async fn the_section_has_what_holds_and_what_is_over() {
     let headings: Vec<_> = holds
         .all(Role::ColumnHeader)
         .iter()
-        .map(|heading| heading.name())
+        .map(Element::name)
         .collect();
     assert_eq!(
         headings,

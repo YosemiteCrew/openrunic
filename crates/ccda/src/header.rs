@@ -189,7 +189,7 @@ pub(crate) fn has_whole_birth_date(root: &Element<'_>) -> bool {
 fn read_ids<'s>(holder: Option<&'s Element<'_>>) -> impl Iterator<Item = Id> + use<'s> {
     holder
         .into_iter()
-        .flat_map(|holder| holder.elements())
+        .flat_map(Element::elements)
         .filter(|element| element.name == "id")
         .filter_map(read_id)
 }

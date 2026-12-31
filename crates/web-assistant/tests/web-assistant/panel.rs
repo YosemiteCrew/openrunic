@@ -9,7 +9,7 @@ use openrunic_api_assistant::{
     path::{TOOLS, TURNS},
     turns::{LONGEST_MESSAGE, NewTurn},
 };
-use openrunic_app_core::testing::{Named, Role, Server};
+use openrunic_app_core::testing::{Asked, Named, Role, Server};
 use serde_json::{Value, json};
 
 use crate::support::{
@@ -546,7 +546,7 @@ async fn a_question_that_a_browser_makes_up_is_not_asked() {
     let turns: Vec<Value> = asked
         .iter()
         .filter(|asked| asked.address == TURNS)
-        .map(|asked| asked.json())
+        .map(Asked::json)
         .collect();
     assert!(turns.is_empty(), "{turns:?}");
 }

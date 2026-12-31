@@ -48,7 +48,7 @@ pub async fn add(visitor: &mut Visitor, name: &str) {
     let option = list
         .all(Role::Option)
         .iter()
-        .map(|option| option.name())
+        .map(Element::name)
         .find(|option| option.starts_with(name));
     visitor.press(Role::Option.named(&option.unwrap())).await;
 }
@@ -71,7 +71,7 @@ fn drafted(visitor: &Visitor) -> Vec<String> {
     let lists = visitor.all(Role::List);
     let list = lists.iter().find(|list| list.name() == "Drafted orders");
     let orders = list.map(|list| list.all(Role::Heading)).unwrap_or_default();
-    orders.iter().map(|order| order.text()).collect()
+    orders.iter().map(Element::text).collect()
 }
 
 const ECG: &str = "ECG, 12-lead";
@@ -133,11 +133,7 @@ async fn the_favourites_follow_the_problems_of_the_patient() {
     let practice = practice().await;
     let visitor = practice.composer(&[]).await;
     let group = visitor.find(Role::Group.named("Favourite orders"));
-    let favourites: Vec<_> = group
-        .all(Role::Button)
-        .iter()
-        .map(|button| button.name())
-        .collect();
+    let favourites: Vec<_> = group.all(Role::Button).iter().map(Element::name).collect();
     // Three of them fit what she has. The others come after those.
     assert_eq!(
         favourites,
@@ -184,10 +180,7 @@ async fn the_catalogue_is_searched_by_the_words_that_people_use() {
     let mut visitor = practice.composer(&[]).await;
     let found = |visitor: &Visitor| -> Vec<String> {
         let list = visitor.find(Role::Listbox.named("Matching orders"));
-        list.all(Role::Option)
-            .iter()
-            .map(|option| option.name())
-            .collect()
+        list.all(Role::Option).iter().map(Element::name).collect()
     };
     assert_eq!(found(&visitor).len(), 16);
     visitor.fill("Search the order catalogue", "iron");
@@ -539,10 +532,7 @@ async fn a_destination_that_nobody_could_record_is_said_at_the_field() {
 /// What can be chosen as the reason of the only order on the list.
 fn reasons(visitor: &Visitor) -> Vec<String> {
     let list = visitor.find(Role::Combobox.named("Diagnosis this order justifies"));
-    list.all(Role::Option)
-        .iter()
-        .map(|option| option.name())
-        .collect()
+    list.all(Role::Option).iter().map(Element::name).collect()
 }
 
 #[tokio::test]

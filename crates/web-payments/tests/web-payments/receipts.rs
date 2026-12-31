@@ -1,7 +1,7 @@
 //! A receipt, taking a payment back, and what was taken today.
 
 use openrunic_api_payments::path;
-use openrunic_app_core::testing::{Role, Visitor};
+use openrunic_app_core::testing::{Element, Role, Visitor};
 use openrunic_database::Filter;
 use openrunic_database::tables::financial::{
     ClaimLine, Payment, PaymentAllocation, PaymentSource, PaymentStatus, Statement,
@@ -58,11 +58,7 @@ async fn a_past_receipt_opens_from_the_list() {
 async fn the_list_says_which_receipts_no_longer_apply() {
     let office = office().await;
     let mut visitor = office.at(PAYMENTS).await;
-    let names: Vec<_> = visitor
-        .all(Role::Link)
-        .iter()
-        .map(|link| link.name())
-        .collect();
+    let names: Vec<_> = visitor.all(Role::Link).iter().map(Element::name).collect();
     let recent: Vec<_> = names.iter().filter(|name| name.contains("RCP-")).collect();
     assert_eq!(recent.len(), 9);
     assert!(
@@ -389,7 +385,7 @@ async fn what_was_taken_in_two_currencies_is_two_amounts() {
 fn recent(visitor: &Visitor) -> Vec<String> {
     let recent = visitor.find(Role::Region.named("Recent"));
     let receipts = recent.all(Role::Link);
-    receipts.iter().map(|receipt| receipt.name()).collect()
+    receipts.iter().map(Element::name).collect()
 }
 
 /// Whoever pays through a payment service comes to the desk with a question about it like anybody else.

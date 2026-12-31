@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use openrunic_api_portal::forms::{FormAnswer, FormProgress};
 use openrunic_api_portal::home::{ActionItem, BalanceAnswer, HomeAnswer};
 use openrunic_api_portal::path;
-use openrunic_app_core::testing::{Role, Visitor};
+use openrunic_app_core::testing::{Element, Role, Visitor};
 
 use crate::support::{home, id, money, offers, signed_in, video_call, visit};
 
@@ -34,7 +34,7 @@ async fn the_next_appointment_stands_first_and_in_full() {
     })
     .await;
     let headings = visitor.find(Role::Main).all(Role::Heading);
-    let headings: Vec<_> = headings.iter().map(|heading| heading.text()).collect();
+    let headings: Vec<_> = headings.iter().map(Element::text).collect();
     assert_eq!(
         headings,
         [
@@ -233,7 +233,7 @@ async fn a_form_that_was_begun_and_not_sent_waits_for_the_patient() {
         // Nothing else is in the record, and the page does not call it empty.
         visitor.open("/").await;
         let rows = visitor.find(Role::Main).all(Role::ListItem);
-        let rows: Vec<_> = rows.iter().map(|row| row.text()).collect();
+        let rows: Vec<_> = rows.iter().map(Element::text).collect();
         let row = format!("intake {badge} What the intake is for. {go_on}");
         assert_eq!(rows, [row], "{language}");
         let way = visitor.find(Role::Link.named(go_on));

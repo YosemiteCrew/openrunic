@@ -2,7 +2,7 @@
 
 use openrunic_api_clinical::path as clinical;
 use openrunic_api_medications::path as medications;
-use openrunic_app_core::testing::{Role, Visitor};
+use openrunic_app_core::testing::{Element, Role, Visitor};
 use openrunic_database::tables::clinical::{AllergyIntolerance, Condition, MedicationStatement};
 use serde_json::json;
 use uuid::Uuid;
@@ -181,11 +181,7 @@ async fn somebody_at_the_front_desk_reads_what_their_role_may_and_writes_nothing
         visitor
             .open(&at(practice.tess, &format!("?tab={tab}")))
             .await;
-        let links: Vec<_> = visitor
-            .all(Role::Link)
-            .iter()
-            .map(|link| link.name())
-            .collect();
+        let links: Vec<_> = visitor.all(Role::Link).iter().map(Element::name).collect();
         assert!(
             !links
                 .iter()

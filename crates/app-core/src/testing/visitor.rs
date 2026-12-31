@@ -314,7 +314,7 @@ impl Visitor {
         let called = options
             .iter()
             .filter(|option| self.page.name(**option) == plain(answer));
-        let called: Vec<_> = called.map(|option| option.id()).collect();
+        let called: Vec<_> = called.map(ego_tree::NodeRef::id).collect();
         let [chosen] = called.as_slice() else {
             let names: Vec<_> = options
                 .iter()

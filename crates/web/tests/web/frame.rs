@@ -65,7 +65,7 @@ async fn the_rail_and_the_top_bar_say_where_somebody_is() {
         let here = links
             .iter()
             .filter(|link| link.attribute("aria-current") == Some("page"));
-        let here: Vec<_> = here.map(|link| link.name()).collect();
+        let here: Vec<_> = here.map(Element::name).collect();
         assert_eq!(
             here,
             area.iter()
@@ -151,11 +151,7 @@ async fn a_screen_has_places_for_all_it_needs() {
         .says("What else is known");
 
     let way = visitor.find(Role::Navigation.named("Breadcrumb"));
-    let steps: Vec<_> = way
-        .all(Role::ListItem)
-        .iter()
-        .map(|step| step.text())
-        .collect();
+    let steps: Vec<_> = way.all(Role::ListItem).iter().map(Element::text).collect();
     assert_eq!(steps, ["Patients", "A group", "Patientsson, Tess"]);
     let links = way.all(Role::Link);
     assert_eq!(links.len(), 1);

@@ -2,7 +2,7 @@
 
 use openrunic_api_patients::path;
 use openrunic_api_platform::path::ME;
-use openrunic_app_core::testing::{Element, Role, Visitor};
+use openrunic_app_core::testing::{Asked, Element, Role, Visitor};
 use openrunic_database::Filter;
 use openrunic_database::tables::scheduling::{Appointment, AppointmentStatus};
 use serde_json::{Value, json};
@@ -21,13 +21,13 @@ fn of(visit: &str) -> String {
 fn changed(clinic: &Clinic) -> Vec<Value> {
     let asked = clinic.api.asked();
     let sent = asked.iter().filter(|asked| asked.method == "PATCH");
-    sent.map(|asked| asked.json()).collect()
+    sent.map(Asked::json).collect()
 }
 
 /// The columns by their names, which have the number of patients in them.
 fn columns(visitor: &Visitor) -> Vec<String> {
     let regions = visitor.all(Role::Region);
-    let names = regions.iter().map(|region| region.name());
+    let names = regions.iter().map(Element::name);
     names.filter(|name| name.contains(" patient")).collect()
 }
 
@@ -164,7 +164,7 @@ async fn one_press_takes_a_visit_on_and_another_one_back() {
     let desk = desk().await;
     let mut visitor = desk.at(BOARD).await;
     let buttons = visitor.all(Role::Button);
-    let mut names = buttons.iter().map(|button| button.name());
+    let mut names = buttons.iter().map(Element::name);
     let onwards = names.find(|name| name.ends_with(" to roomed")).unwrap();
     let given = onwards.strip_prefix("Move ").unwrap();
     let given = given.strip_suffix(" to roomed").unwrap().to_owned();
@@ -229,7 +229,7 @@ async fn a_visit_goes_from_the_door_to_the_door() {
     clinic.open(BOARD).await;
     card(&clinic).says("Visit complete");
     let buttons = card(&clinic).all(Role::Button);
-    let buttons: Vec<_> = buttons.iter().map(|button| button.name()).collect();
+    let buttons: Vec<_> = buttons.iter().map(Element::name).collect();
     assert_eq!(buttons, ["Assign the room for Testina Patientsson"]);
 }
 
@@ -513,7 +513,7 @@ async fn the_filters_are_commands_as_well() {
     let commands = |visitor: &Visitor| -> Vec<String> {
         let list = visitor.find(Role::Listbox.named("Commands"));
         let options = list.all(Role::Option);
-        options.iter().map(|option| option.name()).collect()
+        options.iter().map(Element::name).collect()
     };
     let delayed = "Show delayed patients only";
     let (clear, again) = ("Clear board filters", "Read the board again");

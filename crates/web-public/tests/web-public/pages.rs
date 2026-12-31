@@ -1,6 +1,6 @@
 //! What is on each page, and how it is built up.
 
-use openrunic_app_core::testing::Role;
+use openrunic_app_core::testing::{Element, Role};
 
 use crate::support::{EVERY_PAGE, at, html, server};
 
@@ -198,7 +198,7 @@ async fn a_band_is_a_region_with_the_name_of_its_heading() {
     ] {
         let visitor = at(address).await;
         let regions = visitor.find(Role::Main).all(Role::Region);
-        let names: Vec<_> = regions.iter().map(|region| region.name()).collect();
+        let names: Vec<_> = regions.iter().map(Element::name).collect();
         assert_eq!(names, bands, "{address}");
         // The paper changes from one band to the next, or two of them would look like one.
         for (place, region) in regions.iter().enumerate() {

@@ -1,6 +1,6 @@
 //! The addresses that people know, and who gets past them.
 
-use openrunic_app_core::testing::Role;
+use openrunic_app_core::testing::{Element, Role};
 
 use crate::support::app;
 
@@ -121,7 +121,7 @@ async fn whoever_works_here_can_read_the_public_pages_without_the_frame_of_the_a
     let names: Vec<_> = visitor
         .all(Role::Navigation)
         .iter()
-        .map(|navigation| navigation.name())
+        .map(Element::name)
         .collect();
     assert_eq!(names, ["Sitio", "Proyecto", "Contribuir", "Gobernanza"]);
 }

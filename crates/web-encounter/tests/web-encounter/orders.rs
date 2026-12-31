@@ -1,6 +1,6 @@
 //! The list of orders: how far each has got, which one may never have arrived, and what can be done about it.
 
-use openrunic_app_core::testing::{self, Role, Server, StandIn};
+use openrunic_app_core::testing::{self, Element, Role, Server, StandIn};
 use openrunic_database::Filter;
 use openrunic_database::tables::orders::{ServiceRequest, ServiceRequestStatus as Status};
 use serde_json::json;
@@ -16,7 +16,7 @@ async fn every_order_says_whose_it_is_and_how_far_it_has_got() {
     assert_eq!(visitor.tab(), "Orders");
     let table = visitor.find(Role::Table.named(LIST));
     let columns = table.all(Role::ColumnHeader);
-    let columns: Vec<_> = columns.iter().map(|column| column.text()).collect();
+    let columns: Vec<_> = columns.iter().map(Element::text).collect();
     assert_eq!(
         columns,
         [
@@ -157,7 +157,7 @@ async fn the_list_can_be_narrowed_to_one_state_and_the_address_says_so() {
     let states: Vec<_> = visitor
         .find(Role::Combobox.named("Status"))
         .all(Role::Option);
-    let states: Vec<_> = states.iter().map(|state| state.text()).collect();
+    let states: Vec<_> = states.iter().map(Element::text).collect();
     assert_eq!(
         states,
         [

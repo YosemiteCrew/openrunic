@@ -1,6 +1,6 @@
 //! A signed note: who has signed it, who still has to, and what was added to it since.
 
-use openrunic_app_core::testing::Role;
+use openrunic_app_core::testing::{Element, Role};
 use openrunic_database::tables::clinical::NoteState;
 use serde_json::json;
 
@@ -66,11 +66,7 @@ async fn an_addendum_has_its_own_author_and_its_own_time() {
         .iter()
         .find(|list| list.text().contains("First."))
         .unwrap();
-    let added: Vec<_> = list
-        .all(Role::ListItem)
-        .iter()
-        .map(|added| added.text())
-        .collect();
+    let added: Vec<_> = list.all(Role::ListItem).iter().map(Element::text).collect();
     assert_eq!(
         added,
         [

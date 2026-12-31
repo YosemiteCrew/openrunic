@@ -197,7 +197,7 @@ pub(crate) async fn hold(change: &Change<Balances>) -> Answer<Reply> {
         };
         match decide(change, &sheet, path::hold_statement, &said, is_done).await {
             Ok(statement) => {
-                let until = format::date(t, statement.hold_until.map(|until| until.day()));
+                let until = format::date(t, statement.hold_until.map(Instant::day));
                 let title = say!(t, "billing.statementDrawer.holdDone", date = until);
                 let says = say!(
                     t,
@@ -295,7 +295,7 @@ fn why_not(t: Language, sheet: &Sheet, entry: Option<&WorklistEntry>) -> String 
         };
         return why.to_owned();
     };
-    let day = format::date(t, entry.actionable_at.map(|at| at.day()));
+    let day = format::date(t, entry.actionable_at.map(Instant::day));
     match entry.action {
         NextAction::Held => say!(t, "billing.statementDrawer.whyNot.held", date = day),
         NextAction::WriteOff => say!(t, "billing.statementDrawer.whyNot.writeOff").to_owned(),
@@ -490,7 +490,7 @@ fn reaching(visit: &Visit, sheet: &Sheet, entry: Option<&WorklistEntry>) -> Html
     let last = statement.last_notice_at.max(statement.delivered_at);
     let next = entry.and_then(|entry| match entry.action {
         NextAction::Notice => Some(say!(t, "billing.statementDrawer.nextDue").to_owned()),
-        NextAction::Wait => Some(format::date(t, entry.actionable_at.map(|at| at.day()))),
+        NextAction::Wait => Some(format::date(t, entry.actionable_at.map(Instant::day))),
         NextAction::WriteOff | NextAction::Escalate => {
             Some(say!(t, "billing.statementDrawer.nextNone").to_owned())
         }

@@ -4,7 +4,7 @@ use jiff::SignedDuration;
 use openrunic_api_clinical::path::{cosign_note, note};
 use openrunic_api_inbox::path::{TASKS, complete_task, messages, task, thread};
 use openrunic_api_platform::path::ME;
-use openrunic_app_core::testing::{Role, StandIn, Visitor};
+use openrunic_app_core::testing::{Element, Role, StandIn, Visitor};
 use openrunic_database::Filter;
 use openrunic_database::tables::clinical::ClinicalNote;
 use openrunic_database::tables::inbox::{Message, Task, TaskAssigneeType, TaskStatus};
@@ -76,7 +76,7 @@ pub fn row(visitor: &Visitor, about: &str) -> Option<String> {
     let rows = visitor.find(Role::List.named(ITEMS));
     let mut rows = rows.all(Role::ListItem);
     rows.retain(|row| row.text().contains(about));
-    rows.first().map(|row| row.text())
+    rows.first().map(Element::text)
 }
 
 /// Closes the other item of a stream, so that each of its buttons is there once.

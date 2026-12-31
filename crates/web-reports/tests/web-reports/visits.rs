@@ -6,7 +6,7 @@ use openrunic_api_claims::path::{CHARGES, CLAIMS};
 use openrunic_api_clinical::path::ENCOUNTERS;
 use openrunic_api_patients::path::{APPOINTMENTS, PATIENTS};
 use openrunic_api_platform::path::USERS;
-use openrunic_app_core::testing::{Role, Visitor};
+use openrunic_app_core::testing::{Element, Role, Visitor};
 use openrunic_database::tables::clinical::Encounter;
 use openrunic_database::tables::financial::{ChargeItem, ChargeItemStatus};
 use openrunic_database::tables::registration::Patient;
@@ -298,7 +298,7 @@ async fn whoever_may_not_see_what_was_billed_gets_neither_the_sums_nor_the_colum
     let mut visitor = practice.at("front-desk", "/reports").await;
     let list = visitor.find(Role::Table.named("Visits from 10 Aug 2026 to 12 Aug 2026"));
     let columns = list.all(Role::ColumnHeader);
-    let columns: Vec<_> = columns.iter().map(|column| column.name()).collect();
+    let columns: Vec<_> = columns.iter().map(Element::name).collect();
     let expected = [
         "Date",
         "Patient",

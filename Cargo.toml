@@ -25,6 +25,14 @@ panic = "deny"
 indexing_slicing = "deny"
 # An exception says why with `expect`, which also fails as soon as nothing needs it any more.
 allow_attributes = "deny"
+# Clippy does not count these six among `all`. Sonar has a rule for each of them, and its scan here goes
+# without Clippy.
+mem_forget = "deny"
+overly_complex_bool_expr = "deny"
+redundant_closure_for_method_calls = "deny"
+redundant_else = "deny"
+unused_rounding = "deny"
+wildcard_imports = "deny"
 
 [workspace.dependencies]
 jiff = { version = "1.1", default-features = false, features = ["std"] }

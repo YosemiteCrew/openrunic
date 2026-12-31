@@ -3,7 +3,7 @@
 use openrunic_api_core::Principal;
 use openrunic_api_patients::path::{APPOINTMENTS, PATIENTS};
 use openrunic_api_platform::path::{FACILITIES, ME, USERS};
-use openrunic_app_core::testing::{Role, Visitor};
+use openrunic_app_core::testing::{Element, Role, Visitor};
 use openrunic_database::Filter;
 use openrunic_database::tables::registration::Patient;
 use openrunic_database::tables::scheduling::{Appointment, AppointmentStatus};
@@ -16,14 +16,14 @@ use crate::support::{desk, patient};
 
 /// The names of everything of one kind.
 fn names(visitor: &Visitor, role: Role) -> Vec<String> {
-    visitor.all(role).iter().map(|one| one.name()).collect()
+    visitor.all(role).iter().map(Element::name).collect()
 }
 
 /// The commands of the page.
 fn commands(visitor: &Visitor) -> Vec<String> {
     let list = visitor.find(Role::Listbox.named("Commands"));
     let commands = list.all(Role::Option);
-    commands.iter().map(|command| command.name()).collect()
+    commands.iter().map(Element::name).collect()
 }
 
 #[tokio::test]
@@ -40,11 +40,7 @@ async fn a_day_has_a_column_for_everybody_who_sees_patients() {
     let grid = clinic.grid();
     // Only what the keyboard gets to can be scrolled with it.
     assert_eq!(grid.attribute("tabindex"), Some("0"));
-    let columns: Vec<_> = grid
-        .all(Role::Heading)
-        .iter()
-        .map(|column| column.name())
-        .collect();
+    let columns: Vec<_> = grid.all(Role::Heading).iter().map(Element::name).collect();
     assert_eq!(columns, ["Pelle Lindqvist", "Ada Okafor"]);
     grid.says("Pelle Lindqvist DO");
     grid.says("Ada Okafor MD");
@@ -81,7 +77,7 @@ async fn whoever_has_left_keeps_the_column_of_their_visits() {
     let providers = visitor.find(Role::Combobox.named("Provider"));
     let offered = ["All providers", "Pelle Lindqvist", "Ada Okafor"];
     let options = providers.all(Role::Option);
-    let options: Vec<_> = options.iter().map(|option| option.name()).collect();
+    let options: Vec<_> = options.iter().map(Element::name).collect();
     assert_eq!(options, offered);
 }
 
@@ -603,10 +599,7 @@ async fn a_day_can_be_about_one_clinician() {
     assert!(clinic.asked().contains(&format!("providerId={LINDQVIST}")));
     let headings = |clinic: &crate::clinic::Clinic| {
         let columns = clinic.grid().all(Role::Heading);
-        columns
-            .iter()
-            .map(|column| column.name())
-            .collect::<Vec<_>>()
+        columns.iter().map(Element::name).collect::<Vec<_>>()
     };
     // Whatever the API sends, nobody else has a column who is not asked about.
     clinic.visits.clear();
@@ -785,7 +778,7 @@ async fn a_clinician_to_whom_nobody_comes_has_an_empty_column() {
         // The others may well have visits on this day. The API was not asked about them.
         clinic.visitor.does_not_see("No appointments on this day");
         let columns = clinic.grid().all(Role::Heading);
-        let columns: Vec<_> = columns.iter().map(|column| column.name()).collect();
+        let columns: Vec<_> = columns.iter().map(Element::name).collect();
         assert_eq!(columns, [name]);
     }
 }

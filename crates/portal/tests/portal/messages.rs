@@ -4,7 +4,7 @@ use openrunic_api_inbox::path::read_message;
 use openrunic_api_portal::messages::{Author, MessageAnswer, ThreadAnswer};
 use openrunic_api_portal::path;
 use openrunic_app_core::IDLE;
-use openrunic_app_core::testing::{Role, StandIn, Visitor};
+use openrunic_app_core::testing::{Element, Role, StandIn, Visitor};
 use serde_json::json;
 
 use crate::support::{id, offers, portal, problem, signed_in, thread};
@@ -125,7 +125,7 @@ async fn a_message_says_who_wrote_it_and_when_and_is_text() {
     let said = visitor
         .find(Role::Region.named("Your results"))
         .all(Role::ListItem);
-    let said: Vec<_> = said.iter().map(|message| message.text()).collect();
+    let said: Vec<_> = said.iter().map(Element::text).collect();
     assert_eq!(
         said,
         [

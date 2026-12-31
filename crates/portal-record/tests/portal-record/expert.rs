@@ -1,6 +1,6 @@
 //! The workspace for an expert, behind which there is nothing yet.
 
-use openrunic_app_core::testing::Role;
+use openrunic_app_core::testing::{Element, Role};
 
 use crate::support::stand_in;
 
@@ -36,7 +36,7 @@ async fn nothing_is_offered_that_would_have_to_fail() {
     let (_, mut expert) = stand_in().await;
     expert.open("/expert").await;
     let buttons = expert.all(Role::Button);
-    let names: Vec<_> = buttons.iter().map(|button| button.name()).collect();
+    let names: Vec<_> = buttons.iter().map(Element::name).collect();
     assert_eq!(names, [SUBMIT]);
 }
 

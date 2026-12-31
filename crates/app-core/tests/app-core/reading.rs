@@ -1,7 +1,7 @@
 //! What a visitor reads on a page, where a simple reading is wrong.
 
 use maud::html;
-use openrunic_app_core::testing::Role;
+use openrunic_app_core::testing::{Element, Role};
 
 use crate::support::{complaint, complaint_of, shown};
 
@@ -51,7 +51,7 @@ async fn of_several_names_the_one_counts_that_a_screen_reader_says() {
     let names: Vec<_> = visitor
         .all(Role::TextBox)
         .iter()
-        .map(|field| field.name())
+        .map(Element::name)
         .collect();
     assert_eq!(
         names,
@@ -80,7 +80,7 @@ async fn what_is_hidden_in_a_label_is_not_said_and_a_hidden_label_is() {
     let names: Vec<_> = visitor
         .all(Role::TextBox)
         .iter()
-        .map(|field| field.name())
+        .map(Element::name)
         .collect();
     assert_eq!(names, ["MRN", "Search patients", "Weight in kilograms"]);
 }
@@ -97,7 +97,7 @@ async fn a_name_has_a_gap_between_blocks_and_none_between_words_that_touch() {
     let names: Vec<_> = visitor
         .all(Role::Button)
         .iter()
-        .map(|button| button.name())
+        .map(Element::name)
         .collect();
     assert_eq!(names, ["Inbox3", "Inbox 4", "Inbox 5", "Inbox 6"]);
 }
@@ -119,7 +119,7 @@ async fn a_field_in_the_label_of_another_one_is_read_as_what_is_in_it() {
     let names: Vec<_> = visitor
         .all(Role::Checkbox)
         .iter()
-        .map(|field| field.name())
+        .map(Element::name)
         .collect();
     assert_eq!(names, ["Flash the screen 3 times later", "Remind me"]);
 }
@@ -154,7 +154,7 @@ async fn html_has_a_place_of_its_own_for_some_names() {
         (Role::Region, vec!["Vital signs"]),
         (Role::ProgressBar, vec!["Import"]),
     ] {
-        let found: Vec<_> = visitor.all(role).iter().map(|one| one.name()).collect();
+        let found: Vec<_> = visitor.all(role).iter().map(Element::name).collect();
         assert_eq!(found, names, "{role:?}");
     }
 }
@@ -207,10 +207,10 @@ async fn an_element_is_what_it_says_it_is_and_otherwise_what_html_says() {
                 visitor
                     .all(role)
                     .iter()
-                    .map(|one| one.text())
+                    .map(Element::text)
                     .collect::<Vec<_>>()
             } else {
-                visitor.all(role).iter().map(|one| one.name()).collect()
+                visitor.all(role).iter().map(Element::name).collect()
             }
         };
         assert_eq!(read(role), names, "{role:?}");
@@ -243,7 +243,7 @@ async fn nobody_reads_or_presses_what_is_hidden() {
     let names: Vec<_> = visitor
         .all(Role::Button)
         .iter()
-        .map(|button| button.name())
+        .map(Element::name)
         .collect();
     assert!(names.is_empty(), "{names:?}");
     for (name, why) in [

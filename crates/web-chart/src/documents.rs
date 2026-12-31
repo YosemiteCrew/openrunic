@@ -8,7 +8,7 @@ use openrunic_api_inbox::documents::DocumentAnswer;
 use openrunic_app_core::{Visit, format};
 use openrunic_database::tables::registration::DocumentStatus;
 use openrunic_i18n::{Language, say};
-use openrunic_schema::Day;
+use openrunic_schema::{Day, Instant};
 use openrunic_ui::{Badge, BadgeTone, Card, Column, Table};
 
 use crate::record::today;
@@ -66,7 +66,7 @@ pub(crate) fn panel(visit: &Visit, filed: &[DocumentAnswer]) -> Html {
                         },
                         Column {
                             header: say!(t, "chart.documents.column.expiry"),
-                            cell: &|document| expiry(t, document.expires_at.map(|at| at.day()), today),
+                            cell: &|document| expiry(t, document.expires_at.map(Instant::day), today),
                             ..Column::default()
                         },
                     ],

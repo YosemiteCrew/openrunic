@@ -5,7 +5,7 @@ use axum::http::Request;
 use axum::routing::get;
 use jiff::SignedDuration;
 use maud::html;
-use openrunic_app_core::testing::{self, Role, Server, StandIn, Visitor};
+use openrunic_app_core::testing::{self, Element, Role, Server, StandIn, Visitor};
 use openrunic_app_core::{Answer, App, Command, Guest, Page, Public, Visit};
 use openrunic_i18n::Language;
 use openrunic_ui::{Icon, Press};
@@ -326,7 +326,7 @@ async fn whoever_uses_the_keyboard_can_go_past_the_navigation_at_once() {
         visitor
             .all(Role::Link)
             .first()
-            .map(|link| link.name())
+            .map(Element::name)
             .as_deref(),
         Some("Skip to content")
     );

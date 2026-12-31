@@ -18,7 +18,7 @@ fn history() -> (Runner, Vec<String>) {
 
 /// What Gitleaks is asked when it is these commits.
 fn asked(range: &str) -> String {
-    format!("git --redact --verbose --exit-code 1 --log-opts={range}\n")
+    format!("git --redact --verbose --ignore-gitleaks-allow --exit-code 1 --log-opts={range}\n")
 }
 
 #[test]

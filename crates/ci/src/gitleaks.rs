@@ -35,7 +35,9 @@ pub fn run(arguments: &[String]) -> Result<(), Failure> {
         Failure::CouldNotRun(format!("Git did not say how many commits {range} has."))
     })?;
     println!("Looking through {count} commits: {range}");
-    let options = ["git", "--redact", "--verbose", "--exit-code", "1"];
+    // A comment that tells it to look away has no date, and in an older commit nobody comes across it again.
+    let look = ["git", "--redact", "--verbose", "--ignore-gitleaks-allow"];
     let range = format!("--log-opts={range}");
-    program::run(Command::new("gitleaks").args(options).arg(range))
+    let gitleaks = &mut Command::new("gitleaks");
+    program::run(gitleaks.args(look).args(["--exit-code", "1"]).arg(range))
 }

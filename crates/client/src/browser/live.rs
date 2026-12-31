@@ -142,6 +142,7 @@ pub fn answer_while_typing(form: &HtmlFormElement, is_picked: bool) {
         live.waiting = timer;
         live.is_behind = true;
     });
+    saving::watch(form);
 }
 
 /// The program begins on a page that somebody may be using already. What they have typed or picked is asked,

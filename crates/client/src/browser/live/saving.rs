@@ -5,7 +5,7 @@ use std::cell::RefCell;
 
 use js_sys::Reflect;
 use wasm_bindgen::prelude::*;
-use web_sys::{Event, HtmlElement, HtmlFormElement};
+use web_sys::{Event, HtmlElement, HtmlFormElement, UrlSearchParams};
 
 use super::{Live, forms, is_kept, look, question, save, with};
 use crate::browser::fields::reset;
@@ -16,6 +16,9 @@ use crate::browser::{dialogs, presence};
 
 /// The words for a text that the server may not have.
 const UNSAVED: &str = "[data-unsaved]";
+
+/// How much a browser delivers by itself after it has left, in bytes. Of anything longer it delivers nothing.
+const TAKEN_ALONG: u32 = 64 * 1024;
 
 thread_local! {
     /// Where somebody goes as soon as everything is saved.
@@ -100,6 +103,13 @@ pub fn hear(visit: &Visit, answer: &Answer) {
         }
     }
     if is_in_trouble {
+        watch(form);
+    }
+}
+
+/// There may be something in this form from now on that has to be saved before the browser leaves.
+pub fn watch(form: &HtmlFormElement) {
+    if saves(form) {
         // The browser hears the same listener once, however often it is told of it.
         QUESTION.with(|question| {
             let question = question.as_ref().unchecked_ref();
@@ -120,15 +130,43 @@ pub fn give_up(link: &HtmlElement) {
 }
 
 /// Whether there is something on the page that could not be saved.
-pub fn is_in_trouble() -> bool {
+fn is_in_trouble() -> bool {
     !forms(|live| live.is_in_trouble && live.form.is_connected()).is_empty()
 }
 
-/// The browser is about to leave a page with something that could not be saved. It asks in its own
+/// What was not sent yet, or may not be saved, as the server has to get it.
+fn unsent() -> Vec<(HtmlFormElement, Visit)> {
+    let mut left = unsaved(None);
+    left.extend(forms(|live: &Live| {
+        live.waiting.is_some() && is_kept(&live.form) && !saves(&live.form)
+    }));
+    let left = left.into_iter();
+    left.filter_map(|form| question(&form, Vec::new()).map(|visit| (form, visit)))
+        .collect()
+}
+
+/// Whether something would get lost if the browser left now: what could not be saved, or more than it
+/// takes along.
+pub fn is_at_risk() -> bool {
+    let long = |(_, visit): &(_, Visit)| {
+        let body = visit.body.as_ref().map(parcel);
+        body.map_or(0, |body| body.to_string().length())
+    };
+    is_in_trouble() || unsent().iter().map(long).sum::<u32>() > TAKEN_ALONG
+}
+
+/// What a form sends, the way a browser takes it along.
+fn parcel(body: &JsValue) -> &UrlSearchParams {
+    body.unchecked_ref()
+}
+
+/// The browser is about to leave a page with something on it that would get lost. It asks in its own
 /// words. When the time is over nobody is asked, because nobody is there and the screen has to go
 /// dark.
 fn ask_before_leaving(event: &Event) {
-    if is_in_trouble() && !presence::is_over() {
+    if !presence::is_over() && is_at_risk() {
+        // The server may have it before somebody has read the question.
+        save(|live| !live.is_in_trouble);
         event.prevent_default();
         // An older browser asks only when this says something.
         attempt(Reflect::set(
@@ -145,20 +183,14 @@ pub fn hand_over() {
     if presence::is_over() {
         return;
     }
-    let mut left = unsaved(None);
-    left.extend(forms(|live: &Live| {
-        live.waiting.is_some() && is_kept(&live.form) && !saves(&live.form)
-    }));
-    for form in left {
+    for (form, visit) in unsent() {
         // The page may be there for a while yet, and nothing goes out a second time.
         with(&form, |live| {
             live.waiting = None;
             live.next = None;
         });
-        if let Some(visit) = question(&form, Vec::new()) {
-            let body = visit.body.as_ref().map(JsCast::unchecked_ref);
-            let navigator = window().navigator();
-            attempt(navigator.send_beacon_with_opt_url_search_params(&visit.address, body));
-        }
+        let body = visit.body.as_ref().map(parcel);
+        let navigator = window().navigator();
+        attempt(navigator.send_beacon_with_opt_url_search_params(&visit.address, body));
     }
 }

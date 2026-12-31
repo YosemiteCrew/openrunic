@@ -348,6 +348,56 @@ fn the_browser_takes_along_what_is_not_saved_when_it_leaves() {
     });
 }
 
+/// What a browser delivers by itself after it has left, in bytes, less the name of the field.
+const FITS: usize = 64 * 1024 - "text=".len();
+
+#[test]
+fn a_text_that_the_browser_can_take_along_needs_no_question_and_a_longer_one_does() {
+    let status = Arc::new(AtomicU16::new(200));
+    on_with(LONG_PAUSE, notes(&status), |page, server| {
+        page.press(&selector("#open"))?;
+        page.fill(&field("Text"), &"a".repeat(FITS + 1))?;
+        // The browser would take nothing of it, and it takes one letter less.
+        let taken = |length: usize| format!("navigator.sendBeacon('/last', 'a'.repeat({length}))");
+        holds(page, &format!("!{}", taken(64 * 1024 + 1)))?;
+        asks_before_leaving(page, true)?;
+        // Nobody has to wait for the pause. It is on its way as soon as there is a question.
+        page.wait_until("it is saved", |_| Ok(sent(server).len() == 1))?;
+        page.sees(&text("Saved: a"))?;
+        asks_before_leaving(page, false)?;
+
+        page.fill(&field("Text"), &"b".repeat(FITS))?;
+        asks_before_leaving(page, false)?;
+        assert_eq!(sent(server).len(), 1, "nobody has stopped typing yet");
+        page.evaluate("void location.assign('/next')")?;
+        page.sees(&heading("Next"))?;
+        page.wait_until("it is delivered", |_| Ok(sent(server).len() == 2))?;
+        assert_eq!(sent(server)[1].len(), FITS);
+        Ok(())
+    });
+}
+
+#[test]
+fn whoever_stays_for_a_long_text_has_it_saved() {
+    let gate = Gate::default();
+    on_with(LONG_PAUSE, slowly(200, &gate), |page, server| {
+        page.press(&selector("#open"))?;
+        page.fill(&field("Text"), &"a".repeat(FITS + 1))?;
+        page.stays_when_asked(true);
+        page.evaluate("void location.assign('/next')")?;
+        page.wait_until("it is sent", |_| Ok(sent(server).len() == 1))?;
+        // The server has not said yet that it has it.
+        asks_before_leaving(page, true)?;
+        gate.open();
+        page.sees(&text("Saved: a"))?;
+        asks_before_leaving(page, false)?;
+        holds(page, "location.pathname === '/note'")?;
+        assert_eq!(sent(server).len(), 1, "it is sent once");
+        page.evaluate("void location.assign('/next')")?;
+        page.sees(&heading("Next"))
+    });
+}
+
 /// The pause after the last key is over when a test says so, by its number.
 const PAUSES: &str = "{
     const { setTimeout, clearTimeout } = window;
@@ -395,6 +445,32 @@ fn what_was_typed_just_before_somebody_signs_out_is_delivered_and_only_once() {
         wait(500);
         assert_eq!(sent(server), ["a", "abc"]);
         assert_eq!(server.asked("/sign-out").len(), 1);
+        Ok(())
+    });
+}
+
+#[test]
+fn a_long_text_that_was_typed_just_before_somebody_signs_out_is_not_lost() {
+    let answer = notes(&Arc::new(AtomicU16::new(200)));
+    let answer = move |request: &Request| match (request.path(), request.method.as_str()) {
+        ("/sign-out", _) => Answer::page("Signed out", "<h1>Signed out</h1>"),
+        ("/note", "GET") => Answer::page(
+            "Note",
+            r#"<form id="note" method="post" action="/note" data-live data-saves>
+               <label for="text">Text</label><textarea id="text" name="text"></textarea></form>
+               <form id="idle" method="post" action="/sign-out" data-idle="900" hidden></form>
+               <form method="post" action="/sign-out" data-plain><button>Sign out</button></form>"#,
+        ),
+        _ => answer(request),
+    };
+    on_with(LONG_PAUSE, answer, |page, server| {
+        page.press(&selector("#open"))?;
+        page.fill(&field("Text"), &"a".repeat(FITS + 1))?;
+        page.stays_when_asked(true);
+        page.press(&button("Sign out"))?;
+        page.wait_until("it is saved", |_| Ok(sent(server).len() == 1))?;
+        page.sees(&text("Saved: a"))?;
+        assert!(server.asked("/sign-out").is_empty(), "they have stayed");
         Ok(())
     });
 }

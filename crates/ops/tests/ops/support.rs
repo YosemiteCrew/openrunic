@@ -11,6 +11,9 @@ use std::{
     thread,
 };
 
+use serde_json::json;
+use sha2::{Digest, Sha256};
+
 /// A practice that has seen two patients, one of them twice, and the record of its migrations.
 pub const PRACTICE: &str = r#"
     CREATE TABLE "Patient" ("id" UUID PRIMARY KEY, "name" TEXT NOT NULL);
@@ -40,6 +43,7 @@ name: openrunic
 user: ${OPENRUNIC_DB_APP_USER:?required}
 secret: ${API_SECRET:?required}
 password: ${POSTGRES_PASSWORD:?required}
+other: ${OPENRUNIC_DB_APP_PASSWORD:?required}
 port: ${WEB_PORT:-3000}
 ";
 
@@ -278,6 +282,38 @@ impl Installation {
             format!("echo \"$*\" >> \"${{0%/*}}/../docker.log\"\ncase \"$*\" in\n{cases}esac");
         self.folder.program("docker", &script);
         self
+    }
+
+    /// Puts files of a backup with this name there, as the commands write them: `.dump`, a `.manifest.json` that fits
+    /// it, and `.verified`.
+    pub fn has_backup(&self, name: &str, endings: &[&str]) {
+        let archive = format!("everything there was in {name}");
+        let hash = Sha256::digest(&archive);
+        let hash: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
+        let manifest = json!({
+            "formatVersion": 1,
+            "createdAt": "2026-08-13T12:15:00.000Z",
+            "archive": format!("{name}.dump"),
+            "archiveBytes": archive.len(),
+            "archiveSha256": hash,
+            "postgresVersion": "17.2",
+            "database": "openrunic",
+            "appliedMigrations": [],
+            "rowCounts": { "Patient": 2 },
+            "totalRows": 2,
+            "samplePatientId": null,
+            "sampleChartDigests": {},
+            "objectStores": [],
+        });
+        for ending in endings {
+            let contents = match *ending {
+                ".dump" => archive.clone(),
+                ".manifest.json" => manifest.to_string(),
+                _ => String::new(),
+            };
+            self.folder
+                .write(&format!("backups/{name}{ending}"), contents);
+        }
     }
 
     /// Runs `openrunic-ops` from the folder of the installation.

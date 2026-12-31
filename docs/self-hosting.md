@@ -94,9 +94,12 @@ claim. At the end it prints where to reach the application and how to sign in.
 
 It never prints a secret, and it never replaces a value that is already in `.env`.
 So it is safe to run again when a release needs a setting that your `.env` does
-not have: it adds what the containers cannot start without. It does not upgrade a
-practice that is in use. When the release would change the database it stops, and
-[Upgrades](#upgrades) is the way.
+not have: it adds what the containers cannot start without. A password that your
+database knows is the exception. A new one would lock everybody out, so it stops
+and says what to put there. It does not upgrade a practice that is in use. When the
+release would change the database it stops, and [Upgrades](#upgrades) is the way.
+When a later release has changed the database already, it stops as well, and says
+how to go on.
 
 The first run takes a while, because it compiles the application from source,
 and it prints a lot on the way.
@@ -367,8 +370,9 @@ row count, the migration history, and that patient's chart, field by field.
 Run this after every backup. It takes about as long as the backup did. A backup
 that fails this check is not a backup, and you want to find that out on a quiet
 Tuesday rather than during an outage. One that passes gets a third file,
-`openrunic-<timestamp>.verified`. An upgrade looks for it. When a later check of the
-same backup fails or breaks off, that file is gone again until one passes.
+`openrunic-<timestamp>.verified`. An upgrade looks for it, and at the backup itself,
+which must not have changed since. When a later check of the same backup fails or
+breaks off, that file is gone again until one passes.
 
 ### Restore
 
@@ -452,7 +456,7 @@ those files somewhere else entirely - another building, or an object store -
 on a schedule. Backups older than `OPENRUNIC_BACKUP_RETAIN_DAYS` (30 by default)
 are deleted, but only ever right after a new backup has succeeded, so a run of
 failures cannot quietly age out your last good copy. The newest one that you have
-verified stays, however old it is.
+verified and that is still whole stays, however old it is.
 
 ---
 
@@ -472,7 +476,7 @@ cargo ops upgrade --apply    # does it
 `cargo ops upgrade` without `--apply` is a dry run. It tells you which database
 changes are pending and, importantly, whether they can be applied while people are
 working. When it says that the release waits for a setting, `cargo ops setup` makes
-that one and leaves the rest of `.env` alone.
+that one, or says what to do about it, and leaves the rest of `.env` alone.
 
 With `--apply` it compiles the new release first. That takes as long as the first
 install did, and your version keeps running meanwhile.
@@ -599,10 +603,14 @@ replaces each of them with a generated one, and `openssl rand -hex 32` does the
 same by hand.
 
 After it, a new value in `.env` alone locks everybody out, because the database
-keeps the password it was made with. Tell it first. This asks for each new password
-and shows neither:
+keeps the password it was made with. The file and the database need the same new
+ones. Write them into `.env` first, as `POSTGRES_PASSWORD` and
+`OPENRUNIC_DB_APP_PASSWORD`, because Docker Compose does nothing at all while one of
+them is missing there. Then tell the database. This asks for each of them and shows
+neither:
 
 ```bash
+docker compose up -d postgres
 docker compose exec -it postgres psql -U openrunic -d openrunic
 ```
 
@@ -611,9 +619,9 @@ docker compose exec -it postgres psql -U openrunic -d openrunic
 \password openrunic_app
 ```
 
-Then put the first into `.env` as `POSTGRES_PASSWORD` and the second as
-`OPENRUNIC_DB_APP_PASSWORD`, and run `docker compose up -d`. This works as well when
-nobody knows the old ones, because it does not leave the container of the database.
+After that, `docker compose up -d` starts the rest with the new ones. This works as
+well when nobody knows the old ones, because it does not leave the container of the
+database.
 
 **Keep the containers non-root.** They already are - everything runs as an
 unprivileged user with id 10001. If you bind-mount a directory into a container,

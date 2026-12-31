@@ -144,11 +144,9 @@ const RELEASE: [(&str, &str); 3] = [
 /// with the path of its manifest.
 fn backed_up(installation: &Installation, hours: i64, endings: &[&str]) -> String {
     let taken = *Instant::now() - SignedDuration::from_mins(60 * hours + 30);
-    let name = taken.strftime("backups/openrunic-%Y%m%dT%H%M%SZ");
-    for ending in endings {
-        installation.folder.write(&format!("{name}{ending}"), "{}");
-    }
-    format!("~/{name}.manifest.json")
+    let name = taken.strftime("openrunic-%Y%m%dT%H%M%SZ").to_string();
+    installation.has_backup(&name, endings);
+    format!("~/backups/{name}.manifest.json")
 }
 
 const WHOLE: [&str; 3] = [".dump", ".manifest.json", ".verified"];
@@ -511,6 +509,50 @@ fn what_takes_something_away_is_never_applied_without_a_way_back() {
     assert!(said.ends_with("\nUpgrade complete in 0.0s.\n"), "{said}");
 }
 
+/// It was whole when somebody verified it. Then a disk ran full, or a copy of it broke off. The note that it is good is
+/// still there and says nothing about that.
+#[test]
+fn a_backup_that_has_changed_since_it_was_verified_is_no_way_back() {
+    let database = Database::new(PRACTICE);
+    let drops = [RELEASE[0], RELEASE[1], ("20260105000000_drop", DROPS)];
+    let installation = installation(&database, &drops);
+    let newest = backed_up(&installation, 3, &WHOLE);
+    let name = newest.strip_prefix("~/backups/").unwrap();
+    let name = name.strip_suffix(".manifest.json").unwrap();
+    let said_of_it = |said: &str| {
+        let line = said.lines().find(|line| line.contains(" data at risk "));
+        let (_, said) = line.unwrap().split_once(", taken 3 h ago ").unwrap();
+        said.to_owned()
+    };
+    let ways = [&["upgrade"][..], &["upgrade", "--apply", "--force"]];
+    let other = "but its archive has changed since it was written".to_owned();
+    let unreadable = format!("but it cannot be read: {newest} is not a backup manifest: EOF");
+    for (ending, contents, problem) in [
+        (".dump", "", &other),
+        (".dump", "everything there was in another one", &other),
+        (".manifest.json", "", &unreadable),
+        (".manifest.json", "{\"formatVersion\": 1, ", &unreadable),
+    ] {
+        let path = format!("backups/{name}{ending}");
+        installation.folder.write(&path, contents);
+
+        // Whoever only looks is told, and nothing else is different for them.
+        let said = installation.run(ways[0]).succeeded();
+        assert!(said_of_it(&said).starts_with(problem), "{said}");
+        assert!(said.contains(RISK), "{said}");
+        let said = installation.run(ways[1]).refused();
+        assert!(said_of_it(&said).starts_with(problem), "{said}");
+        let expected = "there is no backup of today to bring it back from.\n";
+        assert!(said.ends_with(expected), "{said}");
+        assert_eq!(installation.started(), [""; 0]);
+
+        installation.has_backup(name, &[ending]);
+        let said = installation.run(ways[0]).succeeded();
+        assert_eq!(said_of_it(&said), "and verified");
+    }
+    installation.run(ways[1]).succeeded();
+}
+
 #[test]
 fn a_release_that_waits_for_a_setting_does_not_replace_the_one_that_runs() {
     // Its containers would end at once, and by then the others are gone.
@@ -521,6 +563,10 @@ fn a_release_that_waits_for_a_setting_does_not_replace_the_one_that_runs() {
         "{environment}API_SECRET=generate-me\nOPENRUNIC_DB_APP_USER=openrunic_app\nWEB_PORT=3000\n"
     );
     installation.folder.write(".env.example", example);
+    let advice = "
+    Run `cargo ops setup`. It makes those that it can, says what to do about a password that the \
+                  database knows, and leaves the others in .env as they are.
+";
     // Whether it is not there at all or has only the word that stands for one.
     let environments = [
         (String::new(), "API_SECRET, OPENRUNIC_DB_APP_USER"),
@@ -538,17 +584,29 @@ fn a_release_that_waits_for_a_setting_does_not_replace_the_one_that_runs() {
 
         let line = format!("\n  WARN  settings               without a value: {names}\n");
         assert!(said.contains(&line), "{said}");
-        let expected = "
-  settings did not pass.
-    Run `cargo ops setup`, which fills in each of them and leaves the others in .env as they are.
-
+        let expected = format!(
+            "
+  settings did not pass.{advice}
   Nothing has been applied. Re-run with --apply --force to override.
-";
-        assert!(said.ends_with(expected), "{said}");
+"
+        );
+        assert!(said.ends_with(&expected), "{said}");
         // Somebody who only looks does not want the file to be different afterwards.
         assert_eq!(installation.folder.read(".env"), before);
     }
     assert_eq!(installation.started(), [""; 0]);
+
+    // Setup does not make up what the database knows, so it is no help with that.
+    let example = installation.folder.read(".env.example");
+    let example = format!("{example}POSTGRES_PASSWORD=generate-me\n");
+    installation.folder.write(".env.example", example);
+    installation.folder.write(".env", environment);
+    let said = installation.run(&["upgrade", "--apply"]).refused();
+    assert!(
+        said.contains(" without a value: API_SECRET, OPENRUNIC_DB_APP_USER, POSTGRES_PASSWORD\n"),
+        "{said}"
+    );
+    assert!(said.contains(advice), "{said}");
 }
 
 #[test]

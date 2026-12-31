@@ -190,6 +190,94 @@ does not have. To start it is an upgrade, so nothing but the database was starte
     installation.run(&["setup"]).refused();
 }
 
+/// The containers of this release would work on tables of which it does not know what has become. It is the same whether
+/// somebody has checked out an earlier release or has restored the backup of a later one.
+#[test]
+fn a_practice_that_a_later_release_has_changed_is_not_started() {
+    let database = Database::new(PRACTICE);
+    let installation = in_use(&database);
+    for arguments in [&["setup"][..], &["setup", "--skip-build"]] {
+        installation.run(arguments).succeeded();
+        installation.calls();
+    }
+    let applied = |name: &str| {
+        let row = format!(r#"INSERT INTO "_prisma_migrations" VALUES ('{name}', now())"#);
+        database.ask(&row);
+    };
+    applied("20270301000000_later");
+    applied("20270302000000_last");
+
+    let begins = format!(
+        "{CHECKS}
+  found    ~/.env
+
+Starting the database that is there
+
+containers are up
+
+A later release has changed this database. It has applied 2 migration(s) that this one
+does not know: 20270301000000_later, 20270302000000_last.
+So nothing but the database was started.
+
+"
+    );
+    let expected = format!(
+        "{begins}\
+Go on with that release: check it out and run this again. This one can only go on when that
+one has removed and narrowed nothing, which its notes say. Then start it with
+`docker compose up --detach --build`.
+"
+    );
+    for arguments in [&["setup"][..], &["setup", "--skip-build"]] {
+        assert_eq!(installation.run(arguments).refused(), expected);
+        assert_eq!(installation.started(), [DATABASE]);
+    }
+
+    // It is the same while nobody is in the practice yet.
+    database.ask(r#"TRUNCATE "Patient", "Appointment", "Encounter""#);
+    assert_eq!(installation.run(&["setup"]).refused(), expected);
+    // It is no way out that this release has something to apply as well.
+    let path = format!("{MIGRATIONS}/20260104000000_index/migration.sql");
+    installation.folder.write(&path, "");
+    let expected = format!(
+        "{begins}\
+The database lacks some that this one has as well. So neither of the two follows the other,
+and this one cannot go on with it. Check that release out and run this again.
+"
+    );
+    assert_eq!(installation.run(&["setup"]).refused(), expected);
+    assert_eq!(installation.started(), [DATABASE, DATABASE]);
+
+    // The release that has applied them starts.
+    for name in ["20270301000000_later", "20270302000000_last"] {
+        let path = format!("{MIGRATIONS}/{name}/migration.sql");
+        installation.folder.write(&path, "");
+    }
+    installation.run(&["setup"]).succeeded();
+}
+
+#[test]
+fn a_backup_of_a_later_release_is_not_started_by_an_earlier_one() {
+    let database = Database::new(PRACTICE);
+    let installation = in_use(&database);
+    let later = r#"INSERT INTO "_prisma_migrations" VALUES ('20270301000000_later', now())"#;
+    database.ask(later);
+    installation.run(&["backup"]).succeeded();
+    database.ask(r#"DELETE FROM "_prisma_migrations" WHERE "migration_name" LIKE '2027%'"#);
+    installation.run(&["setup"]).succeeded();
+    installation.calls();
+
+    installation.run(&["restore", "--yes"]).later();
+    installation.calls();
+    let said = installation.run(&["setup"]).refused();
+
+    assert!(
+        said.contains("\ndoes not know: 20270301000000_later.\n"),
+        "{said}"
+    );
+    assert_eq!(installation.started(), [DATABASE]);
+}
+
 #[test]
 fn a_first_run_that_broke_off_is_finished_by_the_next() {
     // Before there was a table, or after the first migrations and before anybody was in it.
@@ -197,8 +285,15 @@ fn a_first_run_that_broke_off_is_finished_by_the_next() {
     for tables in ["", &empty] {
         let database = Database::new("");
         let installation = in_use(&database);
-        let path = format!("{MIGRATIONS}/20260104000000_index/migration.sql");
-        installation.folder.write(&path, "");
+        let release = [
+            "20260101000000_init",
+            "20260102000000_add",
+            "20260104000000_index",
+        ];
+        for name in release {
+            let path = format!("{MIGRATIONS}/{name}/migration.sql");
+            installation.folder.write(&path, "");
+        }
         database.ask(tables);
 
         installation.run(&["setup"]).succeeded();
@@ -230,25 +325,19 @@ The database did not start. `docker compose logs postgres` says why.
 fn a_password_everybody_can_read_is_named_when_it_cannot_be_changed_here() {
     let line = "POSTGRES_PASSWORD=generate-me\n";
     let former = format!("POSTGRES_PASSWORD={FORMER_WORD}\n");
-    // The word is in the file, or there is none, and then an earlier release took one of its own.
-    for (is_there, before, after) in [
-        (true, "  generated secrets for: API_SECRET\n", line),
-        (
-            false,
-            "  added to it: POSTGRES_PASSWORD\n  generated secrets for: API_SECRET\n",
-            &former,
-        ),
-    ] {
-        let database = Database::new(PRACTICE);
+    let database = Database::new(PRACTICE);
+    // The one that stands in the template, or the one that earlier releases took by themselves.
+    for word in [line, &former] {
         let installation = in_use(&database);
         let example = installation.folder.read(".env.example");
-        let environment = example.replace(line, if is_there { line } else { "" });
+        let environment = example.replace(line, word);
         installation.folder.write(".env", environment);
 
-        let said = installation.run(&["setup"]).succeeded();
-
-        let expected = format!(
-            "
+        // It is said until somebody has changed it.
+        for before in ["  generated secrets for: API_SECRET\n", ""] {
+            let said = installation.run(&["setup"]).succeeded();
+            let expected = format!(
+                "
   found    ~/.env
 {before}  known to the database: POSTGRES_PASSWORD
     It was made with a word from the source of openrunic as this password, and would
@@ -257,10 +346,11 @@ fn a_password_everybody_can_read_is_named_when_it_cannot_be_changed_here() {
 
 Starting the database that is there
 "
-        );
-        assert!(said.contains(&expected), "{said}");
-        let environment = installation.folder.read(".env");
-        assert!(environment.contains(&format!("\n{after}")), "{after}");
+            );
+            assert!(said.contains(&expected), "{said}");
+            let environment = installation.folder.read(".env");
+            assert!(environment.contains(&format!("\n{word}")), "{word}");
+        }
     }
 
     let guide = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/self-hosting.md");
@@ -288,6 +378,44 @@ and `docker volume rm openrunic-pgdata` delete it, and the next `cargo ops setup
     assert_eq!(error, expected);
     assert!(!installation.folder.path().join(".env").exists());
     assert_eq!(installation.started(), [""; 0]);
+}
+
+/// With one that was made up, the containers would start and nobody could reach the database any more.
+#[test]
+fn a_password_of_the_database_that_is_lost_is_asked_for_and_not_made_up() {
+    let database = Database::new(PRACTICE);
+    let installation = in_use(&database);
+    let whole = installation.folder.read(".env");
+    let line = "POSTGRES_PASSWORD=known-to-the-database\n";
+    let expected = format!(
+        "\
+~/.env does not say POSTGRES_PASSWORD, and there is a database that was made with what stood there \
+(the volume openrunic-pgdata). It would not learn of anything new from that file, so nothing was \
+changed and nothing was started.
+
+Put back what stood there. When nobody knows that any more, docs/self-hosting.md
+says under \"Security\" how to set a new password in both places.
+
+An installation from before 0.6.0 may never have had a POSTGRES_PASSWORD. Its
+database was made with a word that everybody can read, and this line says so
+until you change it:
+
+  POSTGRES_PASSWORD={FORMER_WORD}
+"
+    );
+    for instead in ["", "POSTGRES_PASSWORD=\n"] {
+        let environment = whole.replace(line, instead);
+        installation.folder.write(".env", &environment);
+        installation.folder.set_mode(".env", 0o640);
+
+        assert_eq!(installation.run(&["setup"]).stopped(), expected);
+
+        assert_eq!(installation.folder.read(".env"), environment);
+        assert_eq!(installation.folder.mode(".env"), "640");
+        assert_eq!(installation.started(), [""; 0]);
+    }
+    installation.folder.write(".env", &whole);
+    installation.run(&["setup"]).succeeded();
 }
 
 #[test]

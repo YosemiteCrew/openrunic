@@ -156,9 +156,11 @@ a good one is not called a bad one for a row that came in between.
 `cargo ops verify-backup` restores into a scratch database - never the live one -
 and compares all of it. Run it after every backup. In CI it is a required leg. A
 backup that passes gets a file ending in `.verified` beside it. An upgrade asks for
-that file, and `cargo ops backup` never deletes the newest backup that has one. A
-later check that fails or breaks off takes the file away, whatever the reason was:
-until one passes, nobody knows whether this backup can be restored.
+that file and compares the archive with its manifest again, because a copy can have
+been cut short since. `cargo ops backup` never deletes the newest backup that has the
+file and is still whole. A later check that fails or breaks off takes the file away,
+whatever the reason was: until one passes, nobody knows whether this backup can be
+restored.
 
 `cargo ops restore --yes` restores beside the live database too, and only when all
 of it is there do the two change places, in one transaction. Until then nobody
@@ -228,7 +230,8 @@ containers that do not become healthy have already taken the place of the previo
 ones. RELEASING.md has the way back from there.
 
 A setting that the new containers cannot start without is found before that, by the
-`settings` check. `cargo ops setup` makes a value for it.
+`settings` check. `cargo ops setup` makes a value for it, except for a password that
+the database knows. For that one it says what to do, and starts nothing.
 
 ### What each flag does
 

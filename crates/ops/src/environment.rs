@@ -16,13 +16,16 @@ use crate::{Error, installation::COMPOSE_FILE, is_name, tidy};
 /// What `.env.example` has wherever an installation needs a secret of its own.
 const TO_BE_MADE: &str = "generate-me";
 
+/// The setting with the password of the owner of the database.
+pub(crate) const OWNERS_PASSWORD: &str = "POSTGRES_PASSWORD";
+
 /// The settings that a database takes over when it is made. It does not learn of a value that is only
 /// written into the file later on, and nobody could connect to it with that.
-const KNOWN_TO_THE_DATABASE: [&str; 2] = ["POSTGRES_PASSWORD", "OPENRUNIC_DB_APP_PASSWORD"];
+const KNOWN_TO_THE_DATABASE: [&str; 2] = [OWNERS_PASSWORD, "OPENRUNIC_DB_APP_PASSWORD"];
 
-/// What the releases before 0.6.0 made a database with when nobody had set `POSTGRES_PASSWORD`. It knows no other word
-/// until somebody tells it one, so this goes into a file without that setting. Everybody can read it.
-const BEFORE_IT_WAS_REQUIRED: &str = "openrunic-evaluation-only";
+/// What the releases before 0.6.0 made a database with when nobody had set the password of its owner. Everybody can
+/// read it.
+pub(crate) const BEFORE_IT_WAS_REQUIRED: &str = "openrunic-evaluation-only";
 
 /// What an installation is set to. What it leaves out is what docker-compose.yml has for it.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -95,6 +98,14 @@ pub struct Prepared {
     pub missing: Vec<String>,
 }
 
+/// What a file has to say.
+struct Complete {
+    contents: Vec<u8>,
+    prepared: Prepared,
+    /// The settings that the database knows and the file does not say. Nobody here can make them.
+    lost: Vec<String>,
+}
+
 /// Makes the file from `.env.example` when there is none, adds what the containers need and it does not
 /// have, and makes a secret for every setting that waits for one.
 ///
@@ -104,8 +115,8 @@ pub struct Prepared {
 ///
 /// # Errors
 ///
-/// When there is a database and the file it was made with is gone, when one of the files cannot be read
-/// or written, or when there are no random numbers.
+/// When there is a database and the file it was made with is gone or does not say its passwords, when one of the files
+/// cannot be read or written, or when there are no random numbers. Nothing was changed then.
 pub fn prepare(installation: &Path, has_database: bool) -> Result<Prepared, Error> {
     let path = installation.join(".env");
     let current = contents(&path)?;
@@ -113,7 +124,14 @@ pub fn prepare(installation: &Path, has_database: bool) -> Result<Prepared, Erro
         // A new one would have passwords in it that this database has never heard of.
         return Err(Error::LostEnvironment(path));
     }
-    let (complete, prepared) = complete(installation, current.as_deref(), has_database)?;
+    let Complete {
+        contents: complete,
+        prepared,
+        lost,
+    } = complete(installation, current.as_deref(), has_database)?;
+    if !lost.is_empty() {
+        return Err(Error::LostPasswords(path, lost));
+    }
 
     // For its owner alone, before the first secret is in it. An old file as well, because it holds
     // the password of the database whether or not this run adds anything.
@@ -137,22 +155,23 @@ pub fn prepare(installation: &Path, has_database: bool) -> Result<Prepared, Erro
 /// When one of the files cannot be read, or there are no random numbers.
 pub(crate) fn waiting(installation: &Path) -> Result<Vec<String>, Error> {
     let current = contents(&installation.join(".env"))?.unwrap_or_default();
-    let (_, prepared) = complete(installation, Some(&current), true)?;
+    let Complete { prepared, lost, .. } = complete(installation, Some(&current), true)?;
     // What was added and got a secret is in both.
     let waiting: BTreeSet<_> = prepared
         .added
         .into_iter()
         .chain(prepared.generated)
+        .chain(lost)
         .collect();
     Ok(waiting.into_iter().collect())
 }
 
-/// What the file has to say, and what is different about it. `current` is what it says now.
+/// `current` is what the file says now.
 fn complete(
     installation: &Path,
     current: Option<&[u8]>,
     has_database: bool,
-) -> Result<(Vec<u8>, Prepared), Error> {
+) -> Result<Complete, Error> {
     let read = |name: &str| {
         let path = installation.join(name);
         fs::read(&path).map_err(Error::file(&path))
@@ -161,9 +180,10 @@ fn complete(
     let compose = String::from_utf8_lossy(&compose);
     let is_needed = |name: &str| compose.contains(&format!("${{{name}:?"));
 
-    let (mut complete, mut prepared) = fill(current.unwrap_or(&example), has_database)?;
+    let mut lost = Vec::new();
+    let (mut contents, mut prepared) = fill(current.unwrap_or(&example), has_database)?;
     prepared.is_new = current.is_none();
-    let text = String::from_utf8_lossy(&complete).into_owned();
+    let text = String::from_utf8_lossy(&contents).into_owned();
     let has: Vec<_> = text.lines().filter_map(setting).collect();
     for (name, value) in String::from_utf8_lossy(&example)
         .lines()
@@ -179,22 +199,27 @@ fn complete(
             prepared.missing.push(name.to_owned());
             continue;
         }
+        if has_database && KNOWN_TO_THE_DATABASE.contains(&name) {
+            lost.push(name.to_owned());
+            continue;
+        }
         if prepared.added.is_empty() {
             let start = if text.ends_with('\n') { "" } else { "\n" };
-            complete.extend(format!("{start}{ADDED}").bytes());
+            contents.extend(format!("{start}{ADDED}").bytes());
         }
         let mut value = value.to_owned();
-        if has_database && name == "POSTGRES_PASSWORD" {
-            BEFORE_IT_WAS_REQUIRED.clone_into(&mut value);
-            prepared.kept.push(name.to_owned());
-        } else if waits(&value) {
+        if waits(&value) {
             value = secret()?;
             prepared.generated.push(name.to_owned());
         }
-        complete.extend(format!("{name}={value}\n").bytes());
+        contents.extend(format!("{name}={value}\n").bytes());
         prepared.added.push(name.to_owned());
     }
-    Ok((complete, prepared))
+    Ok(Complete {
+        contents,
+        prepared,
+        lost,
+    })
 }
 
 /// What stands above the settings that were added.
@@ -220,7 +245,9 @@ fn fill(contents: &[u8], has_database: bool) -> Result<(Vec<u8>, Prepared), Erro
         let text = String::from_utf8_lossy(line);
         match setting(&text) {
             Some((name, value))
-                if waits(value) && has_database && KNOWN_TO_THE_DATABASE.contains(&name) =>
+                if has_database
+                    && KNOWN_TO_THE_DATABASE.contains(&name)
+                    && (waits(value) || without_quotes(value) == BEFORE_IT_WAS_REQUIRED) =>
             {
                 filled.extend(line);
                 prepared.kept.push(name.to_owned());

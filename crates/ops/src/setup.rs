@@ -11,6 +11,7 @@ use crate::{
     megabytes, migrations,
     process::run,
     seconds,
+    upgrade::Plan,
 };
 
 /// The oldest Docker Engine this works with.
@@ -110,8 +111,9 @@ pub(crate) fn doctor(output: &mut Output) -> Result<bool, Error> {
     report(&checks(find()?.as_deref())?, output)
 }
 
-/// Whether this release can be started on the database that is there. When it would change one that is
-/// in use, that is an upgrade. Those look for a way back first, and this does not.
+/// Whether this release can be started on the database that is there. It cannot when a later one has changed that
+/// already. When it would change one that is in use itself, that is an upgrade. Those look for a way back first, and this
+/// does not.
 fn can_start(installation: &Installation, output: &mut Output) -> Result<bool, Error> {
     output.line("\nStarting the database that is there\n");
     // As it was made, so that nobody who is at work notices.
@@ -122,8 +124,26 @@ fn can_start(installation: &Installation, output: &mut Output) -> Result<bool, E
     let mut session = installation.session(&installation.settings.database)?;
     let applied = session.applied_migrations()?;
     let release = migrations::read(&installation.root.join(MIGRATIONS))?;
-    let is_new = |name: &String| !applied.contains(name);
-    let new = release.iter().filter(|one| is_new(&one.name)).count();
+    let plan = Plan::new(&migrations::lint(&release), &applied);
+    let new = plan.pending.len();
+    if !plan.unknown.is_empty() {
+        output.line(format_args!(
+            "\nA later release has changed this database. It has applied {} migration(s) that this one\n\
+             does not know: {}.\n\
+             So nothing but the database was started.\n",
+            plan.unknown.len(),
+            plan.unknown.join(", ")
+        ));
+        output.line(if new == 0 {
+            "Go on with that release: check it out and run this again. This one can only go on when that\n\
+             one has removed and narrowed nothing, which its notes say. Then start it with\n\
+             `docker compose up --detach --build`."
+        } else {
+            "The database lacks some that this one has as well. So neither of the two follows the other,\n\
+             and this one cannot go on with it. Check that release out and run this again."
+        });
+        return Ok(false);
+    }
     // A first run that broke off has a record of its migrations, and nothing in the other tables.
     let mut counts = session.row_counts()?;
     counts.remove("_prisma_migrations");

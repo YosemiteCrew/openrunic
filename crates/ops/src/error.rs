@@ -3,7 +3,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::installation::VOLUME;
+use crate::{
+    environment::{BEFORE_IT_WAS_REQUIRED, OWNERS_PASSWORD},
+    installation::VOLUME,
+};
 
 /// Why a command stopped. What it says is for the person at the terminal, so it names what to do
 /// next wherever there is something to do.
@@ -33,6 +36,8 @@ pub enum Error {
     ScratchInUse(&'static str),
     /// There is a database, and the file with the passwords it was made with is not there.
     LostEnvironment(PathBuf),
+    /// There is a database, and this file does not say these passwords that it was made with.
+    LostPasswords(PathBuf, Vec<String>),
     /// The machine has no random numbers to make a secret of.
     Random(getrandom::Error),
 }
@@ -105,6 +110,31 @@ impl fmt::Display for Error {
                  over.",
                 path.display()
             ),
+            Self::LostPasswords(path, names) => {
+                write!(
+                    f,
+                    "{} does not say {}, and there is a database that was made with what stood there \
+                     (the volume {VOLUME}). It would not learn of anything new from that file, so \
+                     nothing was changed and nothing was started.\n\
+                     \n\
+                     Put back what stood there. When nobody knows that any more, docs/self-hosting.md\n\
+                     says under \"Security\" how to set a new password in both places.",
+                    path.display(),
+                    names.join(" and ")
+                )?;
+                if names.iter().any(|name| name == OWNERS_PASSWORD) {
+                    write!(
+                        f,
+                        "\n\
+                         \n\
+                         An installation from before 0.6.0 may never have had a {OWNERS_PASSWORD}. Its\n\
+                         database was made with a word that everybody can read, and this line says so\n\
+                         until you change it:\n\
+                         \n  {OWNERS_PASSWORD}={BEFORE_IT_WAS_REQUIRED}"
+                    )?;
+                }
+                Ok(())
+            }
             Self::Random(cause) => {
                 write!(f, "No random numbers to make a secret of: {cause}")
             }

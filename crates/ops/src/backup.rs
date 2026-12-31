@@ -44,12 +44,8 @@ struct Backup {
 }
 
 impl Backup {
-    /// The backup with this manifest, or the newest there is.
-    fn find(manifest: Option<&str>, folder: &Path) -> Result<Self, Error> {
-        let path = match manifest {
-            Some(path) => typed_path(path)?,
-            None => newest(folder)?.ok_or_else(|| Error::NoBackup(folder.to_owned()))?,
-        };
+    /// The backup that this manifest describes.
+    fn read(path: PathBuf) -> Result<Self, Error> {
         let manifest = manifest::read(&path)?;
         Ok(Self {
             archive: path.with_file_name(&manifest.archive),
@@ -239,18 +235,10 @@ fn write(
 /// Restores a backup next to the live database and says whether everything came back.
 pub(crate) fn verify(arguments: &Arguments, output: &mut Output) -> Result<bool, Error> {
     let installation = Installation::open()?;
-    let settings = &installation.settings;
-    let backup = Backup::find(arguments.positional(), &settings.backups)?;
-    if settings.database == SCRATCH {
-        return Err(Error::ScratchInUse(SCRATCH));
-    }
-    output.line(format_args!("Verifying {}", backup.path.display()));
-    output.line(format_args!("  taken {}", backup.manifest.created_at));
-    output.line("");
-    output.line("Restoring into a scratch database (the live one is not touched)");
+    let path = chosen(arguments.positional(), &installation.settings.backups)?;
     let started = Instant::now();
-    let verified = marker(&backup.path);
-    let checks = backup.verify(&installation).inspect_err(|_| {
+    let verified = marker(&path);
+    let checks = try_out(&installation, path, output).inspect_err(|_| {
         // It broke off, so nobody knows whether this one can be restored. It may have been good once.
         if let Some(Err(cause)) = verified.as_deref().map(take_back) {
             output.line(format_args!(
@@ -291,6 +279,23 @@ pub(crate) fn verify(arguments: &Arguments, output: &mut Output) -> Result<bool,
     Ok(false)
 }
 
+/// Restores the backup with this manifest into the scratch database, and compares the two.
+fn try_out(
+    installation: &Installation,
+    manifest: PathBuf,
+    output: &mut Output,
+) -> Result<Vec<Check>, Error> {
+    let backup = Backup::read(manifest)?;
+    if installation.settings.database == SCRATCH {
+        return Err(Error::ScratchInUse(SCRATCH));
+    }
+    output.line(format_args!("Verifying {}", backup.path.display()));
+    output.line(format_args!("  taken {}", backup.manifest.created_at));
+    output.line("");
+    output.line("Restoring into a scratch database (the live one is not touched)");
+    backup.verify(installation)
+}
+
 /// Takes back that somebody has verified a backup, when anybody ever has. An upgrade counts on what stands there.
 fn take_back(marker: &Path) -> Result<(), Error> {
     match fs::remove_file(marker) {
@@ -318,7 +323,7 @@ pub(crate) fn restore(arguments: &Arguments, output: &mut Output) -> Result<Ende
         &settings.database
     };
     let is_live = into == settings.database;
-    let backup = Backup::find(arguments.positional(), &settings.backups)?;
+    let backup = Backup::read(chosen(arguments.positional(), &settings.backups)?)?;
     if is_live && !arguments.has("--yes") {
         let taken = backup.manifest.created_at;
         output.line(format_args!(
@@ -481,23 +486,46 @@ pub(crate) fn way_back(folder: &Path) -> Result<(bool, String), Error> {
     let age = taken(name).map_or(SignedDuration::MAX, |taken| {
         Moment::now().duration_since(taken)
     });
-    let problem = if !folder.join(format!("{name}{ARCHIVE}")).exists() {
-        "but its archive is gone"
-    } else if !marker(&path).is_some_and(|verified| verified.exists()) {
-        "but nobody has verified it"
-    } else if age > FRESH {
-        "but that is more than a day ago"
-    } else {
-        ""
+    let doubt = match doubt(&path, age) {
+        Ok(doubt) => doubt.map(str::to_owned),
+        // Whoever only looks wants to be told everything else as well.
+        Err(cause) => {
+            let cause = cause.to_string().replace('\n', "; ");
+            Some(format!("but it cannot be read: {cause}"))
+        }
     };
-    let said = if problem.is_empty() {
-        "and verified"
-    } else {
-        problem
-    };
+    let is_safe = doubt.is_none();
+    let said = doubt.unwrap_or_else(|| "and verified".to_owned());
     let (path, hours) = (path.display(), age.as_hours());
     let said = format!("newest backup {path}, taken {hours} h ago {said}");
-    Ok((problem.is_empty(), said))
+    Ok((is_safe, said))
+}
+
+/// Why nobody should begin an upgrade with the backup that has this manifest and is this old, when there is a reason.
+///
+/// That somebody has verified it says how it was then. A disk that was full, or a copy that broke off, can have left
+/// only a part of it since. So the archive is compared with its manifest again.
+fn doubt(manifest: &Path, age: SignedDuration) -> Result<Option<&'static str>, Error> {
+    let backup = Backup::read(manifest.to_owned())?;
+    Ok(if !backup.archive.exists() {
+        Some("but its archive is gone")
+    } else if !marker(manifest).is_some_and(|verified| verified.exists()) {
+        Some("but nobody has verified it")
+    } else if age > FRESH {
+        Some("but that is more than a day ago")
+    } else if !backup.is_unchanged()? {
+        Some("but its archive has changed since it was written")
+    } else {
+        None
+    })
+}
+
+/// The manifest that somebody has named, or that of the newest backup in a folder.
+fn chosen(manifest: Option<&str>, folder: &Path) -> Result<PathBuf, Error> {
+    match manifest {
+        Some(path) => typed_path(path),
+        None => newest(folder)?.ok_or_else(|| Error::NoBackup(folder.to_owned())),
+    }
 }
 
 /// The manifest of the newest backup in a folder. There is none in a folder that does not exist.
@@ -524,8 +552,8 @@ fn newest(folder: &Path) -> Result<Option<PathBuf>, Error> {
 /// Deletes the backups that were more than `days` old when the one with this archive was written, and
 /// answers how many files those were. Nothing else in the folder is touched, whatever it is called.
 ///
-/// Nobody has verified the new one yet. So the newest that somebody has verified stays, however old it is,
-/// or the newest before this one when none ever was.
+/// Nobody has verified the new one yet. So the newest that somebody has verified and that is still whole stays, however
+/// old it is, or the newest before this one when there is none like that.
 fn prune(folder: &Path, days: u32, archive: &Path) -> Result<usize, Error> {
     let written = |path: &Path| {
         let written = fs::metadata(path).and_then(|file| file.modified());
@@ -551,23 +579,48 @@ fn prune(folder: &Path, days: u32, archive: &Path) -> Result<usize, Error> {
             }
         }
     }
-    let has = |files: &[(&str, PathBuf)], ending| files.iter().any(|(other, _)| *other == ending);
-    let whole = backups
-        .iter()
-        .filter(|(_, files)| has(files, ARCHIVE) && has(files, MANIFEST));
-    let whole = whole.filter(|(_, files)| !files.iter().any(|(_, path)| path == archive));
-    let (verified, others): (Vec<_>, Vec<_>) = whole.partition(|(_, files)| has(files, VERIFIED));
-    let stays = verified.last().or(others.last()).map(|(name, _)| *name);
-
-    let mut pruned = 0;
+    let mut old = Vec::new();
     for (name, files) in &backups {
         // When it was verified says nothing about how old it is.
         let of_backup = files.iter().filter(|(ending, _)| *ending != VERIFIED);
-        let mut is_old = Some(name) != stays;
+        let mut is_old = true;
         for (_, path) in of_backup {
             is_old = is_old && written(path)? < oldest;
         }
-        for (_, path) in files.iter().filter(|_| is_old) {
+        if is_old {
+            old.push((name, files));
+        }
+    }
+    if old.is_empty() {
+        return Ok(0);
+    }
+
+    let path = |files: &[(&str, PathBuf)], ending| {
+        let file = files.iter().find(|(other, _)| *other == ending);
+        file.map(|(_, path)| path.clone())
+    };
+    let earlier: Vec<_> = backups
+        .iter()
+        .filter(|(_, files)| path(files, ARCHIVE).is_some_and(|other| other != archive))
+        .filter(|(_, files)| path(files, MANIFEST).is_some())
+        .collect();
+    let is_good = |(_, files): &&(&String, &Vec<(&str, PathBuf)>)| {
+        let manifest = path(files, MANIFEST).filter(|_| path(files, VERIFIED).is_some());
+        // One that cannot be read is as good as none.
+        manifest.is_some_and(|path| {
+            Backup::read(path)
+                .and_then(|it| it.is_unchanged())
+                .unwrap_or(false)
+        })
+    };
+    let stays = earlier.iter().rfind(is_good).or(earlier.last());
+
+    let mut pruned = 0;
+    for (name, files) in old {
+        if stays.is_some_and(|(stays, _)| *stays == name) {
+            continue;
+        }
+        for (_, path) in files {
             fs::remove_file(path).map_err(Error::file(path))?;
             pruned += 1;
         }

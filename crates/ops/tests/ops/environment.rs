@@ -158,6 +158,18 @@ fn a_password_that_a_database_was_made_with_is_never_changed() {
         ..Prepared::default()
     };
     assert_eq!(prepared, expected);
+
+    // Nobody had to set the first one before 0.6.0, and the containers took this word by themselves.
+    let former =
+        format!("POSTGRES_PASSWORD='{FORMER_WORD}' # as it was\nOPENRUNIC_DB_APP_PASSWORD=x\n");
+    let folder = files(
+        EXAMPLE,
+        Some(&format!("{former}API_SECRET={FORMER_WORD}\n")),
+    );
+    let prepared = prepare(folder.path(), true).unwrap();
+    assert_eq!(prepared.kept, both[..1]);
+    assert_eq!(prepared.generated, [""; 0]);
+    assert!(folder.read(".env").starts_with(&former));
 }
 
 #[test]
@@ -180,25 +192,26 @@ fn a_database_whose_file_is_lost_does_not_get_new_passwords() {
 fn what_a_new_release_cannot_start_without_is_added() {
     let example = "POSTGRES_PASSWORD=generate-me\nOPENRUNIC_DB_APP_USER=openrunic_app\n\
                    API_SECRET=\"generate-me\"\nWEB_PORT=3000\n";
-    let added = format!(
-        "
+    let added = "
 # Added by `cargo ops setup`. The containers do not start without these.
-POSTGRES_PASSWORD={FORMER_WORD}
 OPENRUNIC_DB_APP_USER=openrunic_app
 API_SECRET=<secret>
-"
-    );
+";
     let expected = Prepared {
-        added: names(&["POSTGRES_PASSWORD", "OPENRUNIC_DB_APP_USER", "API_SECRET"]),
+        added: names(&["OPENRUNIC_DB_APP_USER", "API_SECRET"]),
         generated: names(&["API_SECRET"]),
-        kept: names(&["POSTGRES_PASSWORD"]),
         // The containers have a default for this one.
         missing: names(&["WEB_PORT"]),
         ..Prepared::default()
     };
     // Whether or not somebody ended the last line.
-    for (before, end) in [("OWN=1\n", ""), ("OWN=1", "\n"), ("OWN=1\r\n", "")] {
-        let folder = files(example, Some(before));
+    let known = "POSTGRES_PASSWORD=already-set";
+    for (before, end) in [
+        (format!("{known}\n"), ""),
+        (known.to_owned(), "\n"),
+        (format!("{known}\r\n"), ""),
+    ] {
+        let folder = files(example, Some(&before));
 
         assert_eq!(prepare(folder.path(), true).unwrap(), expected);
 
@@ -215,38 +228,52 @@ API_SECRET=<secret>
 }
 
 #[test]
-fn a_database_from_before_keeps_the_password_that_it_was_made_with() {
-    // Nobody had to set one before 0.6.0. The containers took this word when it was not in the file, and when it was
-    // there without a value.
-    let known = format!("\nPOSTGRES_PASSWORD={FORMER_WORD}\n");
-    for before in [
-        "OWN=1\n",
-        "POSTGRES_PASSWORD=\n",
-        "POSTGRES_PASSWORD='' # none\n",
-        "POSTGRES_PASSWORD=first\nPOSTGRES_PASSWORD=\n",
+fn a_password_that_the_database_knows_is_never_made_up() {
+    let example = "POSTGRES_PASSWORD=generate-me\nOPENRUNIC_DB_APP_PASSWORD=generate-me\n\
+                   API_SECRET=generate-me\n";
+    let both = ["POSTGRES_PASSWORD", "OPENRUNIC_DB_APP_PASSWORD"];
+    let owner = "POSTGRES_PASSWORD=already-set\n";
+    let api = "OPENRUNIC_DB_APP_PASSWORD=already-set\n";
+    // A line that is gone, and one that says nothing any more.
+    for (before, lost) in [
+        (owner.to_owned(), &both[1..]),
+        (format!("{owner}OPENRUNIC_DB_APP_PASSWORD=\n"), &both[1..]),
+        (
+            format!("OPENRUNIC_DB_APP_PASSWORD='' # none\n{owner}"),
+            &both[1..],
+        ),
+        // The containers go by the last one.
+        (
+            format!("{owner}{api}OPENRUNIC_DB_APP_PASSWORD=\n"),
+            &both[1..],
+        ),
+        (format!("{owner}#{api}"), &both[1..]),
+        (api.to_owned(), &both[..1]),
+        (format!("{api}POSTGRES_PASSWORD=\"\"\n"), &both[..1]),
+        ("OWN=1\n".to_owned(), &both[..]),
+        (String::new(), &both[..]),
     ] {
-        for has_database in [true, false] {
-            let folder = files(EXAMPLE, Some(before));
+        let folder = files(example, Some(&before));
+        let error = prepare(folder.path(), true).unwrap_err();
+        let Error::LostPasswords(path, asked) = &error else {
+            panic!("{before}: {error}");
+        };
+        assert_eq!(*path, folder.path().join(".env"));
+        assert_eq!(asked, lost, "{before}");
+        // The word of the earlier releases is only for the one that they made up.
+        let is_owners = lost.contains(&"POSTGRES_PASSWORD");
+        assert_eq!(error.to_string().contains(FORMER_WORD), is_owners);
+        // Nothing else is made or closed either. It is the file that somebody is about to mend.
+        assert_eq!(folder.read(".env"), before);
+        assert_eq!(folder.mode(".env"), "644");
 
-            let prepared = prepare(folder.path(), has_database).unwrap();
-
-            // A database that is still to be made gets a secret, like any other.
-            let (kept, generated) = if has_database {
-                (&["POSTGRES_PASSWORD"][..], &[][..])
-            } else {
-                (&[][..], &["POSTGRES_PASSWORD"][..])
-            };
-            assert_eq!(prepared.added, ["POSTGRES_PASSWORD"], "{before}");
-            assert_eq!(prepared.kept, kept, "{before}");
-            assert_eq!(prepared.generated, generated, "{before}");
-            let contents = folder.read(".env");
-            assert!(contents.starts_with(before), "{before}");
-            assert_eq!(contents.ends_with(&known), has_database, "{before}");
-            // From then on it is there.
-            let prepared = prepare(folder.path(), has_database).unwrap();
-            assert_eq!(prepared.added, [""; 0], "{before}");
-            assert_eq!(folder.read(".env"), contents, "{before}");
-        }
+        // Without a database there is nobody who knows them.
+        let prepared = prepare(folder.path(), false).unwrap();
+        let mut added = names(lost);
+        added.push("API_SECRET".to_owned());
+        assert_eq!(prepared.added, added, "{before}");
+        assert_eq!(prepared.generated, added, "{before}");
+        assert!(folder.read(".env").starts_with(&before), "{before}");
     }
 }
 

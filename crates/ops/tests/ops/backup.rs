@@ -364,6 +364,25 @@ fn a_check_that_breaks_off_takes_back_that_a_backup_was_verified() {
         assert!(!files.join(&verified).exists(), "{left}");
     }
 
+    // Without a manifest that can be read nothing about the archive is known any more.
+    let described = format!("backups/{name}.manifest.json");
+    let whole_manifest = installation.folder.read(&described);
+    let cut = &whole_manifest[..whole_manifest.len() / 2];
+    for contents in ["", cut] {
+        installation.folder.write(&described, contents);
+        installation.folder.write(&verified, "");
+        let said = verify(&installation, &[]).stopped();
+        let problem = format!("~/{described} is not a backup manifest: EOF while parsing");
+        assert!(said.starts_with(&problem), "{said}");
+        assert!(!files.join(&verified).exists(), "{contents}");
+    }
+    std::fs::remove_file(files.join(&described)).unwrap();
+    installation.folder.write(&verified, "");
+    let gone = format!("~/{described}: No such file or directory (os error 2)\n");
+    assert_eq!(verify(&installation, &[&described]).stopped(), gone);
+    assert!(!files.join(&verified).exists());
+    installation.folder.write(&described, &whole_manifest);
+
     std::fs::remove_file(files.join(&archive)).unwrap();
     installation.folder.write(&verified, "");
     let gone = format!("~/{archive}: No such file or directory (os error 2)\n");
@@ -389,6 +408,36 @@ So `cargo ops upgrade` would still count on it.
     std::fs::remove_file(files.join(&verified)).unwrap();
     verify(&installation, &[]).succeeded();
     assert!(files.join(&verified).exists());
+}
+
+/// From the backup to the upgrade, with what a full disk or a copy that broke off leaves of one that was good.
+#[test]
+fn an_upgrade_counts_on_a_verified_backup_only_while_it_is_whole() {
+    let database = Database::new(PRACTICE);
+    let installation = Installation::with(&database);
+    let name = take(&installation);
+    let counts_on_it = || {
+        let said = installation.run(&["upgrade"]).succeeded();
+        said.contains(" h ago and verified\n")
+    };
+    assert!(!counts_on_it(), "nobody has verified it yet");
+    verify(&installation, &[]).succeeded();
+    assert!(counts_on_it());
+
+    for ending in [".dump", ".manifest.json"] {
+        let path = format!("backups/{name}{ending}");
+        let whole = std::fs::read(installation.folder.path().join(&path)).unwrap();
+        installation.folder.write(&path, "");
+        assert!(!counts_on_it(), "{ending}");
+        assert_eq!(verify(&installation, &[]).code, Some(1), "{ending}");
+        assert!(!counts_on_it(), "{ending}");
+
+        // That it is whole again does not mean that somebody has verified it again.
+        installation.folder.write(&path, whole);
+        assert!(!counts_on_it(), "{ending}");
+        verify(&installation, &[]).succeeded();
+        assert!(counts_on_it(), "{ending}");
+    }
 }
 
 #[test]
@@ -628,12 +677,22 @@ fn the_newest_backup_that_somebody_has_verified_is_never_deleted() {
     let folder = &installation.folder;
     // The month of each, and what there is of it.
     let backup = |month: u32, endings: &[&str]| {
+        let name = format!("openrunic-20260{month}01T000000Z");
+        installation.has_backup(&name, endings);
         for ending in endings {
-            let path = format!("backups/openrunic-20260{month}01T000000Z{ending}");
-            let file = folder.write(&path, "");
+            let file = folder.path().join(format!("backups/{name}{ending}"));
             let file = File::options().write(true).open(file).unwrap();
             file.set_modified(SystemTime::UNIX_EPOCH).unwrap();
         }
+    };
+    let cut = |month: u32, ending: &str| {
+        let path = format!("backups/openrunic-20260{month}01T000000Z{ending}");
+        let file = File::options()
+            .write(true)
+            .open(folder.path().join(path))
+            .unwrap();
+        file.set_len(9).unwrap();
+        file.set_modified(SystemTime::UNIX_EPOCH).unwrap();
     };
     let left = || {
         let files = folder.list("backups");
@@ -689,12 +748,35 @@ fn the_newest_backup_that_somebody_has_verified_is_never_deleted() {
     let young = young
         .strftime("backups/openrunic-%Y%m%dT%H%M%SZ")
         .to_string();
-    for ending in verified {
-        folder.write(&format!("{young}{ending}"), "");
-    }
+    let name = young.strip_prefix("backups/").unwrap();
+    installation.has_backup(name, verified);
     installation.run(&["backup"]).succeeded();
     assert!(folder.path().join(format!("{young}.verified")).exists());
     assert_eq!(left(), "");
+
+    // One of which a part is lost was good once and is not any more. So the last one that still is what somebody has
+    // verified stays, whether the newer ones are old or young.
+    for ending in [".dump", ".manifest.json"] {
+        backup(1, verified);
+        backup(2, verified);
+        backup(3, verified);
+        cut(3, ending);
+        installation.run(&["backup"]).succeeded();
+        assert_eq!(left(), "222", "{ending}");
+        backup(1, verified);
+        backup(2, verified);
+        installation.has_backup(name, verified);
+        folder.write(&format!("{young}{ending}"), "");
+        installation.run(&["backup"]).succeeded();
+        assert_eq!(left(), "222", "{ending}");
+    }
+    // When none is, there may still be something in the newest.
+    backup(1, verified);
+    backup(2, verified);
+    cut(1, ".dump");
+    cut(2, ".dump");
+    installation.run(&["backup"]).succeeded();
+    assert_eq!(left(), "222");
 }
 
 #[test]
@@ -1372,7 +1454,8 @@ The output above says why. Then run
 fn a_practice_that_uses_the_name_for_verifying_is_not_overwritten() {
     let database = Database::new(PRACTICE);
     let installation = Installation::with(&database);
-    take(&installation);
+    let verified = format!("backups/{}.verified", take(&installation));
+    let verified = installation.folder.write(&verified, "");
     let environment = "POSTGRES_USER=postgres\nPOSTGRES_DB=openrunic_verify\n";
     installation.folder.write(".env", environment);
     installation.calls();
@@ -1383,6 +1466,8 @@ fn a_practice_that_uses_the_name_for_verifying_is_not_overwritten() {
                     openrunic is using. Give it another name with POSTGRES_DB.\n";
     assert_eq!(error, expected);
     assert_eq!(installation.calls(), [""; 0]);
+    // It broke off like any other check.
+    assert!(!verified.exists());
 }
 
 /// Every table a role may use, and how.

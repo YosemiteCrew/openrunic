@@ -74,9 +74,9 @@ for.
 - **One that is there is never replaced.** Everything else in the file stays as well, byte for byte.
 - **What a database was made with is not changed behind its back.** It knows its passwords from the
   first start, and would not learn of others. So when there is a database, a password in `.env` that is
-  still `generate-me` is only named. One that is missing for the owner of the database is what the releases
-  before 0.6.0 took by themselves, so that word is added, and named as well. And when there is a database
-  and no `.env`, nothing is started: new passwords would lock everybody out.
+  still `generate-me`, or the word that the releases before 0.6.0 took by themselves, is only named. One
+  that is missing or blank is asked for, and until somebody has put it back nothing is written and nothing
+  is started. It is the same when there is no `.env` at all: new passwords would lock everybody out.
 - **What another program says about an error goes through `redact`.** `psql` can put the whole address
   of the database into it. What containers say while they start is passed on as it is.
 - **No program is started through a shell**, and the name of a database has to be a plain name.
@@ -85,8 +85,10 @@ for.
 
 `setup` can be run on an installation in use. Then it starts the database first and looks at it. When the
 release has migrations that a database with rows does not have, it starts nothing else and points to
-`upgrade`, because that looks for a way back first and this does not. A first run that broke off has no
-rows yet, and is finished.
+`upgrade`, because that looks for a way back first and this does not. When the database has migrations
+that the release does not know, it starts nothing else either, whether or not there are rows: nobody here
+knows what a later release has changed. That is so after somebody has checked out an earlier release, and
+after a restore of a backup from a later one. A first run that broke off has no rows yet, and is finished.
 
 ## Backups
 
@@ -105,7 +107,10 @@ migrations, the number of rows in each table, and a digest of all there is about
 - **`verify-backup` restores into a database called `openrunic_verify`.** That stays until the next
   time, for whoever wants to look at what is different. It is as confidential as the live one.
 - **That it was good is written down**, in a file beside the two that ends in `.verified`. `upgrade` asks
-  for it, and it is taken away again when a later look finds something wrong.
+  for it, and it is taken away again when a later look finds something wrong or breaks off, whatever the
+  reason was.
+- **That it was good is not that it is.** A disk that was full, or a copy that broke off, can have left
+  only a part of a backup since. So `upgrade` reads the manifest and compares the archive with it again.
 - **A restore first makes a database of its own.** Whether an archive can be read to its end is only
   known when it has been. Then the two change their names in one transaction, so there is always one
   live database and never half of one. The one that was replaced stays, because somebody may need what
@@ -116,8 +121,8 @@ migrations, the number of rows in each table, and a digest of all there is about
   migrations that the backup does not have, somebody may be going back because of one of them, so what
   comes next is for them to say.
 - **Old backups are deleted only after a new one has worked**, and only files with the names this
-  gives them. The newest that was verified stays, however old it is, or the newest before the new one
-  when none ever was. Nobody knows yet whether the new one is any good.
+  gives them. The newest that was verified and is still whole stays, however old it is, or the newest
+  before the new one when there is none like that. Nobody knows yet whether the new one is any good.
 
 ## Upgrades
 

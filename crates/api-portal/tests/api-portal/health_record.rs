@@ -5,12 +5,16 @@ use openrunic_api_core::testing::Demo;
 use openrunic_api_portal::{
     health_record::{
         AllergyAnswer, AllergySeverity, DocumentAnswer, HealthRecordAnswer, ImmunisationAnswer,
-        MedicationAnswer, ProblemAnswer, ProblemStatus, RangeState, ResultAnswer,
+        MedicationAnswer, MedicationStatus, ProblemAnswer, ProblemStatus, RangeState, ResultAnswer,
     },
     path, routes,
 };
 use openrunic_database::tables::{
-    clinical::{AllergyIntolerance, Condition, Immunization, MedicationStatement, Observation},
+    clinical::{
+        AllergyIntolerance, Condition, Immunization, MedicationRequest, MedicationStatement,
+        Observation,
+    },
+    practice::User,
     registration::Document,
 };
 use openrunic_schema::Instant;
@@ -74,6 +78,7 @@ async fn the_record_has_the_facts_and_no_explanation_that_nobody_has_written() {
                 code: text("J45.909"),
                 recorded_on: at(recorded),
                 status: ProblemStatus::Remission,
+                is_confirmed: true,
             }],
             medications: vec![MedicationAnswer {
                 id: medicine.id,
@@ -84,11 +89,14 @@ async fn the_record_has_the_facts_and_no_explanation_that_nobody_has_written() {
                 instruction: Some(text("Take one tablet daily.")),
                 prescribed_by: None,
                 started_on: at("2026-01-02T00:00:00Z"),
+                status: MedicationStatus::Active,
+                ends_on: None,
             }],
             allergies: vec![AllergyAnswer {
                 id: allergy.id,
                 plain: None,
                 substance: text("Penicillin V"),
+                is_current: true,
                 reaction: Some(text("Rash")),
                 severity: Some(AllergySeverity::Moderate),
                 recorded_on: at(recorded),
@@ -199,6 +207,144 @@ async fn what_is_not_true_is_not_shown() {
     assert_eq!(results.await, ["CORRECTED", "FINAL"]);
 }
 
+/// Somebody who reads the directions of a medicine takes it. So the record says of each whether they are to.
+#[tokio::test]
+async fn a_medicine_that_is_over_is_not_told_like_one_that_is_still_to_be_taken() {
+    let demo = Demo::new(routes()).await.unwrap();
+    let (id, own) = patient(&demo).await;
+    let day = |days: i64| moment(SignedDuration::from_hours(24 * days)).day();
+    // Where the day ends last, yesterday can still go on.
+    let (over, today, later) = (day(-2), day(0), day(2));
+    for (status, last, expected, says_when) in [
+        ("ACTIVE", None, "active", true),
+        // They still take it on the last day itself.
+        ("ACTIVE", Some(today), "active", true),
+        ("ACTIVE", Some(later), "active", true),
+        ("ACTIVE", Some(over), "finished", true),
+        ("COMPLETED", None, "finished", true),
+        ("STOPPED", Some(today), "stopped", true),
+        ("STOPPED", Some(over), "stopped", true),
+        // It would read as if they were to take it until then.
+        ("COMPLETED", Some(later), "finished", false),
+        ("STOPPED", Some(later), "stopped", false),
+        ("ON_HOLD", Some(later), "on-hold", true),
+        ("UNKNOWN", Some(later), "unknown", true),
+        ("UNKNOWN", Some(over), "finished", true),
+    ] {
+        let row = json!({ "display": "Warfarin", "status": status, "effectiveEnd": last });
+        let row: MedicationStatement = add(&demo, id, row).await;
+        let answer: Value = own.get(path::HEALTH_RECORD).await.json().unwrap();
+        let mut told = answer["medications"].as_array().unwrap().iter();
+        let told = told.find(|told| told["id"] == json!(row.id)).unwrap();
+        let said = [&told["status"], &told["endsOn"]];
+        let last = last.filter(|_| says_when);
+        assert_eq!(said, [&json!(expected), &json!(last)], "{status} {last:?}");
+    }
+}
+
+/// A prescription changes nothing on the list of their medicines. The list alone would have them leave out what they were
+/// just told to take, and nobody knows here whether the prescription is over by now as well.
+#[tokio::test]
+async fn a_medicine_that_was_prescribed_again_is_a_question_for_the_practice() {
+    let demo = Demo::new(routes()).await.unwrap();
+    let (id, own) = patient(&demo).await;
+    let now = moment(SignedDuration::ZERO);
+    let at = |days: i64| Instant::from(*now + SignedDuration::from_hours(24 * days));
+    let prescriber = demo
+        .id_of::<User>("email", "a.okafor@demo.invalid")
+        .await
+        .unwrap();
+    let new = |name: &str, status: &str, signed: Instant| {
+        json!({
+            "prescriberId": prescriber, "display": name, "sig": {}, "sigText": "One tablet daily.",
+            "quantity": 28, "quantityUnit": "tablet", "status": status, "writtenAt": signed,
+            "transmittedAt": signed, "updatedAt": signed,
+        })
+    };
+    for (name, status, signed) in [
+        ("Warfarin", "TRANSMITTED", at(-10)),
+        ("Ramipril", "TRANSMITTED", at(-30)),
+        ("Digoxin", "CANCELLED", at(-10)),
+        ("Sotalol", "TRANSMITTED", at(-10)),
+    ] {
+        let _: MedicationRequest = add(&demo, id, new(name, status, signed)).await;
+    }
+    let list = |name: &str, status: &str, last: i64| {
+        json!({
+            "display": name, "status": status, "sigText": "Two tablets daily.", "updatedAt": at(-20),
+            "reportedAt": at(-60), "effectiveStart": at(-60).day(), "effectiveEnd": at(last).day(),
+        })
+    };
+    let said = |status: &str, how: &str, since: Instant, last: Option<Instant>| json!({ "status": status, "instruction": how, "startedOn": since, "endsOn": last.map(Instant::day) });
+    let older = |mut entry: Value| {
+        entry["updatedAt"] = json!(at(-30));
+        entry["reportedAt"] = json!(at(-90));
+        entry
+    };
+    let since = at(-60).day().begins();
+    let (as_listed, as_prescribed) = ("Two tablets daily.", "One tablet daily.");
+    for (row, expected) in [
+        // It counts for the entry that was changed last, and the older one is what it was.
+        (
+            list("Warfarin", "STOPPED", -20),
+            said("unknown", as_prescribed, at(-10), None),
+        ),
+        (
+            older(list("Warfarin", "COMPLETED", -40)),
+            said("finished", as_listed, since, Some(at(-40))),
+        ),
+        // The list has had the last word since that prescription.
+        (
+            list("Ramipril", "STOPPED", -20),
+            said("stopped", as_listed, since, Some(at(-20))),
+        ),
+        // That one was taken back.
+        (
+            list("Digoxin", "STOPPED", -20),
+            said("stopped", as_listed, since, Some(at(-20))),
+        ),
+        // They take it, and the list says so.
+        (
+            list("Sotalol", "ACTIVE", 20),
+            said("active", as_listed, since, Some(at(20))),
+        ),
+    ] {
+        let row: MedicationStatement = add(&demo, id, row).await;
+        let answer: Value = own.get(path::HEALTH_RECORD).await.json().unwrap();
+        let told = answer["medications"].as_array().unwrap();
+        let told = told
+            .iter()
+            .find(|told| told["id"] == json!(row.id))
+            .unwrap();
+        for name in ["status", "instruction", "startedOn", "endsOn"] {
+            assert_eq!(
+                told[name], expected[name],
+                "{name} of {}: {told}",
+                row.display
+            );
+        }
+    }
+}
+
+/// Nobody should read at home, before anybody has talked to them, that they have what a clinician only wants to rule out.
+#[tokio::test]
+async fn a_suspicion_says_that_it_is_one() {
+    let demo = Demo::new(routes()).await.unwrap();
+    let (id, own) = patient(&demo).await;
+    for (certainty, expected) in [
+        ("CONFIRMED", true),
+        ("DIFFERENTIAL", false),
+        ("PROVISIONAL", false),
+        ("UNCONFIRMED", false),
+    ] {
+        let row = json!({ "code": "C50.9", "display": certainty, "verificationStatus": certainty });
+        add::<Condition>(&demo, id, row).await;
+        let answer: HealthRecordAnswer = own.get(path::HEALTH_RECORD).await.json().unwrap();
+        let told = answer.problems.iter().find(|told| told.term == certainty);
+        assert_eq!(told.unwrap().is_confirmed, expected, "{certainty}");
+    }
+}
+
 /// Somebody who reads that they are over a problem which they still have may stop looking after it.
 #[tokio::test]
 async fn whether_a_problem_is_over_and_how_bad_a_reaction_was_are_told_as_they_are() {
@@ -233,6 +379,26 @@ async fn whether_a_problem_is_over_and_how_bad_a_reaction_was_are_told_as_they_a
             assert_eq!(row[told], json!(written));
         }
     }
+}
+
+#[tokio::test]
+async fn an_allergy_says_whether_it_is_over() {
+    let demo = Demo::new(routes()).await.unwrap();
+    let (id, own) = patient(&demo).await;
+    let states = [("ACTIVE", true), ("INACTIVE", false), ("RESOLVED", false)];
+    for (state, _) in states {
+        let row = json!({ "substanceDisplay": state, "clinicalStatus": state });
+        add::<AllergyIntolerance>(&demo, id, row).await;
+    }
+    let answer: HealthRecordAnswer = own.get(path::HEALTH_RECORD).await.json().unwrap();
+    let told = |name: &str| {
+        let mut rows = answer.allergies.iter();
+        rows.find(|row| row.substance == name).unwrap().is_current
+    };
+    assert_eq!(
+        states.map(|(state, _)| told(state)),
+        states.map(|(_, is_current)| is_current)
+    );
 }
 
 #[tokio::test]

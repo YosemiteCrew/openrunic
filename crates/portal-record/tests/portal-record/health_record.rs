@@ -21,6 +21,7 @@ fn record() -> Value {
                 "plain": "Underactive thyroid",
                 "recordedOn": "2023-11-04T00:00:00Z",
                 "status": "active",
+                "isConfirmed": true,
             },
             {
                 "id": id(2),
@@ -29,6 +30,7 @@ fn record() -> Value {
                 "plain": "Low iron, which can leave you tired",
                 "recordedOn": "2022-01-27T00:00:00Z",
                 "status": "resolved",
+                "isConfirmed": true,
             },
         ],
         "medications": [
@@ -41,6 +43,8 @@ fn record() -> Value {
                 "instruction": "Take one tablet each morning, before food.",
                 "prescribedBy": "Dr. Okafor",
                 "startedOn": "2023-11-08T00:00:00Z",
+                "status": "active",
+                "endsOn": null,
             },
             {
                 "id": id(4),
@@ -51,12 +55,15 @@ fn record() -> Value {
                 "instruction": "Take one tablet each evening.",
                 "prescribedBy": "Exampla Testperson",
                 "startedOn": "2024-05-19T00:00:00Z",
+                "status": "active",
+                "endsOn": null,
             },
         ],
         "allergies": [
             {
                 "id": id(5),
                 "substance": "Penicillin",
+                "isCurrent": true,
                 "plain": "A common antibiotic",
                 "reaction": "Rash and swelling",
                 "severity": "severe",
@@ -65,6 +72,7 @@ fn record() -> Value {
             {
                 "id": id(6),
                 "substance": "Pollen",
+                "isCurrent": true,
                 "plain": "Grass and tree pollen in spring and summer",
                 "reaction": "Sneezing and itchy eyes",
                 "severity": "mild",
@@ -274,13 +282,59 @@ async fn a_medicine_says_how_to_take_it_who_prescribed_it_and_since_when() {
     );
 }
 
+/// Somebody who reads only how to take it takes it. So that is left out when it is over.
+#[tokio::test]
+async fn a_medicine_says_whether_it_is_still_to_be_taken() {
+    for (status, english, spanish, is_told_how) in [
+        ("active", "To be taken", "En uso", true),
+        ("finished", "Finished", "Terminado", false),
+        ("stopped", "Stopped", "Suspendido", false),
+        ("on-hold", "Paused", "En pausa", false),
+        (
+            "unknown",
+            "Ask your practice whether to take it",
+            "Pregunte en su consulta si debe tomarlo",
+            true,
+        ),
+    ] {
+        // The last day of one that they are still told how to take is to come.
+        let year = if is_told_how { 2027 } else { 2026 };
+        let last = format!("{year}-03-04");
+        let medicine = json!({ "status": status, "plain": null, "endsOn": last });
+        let mut patient = with_record(&first("medications", medicine)).await;
+        patient.sees(&format!("Levothyroxine 75 micrograms {english} "));
+        patient.sees(&format!("November 8, 2023 Last day: March 4, {year}"));
+        let how = "Take one tablet each morning, before food.";
+        assert_eq!(patient.text().contains(how), is_told_how, "{status}");
+        patient.reads("es");
+        patient.reload().await;
+        patient.sees(&format!("Levothyroxine 75 micrograms {spanish} "));
+        patient.sees(&format!("Último día: 4 de marzo de {year}"));
+    }
+    let patient = with_record(&record()).await;
+    patient.does_not_see("Last day");
+}
+
+#[tokio::test]
+async fn what_is_only_suspected_says_so() {
+    let mut patient = with_record(&first("problems", json!({ "isConfirmed": false }))).await;
+    patient.sees(
+        "Hypothyroidism, E03.9 Underactive thyroid Active Suspected, not confirmed Recorded on",
+    );
+    patient.reads("es");
+    patient.reload().await;
+    patient.sees("Activo Sospecha sin confirmar");
+    let patient = with_record(&record()).await;
+    patient.does_not_see("not confirmed");
+}
+
 #[tokio::test]
 async fn what_nobody_has_recorded_is_left_out() {
     let nothing = json!({
         "strength": null, "unit": null, "instruction": null, "prescribedBy": null, "plain": null,
     });
     let patient = with_record(&first("medications", nothing)).await;
-    patient.sees("Levothyroxine Started November 8, 2023");
+    patient.sees("Levothyroxine To be taken Started November 8, 2023");
     patient.does_not_see("Prescribed by");
 
     let nothing = json!({ "plain": null, "reaction": null, "severity": null });
@@ -300,6 +354,18 @@ async fn how_severe_an_allergy_is_and_what_it_does_is_said_in_words() {
         patient.sees(&format!("Penicillin A common antibiotic {words}"));
         patient.sees("What happened: Rash and swelling");
     }
+}
+
+/// The list is called "What to avoid", and nobody has to avoid it for ever.
+#[tokio::test]
+async fn an_allergy_that_is_over_says_so() {
+    let patient = with_record(&first("allergies", json!({}))).await;
+    patient.does_not_see("No longer an allergy");
+    let mut patient = with_record(&first("allergies", json!({ "isCurrent": false }))).await;
+    patient.sees("Penicillin A common antibiotic No longer an allergy Severe");
+    patient.reads("es");
+    patient.reload().await;
+    patient.sees("Penicillin A common antibiotic Ya no es una alergia Grave");
 }
 
 #[tokio::test]
@@ -486,7 +552,7 @@ async fn testina_reads_everything_that_is_written_down_about_her_and_nothing_els
         (
             "The medicines on your record",
             7,
-            "Levothyroxine 75 microgram tablet Take one tablet each morning, before food. \
+            "Levothyroxine 75 microgram tablet To be taken Take one tablet each morning, before food. \
              Started November 8, 2023",
         ),
         (

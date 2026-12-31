@@ -449,6 +449,14 @@ html {
   gap: var(--space-2) var(--space-4);
 }
 
+/* What stands beside a name stays together, also when it is more than one thing. */
+.portal-record__beside {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+
 .portal-record__meta {
   margin: 0;
   font-size: var(--text-small);

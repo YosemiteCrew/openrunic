@@ -7,7 +7,7 @@
 use maud::{Html, ToHtml, html};
 use openrunic_api_portal::health_record::{
     AllergyAnswer, AllergySeverity, DocumentAnswer, HealthRecordAnswer, ImmunisationAnswer,
-    MedicationAnswer, ProblemAnswer, ProblemStatus, RangeState, ResultAnswer,
+    MedicationAnswer, MedicationStatus, ProblemAnswer, ProblemStatus, RangeState, ResultAnswer,
 };
 use openrunic_api_portal::path;
 use openrunic_app_core::{Answer, Asked, Page, Visit, format};
@@ -232,7 +232,16 @@ fn condition(t: Language, problem: &ProblemAnswer) -> Html {
     html! {
         (head(
             term(&problem.term, Some(&problem.code), problem.plain.as_deref()),
-            Some(Badge { label: status, ..Badge::default() }.to_html()),
+            Some(html! {
+                (Badge { label: status, ..Badge::default() })
+                @if !problem.is_confirmed {
+                    " "
+                    (Badge {
+                        label: say!(t, "portal.healthRecord.problems.notConfirmed"),
+                        ..Badge::default()
+                    })
+                }
+            }),
         ))
         p class="portal-record__meta" {
             (say!(t, "portal.healthRecord.problems.recordedOn", date = day(t, problem.recorded_on)))
@@ -240,7 +249,8 @@ fn condition(t: Language, problem: &ProblemAnswer) -> Html {
     }
 }
 
-/// A medicine. A strength without its unit, or a unit without a strength, is no dose, so neither is shown.
+/// A medicine, and whether it is still to be taken. How to take it is only said of one that is, because somebody will do
+/// what stands there. A strength without its unit, or a unit without a strength, is no dose, so neither is shown.
 fn medicine(t: Language, medication: &MedicationAnswer) -> Html {
     let strength = medication.strength.zip(medication.unit.as_deref());
     let started = day(t, medication.started_on);
@@ -257,18 +267,53 @@ fn medicine(t: Language, medication: &MedicationAnswer) -> Html {
             date = started
         ),
     };
+    let (status, tone) = match medication.status {
+        MedicationStatus::Active => (
+            say!(t, "portal.healthRecord.medications.status.active"),
+            BadgeTone::Success,
+        ),
+        MedicationStatus::Finished => (
+            say!(t, "portal.healthRecord.medications.status.finished"),
+            BadgeTone::Neutral,
+        ),
+        MedicationStatus::Stopped => (
+            say!(t, "portal.healthRecord.medications.status.stopped"),
+            BadgeTone::Danger,
+        ),
+        MedicationStatus::OnHold => (
+            say!(t, "portal.healthRecord.medications.status.onHold"),
+            BadgeTone::Neutral,
+        ),
+        MedicationStatus::Unknown => (
+            say!(t, "portal.healthRecord.medications.status.unknown"),
+            BadgeTone::Danger,
+        ),
+    };
+    let is_over = matches!(
+        medication.status,
+        MedicationStatus::Finished | MedicationStatus::Stopped | MedicationStatus::OnHold
+    );
     html! {
         (head(
             term(&medication.name, None, medication.plain.as_deref()),
-            strength.map(|(strength, unit)| reading(t, strength, None, unit)),
+            Some(html! {
+                @if let Some((strength, unit)) = strength { (reading(t, strength, None, unit)) " " }
+                (Badge { label: status, tone, ..Badge::default() })
+            }),
         ))
-        @if let Some(instruction) = &medication.instruction {
+        @if let (Some(instruction), false) = (&medication.instruction, is_over) {
             p class="or-body" { (instruction) }
         }
         p class="portal-record__meta" { (since) }
+        @if let Some(last) = medication.ends_on {
+            p class="portal-record__meta" {
+                (say!(t, "portal.healthRecord.medications.endsOn", date = day(t, last.begins())))
+            }
+        }
     }
 }
 
+/// An allergy, and that it is over when it is. This stands under "What to avoid", so one without that would still be avoided.
 fn to_avoid(t: Language, allergy: &AllergyAnswer) -> Html {
     let severity = allergy.severity.map(|severity| match severity {
         AllergySeverity::Mild => (
@@ -287,7 +332,13 @@ fn to_avoid(t: Language, allergy: &AllergyAnswer) -> Html {
     html! {
         (head(
             term(&allergy.substance, None, allergy.plain.as_deref()),
-            severity.map(|(tone, label)| Badge { label, tone, ..Badge::default() }.to_html()),
+            Some(html! {
+                @if !allergy.is_current {
+                    (Badge { label: say!(t, "portal.healthRecord.allergies.over"), ..Badge::default() })
+                    " "
+                }
+                @if let Some((tone, label)) = severity { (Badge { label, tone, ..Badge::default() }) }
+            }),
         ))
         @if let Some(reaction) = &allergy.reaction {
             p class="or-body" {
@@ -371,7 +422,7 @@ fn head(term: Html, beside: Option<Html>) -> Html {
     html! {
         div class="portal-record__head" {
             (term)
-            @if let Some(beside) = beside { " " (beside) }
+            @if let Some(beside) = beside { " " span class="portal-record__beside" { (beside) } }
         }
     }
 }

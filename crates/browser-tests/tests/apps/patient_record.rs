@@ -148,6 +148,7 @@ fn health_record() -> Value {
                 "plain": "Underactive thyroid",
                 "recordedOn": "2023-11-04T00:00:00.000Z",
                 "status": "active",
+                "isConfirmed": true,
             },
             {
                 "id": id(2),
@@ -156,6 +157,7 @@ fn health_record() -> Value {
                 "plain": "High blood pressure with no single known cause",
                 "recordedOn": "2024-05-19T00:00:00.000Z",
                 "status": "active",
+                "isConfirmed": false,
             },
             {
                 "id": id(3),
@@ -164,6 +166,7 @@ fn health_record() -> Value {
                 "plain": "Low iron, which can leave you tired",
                 "recordedOn": "2022-01-27T00:00:00.000Z",
                 "status": "resolved",
+                "isConfirmed": true,
             },
         ],
         "medications": [
@@ -176,6 +179,8 @@ fn health_record() -> Value {
                 "instruction": "Take one tablet each morning, before food.",
                 "prescribedBy": "Dr. Okafor",
                 "startedOn": "2023-11-08T00:00:00.000Z",
+                "status": "active",
+                "endsOn": null,
             },
             {
                 "id": id(12),
@@ -186,12 +191,15 @@ fn health_record() -> Value {
                 "instruction": "Take one tablet each evening.",
                 "prescribedBy": "Exampla Testperson",
                 "startedOn": "2024-05-19T00:00:00.000Z",
+                "status": "stopped",
+                "endsOn": "2026-03-04",
             },
         ],
         "allergies": [
             {
                 "id": id(21),
                 "substance": "Penicillin",
+                "isCurrent": true,
                 "plain": "A common antibiotic",
                 "reaction": "Rash and swelling",
                 "severity": "severe",
@@ -200,6 +208,7 @@ fn health_record() -> Value {
             {
                 "id": id(22),
                 "substance": "Pollen",
+                "isCurrent": false,
                 "plain": "Grass and tree pollen in spring and summer",
                 "reaction": "Sneezing and itchy eyes",
                 "severity": "mild",

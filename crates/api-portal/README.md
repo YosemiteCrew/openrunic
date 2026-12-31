@@ -37,6 +37,15 @@ An app uses the types and the addresses, and nothing else: what the server answe
 - **What is not true is not shown.** A diagnosis that was ruled out, a medicine that nobody took, a
   vaccine that was not given and whatever was entered in error look like facts to somebody who reads
   them alone.
+- **What was prescribed again is not said to be over.** A prescription changes nothing on the list of what somebody takes. So
+  that list can have a medicine as stopped that they were told to take again last week. Such a one is `unknown`, with the
+  directions and the day of the prescription. It is not `active`, because nobody writes down either when a prescription is
+  over.
+- **What is not so any more says that.** A medicine has its `status` and its last day, because its directions alone read as
+  if it were still to be taken. The list of a practice often calls a course active that is long over, so one whose last day
+  is over is finished here. It is over when that day has ended everywhere, because the evening of it is still to come in
+  America when it has ended in UTC. A diagnosis that is only suspected has `isConfirmed` as `false`, and an allergy that is over
+  `isCurrent`.
 - **The record has no judgement in it.** How dangerous an allergy may become and what a clinician noted
   beside a diagnosis are for a conversation. Where a value is in relation to what the laboratory expects
   is said, and what that means is not.
@@ -52,8 +61,9 @@ An app uses the types and the addresses, and nothing else: what the server answe
 - **A reply waits in the inbox of the practice.** Nobody goes through every conversation to see whether there is
   something new in it. So the reply and a task are written in one step: for whoever of the staff wrote last in the
   conversation, or for the team when there is nobody who still works here and has a lasting reason to open the chart.
-  An emergency is none. As long as one is open there is no second one for the same conversation, unless it waits with
-  somebody who has left or has no such reason.
+  An emergency is none, and neither is a visit at a site where the practice has not put them down, with a role or as their
+  own. Whoever has a role in the whole practice and no site of their own is down for every one. As long as one is open there
+  is no second one for the same conversation, unless it waits with somebody who has left or has no such reason.
 - **`requestsSupported` and its like are always `false`.** They say that this cannot be done here, so that an
   app does not offer it.
 - **`editable` says that a patient can go on with a form.** It was drawn up for the portal, somebody has begun

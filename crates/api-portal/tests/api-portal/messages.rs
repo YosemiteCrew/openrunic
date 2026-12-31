@@ -13,7 +13,7 @@ use openrunic_database::{
         inbox::{
             Message, MessageSenderType, MessageThread, Task, TaskAssigneeType, TaskStatus, TaskType,
         },
-        practice::User,
+        practice::{Facility, Role, RoleAssignment, User, UserFacility},
         records::BreakGlassGrant,
     },
 };
@@ -328,6 +328,65 @@ async fn an_answer_is_for_the_team_when_whoever_wrote_last_has_no_lasting_reason
     about.retain(|item| item.subject_id == Some(old.id));
     assert_eq!((about.len(), &about[0]), (2, &forgotten));
     assert_eq!(about[1].assignee_user_id, Some(doctor));
+}
+
+/// Whoever helped out from the other site cannot open the chart of somebody who was never there. The item would wait for them,
+/// and nobody who can read the message would hear of it. Whoever is added on the Users page is put down with a role at a
+/// site, and only the first administrator has a site of their own.
+#[tokio::test]
+async fn an_answer_is_for_the_team_when_whoever_wrote_last_works_somewhere_else() {
+    let demo = Demo::new(routes()).await.unwrap();
+    let (id, own) = patient(&demo).await;
+    let annex = demo.id_of::<Facility>("code", "RIV").await.unwrap();
+    let role = demo.rows::<Role>(&Filter::default()).await.unwrap()[0].id;
+    let elsewhere = json!({ "name": "Faraway annex", "code": "FAR", "timezone": "Etc/UTC" });
+    let elsewhere = demo.insert::<Facility>(&elsewhere).await.unwrap().id;
+    let at_the_annex = json!({ "facilityId": annex });
+    book(&demo, id, SignedDuration::from_hours(-24), at_the_annex).await;
+
+    let reply = json!({ "body": "It hurts again." });
+    let (team, theirs) = (TaskAssigneeType::Team, TaskAssigneeType::User);
+    // Where they have a site of their own, and what their role is narrowed to.
+    for (number, (site, narrowed, whose)) in [
+        (Some(elsewhere), None, team),
+        (Some(annex), None, theirs),
+        (None, Some(Some(elsewhere)), team),
+        (None, Some(Some(annex)), theirs),
+        (Some(elsewhere), Some(Some(annex)), theirs),
+        // A role in the whole practice is one at every site for whoever has no site of their own.
+        (None, Some(None), theirs),
+        (Some(elsewhere), Some(None), team),
+        // Nobody knows where they work.
+        (None, None, team),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let email = format!("nurse-{number}@demo.invalid");
+        let nurse = json!({
+            "email": email, "givenName": "Sampla", "familyName": "Placeholder", "status": "ACTIVE",
+        });
+        let nurse = demo.insert::<User>(&nurse).await.unwrap().id;
+        if let Some(site) = site {
+            let works_at = json!({ "userId": nurse, "facilityId": site });
+            demo.insert::<UserFacility>(&works_at).await.unwrap();
+        }
+        if let Some(site) = narrowed {
+            let given = json!({ "userId": nurse, "roleId": role, "facilityId": site });
+            demo.insert::<RoleAssignment>(&given).await.unwrap();
+        }
+
+        let thread = thread(&demo, id, "PATIENT", 5).await;
+        said_by(&demo, &thread, &email, 5).await;
+        let sent = own.post(&path::replies(thread.id), &reply).await;
+        assert_eq!(sent.status, 201, "{sent}");
+        let item = items(&demo, id).await.pop().unwrap();
+        assert_eq!(
+            (item.subject_id, item.assignee_type),
+            (Some(thread.id), whose),
+            "{number}"
+        );
+    }
 }
 
 /// A program can make an item that names another patient than the conversation. Nobody gets to the words with it, and the

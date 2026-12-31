@@ -22,6 +22,11 @@ about it. A strength without a unit, or a unit without a strength, is no dose, s
 `number`. Half of a number on the next line is another number too, so it is in an element of its own that does not break.
 The unit beside it may: it is as long as somebody has typed it.
 
+**How to take a medicine is only said while it is to be taken.** Somebody who has stopped it, or whose course is over, would
+otherwise read what to take each morning. The page says since when it is over, unless the last day that was planned is still
+to come. What the practice has not said is a question for them, and so is a medicine that it has prescribed again after it
+was over.
+
 **What nobody has written down is left out, and a part with nothing in it says so.** A guess about a diagnosis is worse
 than the word alone, and a part that is missing looks as if it had not come.
 

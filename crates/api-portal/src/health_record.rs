@@ -5,14 +5,16 @@
 
 use std::{borrow::Cow, cmp::Ordering};
 
-use openrunic_api_core::{About, Caller, Json, Method, Permission, Problem, Route, needs};
+use openrunic_api_core::{
+    About, Caller, Json, Method, Permission, Problem, Route, needs, screening,
+};
 use openrunic_database::{
     Filter, Order,
     tables::{
         clinical::{
-            AllergyIntolerance, Condition, ConditionClinicalStatus, ConditionVerificationStatus,
-            Immunization, ImmunizationStatus, MedicationStatement, MedicationStatementStatus,
-            Observation, ReactionSeverity,
+            AllergyClinicalStatus, AllergyIntolerance, Condition, ConditionClinicalStatus,
+            ConditionVerificationStatus, Immunization, ImmunizationStatus, MedicationRequest,
+            MedicationStatement, MedicationStatementStatus, Observation, ReactionSeverity,
         },
         orders::AbnormalFlag,
         registration::Document,
@@ -59,6 +61,8 @@ pub struct ProblemAnswer {
     pub recorded_on: Instant,
     /// Whether they still have it.
     pub status: ProblemStatus,
+    /// Whether it is certain that they have it, or had it. What is only suspected stands on the record as well.
+    pub is_confirmed: bool,
 }
 
 /// Whether somebody still has a problem.
@@ -106,12 +110,33 @@ pub struct MedicationAnswer {
     pub strength: Option<f64>,
     /// What the strength is measured in.
     pub unit: Option<String>,
-    /// How to take it.
+    /// How to take it. When it was prescribed again, it is what the latest prescription says.
     pub instruction: Option<String>,
     /// Who has prescribed it. The record does not say.
     pub prescribed_by: Option<String>,
-    /// Since when, or when the practice was told of it.
+    /// Since when, or when the practice was told of it. When it was prescribed again, it is when.
     pub started_on: Instant,
+    /// Whether they are to take it now.
+    pub status: MedicationStatus,
+    /// The last day on which they are to take it, when one was set. Of a medicine that has ended before that day it is not
+    /// said.
+    pub ends_on: Option<Day>,
+}
+
+/// Whether somebody is to take a medicine now.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MedicationStatus {
+    /// They are.
+    Active,
+    /// They have taken all of it, or the last day is over.
+    Finished,
+    /// Somebody has stopped it.
+    Stopped,
+    /// Not for the time being.
+    OnHold,
+    /// The record does not say. It has them stop, or it says that it is over, and the practice has prescribed it again since.
+    Unknown,
 }
 
 /// Something the patient is allergic to.
@@ -124,6 +149,8 @@ pub struct AllergyAnswer {
     pub plain: Option<String>,
     /// What they are allergic to.
     pub substance: String,
+    /// Whether they still are. One that is over stays on the record.
+    pub is_current: bool,
     /// What happens then.
     pub reaction: Option<String>,
     /// How bad it was.
@@ -251,7 +278,7 @@ pub(crate) fn route() -> Route {
 /// medicine that nobody took, and a vaccine that was not given. There is no word here that says so, and a
 /// patient would read it as something they have.
 async fn read(caller: &mut Caller) -> Result<Json<HealthRecordAnswer>, Problem> {
-    signed_in(caller).await?;
+    let patient = signed_in(caller).await?.id;
     let any = Filter::default;
 
     let untrue = [
@@ -285,9 +312,17 @@ async fn read(caller: &mut Caller) -> Result<Json<HealthRecordAnswer>, Problem> 
         .all(&measured, &[Order::Falling("effectiveAt")])
         .await?;
 
+    let now = caller.now();
+    let mut prescribed = screening::beside_what_they_take(&mut caller.unseen(), patient).await?;
+    let medicine = |row| {
+        let again = prescribed
+            .iter()
+            .position(|one| screening::is_about(&row, one));
+        medicine(row, again.map(|place| prescribed.remove(place)), now)
+    };
     Ok(Json(HealthRecordAnswer {
         problems: problems.into_iter().map(ProblemAnswer::from).collect(),
-        medications: medicines.into_iter().map(MedicationAnswer::from).collect(),
+        medications: medicines.into_iter().map(medicine).collect(),
         allergies: allergies.into_iter().map(AllergyAnswer::from).collect(),
         immunisations: vaccines.into_iter().map(ImmunisationAnswer::from).collect(),
         documents: documents.into_iter().map(DocumentAnswer::from).collect(),
@@ -304,22 +339,61 @@ impl From<Condition> for ProblemAnswer {
             code: row.code,
             recorded_on: row.recorded_at,
             status: row.clinical_status.into(),
+            is_confirmed: row.verification_status == ConditionVerificationStatus::Confirmed,
         }
     }
 }
 
-impl From<MedicationStatement> for MedicationAnswer {
-    fn from(row: MedicationStatement) -> Self {
-        Self {
-            id: row.id,
-            plain: None,
-            name: row.display,
-            strength: None,
-            unit: None,
-            instruction: row.sig_text,
-            prescribed_by: None,
-            started_on: row.effective_start.map_or(row.reported_at, Day::begins),
+/// A medicine as the patient is shown it. Many a list says of a course that is over that they take it, because nobody has
+/// written down that it was. And it can say so of one that the practice has prescribed `again` since: nobody knows then
+/// whether the list is out of date or the prescription is over as well, so they are to ask.
+fn medicine(
+    row: MedicationStatement,
+    again: Option<MedicationRequest>,
+    now: Instant,
+) -> MedicationAnswer {
+    use MedicationStatementStatus::{
+        Active, Completed, EnteredInError, Intended, NotTaken, OnHold, Stopped, Unknown,
+    };
+    let status = match row.status {
+        Active | Unknown if row.effective_end.is_some_and(|last| last.is_over(now)) => {
+            MedicationStatus::Finished
         }
+        Active => MedicationStatus::Active,
+        Completed => MedicationStatus::Finished,
+        Stopped => MedicationStatus::Stopped,
+        OnHold => MedicationStatus::OnHold,
+        // Those that are not true are not asked for.
+        Unknown | EnteredInError | Intended | NotTaken => MedicationStatus::Unknown,
+    };
+    let has_ended = matches!(
+        status,
+        MedicationStatus::Finished | MedicationStatus::Stopped
+    );
+    let listed = MedicationAnswer {
+        id: row.id,
+        plain: None,
+        name: row.display,
+        strength: None,
+        unit: None,
+        instruction: row.sig_text,
+        prescribed_by: None,
+        started_on: row.effective_start.map_or(row.reported_at, Day::begins),
+        status,
+        // It would read as if they were to take it until then.
+        ends_on: row
+            .effective_end
+            .filter(|last| !has_ended || *last <= now.day()),
+    };
+    match again.filter(|_| status != MedicationStatus::Active) {
+        Some(again) => MedicationAnswer {
+            instruction: Some(again.sig_text),
+            started_on: again.written_at,
+            status: MedicationStatus::Unknown,
+            ends_on: None,
+            ..listed
+        },
+        None => listed,
     }
 }
 
@@ -329,6 +403,7 @@ impl From<AllergyIntolerance> for AllergyAnswer {
             id: row.id,
             plain: None,
             substance: row.substance_display,
+            is_current: row.clinical_status == AllergyClinicalStatus::Active,
             reaction: row.reaction_text,
             severity: row.severity.map(AllergySeverity::from),
             recorded_on: row.recorded_at,

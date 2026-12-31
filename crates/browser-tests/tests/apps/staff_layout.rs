@@ -11,6 +11,7 @@ pub fn tests<'a>(stage: &'a Stage<'a>) -> Vec<Test<'a>> {
         no_message_in_the_inbox_is_squeezed_by_what_stands_beside_it,
         a_screen_without_a_context_rail_gets_its_width,
         the_longer_of_two_bars_is_the_larger_number,
+        a_field_keeps_together_beside_a_higher_one,
     ]
 }
 
@@ -115,6 +116,37 @@ fn the_longer_of_two_bars_is_the_larger_number(
     if first < 24.0 || tracks.iter().any(|track| *track != first) {
         let why = format!("the bars lie in tracks of {tracks:?} pixels");
         return Err(Failure::Found(why));
+    }
+    Ok(())
+}
+
+/// A field with a hint is higher than the one beside it. What that one consists of was spread over the same height, so its
+/// box began lower than the others in the row or was larger, and the arrow of a list was not in the middle.
+fn a_field_keeps_together_beside_a_higher_one(
+    page: &mut Page<'_>,
+    stage: &Stage<'_>,
+) -> Result<(), Failure> {
+    stage.practice(page, "front-desk")?;
+    open(page, "/patients/new")?;
+    for (kind, hint) in [("input", "message"), ("select", "hint")] {
+        let [fields, boxes, hints] = ["", "__shell", &format!("__{hint}")]
+            .map(|part| selector(&format!("main .or-{kind}{part}")));
+        let mut places = Vec::new();
+        for number in 0..page.count(&fields)? {
+            let field = page.area_of(&fields.clone().at(number))?;
+            let its_box = page.area_of(&boxes.clone().at(number))?;
+            places.push(((its_box.top - field.top).round(), its_box.height.round()));
+        }
+        if places.iter().any(|place| Some(place) != places.first()) {
+            let why = format!(
+                "the boxes of the {kind} fields begin so far below their tops and are so high: {places:?}"
+            );
+            return Err(Failure::Found(why));
+        }
+        if page.count(&hints)? == 0 {
+            let why = format!("no {kind} here has a hint now, so this says nothing any more");
+            return Err(Failure::Found(why));
+        }
     }
     Ok(())
 }

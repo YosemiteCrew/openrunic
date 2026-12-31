@@ -18,7 +18,7 @@ words of the page and the steps up to there.
 | Suite            | Where                                  | What                                                                                                |
 | ---------------- | -------------------------------------- | --------------------------------------------------------------------------------------------------- |
 | `clinical-day`   | desk, tablet, phone                    | A scene for each act, from booking to the audit trail, with the axe rules.                          |
-| `layout`         | desk, tablet, phone                    | The rail beside a screen, the rows of the inbox, and bars to compare.                               |
+| `layout`         | desk, tablet, phone                    | The rail beside a screen, the rows of the inbox, bars to compare, and fields of a different height. |
 | `staff`          | desk, tablet, phone                    | Signing in on the page, the assistant beside a chart, two people at one entry, and what Enter adds. |
 | `portal`         | 1280 by 720                            | Being signed in and out, dictation, and reading an answer aloud.                                    |
 | `portal-answer`  | phone, and a desk at 200 %             | An answer of the assistant arrives inside the window.                                               |

@@ -10,6 +10,8 @@
   /* 6px and the 5px message gap are the design system's field rhythm, sitting between
      --space-1 and --space-2. */
   gap: 6px;
+  /* Beside a higher field, such as one with a hint, its parts stay together at the top. */
+  align-content: start;
   font-family: var(--font-text);
 }
 

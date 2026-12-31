@@ -360,31 +360,56 @@ fn nothing_is_done_after_git_has_failed() {
     }
 }
 
-/// Git that says what it was started with and where it would go, and then the token itself.
-const TELLS: &str = r#"PATH=${PATH#*:}
+/// Git, which takes the part of it that speaks to GitHub from here when it pushes.
+const PUSHES: &str = r#"PATH=${PATH#"$here/programs:"}
 case "$*" in
 *push*)
-  echo "$*" >> "$here/asked"
-  git ls-remote --get-url https://github.com/YosemiteCrew/openrunic.git >> "$here/asked"
-  echo "fatal: '$GIT_CONFIG_KEY_0' with $GH_TOKEN" >&2
-  exit 128 ;;
-*) exec git "$@" ;;
-esac"#;
+  echo "git $*" >> "$here/asked"
+  export GIT_EXEC_PATH="$here/programs" ;;
+esac
+exec git "$@""#;
+
+/// That part. It writes down what it was started with and who Git says that it is, as it would for GitHub, and fails.
+const SPEAKS: &str = r#"echo "${0##*/} $*" >> "$here/asked"
+unset GIT_EXEC_PATH
+git=$(PATH=${PATH#"$here/programs:"}; command -v git)
+printf 'protocol=https\nhost=github.com\n\n' | PATH="$here/programs:$PATH" "$git" credential fill >> "$here/asked"
+echo "fatal: refused with $GH_TOKEN" >&2
+exit 128"#;
+
+/// `gh` as Git asks it for the name and the password.
+const KNOWS: &str = r#"[ "$*" = 'auth git-credential get' ]
+printf 'username=x-access-token\npassword=%s\n' "$GH_TOKEN""#;
+
+/// A checkout with somebody in its settings who remembers passwords, and whom nobody may ask.
+fn with_somebody_who_remembers() -> Runner {
+    let runner = checkout();
+    let remembers = "!f() { echo username=somebody; echo password=else; }; f";
+    let settings = ["-C", "traffic-data", "config", "credential.helper"];
+    runner.does("git", &[&settings[..], &[remembers]].concat());
+    runner
+}
 
 #[test]
 fn the_token_goes_to_github_and_nowhere_else() {
-    let runner = checkout()
-        .with_program("git", TELLS)
+    let runner = with_somebody_who_remembers()
+        .with_program("git", PUSHES)
+        .with_program("git-remote-https", SPEAKS)
+        .with_program("gh", KNOWS)
         .with("settings", "")
         .with("work/traffic-data/README.md", "# Traffic history\n");
     let ran = keep(&runner);
-    let why = "git push failed: \
-               fatal: 'url.https://x-access-token:***@github.com/.insteadOf' with ***";
-    assert_eq!(ran, could_not_run(why));
     let (_, token) = TOKEN;
+    assert_eq!((ran.code, ran.err.as_str()), (Some(2), ""));
+    // What Git adds to that is not the same in every version.
+    let why = "::error::traffic could not run: git push failed: fatal: refused with ***";
+    assert!(ran.out.starts_with(why), "{}", ran.out);
+    assert!(!ran.out.contains(token), "{}", ran.out);
+    let address = "https://github.com/YosemiteCrew/openrunic.git";
     let asked = format!(
-        "-C traffic-data --git-dir=.git push --quiet https://github.com/YosemiteCrew/openrunic.git HEAD:traffic-data\n\
-         https://x-access-token:{token}@github.com/YosemiteCrew/openrunic.git\n"
+        "git -C traffic-data --git-dir=.git push --quiet {address} HEAD:traffic-data\n\
+         git-remote-https {address} {address}\n\
+         protocol=https\nhost=github.com\nusername=x-access-token\npassword={token}\n"
     );
     assert_eq!(runner.read("asked"), asked);
 }

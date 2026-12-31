@@ -95,20 +95,20 @@ fn keep(folder: &str) -> Result<(), Failure> {
 
     let address = format!("https://github.com/{repository}.git");
     let pushed = program::ask(
-        // What a program is started with can be read by everybody on the same computer. So Git learns from its environment
-        // to say the token whenever it speaks to GitHub.
+        // What a program is started with can be read by everybody on the same computer, and Git starts another one with the
+        // whole address. So the token is not in there. When GitHub asks who it is, Git asks `gh`, which has the token in its
+        // environment like this program. The empty name before that is for Git to ask nobody else.
         git(&["push", "--quiet", &address, "HEAD:traffic-data"])
-            .env("GIT_CONFIG_COUNT", "1")
-            .env(
-                "GIT_CONFIG_KEY_0",
-                format!("url.https://x-access-token:{token}@github.com/.insteadOf"),
-            )
-            .env("GIT_CONFIG_VALUE_0", "https://github.com/"),
+            .env("GIT_CONFIG_COUNT", "2")
+            .env("GIT_CONFIG_KEY_0", "credential.helper")
+            .env("GIT_CONFIG_VALUE_0", "")
+            .env("GIT_CONFIG_KEY_1", "credential.https://github.com.helper")
+            .env("GIT_CONFIG_VALUE_1", "!gh auth git-credential"),
     )?;
     if pushed.is_good {
         return Ok(());
     }
-    // Git leaves a password out of the addresses it names. Everybody can read this log, so that is not relied on.
+    // Neither of them says the token when something goes wrong. Everybody can read this log, so that is not relied on.
     let why = pushed.complained.replace(&token, "***");
     let why = why.trim();
     Err(Failure::CouldNotRun(format!("git push failed: {why}")))

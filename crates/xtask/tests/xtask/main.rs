@@ -102,3 +102,5 @@ mod within;
 mod workflow_audit;
 #[cfg(test)]
 mod workflows;
+#[cfg(test)]
+mod yaml;

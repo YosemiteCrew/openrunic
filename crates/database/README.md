@@ -236,8 +236,8 @@ What an `ALTER TABLE` locks stays locked until the migration is over, and every 
 looks at the list of practices. When the block is undone, the lock goes and the variable keeps the list.
 
 Four of the older migrations did not do this, and `20261227120000_fill_in_old_rows` makes up for it. It also moves
-the orders whose report has come, because that happened to none before 0.6.0. The
-tests fail for a new one that changes rows without setting the practice.
+the orders whose report has come, because that happened to none before 0.6.0, and puts one form of the demo practice
+right. The tests fail for a new one that changes rows without setting the practice.
 
 Each migration runs in one transaction with the line that records it, so one that fails leaves
 nothing behind. The record is a table called `_prisma_migrations`, as earlier releases left it.

@@ -10,6 +10,9 @@
 -- success. Whoever upgraded such a database from 0.1.0 or 0.2.0 has these gaps: what was handed out for a
 -- prescription before counts for nothing, and a patient does not find the messages from before.
 --
+-- And one form of the demo practice had a question of a kind that no form can have, so nobody could read the answers
+-- to it. It is put right as well.
+--
 -- Where nothing is missing, this changes nothing.
 
 DO $$
@@ -128,6 +131,27 @@ BEGIN
       AND "dunningCycle" = 1
       AND "lastNoticeAt" IS NULL
       AND ("status" IN ('DRAFT', 'GENERATED') OR "deliveredAt" >= counted);
+
+    -- The form is now as the demo practice of today has it, and the answers stay as they are.
+    UPDATE "FormDefinition"
+    SET "updatedAt" = now() AT TIME ZONE 'UTC', "definition" = '{"fields": [
+        {"key": "painScore", "type": "number", "label": "Pain today (0-10)", "min": 0, "max": 10, "promote": {"graphable": true}},
+        {"key": "smokingStatus", "type": "codedValue", "label": "Tobacco use", "system": "http://snomed.info/sct", "options": [
+          {"value": "266919005", "label": "Never smoked tobacco"},
+          {"value": "77176002", "label": "Current smoker"},
+          {"value": "8517006", "label": "Former smoker"}
+        ], "promote": {"searchable": true}},
+        {"key": "exerciseMinutesPerWeek", "type": "number", "label": "Minutes of exercise per week", "promote": {"graphable": true}}
+      ]}'
+    WHERE "tenantId" = practice AND "definition" = '{"fields": [
+        {"key": "painScore", "type": "number", "label": "Pain today (0-10)", "min": 0, "max": 10},
+        {"key": "smokingStatus", "type": "code", "label": "Tobacco use", "valueSet": [
+          {"code": "266919005", "display": "Never smoked tobacco"},
+          {"code": "77176002", "display": "Current smoker"},
+          {"code": "8517006", "display": "Former smoker"}
+        ]},
+        {"key": "exerciseMinutesPerWeek", "type": "number", "label": "Minutes of exercise per week"}
+      ]}';
   END LOOP;
 
   PERFORM set_config('openrunic.tenant_id', '', true);

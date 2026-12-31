@@ -6,6 +6,7 @@ use openrunic_database::{
     Database, Migrated,
     testing::{self, APPLICATION, OWNER},
 };
+use serde_json::Value;
 use tokio::time::{sleep, timeout};
 
 use crate::support::{ask, ask_within, connect_to, forget, new_database, rights};
@@ -320,7 +321,18 @@ INSERT INTO "DiagnosticReport"
         ('{p}03', '{p}72', 'CANCELLED'), ('{p}03', '{p}73', 'ENTERED_IN_ERROR'), ('{p}04', '{p}74', 'FINAL'),
         -- There is nothing new for these, and nothing at all for the last order.
         ('{p}03', '{p}75', 'REGISTERED'), ('{p}03', '{p}76', 'PRELIMINARY'), ('{p}03', NULL, 'FINAL')
-    ) AS reports (patient, id, status)"#;
+    ) AS reports (patient, id, status);
+-- A form as the demo practice had it, and one that a practice has made out of it.
+INSERT INTO "FormDefinition" ("id", "tenantId", "key", "version", "title", "updatedAt", "definition") VALUES
+    ('{p}80', '{p}00', 'intake-vitals', 1, 'Visit intake', '2026-08-02 10:00', '{"fields": [
+        {"key": "painScore", "type": "number", "label": "Pain today (0-10)", "min": 0, "max": 10},
+        {"key": "smokingStatus", "type": "code", "label": "Tobacco use", "valueSet": [
+            {"code": "266919005", "display": "Never smoked tobacco"},
+            {"code": "77176002", "display": "Current smoker"},
+            {"code": "8517006", "display": "Former smoker"}]},
+        {"key": "exerciseMinutesPerWeek", "type": "number", "label": "Minutes of exercise per week"}]}'),
+    ('{p}81', '{p}00', 'intake-vitals', 2, 'Visit intake', '2026-08-02 10:00', '{"fields": [
+        {"key": "smokingStatus", "type": "code", "label": "Do you smoke?", "valueSet": []}]}')"#;
 
 /// What it wrote with the releases after that. These knew of the new columns and tables.
 const SINCE: &str = r#"
@@ -364,6 +376,8 @@ SELECT line FROM (
         coalesce("lastNoticeAt"::text, 'never')) FROM "Statement"
     UNION ALL SELECT concat_ws(' ', 'order', right("id"::text, 2), "status",
         CASE WHEN "updatedAt" > '2026-08-03' THEN 'just now' END) FROM "ServiceRequest"
+    UNION ALL SELECT concat_ws(' ', 'form', right("id"::text, 2), "definition" #>> '{fields,1,type}',
+        CASE WHEN "updatedAt" > '2026-08-03' THEN 'just now' END) FROM "FormDefinition"
 ) AS lines ORDER BY line COLLATE "C""#;
 
 #[tokio::test]
@@ -413,6 +427,8 @@ async fn old_rows_are_brought_to_where_the_ones_of_today_are() {
     for (practice, start) in &practices {
         let gaps = ask_within(&client, *practice, FILLED_IN).await.unwrap();
         let expected = [
+            "form 80 code",
+            "form 81",
             "message 40 nobody",
             "message 41 nobody",
             "message 42 nobody",
@@ -448,6 +464,8 @@ async fn old_rows_are_brought_to_where_the_ones_of_today_are() {
         "fill 20 2026-08-02 03 05",
         "fill 21 2026-08-03 03 05",
         "fill 26 2026-10-02 03 05",
+        "form 80 codedValue just now",
+        "form 81",
         "lot 10 2026-08-01 0 AVAILABLE",
         // What was released had been set aside.
         "lot 11 2026-08-01 0 QUARANTINED",
@@ -496,6 +514,17 @@ async fn old_rows_are_brought_to_where_the_ones_of_today_are() {
                 expected
             );
         }
+    }
+
+    // The form is the one that the demo practice of today has, so whatever can read that can read this.
+    let mut demo = include_str!("../../seed/demo.jsonl").lines();
+    let form = demo.find(|line| line.contains(r#"{"FormDefinition":"#));
+    let form: Value = serde_json::from_str(form.unwrap()).unwrap();
+    for (practice, start) in &practices {
+        let kept = format!(r#"SELECT "definition" FROM "FormDefinition" WHERE "id" = '{start}80'"#);
+        let kept = ask_within(&client, *practice, &kept).await.unwrap();
+        let kept: Value = serde_json::from_str(&kept[0]).unwrap();
+        assert_eq!(kept, form["FormDefinition"]["definition"]);
     }
 
     // Afterwards the owner is held to every policy again, and nobody is meant.

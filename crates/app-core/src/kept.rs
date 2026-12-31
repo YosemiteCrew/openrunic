@@ -54,8 +54,8 @@ struct Kept {
 #[derive(Clone)]
 pub(crate) struct Typed {
     server: Arc<Server>,
-    /// Whose session the browser has, whether it still counts or not. It has none any more when it has shown another one
-    /// of ours since that was over, also in another tab.
+    /// Whose session the browser has, whether it still counts or not. The first answer after it is over takes it away,
+    /// also one to another tab. Then only the form says who has typed something.
     subject: Option<String>,
     kept: Arc<OnceLock<Kept>>,
     sent_again: SentAgain,

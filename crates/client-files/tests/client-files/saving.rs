@@ -414,6 +414,32 @@ fn the_browser_asks_before_it_closes_the_page_that_keeps_a_text() {
     });
 }
 
+#[test]
+fn a_link_does_not_lead_away_from_the_page_that_keeps_a_text() {
+    for away in ["document.getElementById('next').click()", "history.back()"] {
+        let status = Arc::new(AtomicU16::new(200));
+        let notes = notes(&status);
+        let answer = move |request: &Request| {
+            if request.method == "GET" {
+                return notes(request);
+            }
+            let kept = r#"<h1>Your session has ended</h1><form id="kept" method="post" action="/note">
+                <input type="hidden" name="kept" value="closed" data-keeps><button>Send it again</button></form>"#;
+            Answer::page("Your session has ended", kept).with_status(401)
+        };
+        on_with(LONG_PAUSE, answer, |page, server| {
+            page.tolerates("401")?;
+            write(page, "Rash")?;
+            page.evaluate(away)?;
+            page.sees(&heading("Your session has ended"))?;
+            wait(500);
+            page.sees(&heading("Your session has ended"))?;
+            assert_eq!(sent(server), ["Rash"]);
+            Ok(())
+        });
+    }
+}
+
 /// A browser that takes nothing along.
 const TAKES_NOTHING: &str = "Navigator.prototype.sendBeacon = () => false;";
 

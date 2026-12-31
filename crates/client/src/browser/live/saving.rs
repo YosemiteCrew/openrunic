@@ -38,7 +38,8 @@ fn unsaved(sent: Option<&HtmlFormElement>) -> Vec<HtmlFormElement> {
 
 /// Whether nothing would get lost if this page came now.
 pub fn is_ready_for(visit: &Visit) -> bool {
-    unsaved(visit.form.as_ref()).is_empty()
+    let sent = visit.form.as_ref();
+    !keeps_a_text(sent) && unsaved(sent).is_empty()
 }
 
 /// Goes where somebody wants to go as soon as everything is saved. Only the last place counts.
@@ -55,6 +56,10 @@ pub fn go_on() {
     let Some((visit, slow)) = WANTED.take() else {
         return;
     };
+    if keeps_a_text(visit.form.as_ref()) {
+        visit::stay();
+        return;
+    }
     let unsaved = unsaved(visit.form.as_ref());
     let Some(form) = unsaved.first() else {
         visit::go_now(visit);
@@ -78,8 +83,9 @@ fn say_why(form: &HtmlFormElement) {
 
 /// Says what would get lost if this page came now, and whether there is anything.
 pub fn is_in_the_way_of(visit: &Visit) -> bool {
-    let unsaved = unsaved(visit.form.as_ref());
-    unsaved.first().inspect(|form| say_why(form)).is_some()
+    let sent = visit.form.as_ref();
+    let unsaved = unsaved(sent);
+    unsaved.first().inspect(|form| say_why(form)).is_some() || keeps_a_text(sent)
 }
 
 /// Writes down whether the server has what was in a form that saves itself, and has the page say so
@@ -113,15 +119,16 @@ pub fn watch(form: &HtmlFormElement) {
 
 /// Looks whether the page that has come is the only place where a text is.
 pub fn settle() {
-    if keeps_a_text() {
+    if keeps_a_text(None) {
         ask_first();
     }
 }
 
-/// Whether the page has a text in it that nobody else has: whoever typed it was not signed in any more when it was
-/// sent.
-fn keeps_a_text() -> bool {
-    first(&document(), "[data-keeps]").is_some()
+/// Whether the page has a text in it that nobody else has, because whoever typed it was not signed in any more when it
+/// was sent. The form that is being sent may be the one with the text.
+fn keeps_a_text(sent: Option<&HtmlFormElement>) -> bool {
+    let text = first(&document(), "[data-keeps]");
+    text.is_some_and(|text| sent.is_none_or(|form| !form.contains(Some(&text))))
 }
 
 /// Has the browser ask from now on when there is something to lose. It hears the same listener once, however often it is
@@ -153,7 +160,7 @@ pub fn is_in_trouble() -> bool {
 /// its own words. When the time is over nobody is asked, because nobody is there and the screen has to
 /// go dark.
 fn ask_before_leaving(event: &Event) {
-    if !presence::is_over() && (keeps_a_text() || !unsaved(None).is_empty()) {
+    if !presence::is_over() && (keeps_a_text(None) || !unsaved(None).is_empty()) {
         // The server may have it before somebody has read the question.
         save(|live| live.is_behind);
         event.prevent_default();

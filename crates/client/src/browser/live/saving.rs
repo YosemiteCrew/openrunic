@@ -83,9 +83,8 @@ fn say_why(form: &HtmlFormElement) {
 
 /// Says what would get lost if this page came now, and whether there is anything.
 pub fn is_in_the_way_of(visit: &Visit) -> bool {
-    let sent = visit.form.as_ref();
-    let unsaved = unsaved(sent);
-    unsaved.first().inspect(|form| say_why(form)).is_some() || keeps_a_text(sent)
+    let unsaved = unsaved(visit.form.as_ref());
+    unsaved.first().inspect(|form| say_why(form)).is_some()
 }
 
 /// Writes down whether the server has what was in a form that saves itself, and has the page say so

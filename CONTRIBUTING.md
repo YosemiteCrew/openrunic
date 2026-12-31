@@ -98,7 +98,7 @@ restores, upgrades, and what has to be true before it can hold a real record.
 
 ### Optional tools
 
-Three gates about workflows, shell scripts and Dockerfiles need programs that cargo does not bring:
+Three gates about workflows, Git hooks and Dockerfiles need programs that cargo does not bring:
 
 ```bash
 brew install actionlint shellcheck hadolint   # or your distribution's equivalent
@@ -117,6 +117,7 @@ The programs
   crates/database           Every table, the migrations, and the program that applies them
   crates/ops                What an operator runs: install, backup, restore, upgrade
   crates/xtask              The checks and chores of this repository
+  crates/ci                 What the workflows do besides that: install, promote, release, publish
 
 The API
   crates/api-core           What every route shares: who is asking, what they may open, what is written
@@ -196,7 +197,7 @@ is missing would report clean without having looked:
 | Gate                   | Local command                                                             |
 | ---------------------- | ------------------------------------------------------------------------- |
 | Workflows              | `actionlint`                                                              |
-| Shell scripts          | `shellcheck $(git ls-files '*.sh' crates/xtask/hooks)`                    |
+| Git hooks              | `shellcheck crates/xtask/hooks/*`                                         |
 | Dockerfiles            | `hadolint --config .hadolint.yaml $(git ls-files '*Dockerfile')`          |
 | Licences, advisories   | `cargo deny --locked check`                                               |
 | Coverage               | `cargo xtask coverage`                                                    |

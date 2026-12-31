@@ -610,8 +610,8 @@ tenant isolation: the one that still holds when something above it goes wrong. A
 Postgres SUPERUSER bypasses them entirely, silently and completely, and
 `POSTGRES_USER` is a superuser because that is what the official image's initdb
 creates. So the API uses `OPENRUNIC_DB_APP_USER`, created on a first run by
-`ops/postgres/initdb/10-app-role.sh`. The `migrate` container gives it what it needs
-when it has nothing yet, and takes away what it must never have. That container
+`ops/postgres/initdb/10-app-role.sql`. The `migrate` container gives it what it
+needs when it has nothing yet, and takes away what it must never have. That container
 keeps the owner, because it creates tables and the API must not be able to.
 
 That script runs once, on an empty data directory. **A stack upgrading a volume

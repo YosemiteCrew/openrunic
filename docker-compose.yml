@@ -70,7 +70,14 @@ services:
       # `pg_isready` alone answers true while the server is still in its initdb
       # bootstrap and about to restart, so the check names the real database and
       # the real user. start_period covers first boot, when initdb runs.
-      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-openrunic} -d ${POSTGRES_DB:-openrunic}']
+      test: [
+        'CMD',
+        'pg_isready',
+        '-U',
+        '${POSTGRES_USER:-openrunic}',
+        '-d',
+        '${POSTGRES_DB:-openrunic}',
+      ]
       interval: 5s
       timeout: 5s
       retries: 20

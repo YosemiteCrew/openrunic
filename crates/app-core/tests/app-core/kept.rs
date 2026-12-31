@@ -18,6 +18,9 @@ use tokio::task::yield_now;
 /// Where the API keeps the note.
 const KEPT: &str = "/bff/v0/note";
 
+/// Where it keeps whom the note is about.
+const PATIENT: &str = "/bff/v0/patient";
+
 const TEXT: &str = "Rash on <b>both</b> arms & neck.\nNo fever.";
 
 #[derive(Default, Deserialize, Serialize)]
@@ -26,7 +29,8 @@ struct Note {
     text: String,
 }
 
-/// A form at `/note` that is kept, one at `/draft` that saves itself, and one at `/mark` that is neither.
+/// A form at `/note` that is kept, one at `/draft` that saves itself, and one at `/mark` that is neither. The one at
+/// `/chart` is kept and needs to know whom it is about.
 fn page(visit: &Visit, form: &Form<Note>) -> Page {
     let text = field!(form.text);
     let fields = html! {
@@ -35,7 +39,7 @@ fn page(visit: &Visit, form: &Form<Note>) -> Page {
     };
     let form = PostForm {
         saves: visit.path == "/draft",
-        kept: visit.path == "/note",
+        kept: matches!(&*visit.path, "/note" | "/chart"),
         ..PostForm::new(visit.t, form, &visit.path, fields)
     };
     Page::new("Note", html! { (form) })
@@ -56,6 +60,11 @@ async fn save(change: Change<Note>) -> Answer<Reply> {
     }
 }
 
+async fn look_and_save(change: Change<Note>) -> Answer<Reply> {
+    change.get::<Value>(PATIENT).await?;
+    save(change).await
+}
+
 /// Somebody who has typed a text into the form at this address, and an API that would take it.
 async fn writer(address: &str) -> (Server, StandIn, Visitor) {
     let api = StandIn::start().await;
@@ -63,7 +72,8 @@ async fn writer(address: &str) -> (Server, StandIn, Visitor) {
     let pages = Router::new()
         .route("/note", get(show).post(save))
         .route("/draft", get(show).post(save))
-        .route("/mark", get(show).post(save));
+        .route("/mark", get(show).post(save))
+        .route("/chart", get(show).post(look_and_save));
     let server = Server::new(testing::app(pages), &api);
     let mut visitor = server.signed_in("clinician");
     visitor.open(address).await;
@@ -130,6 +140,46 @@ async fn a_text_outlives_a_session_that_the_api_has_ended() {
     visitor.press("Send it again").await;
     assert_eq!(visitor.status(), 200);
     assert_eq!(api.took("POST", KEPT).json(), json!({ "text": TEXT }));
+}
+
+#[tokio::test]
+async fn a_text_outlives_an_api_that_is_away_for_a_moment() {
+    let (_server, api, mut visitor) = writer("/chart").await;
+    let has_it = |visitor: &Visitor, status, why| {
+        assert_eq!(visitor.status(), status);
+        visitor.sees(why);
+        visitor.sees("What you typed is still here and is not shown.");
+        visitor.does_not_see("Rash");
+        visitor.finds_no(Role::Link.named("Sign in in a new tab"));
+        assert!(!visitor.cookies().is_empty(), "they are still signed in");
+    };
+    api.is_silent("GET", PATIENT);
+    visitor.press("Save").await;
+    has_it(&visitor, 503, "No connection to the server");
+    // Whoever presses it too early loses nothing.
+    let broken = json!({ "title": "Broken", "requestId": "req-7" });
+    api.says("GET", PATIENT, 500, &broken);
+    visitor.press("Send it again").await;
+    has_it(&visitor, 500, "The server could not answer");
+    visitor.sees("req-7");
+    assert!(api.asked().iter().all(|asked| asked.method == "GET"));
+    api.answers("GET", PATIENT, &json!({}));
+    visitor.press("Send it again").await;
+    assert_eq!((visitor.status(), visitor.address()), (200, "/chart"));
+    assert_eq!(api.took("POST", KEPT).json(), json!({ "text": TEXT }));
+    assert_eq!(visitor.find(Role::TextBox.named("Text")).value(), TEXT);
+}
+
+#[tokio::test]
+async fn what_can_never_be_saved_is_not_sent_again() {
+    let (_server, api, mut visitor) = writer("/chart").await;
+    for status in [403, 404] {
+        visitor.open("/chart").await;
+        api.says("GET", PATIENT, status, &json!({ "title": "No" }));
+        visitor.press("Save").await;
+        assert_eq!(visitor.status(), status);
+        visitor.finds_no(Role::Button.named("Send it again"));
+    }
 }
 
 #[tokio::test]

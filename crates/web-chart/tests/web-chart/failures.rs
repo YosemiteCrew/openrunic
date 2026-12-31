@@ -264,6 +264,38 @@ async fn without_an_answer_nobody_knows_whether_it_was_recorded_and_the_page_say
 }
 
 #[tokio::test]
+async fn nothing_typed_is_lost_while_the_chart_cannot_be_read() {
+    let practice = practice().await;
+    let patient = openrunic_api_patients::path::patient(practice.tess);
+    let penicillin = practice
+        .hers::<AllergyIntolerance>("substanceDisplay", "Penicillin")
+        .await;
+    let entry = format!("/allergies/{penicillin}");
+    let mut visitor = practice.clinician(&at(practice.tess, "")).await;
+    for (page, button) in [
+        ("/problems/new", "Record"),
+        ("/medications/new", "Record"),
+        ("/immunisations/new", "Record"),
+        ("/vitals/new", "Record"),
+        (&*entry, "Save"),
+        ("/allergies/new", "Record"),
+    ] {
+        visitor.open(&at(practice.tess, page)).await;
+        if page == "/allergies/new" {
+            latex(&mut visitor);
+        }
+        practice.api.says_once("GET", &patient, 503, &json!({}));
+        visitor.press(Role::Button.named(button)).await;
+        assert_eq!(visitor.status(), 500, "{page}");
+        visitor.sees("What you typed is still here and is not shown.");
+        visitor.find(Role::Button.named("Send it again"));
+    }
+    visitor.press("Send it again").await;
+    visitor.sees("Allergy recorded");
+    visitor.sees("Latex");
+}
+
+#[tokio::test]
 async fn what_the_api_has_against_a_field_stands_at_the_field() {
     let practice = practice().await;
     let mut visitor = practice

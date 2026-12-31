@@ -136,7 +136,7 @@ A modern, fast, lightweight EMR:
 
 ## Project status
 
-**0.5.0.** Substantial EMR functionality has shipped and has tests behind it.
+**0.6.0.** Substantial EMR functionality has shipped and has tests behind it.
 [`docs/emr-capabilities.md`](docs/emr-capabilities.md) is the capability map: it records 44 of 53
 capabilities as Done. Read it before assuming this project is either further along or further behind
 than it is. Some of the 44 have no page yet and can only be used through the API, and their rows say so.

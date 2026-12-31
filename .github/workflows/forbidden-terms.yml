@@ -58,7 +58,7 @@ jobs:
         if: hashFiles('crates/xtask/src/forbidden_terms.rs') == ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: a98a79bd6ffd96b78727a076d03fff798e687316
+          ref: 4c9ad37b3733e36ea495e512a5462288b17ce606
           path: check
           persist-credentials: false
 

@@ -3,6 +3,10 @@
 //! The list is a secret and is not here. What is tried here is how it is used, with a list that names
 //! nothing that exists. The secret one is tried by `selftest`, where the secret is.
 
+mod pull_request;
+#[cfg(unix)]
+mod steps;
+
 use crate::support::{Ran, Repository, xtask};
 use openrunic_xtask::Failure;
 use openrunic_xtask::forbidden_terms::{scan, self_test};
@@ -515,9 +519,12 @@ fn a_secret_is_read_however_base64_was_written() {
 fn what_it_is_asked_has_to_be_complete() {
     let known = "YWNtZWhlYWx0aA==";
     let least = "selftest needs --min-corpus <n>, a positive integer written in the clear.";
+    let collect = "collect needs --dir <directory>, and makes it.";
     let folder = "scan needs --dir <directory> holding one file per surface.";
-    let usage =
-        "Usage: cargo xtask forbidden-terms selftest --min-corpus <n> | scan --dir <directory>";
+    let scanned = "scanned needs --dir <directory>, the one that was given to scan.";
+    let usage = "Usage: cargo xtask forbidden-terms secrets | hide | selftest --min-corpus <n> | \
+                 fetch | collect --dir <directory> | scan --dir <directory> | \
+                 scanned --dir <directory>";
     for (arguments, why) in [
         (vec!["selftest"], least),
         (vec!["selftest", "--min-corpus"], least),
@@ -525,11 +532,20 @@ fn what_it_is_asked_has_to_be_complete() {
         (vec!["selftest", "--min-corpus", "-1"], least),
         (vec!["selftest", "--min-corpus", "1.5"], least),
         (vec!["selftest", "--min-corpus", "six"], least),
+        (vec!["collect"], collect),
+        (vec!["collect", "--dir"], collect),
+        (vec!["collect", "surfaces"], collect),
         (vec!["scan"], folder),
         (vec!["scan", "--dir"], folder),
         (vec!["scan", "surfaces"], folder),
+        (vec!["scanned"], scanned),
+        (vec!["scanned", "--dir"], scanned),
+        (vec!["scanned", "surfaces"], scanned),
         (vec![], usage),
         (vec!["look"], usage),
+        (vec!["secrets", "twice"], usage),
+        (vec!["hide", "nothing"], usage),
+        (vec!["fetch", "everything"], usage),
     ] {
         assert_eq!(ran(&arguments, NAMES_B64, known), could_not_run(why));
     }
@@ -650,16 +666,23 @@ fn a_name_and_a_credit_are_told_apart() {
     assert!(report.contains(second), "{report}");
 }
 
-/// The workflow looks for `surfaces read` in this, and takes nothing else for a scan.
+/// How a scan ended is not asked. Only one that has read everything and found nothing leaves behind what the last step of
+/// the workflow looks for.
 #[test]
-fn a_clean_run_says_what_it_looked_at() {
+fn only_a_clean_scan_is_one_that_took_place() {
+    let scans = |made: &Repository, what: &str| {
+        let folder = made.path().to_str().unwrap();
+        ran(&[what, "--dir", folder], NAMES_B64, "")
+    };
+    let not_scanned = Ran {
+        out: "::error::Nothing was read in this run, so it cannot say that nothing was found.\n"
+            .to_owned(),
+        ..could_not_run("nobody has looked for the names.")
+    };
     let nothing_said = pull_request(&[]);
+    assert_eq!(scans(&nothing_said, "scanned"), not_scanned);
     assert_eq!(
-        ran(
-            &["scan", "--dir", nothing_said.path().to_str().unwrap()],
-            NAMES_B64,
-            ""
-        ),
+        scans(&nothing_said, "scan"),
         Ran {
             code: Some(0),
             out: "forbidden-terms: clean - 6 surfaces read, no named external product on any of \
@@ -668,13 +691,99 @@ fn a_clean_run_says_what_it_looked_at() {
             err: String::new(),
         }
     );
+    let is_scanned = Ran {
+        code: Some(0),
+        out: String::new(),
+        err: String::new(),
+    };
+    assert_eq!(scans(&nothing_said, "scanned"), is_scanned);
+
     let named = pull_request(&[("title", "acmehealth")]);
-    let named = ran(
-        &["scan", "--dir", named.path().to_str().unwrap()],
-        NAMES_B64,
-        "",
+    let found = scans(&named, "scan");
+    assert_eq!((found.code, found.out.as_str()), (Some(1), ""));
+    assert_eq!(scans(&named, "scanned"), not_scanned);
+
+    let unread = pull_request(&[]);
+    fs::remove_file(unread.path().join("body")).unwrap();
+    assert_eq!(scans(&unread, "scan").code, Some(2));
+    assert_eq!(scans(&unread, "scanned"), not_scanned);
+
+    // Something else is in the place of what it leaves behind.
+    let unmarked = pull_request(&[]);
+    fs::create_dir(unmarked.path().join("scanned")).unwrap();
+    let why = refusal(scan(NAMES, unmarked.path()));
+    assert!(why.starts_with("scanned cannot be made: "), "{why}");
+    assert_eq!(scans(&unmarked, "scanned"), not_scanned);
+}
+
+/// Has GitHub hide what these say, in a run of a workflow or outside of one.
+fn hides(pattern: &str, known: &str, in_a_workflow: &str) -> Ran {
+    let variables = [
+        ("FORBIDDEN_TERMS_PATTERN_B64", pattern),
+        ("FORBIDDEN_TERMS_CORPUS_B64", known),
+        ("GITHUB_ACTIONS", in_a_workflow),
+    ];
+    xtask(&root().unwrap(), &["forbidden-terms", "hide"], &variables)
+}
+
+#[test]
+fn every_line_and_every_name_is_hidden_as_github_reads_it() {
+    // The lines "acme 100%25", nothing, "  acmehealth ", then "acme-health", which ends as on Windows, and "first" and
+    // "last" with only a carriage return in between. GitHub takes that for the end of a line as well.
+    let known = "YWNtZSAxMDAlMjUKCiAgYWNtZWhlYWx0aCAKYWNtZS1oZWFsdGgNCmZpcnN0DWxhc3Q=";
+    let ran = hides(NAMES_B64, known, "true");
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+    let hidden: Vec<_> = ran
+        .out
+        .lines()
+        .map(|line| line.strip_prefix("::add-mask::").unwrap())
+        .collect();
+    assert_eq!(
+        hidden,
+        [
+            "acmehealth",
+            "acme health",
+            "acme-health",
+            "acmehealth|acme health|acme-health",
+            // GitHub takes `%25` for a percent sign.
+            "acme 100%2525",
+            "acmehealth",
+            "acme-health",
+            "first",
+            "last",
+        ]
     );
-    assert_eq!((named.code, named.out.as_str()), (Some(1), ""));
+}
+
+#[test]
+fn what_cannot_be_hidden_is_not_printed() {
+    // Outside of a workflow nobody hides it.
+    let elsewhere = hides(NAMES_B64, NAMES_B64, "");
+    let why = "only GitHub hides what it is told to, and this is not a run of a workflow.";
+    assert_eq!(elsewhere, could_not_run(why));
+
+    let unset = "is unset or empty. The gate cannot run without it.";
+    let cut_off = "is not valid base64.";
+    for (pattern, known, why) in [
+        (
+            "",
+            NAMES_B64,
+            format!("FORBIDDEN_TERMS_PATTERN_B64 {unset}"),
+        ),
+        (NAMES_B64, "", format!("FORBIDDEN_TERMS_CORPUS_B64 {unset}")),
+        (
+            "YWNtZ",
+            NAMES_B64,
+            format!("FORBIDDEN_TERMS_PATTERN_B64 {cut_off}"),
+        ),
+        (
+            NAMES_B64,
+            "YWNtZ",
+            format!("FORBIDDEN_TERMS_CORPUS_B64 {cut_off}"),
+        ),
+    ] {
+        assert_eq!(hides(pattern, known, "true"), could_not_run(&why));
+    }
 }
 
 /// The list of what has to be left alone.
@@ -760,10 +869,8 @@ fn the_job_runs_nothing_that_a_pull_request_can_choose() {
     assert!(has("pull_request:"));
     // This one would hand the list to a fork.
     assert!(!workflow.contains("pull_request_target:"));
-    assert_eq!(
-        words_after(&workflow, "uses:"),
-        ["actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"]
-    );
+    let checkout = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1";
+    assert_eq!(words_after(&workflow, "uses:"), [checkout; 2]);
     for (word, why) in [
         (
             "pnpm",
@@ -783,88 +890,75 @@ fn the_job_runs_nothing_that_a_pull_request_can_choose() {
         assert!(!workflow.contains(word), "{word}: {why}");
     }
     // To build something is to run what the packages it is made of tell the build to run.
-    let mut has_the_list = 0;
-    for step in steps(&workflow) {
-        if step.contains("secrets.") {
-            has_the_list += 1;
-            assert!(!step.contains("cargo "), "{step}");
-        }
-    }
-    assert!(has_the_list > 0);
-    // Left to itself the checkout takes the pull request, and with it that one's copy of this check.
-    let pinned = "ref: ${{ github.event.pull_request.base.sha";
-    assert!(workflow.lines().any(|line| line.trim().starts_with(pinned)));
-    assert!(has("persist-credentials: false"));
-}
-
-#[test]
-fn the_job_collects_every_change_that_the_pull_request_makes_and_no_other() {
-    let workflow = workflow();
-    let filters = words_after(&workflow, "--diff-filter=");
-    assert!(!filters.is_empty());
-    // A file that becomes a link is a change of type, and the link may lead to a name.
-    assert!(
-        filters.iter().all(|filter| filter.contains('T')),
-        "{filters:?}"
-    );
-
-    // What a word stands for, when it is a variable that the job sets.
-    let stands_for = |word: &str| -> String {
-        let Some(name) = word.strip_prefix('$') else {
-            return word.to_owned();
-        };
-        let set = format!("{}=", name.trim_matches(['{', '}']));
-        let mut values = workflow
-            .lines()
-            .filter_map(|line| line.trim().strip_prefix(&set));
-        values.next().unwrap_or_default().to_owned()
-    };
-    // A commit that somebody else made elsewhere is not one to be answered for here.
-    let logs: Vec<_> = workflow
-        .lines()
-        .filter(|line| line.contains("git log"))
+    let steps = steps(&workflow);
+    let has_the_list = steps.iter().filter(|step| step.contains("secrets."));
+    let has_the_list: Vec<_> = has_the_list
+        .inspect(|step| assert!(!step.contains("cargo "), "{step}"))
+        .filter_map(|step| step.lines().next())
         .collect();
-    assert!(!logs.is_empty());
-    for log in logs {
-        let range = log.split('"').nth(1).unwrap_or_default();
-        let (from, to) = range.split_once("..").unwrap_or_default();
-        assert!(stands_for(from).starts_with("$(git merge-base "), "{log}");
-        assert!(stands_for(to).ends_with("/gate-head"), "{log}");
-    }
+    // What it says is hidden in the log before anything reads it that could print it.
+    assert_eq!(
+        has_the_list,
+        [
+            "Look whether the secrets are there",
+            "Hide what the secrets say",
+            "Try the check",
+            "Read it",
+        ]
+    );
+    // Left to itself a checkout takes the pull request, and with it that one's copy of this check. So one takes the base,
+    // and the other a commit of this repository by its hash, because the name of a branch could be given to another.
+    let lines = workflow.lines().map(str::trim);
+    let taken: Vec<_> = lines
+        .filter_map(|line| line.strip_prefix("ref: "))
+        .collect();
+    let [base, named] = taken[..] else {
+        panic!("{taken:?}");
+    };
+    assert_eq!(
+        base,
+        "${{ github.event.pull_request.base.sha || github.ref }}"
+    );
+    assert!(named.len() == 40 && named.bytes().all(|digit| digit.is_ascii_hexdigit()));
+    assert!(!workflow.contains("repository:"));
+    let lines = workflow.lines().map(str::trim);
+    let without_a_token = lines.filter(|line| *line == "persist-credentials: false");
+    assert_eq!(without_a_token.count(), 2);
 }
 
-/// A job that is skipped counts as one that passed. So the last step always runs, and it looks for
-/// something that only a scan leaves behind.
+/// A job that is skipped counts as one that passed, and so does one whose failure is let pass. Only what has to do with a
+/// pull request is left out when there is none, and the last step never is.
 #[test]
 fn the_job_cannot_pass_without_having_looked() {
     let workflow = workflow();
     assert!(!workflow.lines().any(|line| line.starts_with("    if:")));
+    assert!(!workflow.contains("continue-on-error:"));
 
     let steps = steps(&workflow);
-    let [others @ .., last] = steps.as_slice() else {
-        panic!("the job has no steps");
-    };
-    for unmakes_it in ["if:", "continue-on-error:"] {
-        let mut lines = last.lines();
-        assert!(!lines.any(|line| line.trim_start().starts_with(unmakes_it)));
-    }
-    assert!(last.contains("exit 1"), "{last}");
-
-    let mark = last
-        .split('"')
-        .find(|word| word.starts_with("$RUNNER_TEMP/"));
-    let mark = mark.expect("the last step looks for something");
-    let leaves_it: Vec<_> = others.iter().filter(|step| step.contains(mark)).collect();
-    let [scans] = leaves_it.as_slice() else {
-        panic!("one step has to leave {mark}, and these do: {leaves_it:?}");
-    };
-    // First the scan, and then the mark. A scan that did not look ends well too, so what it has to have
-    // said is asked for before the mark is left, or when it is looked for.
-    let (before, _) = scans.split_once(mark).unwrap();
-    assert!(before.contains(" scan --dir "), "{scans}");
-    let said = "'surfaces read'";
+    let left_out = steps.iter().filter_map(|step| {
+        let name = step.lines().next()?;
+        let mut lines = step.lines();
+        Some((
+            name,
+            lines.find_map(|line| line.strip_prefix("        if: "))?,
+        ))
+    });
+    let when = "github.event_name == 'pull_request'";
+    assert_eq!(
+        left_out.collect::<Vec<_>>(),
+        [
+            (
+                "Checkout the check, for a base from before 0.6.0",
+                "hashFiles('crates/xtask/src/forbidden_terms.rs') == ''",
+            ),
+            ("Fetch what is to be read", when),
+            ("Write down what the pull request says and changes", when),
+            ("Read it", when),
+        ]
+    );
+    let last = steps.last().unwrap();
     assert!(
-        before.contains(said) || last.contains(said),
-        "{scans}{last}"
+        last.contains("run: xtask forbidden-terms scanned "),
+        "{last}"
     );
 }

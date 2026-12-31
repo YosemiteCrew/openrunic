@@ -90,7 +90,7 @@ pub const TASKS: &[Task] = &[
     },
     Task {
         name: "fold-traffic",
-        about: "Writes the last fourteen days of clones and views into the permanent record of them.",
+        about: "Writes the last fourteen days of clones and views into the permanent record of them: <folder>.",
         run: fold_traffic::run,
     },
     Task {
@@ -175,7 +175,7 @@ pub const TASKS: &[Task] = &[
     },
     Task {
         name: "forbidden-terms",
-        about: "No pull request brings in the name of an external product: selftest, or scan.",
+        about: "No pull request names an external product: secrets, hide, selftest, fetch, collect, scan, scanned.",
         run: forbidden_terms::run,
     },
     Task {

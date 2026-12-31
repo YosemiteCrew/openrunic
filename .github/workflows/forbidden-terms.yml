@@ -11,6 +11,9 @@ name: Forbidden Terms
 # The check is the one of the commit that the pull request is based on. What the pull request changes is
 # only text to read here: nothing of it is checked out, built or run.
 #
+# A commit from before 0.6.0 does not have this check. For those it is taken from the commit that is named
+# below. That step, and what asks for the folder `check`, can go as soon as `main` has the crate.
+#
 # Without the secrets this is red and never left out. A check that could not look has found nothing.
 
 on:
@@ -50,57 +53,45 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # Whoever reads this may be somebody from outside, who can do nothing about any of it.
+      # The commit is one of this repository. It is named by its hash, so nobody can put another in its place.
+      - name: Checkout the check, for a base from before 0.6.0
+        if: hashFiles('crates/xtask/src/forbidden_terms.rs') == ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: cdeacaed960a45a5351207a491726bda7a093f1e
+          path: check
+          persist-credentials: false
+
+      # Built here, and not taken from a cache that others can write to. A package can have something run
+      # while it is built, so no step that builds is given a secret.
+      - name: Build the check
+        working-directory: ${{ hashFiles('check/Cargo.toml') != '' && 'check' || '.' }}
+        run: |
+          rustup toolchain install
+          cargo install --debug --locked --path crates/xtask
+
+      # Whoever reads this may be somebody from outside, who can do nothing about any of it. So it does not
+      # wait for the tests.
       - name: Look whether the secrets are there
         env:
-          NAMES: ${{ secrets.FORBIDDEN_TERMS_PATTERN_B64 }}
-          KNOWN: ${{ secrets.FORBIDDEN_TERMS_CORPUS_B64 }}
-          IS_FORK: ${{ github.event.pull_request.head.repo.fork }}
-          AUTHOR: ${{ github.event.pull_request.user.login }}
-        run: |
-          if [[ -n $NAMES && -n $KNOWN ]]; then
-            exit 0
-          fi
-          if [[ $IS_FORK == true ]]; then
-            echo "::error::This pull request comes from a fork, and GitHub gives no secrets to those. There is nothing for you to change. A maintainer looks for the names by hand before this is merged."
-          elif [[ $AUTHOR == 'dependabot[bot]' ]]; then
-            echo "::error::GitHub keeps the secrets for Dependabot apart from the others. A maintainer sets both there as well, with 'gh secret set --app dependabot'."
-          else
-            echo "::error::FORBIDDEN_TERMS_PATTERN_B64 or FORBIDDEN_TERMS_CORPUS_B64 is not set in this repository. A maintainer has to set both."
-          fi
-          exit 1
+          FORBIDDEN_TERMS_PATTERN_B64: ${{ secrets.FORBIDDEN_TERMS_PATTERN_B64 }}
+          FORBIDDEN_TERMS_CORPUS_B64: ${{ secrets.FORBIDDEN_TERMS_CORPUS_B64 }}
+        run: xtask forbidden-terms secrets
 
-      # Built here, and not taken from a cache that others can write to. Of its tests only those are left
-      # out that hold the repository to a check, since what is wrong with the base is not for this to say.
-      # They are the ones that are named, because a list of those to run would pass once it fits none.
+      # The tests start the finished program, so this builds what it needs for that as well. Only those are
+      # left out that hold the repository to a check, since what is wrong with the base is not for this to
+      # say. They are the ones that are named, because a list of those to run would pass once it fits none.
       - name: Test the check, and build it
-        run: |
-          check="$RUNNER_TEMP/forbidden-terms"
-          if [[ -f crates/xtask/src/forbidden_terms.rs ]]; then
-            rustup toolchain install
-            cargo test --locked --package openrunic-xtask -- --skip this_repository
-            cargo build --locked --package openrunic-xtask
-            printf '#!/bin/sh\nexec "%s" forbidden-terms "$@"\n' "$PWD/target/debug/xtask" > "$check"
-          else
-            # A base that does not have the crate yet. This half can go as soon as `main` has it.
-            node --test scripts/ci/forbidden-terms.test.mjs
-            printf '#!/bin/sh\nexec node "%s" "$@"\n' "$PWD/scripts/ci/forbidden-terms.mjs" > "$check"
-          fi
-          chmod +x "$check"
+        working-directory: ${{ hashFiles('check/Cargo.toml') != '' && 'check' || '.' }}
+        run: cargo test --locked --package openrunic-xtask -- --skip this_repository
 
       # GitHub only hides a secret in a log as it was saved. The check never prints a name, so this is the
       # second lock on the same door.
       - name: Hide what the secrets say
         env:
-          NAMES: ${{ secrets.FORBIDDEN_TERMS_PATTERN_B64 }}
-          KNOWN: ${{ secrets.FORBIDDEN_TERMS_CORPUS_B64 }}
-        run: |
-          # What cannot be decoded is an error in the next step, which says so without showing it.
-          for secret in "$NAMES" "$KNOWN"; do
-            base64 --decode 2> /dev/null <<< "$secret" | while IFS= read -r line || [[ -n $line ]]; do
-              if [[ -n $line ]]; then echo "::add-mask::$line"; fi
-            done || true
-          done
+          FORBIDDEN_TERMS_PATTERN_B64: ${{ secrets.FORBIDDEN_TERMS_PATTERN_B64 }}
+          FORBIDDEN_TERMS_CORPUS_B64: ${{ secrets.FORBIDDEN_TERMS_CORPUS_B64 }}
+        run: xtask forbidden-terms hide
 
       # Whether every name is found where it has to be, and none in ordinary sentences of ours. Six is how
       # many lines there have to be, so that a secret that was cut short is noticed. It is never made
@@ -109,55 +100,23 @@ jobs:
         env:
           FORBIDDEN_TERMS_PATTERN_B64: ${{ secrets.FORBIDDEN_TERMS_PATTERN_B64 }}
           FORBIDDEN_TERMS_CORPUS_B64: ${{ secrets.FORBIDDEN_TERMS_CORPUS_B64 }}
-        run: '"$RUNNER_TEMP/forbidden-terms" selftest --min-corpus 6'
+        run: xtask forbidden-terms selftest --min-corpus 6
 
-      # GitHub has the head of every pull request in this repository too, those from forks included.
       - name: Fetch what is to be read
         if: github.event_name == 'pull_request'
-        env:
-          NUMBER: ${{ github.event.pull_request.number }}
-          BASE: ${{ github.event.pull_request.base.ref }}
-        run: |
-          git fetch --no-tags --quiet origin \
-            "+refs/heads/$BASE:refs/remotes/origin/gate-base" \
-            "+refs/pull/$NUMBER/head:refs/remotes/origin/gate-head"
+        run: xtask forbidden-terms fetch
 
       - name: Write down what the pull request says and changes
         if: github.event_name == 'pull_request'
-        env:
-          TITLE: ${{ github.event.pull_request.title }}
-          BODY: ${{ github.event.pull_request.body }}
-          BRANCH: ${{ github.event.pull_request.head.ref }}
-        run: |
-          to="$RUNNER_TEMP/surfaces"
-          mkdir "$to"
-          head=refs/remotes/origin/gate-head
-          # From where the two branches parted, which is what this pull request brings. A file that
-          # became a link counts as well (T), since the name can be in what it points to. No program is
-          # started for any kind of file, whatever the settings say.
-          from=$(git merge-base refs/remotes/origin/gate-base "$head")
-          changes=(git diff --no-ext-diff --no-textconv --diff-filter=ACMRT)
-          "${changes[@]}" --unified=0 "$from" "$head" > "$to/diff"
-          "${changes[@]}" --name-only "$from" "$head" > "$to/names"
-          git log --format=%B "$from..$head" > "$to/messages"
-          printf '%s\n' "$BRANCH" > "$to/branch"
-          printf '%s\n' "$TITLE" > "$to/title"
-          printf '%s\n' "$BODY" > "$to/body"
+        run: xtask forbidden-terms collect --dir "$RUNNER_TEMP/surfaces"
 
       - name: Read it
         if: github.event_name == 'pull_request'
         env:
           FORBIDDEN_TERMS_PATTERN_B64: ${{ secrets.FORBIDDEN_TERMS_PATTERN_B64 }}
-        run: |
-          "$RUNNER_TEMP/forbidden-terms" scan --dir "$RUNNER_TEMP/surfaces" |
-            tee "$RUNNER_TEMP/scan.txt"
+        run: xtask forbidden-terms scan --dir "$RUNNER_TEMP/surfaces"
 
-      # Without a condition. A run that was started by hand has no pull request to read, and green would
-      # say that nothing was found. The same goes for a check that succeeds without having looked, so
-      # what counts is what it says and not only how it ended.
+      # A run that was started by hand has no pull request to read, and green would say that nothing was
+      # found. The same goes for a scan that ends well without having looked.
       - name: Only call it clean if it was read
-        run: |
-          if ! grep -qs 'surfaces read' "$RUNNER_TEMP/scan.txt"; then
-            echo "::error::Nothing was read in this run, so it cannot say that nothing was found."
-            exit 1
-          fi
+        run: xtask forbidden-terms scanned --dir "$RUNNER_TEMP/surfaces"

@@ -2,6 +2,7 @@
 
 use crate::support::{Ran, Repository, xtask};
 use openrunic_xtask::fold_traffic::{Day, History, fold, short};
+use openrunic_xtask::repo::root;
 use serde_json::{Value, json};
 use std::fs;
 
@@ -129,8 +130,11 @@ fn checkout() -> Repository {
 }
 
 fn record(made: &Repository, clones: &str, views: &str) -> Ran {
-    let snapshots = [("CLONES_JSON", clones), ("VIEWS_JSON", views)];
-    xtask(made.path(), &["fold-traffic"], &snapshots)
+    let folder = made.path().join("traffic");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("clones.json"), clones).unwrap();
+    fs::write(folder.join("views.json"), views).unwrap();
+    xtask(made.path(), &["fold-traffic", "traffic"], &[])
 }
 
 fn kept(made: &Repository) -> [Option<String>; 7] {
@@ -244,4 +248,62 @@ fn a_record_that_cannot_be_written_is_a_failure() {
     assert_eq!((ran.code, ran.out.as_str()), (Some(2), ""));
     let why = "fold-traffic could not run: traffic-data/history/clones.json: No such file";
     assert!(ran.err.starts_with(why), "{}", ran.err);
+}
+
+/// The job before this one has asked for both. Without one of them nobody knows what came of that.
+#[test]
+fn a_snapshot_that_is_not_there_is_not_an_empty_one() {
+    for missing in ["clones.json", "views.json"] {
+        let made = checkout();
+        let folder = made.path().join("traffic");
+        fs::create_dir(&folder).unwrap();
+        for file in ["clones.json", "views.json"] {
+            fs::write(folder.join(file), snapshot(&[day("2026-01-31", 5, 3)])).unwrap();
+        }
+        fs::remove_file(folder.join(missing)).unwrap();
+        let ran = xtask(made.path(), &["fold-traffic", "traffic"], &[]);
+        assert_eq!((ran.code, ran.out.as_str()), (Some(2), ""));
+        let why = format!("fold-traffic could not run: traffic/{missing}: No such file");
+        assert!(ran.err.starts_with(&why), "{}", ran.err);
+        assert_eq!(kept(&made), [const { None }; 7]);
+    }
+}
+
+#[test]
+fn it_has_to_be_told_where_the_snapshots_are() {
+    for arguments in [
+        ["fold-traffic"].as_slice(),
+        &["fold-traffic", "traffic", "again"],
+    ] {
+        let made = checkout();
+        let ran = xtask(made.path(), arguments, &[]);
+        let why = "fold-traffic could not run: \
+                   it needs the folder that clones.json and views.json are in.\n";
+        assert_eq!(
+            ran,
+            Ran {
+                code: Some(2),
+                out: String::new(),
+                err: why.to_owned(),
+            }
+        );
+        assert_eq!(kept(&made), [const { None }; 7]);
+    }
+}
+
+/// This program is also made of packages from other people, so it is never installed beside something that opens a door.
+#[test]
+fn the_job_of_this_repository_that_folds_holds_nothing_and_no_other_runs_this() {
+    let workflow = root().unwrap().join(".github/workflows/traffic.yml");
+    let workflow = fs::read_to_string(workflow).unwrap();
+    let jobs: Vec<_> = workflow.split("\n    name: ").skip(1).collect();
+    assert_eq!(jobs.len(), 3);
+    for job in jobs {
+        let doors = ["secrets.", "github.token", ": write"];
+        let has_one = doors.iter().any(|door| job.contains(door));
+        assert_ne!(has_one, job.contains("xtask"), "{job}");
+        let checkouts = job.matches("actions/checkout@").count();
+        let forget_it = job.matches("persist-credentials: false\n").count();
+        assert_eq!(checkouts, forget_it, "{job}");
+    }
 }

@@ -9,15 +9,16 @@
 //! The totals begin with the day this first ran, and the summary says so. What was before that is
 //! gone.
 //!
-//! The workflow clones the branch with the record to `traffic-data` and fetches the snapshots, which
-//! come in through the environment. So this takes no path, and has nothing to do with a token.
+//! The workflow checks the branch with the record out to `traffic-data`. Another job has asked for the
+//! snapshots, with `cargo ci traffic ask`, and hands over the folder that they are in. So this has
+//! nothing to do with a token.
 
 use crate::Failure;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::{env, fs, io};
+use std::{fs, io};
 
 const FOLDER: &str = "traffic-data";
 
@@ -52,7 +53,7 @@ struct Badge {
 const COUNTED: [Counted; 2] = [
     Counted {
         title: "Clones",
-        snapshot: "CLONES_JSON",
+        snapshot: "clones.json",
         history: "history/clones.json",
         badge: Badge {
             file: "badges/clones.json",
@@ -67,7 +68,7 @@ const COUNTED: [Counted; 2] = [
     },
     Counted {
         title: "Views",
-        snapshot: "VIEWS_JSON",
+        snapshot: "views.json",
         history: "history/views.json",
         badge: Badge {
             file: "badges/views.json",
@@ -120,9 +121,13 @@ pub fn short(figure: u64) -> String {
     }
 }
 
-/// The task. It takes the snapshots from `CLONES_JSON` and `VIEWS_JSON`, and rewrites the histories,
-/// the badges and the summary in `traffic-data`.
-pub fn run(root: &Path, _arguments: &[String]) -> Result<(), Failure> {
+/// The task. It takes the snapshots from `clones.json` and `views.json` in the folder it is given, and
+/// rewrites the histories, the badges and the summary in `traffic-data`.
+pub fn run(root: &Path, arguments: &[String]) -> Result<(), Failure> {
+    let [snapshots] = arguments else {
+        let why = "it needs the folder that clones.json and views.json are in.";
+        return Err(Failure::CouldNotRun(why.to_owned()));
+    };
     let folder = root.join(FOLDER);
     let failed = |file: &str, why: &dyn std::fmt::Display| {
         Failure::CouldNotRun(format!("{FOLDER}/{file}: {why}"))
@@ -142,10 +147,10 @@ pub fn run(root: &Path, _arguments: &[String]) -> Result<(), Failure> {
             Err(error) if error.kind() == io::ErrorKind::NotFound => History::new(),
             Err(error) => return Err(failed(counted.history, &error)),
         };
-        let changed = fold(
-            &mut history,
-            &env::var(counted.snapshot).unwrap_or_default(),
-        );
+        let snapshot = Path::new(snapshots).join(counted.snapshot);
+        let snapshot = fs::read_to_string(&snapshot)
+            .map_err(|error| Failure::CouldNotRun(format!("{}: {error}", snapshot.display())))?;
+        let changed = fold(&mut history, &snapshot);
         histories.push((counted, history, changed));
     }
 

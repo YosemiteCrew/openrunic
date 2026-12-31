@@ -8,7 +8,8 @@
 //!
 //! It never prints a name it found, or a piece of one, or the list. The log of a public repository is
 //! published, so a check whose failure shows the names would be worse than none. A finding says which
-//! surface, which file and which line. Whoever wrote the line knows what is on it.
+//! surface, which file and which line. Whoever wrote the line knows what is on it. Only `hide` says what
+//! is on the list, to GitHub alone, which shows none of it from then on.
 //!
 //! # Where the list is
 //!
@@ -20,10 +21,20 @@
 //!
 //! A secret that is missing or cut short, a surface that is not there, a check that fails its own test:
 //! each is exit code 2. Whoever reads that as clean has taken the check away.
+//!
+//! # How the workflow asks
+//!
+//! Each step of `forbidden-terms.yml` asks for one thing, in the order in which `run` has them. The
+//! program is the one of the commit that a pull request is based on, and the workflow is the one of the
+//! pull request. So a step can only ask for what is on `dev` and on `main` already, and nothing here gets
+//! another name before both of them know the new one.
+
+mod pull_request;
 
 use crate::Failure;
+use openrunic_ci::runner;
 use regex::Regex;
-use std::fs::{File, Metadata};
+use std::fs::{self, File, Metadata};
 use std::io::{self, Read};
 use std::path::Path;
 
@@ -56,24 +67,97 @@ const ASSISTANTS: &str = "claude|codex|copilot";
 const NOT_WORDS: &str =
     "the pattern is not a plain alternation of literal words over [A-Za-z0-9 -]";
 
-/// `selftest --min-corpus <n>` tries the pattern on what it has to catch and on what it has to leave
-/// alone. `scan --dir <directory>` reads a pull request, one file for each surface.
-pub fn run(_root: &Path, arguments: &[String]) -> Result<(), Failure> {
+/// What a scan leaves beside the surfaces when it has read them all and found nothing.
+const SCANNED: &str = "scanned";
+
+/// What the workflow asks for, one after the other.
+///
+/// - `secrets`: whether both are there, and who can do something about it when they are not.
+/// - `hide` has GitHub hide what they say in the log.
+/// - `selftest --min-corpus <n>` tries the pattern on what it has to catch and on what it has to leave
+///   alone.
+/// - `fetch` gets the commits of the pull request, and `collect --dir <directory>` makes that folder and
+///   writes down in it what they change and what the pull request says, one file for each surface.
+/// - `scan --dir <directory>` reads those files.
+/// - `scanned --dir <directory>`: whether that has happened, and nothing was found.
+pub fn run(root: &Path, arguments: &[String]) -> Result<(), Failure> {
     let arguments: Vec<_> = arguments.iter().map(String::as_str).collect();
     let why = match arguments.as_slice() {
+        ["secrets"] => return are_there(),
+        ["hide"] => return hide(&secret(PATTERN)?, &secret(KNOWN)?),
         ["selftest", "--min-corpus", least] if let Ok(least @ 1..) = least.parse() => {
             return self_test(&secret(PATTERN)?, &secret(KNOWN)?, PROSE, least);
         }
         ["selftest", ..] => {
             "selftest needs --min-corpus <n>, a positive integer written in the clear."
         }
+        ["fetch"] => return pull_request::fetch(root),
+        ["collect", "--dir", folder] => return pull_request::collect(root, Path::new(folder)),
+        ["collect", ..] => "collect needs --dir <directory>, and makes it.",
         ["scan", "--dir", folder] => return scan(&secret(PATTERN)?, Path::new(folder)),
         ["scan", ..] => "scan needs --dir <directory> holding one file per surface.",
+        ["scanned", "--dir", folder] => return was_scanned(Path::new(folder)),
+        ["scanned", ..] => "scanned needs --dir <directory>, the one that was given to scan.",
         _ => {
-            "Usage: cargo xtask forbidden-terms selftest --min-corpus <n> | scan --dir <directory>"
+            "Usage: cargo xtask forbidden-terms secrets | hide | selftest --min-corpus <n> | fetch | \
+             collect --dir <directory> | scan --dir <directory> | scanned --dir <directory>"
         }
     };
     Err(Failure::CouldNotRun(why.to_owned()))
+}
+
+/// Says on the page of the run why this has not looked, since not everybody reads the log.
+fn not_looked(why: &str) -> Result<(), Failure> {
+    runner::error(why);
+    Err(Failure::CouldNotRun(
+        "nobody has looked for the names.".to_owned(),
+    ))
+}
+
+/// Whether both secrets are there. Whoever reads the answer may be somebody from outside, who can do
+/// nothing about any of it.
+fn are_there() -> Result<(), Failure> {
+    if [PATTERN, KNOWN]
+        .iter()
+        .all(|name| runner::given(name).is_some())
+    {
+        return Ok(());
+    }
+    not_looked(pull_request::why_without_secrets()?)
+}
+
+/// Has GitHub hide every line of both secrets from here on, and every name by itself.
+///
+/// By itself GitHub hides a secret as it was saved, and nothing that it says. Nothing else in this file
+/// prints any of that, so this is the second lock on the same door.
+fn hide(pattern: &str, known: &str) -> Result<(), Failure> {
+    // GitHub takes what is printed here for an order, and shows none of it. Anybody else would show it.
+    if runner::given("GITHUB_ACTIONS").is_none() {
+        let why = "only GitHub hides what it is told to, and this is not a run of a workflow.";
+        return Err(Failure::CouldNotRun(why.to_owned()));
+    }
+    // GitHub takes a carriage return by itself for the end of a line too, and would show what comes after it.
+    let lines = [pattern, known].map(|text| text.split(['\n', '\r']));
+    for line in lines.into_iter().flatten() {
+        let many_names = line.contains('|').then_some(line);
+        let texts = line.split('|').chain(many_names).map(trimmed);
+        for text in texts.filter(|text| !text.is_empty()) {
+            println!("::add-mask::{}", text.replace('%', "%25"));
+        }
+    }
+    Ok(())
+}
+
+/// Whether everything in this folder was read, and nothing found.
+///
+/// A run that was started by hand has no pull request to read, and to end well would say that nothing was
+/// found. It would end well too if a mistake in the workflow left the scan out. So what counts is what a
+/// scan has left behind.
+fn was_scanned(folder: &Path) -> Result<(), Failure> {
+    if folder.join(SCANNED).is_file() {
+        return Ok(());
+    }
+    not_looked("Nothing was read in this run, so it cannot say that nothing was found.")
 }
 
 /// What a secret says.
@@ -271,7 +355,8 @@ fn places(surface: &str, text: &str, is_so: impl Fn(&str) -> bool) -> impl Itera
     lines.map(move |(line, _)| format!("  [{surface}] entry {line}\n"))
 }
 
-/// Looks for the names in every surface, and in the messages for a line that credits an assistant.
+/// Looks for the names in every surface, and in the messages for a line that credits an assistant. Only
+/// when it has read all of them and found nothing does it leave behind that it has.
 pub fn scan(pattern: &str, folder: &Path) -> Result<(), Failure> {
     let refused = |why| Err(Failure::CouldNotRun(why));
     let Some(names) = Names::read(pattern) else {
@@ -332,8 +417,9 @@ pub fn scan(pattern: &str, folder: &Path) -> Result<(), Failure> {
     if !blocked.is_empty() {
         return Err(Failure::Found(blocked.join("\n\n")));
     }
-    // The workflow believes that a scan took place when it reads `surfaces read`, and not because of an
-    // exit code. Something that never looked can end with exit code 0 too.
+    // The last step of the workflow asks for this, and does not go by how the scan ended.
+    fs::write(folder.join(SCANNED), "")
+        .map_err(|error| Failure::CouldNotRun(format!("{SCANNED} cannot be made: {error}")))?;
     println!(
         "forbidden-terms: clean - {} surfaces read, no named external product on any of them, no \
          AI-attribution trailer on the '{MESSAGES}' surface.",

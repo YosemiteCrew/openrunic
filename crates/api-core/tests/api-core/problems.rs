@@ -2,6 +2,7 @@
 
 use std::error::Error;
 
+use axum::response::IntoResponse;
 use openrunic_api_core::{Kind, Problem, ProblemDocument, transition};
 use openrunic_database::tables::scheduling::AppointmentStatus::{
     self, Arrived, Booked, Cancelled, CheckedIn,
@@ -101,6 +102,8 @@ fn every_kind_has_a_name_a_status_a_title_and_a_code_in_fhir() {
             ],
         });
         assert_eq!(problem.operation_outcome("number-1"), expected);
+        // Where nobody makes an answer of it, there is still the status.
+        assert_eq!(problem.into_response().status(), status);
     }
 }
 

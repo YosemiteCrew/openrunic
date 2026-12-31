@@ -107,6 +107,7 @@ allow-build-scripts = [
   "icu_normalizer_data",
   "icu_properties_data",
   "libc",
+  "nix",
   "parking_lot_core",
   "proc-macro2",
   "proc-macro2-diagnostics",

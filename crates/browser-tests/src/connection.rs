@@ -4,10 +4,10 @@
 //! repeats the number; in between the browser tells what happens on its pages.
 
 use crate::Failure;
-use crate::kept::{Kept, last_words};
+use crate::kept::Kept;
 use crate::told::{at, word};
 use serde_json::{Value, json};
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, PipeReader, Read};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -22,11 +22,9 @@ pub(crate) struct Connection {
 }
 
 impl Connection {
-    pub(crate) fn new(mut browser: Kept) -> Self {
+    pub(crate) fn new((browser, output): (Kept, PipeReader)) -> Self {
         let (heard, messages) = mpsc::channel();
-        if let Some(output) = browser.output() {
-            thread::spawn(move || listen(output, &heard));
-        }
+        thread::spawn(move || listen(output, &heard));
         Self {
             browser,
             messages,
@@ -67,8 +65,8 @@ impl Connection {
         }
     }
 
-    fn gone(&self) -> Failure {
-        let words = last_words(&self.browser.said());
+    fn gone(&mut self) -> Failure {
+        let words = self.browser.last_words();
         Failure::CouldNotRun(format!("the browser went away, and {words}"))
     }
 }

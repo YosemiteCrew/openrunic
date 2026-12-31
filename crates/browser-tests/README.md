@@ -98,8 +98,10 @@ is a line of JavaScript in the Rust sources, because the protocol of the browser
 comes from the npm registry and runs in the pages that are tested, and nothing that openrunic ships has it.
 `src/accessibility.rs` names the version and its checksum. A run that cannot have exactly these rules ends with 2.
 
-**Nothing outlives a run**, whatever becomes of it: the browser belongs to a small shell that ends it as soon as this
-program is gone.
+**Nothing outlives a run**, whatever becomes of it. A small program stands between a run and its browser. As soon as the
+run is gone, also when somebody killed it, that program ends the browser with everything it has started, and removes its
+folder. A browser does not end by itself when its connection closes: on a Mac, Chrome 159 was still there a quarter of an
+hour later. The program is the build script of this crate, which says why.
 
 ## How the harness is tested
 

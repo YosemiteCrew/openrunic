@@ -1,113 +1,98 @@
 //! Programs that cannot outlive whoever started them.
 
+use command_fds::{CommandFdExt, FdMapping};
 use std::ffi::OsStr;
-use std::fs;
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, PipeReader, PipeWriter, Write};
 use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdout, Command, Stdio};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{self, Receiver};
 use std::thread;
+use std::time::Duration;
 
-/// Stands between this program and the one it starts, in a process group of their own, and ends the
-/// whole group as soon as its own standard input closes. That happens when this program lets go of
-/// it, and just as well when this program crashes or is killed, so a browser is never left behind. One
-/// that is only told to close is not enough: it can hang while it does.
+/// Stands between this program and the one it starts, and ends that one with everything it has started as soon as its own
+/// standard input closes. That happens when this program lets go of it, and just as well when this program crashes or is
+/// killed, so a browser is never left behind. One that nobody talks to any more goes on, and one that is only told to
+/// close can hang while it does.
 ///
-/// The program reads on descriptor 3 what is written here and writes on descriptor 4 what is read
-/// here, which is where a browser expects its instructions.
-///
-/// Linux can write down the memory of a program that crashes, and nobody learns of the crash until it
-/// has. For a page in a browser, which sets aside a great deal of memory, that is longer than a test
-/// waits. So nothing is written down of what is started here.
-///
-/// Some shells say what became of what they started. Only the program is heard here, not the shell.
-const KEEPER: &str = r#"
-folder=$1; shift
-[ ! -w /proc/self/coredump_filter ] || echo 0 > /proc/self/coredump_filter
-stop() { rm -rf -- "$folder"; kill -KILL 0; }
-exec 5>&2 2>/dev/null
-{ cat; stop; } | { "$@" 3<&0 4>&1 </dev/null >&5 2>&5 5>&-; stop; }
-"#;
+/// `src/keeper.rs` is what it does, and `build.rs` says how that becomes a program.
+const KEEPER: &str = env!("OPENRUNIC_BROWSER_KEEPER");
+
+/// How long the last line of a program may be on its way.
+const READ_WITHIN: Duration = Duration::from_secs(5);
 
 /// A program that runs until this is dropped.
 pub(crate) struct Kept {
     keeper: Child,
-    folder: PathBuf,
-    said: Arc<Mutex<Vec<String>>>,
+    input: PipeWriter,
+    lines: Receiver<String>,
+    said: Vec<String>,
 }
 
 impl Kept {
-    /// Starts a program with a folder that goes when the program does.
-    pub(crate) fn start(folder: &Path, program: &OsStr, arguments: &[String]) -> io::Result<Self> {
-        let mut keeper = Command::new("/bin/sh")
-            .args(["-c", KEEPER, "keeper"])
+    /// Starts a program with a folder that goes when the program does, and gives what it answers as well.
+    ///
+    /// The program reads on descriptor 3 what is written here and writes on descriptor 4 what is read here, which is where
+    /// a browser expects its instructions. The keeper only hands them on. If it passed on what is said, it would wait for a
+    /// browser that does not read any more, and miss the end of this program.
+    pub(crate) fn start(
+        folder: &Path,
+        program: &OsStr,
+        arguments: &[String],
+    ) -> io::Result<(Self, PipeReader)> {
+        let (heard, input) = io::pipe()?;
+        let (output, answers) = io::pipe()?;
+        let (complaints, prints) = io::pipe()?;
+        let at = |child_fd, parent_fd| FdMapping {
+            parent_fd,
+            child_fd,
+        };
+        // In a group of its own, because a key that ends this program at a terminal ends everything in its group.
+        let keeper = Command::new(KEEPER)
             .arg(folder)
             .arg(program)
             .args(arguments)
             .process_group(0)
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
+            .stderr(prints)
+            .fd_mappings(vec![at(3, heard.into()), at(4, answers.into())])
+            .map_err(io::Error::other)?
             .spawn()?;
-        let said = Arc::new(Mutex::new(Vec::new()));
-        if let Some(complaints) = keeper.stderr.take() {
-            let lines = Arc::clone(&said);
-            thread::spawn(move || {
-                for line in BufReader::new(complaints).lines().map_while(Result::ok) {
-                    lines
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .push(line);
-                }
-            });
-        }
-        Ok(Self {
+        let (read, lines) = mpsc::channel();
+        thread::spawn(move || {
+            let mut lines = BufReader::new(complaints).lines().map_while(Result::ok);
+            lines.try_for_each(|line| read.send(line))
+        });
+        let kept = Self {
             keeper,
-            folder: folder.to_owned(),
-            said,
-        })
+            input,
+            lines,
+            said: Vec::new(),
+        };
+        Ok((kept, output))
     }
 
     /// Writes to the program.
     pub(crate) fn tell(&mut self, bytes: &[u8]) -> io::Result<()> {
-        match &mut self.keeper.stdin {
-            Some(input) => input.write_all(bytes).and_then(|()| input.flush()),
-            None => Err(io::ErrorKind::BrokenPipe.into()),
+        self.input.write_all(bytes)
+    }
+
+    /// Ends the program, and gives the end of what it printed, for a message that says why it is not there any more.
+    pub(crate) fn last_words(&mut self) -> String {
+        let _ = self.keeper.wait();
+        while let Ok(line) = self.lines.recv_timeout(READ_WITHIN) {
+            self.said.push(line);
         }
-    }
-
-    /// What the program answers. It can be taken once.
-    pub(crate) fn output(&mut self) -> Option<ChildStdout> {
-        self.keeper.stdout.take()
-    }
-
-    /// What it printed so far, in lines.
-    pub(crate) fn said(&self) -> Vec<String> {
-        self.said
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        match self.said.rchunks(12).next() {
+            None => "it printed nothing".to_owned(),
+            Some(lines) => format!("the last it printed was\n{}", lines.join("\n")),
+        }
     }
 }
 
 impl Drop for Kept {
     fn drop(&mut self) {
-        drop(self.keeper.stdin.take());
-        // The keeper goes together with its group. The others do nothing any more either, but the system can
-        // need a moment to take down one with a lot of memory.
+        // Its standard input is closed before that. It goes when nothing is left of the program and of its folder.
         let _ = self.keeper.wait();
-        // It has removed the folder already, but for what the program was still writing meanwhile. What
-        // cannot be removed is a few files for the system to tidy up.
-        let _ = fs::remove_dir_all(&self.folder);
-    }
-}
-
-/// The end of what a program printed, for a message that says why it is not there any more.
-pub(crate) fn last_words(said: &[String]) -> String {
-    let start = said.len().saturating_sub(12);
-    match said.get(start..).unwrap_or_default() {
-        [] => "it printed nothing".to_owned(),
-        lines => format!("the last it printed was\n{}", lines.join("\n")),
     }
 }

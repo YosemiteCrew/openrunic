@@ -28,10 +28,15 @@ mod failure;
 mod find;
 mod finding;
 mod hearing;
+/// It is what the build script does, so only its tests are left in here.
+#[cfg(test)]
+mod keeper;
 mod kept;
 mod page;
 mod run;
 mod snapshot;
+#[cfg(test)]
+mod tests;
 mod told;
 
 pub use accessibility::{Rules, Wanted};

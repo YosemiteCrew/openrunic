@@ -33,8 +33,10 @@ OPENRUNIC_ENV=development DATABASE_URL="postgres://openrunic_app@127.0.0.1:5432/
   cargo run -p openrunic-api
 ```
 
-The README of [`openrunic-database`](../database/README.md) says how to make that database. In development the
-API takes the tokens of the demo practice, and there are vendors for prescriptions and video that only pretend.
+The README of [`openrunic-database`](../database/README.md) says how to make that database, and
+[CONTRIBUTING.md](../../CONTRIBUTING.md#run-it-from-the-sources) has every command for one with the demo practice in
+it. In development the API takes the tokens of that practice, and there are vendors for prescriptions and video that
+only pretend.
 
 | Setting                       | What it is for                                                               |
 | ----------------------------- | ---------------------------------------------------------------------------- |

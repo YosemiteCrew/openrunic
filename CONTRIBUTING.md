@@ -31,6 +31,7 @@ whole list.
 ```bash
 git clone https://github.com/YosemiteCrew/openrunic.git
 cd openrunic
+git switch dev        # where every change starts
 cargo xtask hooks     # once in every clone: the checks before a commit and before a push
 ```
 
@@ -63,20 +64,28 @@ The API and the apps are three programs. This gives them a database with the dem
 
 ```bash
 docker exec openrunic-tests createdb -U postgres openrunic
-docker exec openrunic-tests psql -U postgres \
-  -c "CREATE ROLE openrunic_app LOGIN PASSWORD '$PGPASSWORD'"
+docker exec openrunic-tests psql -U postgres -c "CREATE ROLE openrunic_app" \
+  -c "ALTER ROLE openrunic_app LOGIN PASSWORD '$PGPASSWORD'"
 DATABASE_URL="postgresql://postgres:$PGPASSWORD@127.0.0.1:5432/openrunic" \
   cargo run -p openrunic-database -- migrate
 ```
 
-Then start what you need, each in a terminal of its own:
+The tests make that role as well, but one that nobody can connect as. When you ran them before, the first
+command about the role says that it is there already, and the second one is what counts.
+
+Then start the API in the same terminal, which has the password:
 
 ```bash
-export OPENRUNIC_ENV=development
+OPENRUNIC_ENV=development \
 DATABASE_URL="postgresql://openrunic_app:$PGPASSWORD@127.0.0.1:5432/openrunic" \
-  cargo run -p openrunic-api       # http://localhost:4000
-cargo run -p openrunic-web         # http://localhost:3000, the staff app
-cargo run -p openrunic-portal      # http://localhost:3300, the patient portal
+  cargo run -p openrunic-api                              # http://localhost:4000
+```
+
+And the apps, each in a terminal of its own:
+
+```bash
+OPENRUNIC_ENV=development cargo run -p openrunic-web      # http://localhost:3000, the staff app
+OPENRUNIC_ENV=development cargo run -p openrunic-portal   # http://localhost:3300, the patient portal
 ```
 
 In development both apps have buttons for signing in as somebody of the demo practice. The settings

@@ -87,6 +87,11 @@ impl Wire {
                     continue;
                 }
                 let database = TcpStream::connect(&database).await.unwrap();
+                // A message is not kept back until the one before it has arrived. On Linux each statement would
+                // take 40 milliseconds otherwise.
+                for end in [&server, &database] {
+                    end.set_nodelay(true).unwrap();
+                }
                 let line = Arc::clone(&of_all);
                 spawn(async move {
                     let (asks, mut hears) = server.into_split();

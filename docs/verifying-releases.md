@@ -85,11 +85,12 @@ gh attestation verify \
 
 ### Without the GitHub CLI
 
-`cosign` can read the same attestation from the registry:
+`cosign`, version 3 or later, can read the same attestation from the registry. The type is the one with the `1`:
+without it, cosign looks for an older form that these images do not have.
 
 ```bash
 cosign verify-attestation \
-  --type slsaprovenance \
+  --type slsaprovenance1 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-identity-regexp '^https://github.com/YosemiteCrew/openrunic/' \
   "ghcr.io/yosemitecrew/openrunic-api@${DIGEST}"
@@ -99,8 +100,10 @@ cosign verify-attestation \
 
 Each image is published with an SPDX and a CycloneDX SBOM of the image itself, generated from the
 published digest and attached to the release as `openrunic-api-image.spdx.json` and
-`openrunic-api-image.cdx.json` (or `openrunic-web-image.*`). They list the operating-system packages
-in the image as well as the packages our program was built from, so they describe what you install.
+`openrunic-api-image.cdx.json` (or `openrunic-web-image.*`). They list the packages that the program in
+the image was built from. There is no operating system in it that could have more. Two things are on no
+list of an image: the C library, which comes with the compiler, and the packages of the small program that
+the staff app sends to the browser, which are on the list of the source tree.
 Releases up to 0.3.0 predate them.
 
 The SPDX one is also attested against the image digest, so you can check that the SBOM belongs to
@@ -155,9 +158,11 @@ Being precise about this matters more than sounding complete.
 - **Provenance says where an image came from, not that it is safe.** It proves the build ran in this
   repository from a given commit. Whether that commit is good is what code review, CodeQL, the
   dependency and container scans, and the licence policy are for.
-- **Nothing here protects you from a compromised base image at build time.** The container scan
-  (`.github/workflows/container-scan.yml`) is the control for that, and it runs on a schedule as
-  well as on every change, because a base layer can become vulnerable without anyone committing
+- **Nothing here protects you from a compromised compiler.** The images start from nothing, so there is no
+  base layer in them, but the image that compiles the programs is somebody else's. It is named by its
+  digest, so it is the same one for every build of a commit, and that is all that is checked. The container
+  scan (`.github/workflows/container-scan.yml`) looks at the finished images. It runs on a schedule as well
+  as on every change, because something wrong with a package can become known without anyone committing
   anything.
 
 ## If verification fails

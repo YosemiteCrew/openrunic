@@ -15,17 +15,19 @@ commands that start the database.
 
 Everything else needs another program, a browser, Docker, or an answer from the internet. A `verify`
 that skipped such a gate wherever its program is missing would call a change clean because it could
-not look. So each is left out by name and with a reason, in `crates/xtask/src/verify.rs`.
-`cargo xtask pipelines` fails when CI runs something that is neither a step of `verify` nor on that
-list, so nobody learns of a gate from the push that fails it.
+not look. So each is left out by name and with a reason: a command of cargo or of our own programs in
+`crates/xtask/src/verify.rs`, and any other program or action in `crates/xtask/src/only_rust.rs`.
+`cargo xtask pipelines` and `cargo xtask only-rust` fail when CI runs something that is neither a step of
+`verify` nor on one of these lists, so nobody learns of a gate from the push that fails it.
 
 The Git hooks do a smaller part of it earlier. `cargo xtask hooks` sets them up in a clone.
 
 ## Every gate
 
-Every pull request runs all of them, whatever it changes. Nothing works out which part of the
-repository a change touches, because a mistake in that would let something through that nobody has
-looked at.
+Every pull request into `dev` or `main` runs all of them, whatever it changes, but for two that have only
+`main` to look at: `Promotion source` and `Promotion drift` run on a pull request into it, and
+`Scorecard analysis` on what was merged. Nothing works out which part of the repository a change
+touches, because a mistake in that would let something through that nobody has looked at.
 
 Two need a secret, and GitHub gives none to a pull request from a fork. `Sonar scan` and `Sonar bar` are
 left out there, and for Dependabot too. `No named external product` ends red, because a check that could
@@ -43,7 +45,7 @@ The first column is the name of the check on the pull request. The jobs of `ci.y
 | `Repository checks`                        | No tracked file is empty. No document that GitHub serves from the default branch names a version. The stylesheets keep to the design tokens. The gallery has an example of every component. `docs/roadmap.md` and `docs/feature-map.md` say what their sources say. The workflows agree with each other and with `verify` | in `verify`                                                               |
 | `Workflows, shell scripts and Dockerfiles` | actionlint, shellcheck and hadolint find nothing                                                                                                                                                                                                                                                                          | the three programs, on the same files                                     |
 | `Tests and coverage`                       | Every test passes, against a real Postgres, and [each crate is covered](#coverage)                                                                                                                                                                                                                                        | the tests are in `verify`; `cargo xtask coverage`                         |
-| `Agent disabled`                           | Every test passes with every setting of the assistant blank. The product is complete without a model behind it ([ADR-0005](adr/0005-agentic-layer.md)), and this is what holds it to that                                                                                                                                 | the tests are in `verify`                                                 |
+| `Agent disabled`                           | Every test passes once more, and so do the examples in the documentation, which the job above leaves out. The tests start the product without a model unless they set one up, and so does the clinical day below: it is complete without one ([ADR-0005](adr/0005-agentic-layer.md))                                      | the tests are in `verify`                                                 |
 | `Migrations`                               | No migration that was merged has changed, and each is applied. One that takes something away is pointed out in the pull request and does not fail                                                                                                                                                                         | in `verify`                                                               |
 | `Clinical day, portal and layout`          | A working day of an invented practice against the real API, and the portal of its patients, in a real browser                                                                                                                                                                                                             | `cargo run -p openrunic-browser-tests`                                    |
 | `Install drill`                            | What an operator runs installs the product within 30 minutes, with nothing prepared, and an upgrade is not cleared without a backup                                                                                                                                                                                       | `cargo ops setup`, on a machine that has no installation you want to keep |
@@ -56,7 +58,7 @@ The first column is the name of the check on the pull request. The jobs of `ci.y
 | ---------------------------------------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
 | `Storybook Required`                                       | `storybook.yml`         | Every component in the gallery of the design system, in every state, is drawn in a real browser and axe finds nothing in it                                   | the two commands in [crates/browser-tests](../crates/browser-tests/README.md) |
 | `Supply Chain Required`                                    | `supply-chain.yml`      | Every package is on the list of what this is made of, nothing critical is known about any of them, and each [is what it has to be](#what-a-package-has-to-be) | `cargo deny --locked check`                                                   |
-| `Scan the image of ...`                                    | `container-scan.yml`    | Nothing critical is known about anything in the images a practice installs, and an image says what it is made of                                              | `docker build`, then `syft` and `grype`                                       |
+| `Scan the image of ...`                                    | `container-scan.yml`    | Nothing critical is known about anything in the images a release publishes, and an image says what it is made of                                              | `docker build`, then `syft` and `grype`                                       |
 | `Scan infrastructure files (Trivy config + Compose guard)` | `iac-scan.yml`          | The Dockerfiles and the Compose file leave nothing open                                                                                                       | `trivy config`; `yq -o=json '.' docker-compose.yml \| cargo xtask compose -`  |
 | `Review dependency changes`                                | `dependency-review.yml` | A pull request brings in no package with a known vulnerability that is moderate or worse                                                                      | no                                                                            |
 | `CodeQL`                                                   | `codeql.yml`            | Data from outside reaches nothing it should not, in the Rust sources and in the workflows                                                                     | no                                                                            |
@@ -167,7 +169,7 @@ Everything is refused unless it is allowed:
 
 syft and grype look at the same packages from another side: syft writes the list of what a release is
 made of, and grype compares it with more than one source of vulnerabilities. They also look at the
-finished images, where `deny.toml` does not reach, because an image has an operating system in it.
+finished images, because what is in one is what somebody runs.
 
 An exception in `deny.toml` is **not** a finding that a licence is compatible or a package safe. It
 records what was checked and why that is enough here, and each has a date.

@@ -24,9 +24,11 @@ body:
       description: Which part of openrunic is affected?
       options:
         - web
+        - portal
         - api
         - database
         - fhir
+        - install, backup, restore or upgrade
         - docs/other
     validations:
       required: true

@@ -61,6 +61,9 @@ exist in English only. A wrong clinical word is more dangerous than an English o
 to work through. These areas wait for a person who speaks the language and works with patients, and
 a test refuses a translation until then. Whoever has done that work changes the test with it.
 
+`patients`, which is the list of patients and the registration, is in English only as well, but nobody
+has to wait there: it is only that no one has translated it yet.
+
 ## Decisions somebody might undo
 
 **A missing text is shown in the language it was written in.** The other two answers are worse. The

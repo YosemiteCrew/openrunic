@@ -49,5 +49,6 @@ ADR-0007 does not amend ADR-0002; it decides one question ADR-0002's boundary ma
 harder, which is that the same rule has to hold at the FHIR surface and the BFF. #139 is the recorded
 instance of those two drifting apart on exactly this question.
 
-ADR-0009 supersedes the tools of ADR-0001 and nothing else in it. ADR-0002, 0003, 0005 and 0006 carry a
-note each on what is called something else since, and none of their decisions has changed.
+ADR-0009 supersedes the tools of ADR-0001 and nothing else in it. ADR-0002, 0003, 0005, 0006 and 0008 carry a
+note each on what is called something else since, ADR-0007 has one on where its check sits now, and ADR-0004 one on
+two things in it that nobody has built yet. None of their decisions has changed.

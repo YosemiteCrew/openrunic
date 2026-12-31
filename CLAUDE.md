@@ -113,8 +113,9 @@ cargo run -p openrunic-browser-tests                            # both apps in a
 
 They stay out of `verify` rather than being passed over where a program is missing - a `verify` that
 skipped a gate would report clean because it could not run. Which side a gate is on is not a
-convention: `cargo xtask pipelines` fails when CI runs something that is neither a step of `verify`
-nor left out there with a written reason, so a new gate cannot be added to CI and forgotten here.
+convention: `cargo xtask pipelines` fails when CI runs a command of cargo or of our own programs that is
+neither a step of `verify` nor left out there with a written reason, and `cargo xtask only-rust` does the
+same for every other program and for every action. So a new gate cannot be added to CI and forgotten here.
 
 Nothing here is a script. `cargo xtask only-rust` refuses a file in another language, and a step of a
 workflow that does more than call programs. What has to be decided or read out of an answer belongs in
@@ -160,8 +161,7 @@ This codebase is commented unusually heavily and deliberately so. Match it.
 - The same applies to a PR body, an ADR and a README. If you change what the code does, find every
   sentence that described the old behaviour.
 - When you suppress a finding, the rationale goes next to the suppression, names what was verified,
-  and carries a revisit condition. `crates/api/sonar-project.properties` and `.github/zizmor.yml` are
-  the worked examples.
+  and carries a revisit condition. `crates/api/sonar-project.properties` is the worked example.
 
 ## Definition of done
 

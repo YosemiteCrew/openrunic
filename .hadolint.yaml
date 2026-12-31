@@ -4,9 +4,9 @@ ignored:
   # DL3059: "Multiple consecutive RUN instructions. Consider consolidation."
   #
   # It is about how many layers an image has. For us it matters more which of them can be used again:
-  # with the packages in a layer of their own, somebody who changes a line of our code does not compile
-  # all of them once more. And these layers are in a stage that only builds, so none of them is in the
-  # image that a clinic installs.
+  # with each tool in a layer of its own, somebody who changes a line of our code does not fetch and
+  # compile the tools once more. And these layers are in a stage that only builds, so none of them is in
+  # the image that a clinic installs.
   - DL3059
 
 # The only registry that the images we build on come from.

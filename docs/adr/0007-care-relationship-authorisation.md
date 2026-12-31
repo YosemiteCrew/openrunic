@@ -8,7 +8,10 @@ Amended 2026-12-27 by [ADR-0009](0009-rust.md): the check is now where Decision 
 reads and writes through `Caller` in `crates/api-core/src/caller.rs`, which asks for the relationship
 before it hands out a row of a chart, so there is no call left that a new route could forget. The tests
 below that listed the routes went with the reason for them. `crates/api/tests/api/reach.rs` asks every
-published route as somebody who has no reason to open the chart.
+published route as somebody who has no reason to open the chart. Four rules under "What was built" are of
+that day too: a list can go on without what is in closed charts and says how much that is, a search that
+names a patient is gated on that chart whatever it finds, what is only read to work something out is not
+recorded as read, and what is owed stays open to a site after the year.
 
 ## Date
 

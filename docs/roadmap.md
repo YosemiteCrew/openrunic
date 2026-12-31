@@ -104,7 +104,7 @@ These cannot be started inside this repository. Each needs an external body, and
 
 ## Languages
 
-**es**: 2181 of 3345 messages (65%).
+**es**: 2181 of 3346 messages (65%).
 
 | Area      |  en |  es |                      |
 | --------- | --: | --: | -------------------- |
@@ -112,7 +112,7 @@ These cannot be started inside this repository. Each needs an external body, and
 | assistant |  81 |   0 | `░░░░░░░░░░░░░░░░░░` |
 | auth      |  26 |  26 | `██████████████████` |
 | billing   | 613 | 613 | `██████████████████` |
-| chart     | 455 |   0 | `░░░░░░░░░░░░░░░░░░` |
+| chart     | 456 |   0 | `░░░░░░░░░░░░░░░░░░` |
 | clinical  |  14 |   0 | `░░░░░░░░░░░░░░░░░░` |
 | common    |  47 |  47 | `██████████████████` |
 | downtime  |  23 |  23 | `██████████████████` |
@@ -131,7 +131,7 @@ These cannot be started inside this repository. Each needs an external body, and
 
 ## Workspace
 
-58 crates, all at 0.5.0: `openrunic-adapters`, `openrunic-agent`, `openrunic-agent-tools`, `openrunic-api`, `openrunic-api-assistant`, `openrunic-api-claims`, `openrunic-api-clinical`, `openrunic-api-core`, `openrunic-api-exchange`, `openrunic-api-fhir`, `openrunic-api-forms`, `openrunic-api-inbox`, `openrunic-api-medications`, `openrunic-api-orders`, `openrunic-api-patients`, `openrunic-api-payments`, `openrunic-api-platform`, `openrunic-api-portal`, `openrunic-api-stock`, `openrunic-app-core`, `openrunic-assistant-panel`, `openrunic-browser-tests`, `openrunic-ccda`, `openrunic-cds-hooks`, `openrunic-client`, `openrunic-client-files`, `openrunic-clinical-safety`, `openrunic-collections`, `openrunic-database`, `openrunic-fhir`, `openrunic-forms-engine`, `openrunic-growth`, `openrunic-hl7v2`, `openrunic-i18n`, `openrunic-inventory`, `openrunic-mips`, `openrunic-ops`, `openrunic-portal`, `openrunic-portal-assistant`, `openrunic-portal-record`, `openrunic-pricing`, `openrunic-quality`, `openrunic-schema`, `openrunic-terminology`, `openrunic-ui`, `openrunic-web`, `openrunic-web-admin`, `openrunic-web-assistant`, `openrunic-web-chart`, `openrunic-web-claims`, `openrunic-web-encounter`, `openrunic-web-front-desk`, `openrunic-web-payments`, `openrunic-web-public`, `openrunic-web-reports`, `openrunic-web-worklists`, `openrunic-x12`, `openrunic-xtask`.
+59 crates, all at 0.5.0: `openrunic-adapters`, `openrunic-agent`, `openrunic-agent-tools`, `openrunic-api`, `openrunic-api-assistant`, `openrunic-api-claims`, `openrunic-api-clinical`, `openrunic-api-core`, `openrunic-api-exchange`, `openrunic-api-fhir`, `openrunic-api-forms`, `openrunic-api-inbox`, `openrunic-api-medications`, `openrunic-api-orders`, `openrunic-api-patients`, `openrunic-api-payments`, `openrunic-api-platform`, `openrunic-api-portal`, `openrunic-api-stock`, `openrunic-app-core`, `openrunic-assistant-panel`, `openrunic-browser-tests`, `openrunic-ccda`, `openrunic-cds-hooks`, `openrunic-ci`, `openrunic-client`, `openrunic-client-files`, `openrunic-clinical-safety`, `openrunic-collections`, `openrunic-database`, `openrunic-fhir`, `openrunic-forms-engine`, `openrunic-growth`, `openrunic-hl7v2`, `openrunic-i18n`, `openrunic-inventory`, `openrunic-mips`, `openrunic-ops`, `openrunic-portal`, `openrunic-portal-assistant`, `openrunic-portal-record`, `openrunic-pricing`, `openrunic-quality`, `openrunic-schema`, `openrunic-terminology`, `openrunic-ui`, `openrunic-web`, `openrunic-web-admin`, `openrunic-web-assistant`, `openrunic-web-chart`, `openrunic-web-claims`, `openrunic-web-encounter`, `openrunic-web-front-desk`, `openrunic-web-payments`, `openrunic-web-public`, `openrunic-web-reports`, `openrunic-web-worklists`, `openrunic-x12`, `openrunic-xtask`.
 
 ---
 

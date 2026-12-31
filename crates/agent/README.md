@@ -117,7 +117,8 @@ endpoint says so. Once an answer has begun it is not asked again.
 ## Trying an endpoint
 
 ```bash
-OPENRUNIC_AGENT_BASE_URL=http://localhost:8000/v1 OPENRUNIC_AGENT_MODEL=the-model openrunic-agent-conform
+OPENRUNIC_AGENT_BASE_URL=http://localhost:8000/v1 OPENRUNIC_AGENT_MODEL=the-model \
+  cargo run --release --package openrunic-agent --bin openrunic-agent-conform
 ```
 
 It asks thirty questions of nine kinds, made of invented words and small numbers, and says whether

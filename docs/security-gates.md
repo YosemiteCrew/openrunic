@@ -1,39 +1,49 @@
 # Security gates
 
-Every automated control that runs against a change, what it protects, and where its exception
-process lives. If you are here because a gate failed, find it in the table and read its row.
+Every automated control that keeps something harmful out of a change or a release, what it protects, and
+where its exception process lives. If you are here because a gate failed, find it in the table and read
+its row. [quality-gates.md](quality-gates.md) has the others.
 
 Nothing in this document is aspirational: each gate is a workflow in `.github/workflows/` that runs
 today.
 
 ## The gates
 
-| Gate                                             | Workflow                | Protects against                                                 | Exceptions                                 |
-| ------------------------------------------------ | ----------------------- | ---------------------------------------------------------------- | ------------------------------------------ |
-| CodeQL                                           | `codeql.yml`            | Injection, unsafe deserialisation, and the rest of the SAST set  | Dismiss in the Security tab                |
-| Secret scan (Gitleaks)                           | `secret-scan.yml`       | Credentials committed to history                                 | `.gitleaks.toml`: rotate, do not allowlist |
-| Dependency review                                | `dependency-review.yml` | A pull request introducing a vulnerable package                  | Change the dependency                      |
-| SBOM, dependency vulnerabilities, licence policy | `supply-chain.yml`      | Known CVEs in dependencies; non-AGPL-compatible licences         | `.grype.yaml`, `deny.toml`                 |
-| **Container image vulnerabilities**              | `container-scan.yml`    | CVEs in the operating-system layer of the images clinics install | `.grype.yaml` (shared)                     |
-| **Infrastructure misconfiguration**              | `iac-scan.yml`          | Production-hostile container and Compose defaults                | `.trivyignore`                             |
-| **Workflow security**                            | `workflow-audit.yml`    | Template injection, credential persistence, over-broad tokens    | `.github/zizmor.yml`                       |
-| **Synthetic data only**                          | `phi-guard.yml`         | Real patient data reaching the repository                        | Allowlists in `crates/xtask/src/phi.rs`    |
-| **Release provenance**                           | `release-attest.yml`    | An operator installing an image nobody can trace                 | Not applicable                             |
-| **Exception expiry**                             | `exception-expiry.yml`  | An accepted finding outliving the reasoning that accepted it     | None, deliberately: it guards the others   |
-| **Aikido coverage**                              | `aikido-coverage.yml`   | The Aikido review declining to run and reporting nothing at all  | `.github/aikido-plan.json` (see below)     |
-| PR governance                                    | `pr-governance.yml`     | Untitled or unscoped changes entering history                    | None                                       |
+| Gate                                             | Workflow                | Protects against                                                | Exceptions                                           |
+| ------------------------------------------------ | ----------------------- | --------------------------------------------------------------- | ---------------------------------------------------- |
+| CodeQL                                           | `codeql.yml`            | Injection, unsafe deserialisation, and the rest of the SAST set | Dismiss in the Security tab                          |
+| Secret scan (Gitleaks)                           | `secret-scan.yml`       | Credentials committed to history                                | `.gitleaks.toml`: rotate, do not allowlist           |
+| Secret scan (`cargo xtask secrets`)              | `secret-scan.yml`       | A credential in any file as it is now                           | None: rotate it and take it out                      |
+| Dependency review                                | `dependency-review.yml` | A pull request introducing a vulnerable package                 | Change the dependency                                |
+| SBOM, dependency vulnerabilities, licence policy | `supply-chain.yml`      | Known CVEs in dependencies; non-AGPL-compatible licences        | `.grype.yaml`, `deny.toml`                           |
+| **Container image vulnerabilities**              | `container-scan.yml`    | Known CVEs in what the images that clinics install are made of  | `.grype.yaml` (shared)                               |
+| **Infrastructure misconfiguration**              | `iac-scan.yml`          | Production-hostile container and Compose defaults               | `.trivyignore`                                       |
+| **Workflow security**                            | `workflow-audit.yml`    | Template injection, credential persistence, over-broad tokens   | `.github/zizmor.yml`                                 |
+| **Synthetic data only**                          | `phi-guard.yml`         | Real patient data reaching the repository                       | Allowlists in `crates/xtask/src/phi.rs`              |
+| **Release provenance**                           | `release-attest.yml`    | An operator installing an image nobody can trace                | Not applicable                                       |
+| **Exception expiry**                             | `exception-expiry.yml`  | An accepted finding outliving the reasoning that accepted it    | None, deliberately: it guards the others             |
+| **Aikido coverage**                              | `aikido-coverage.yml`   | The Aikido review declining to run and reporting nothing at all | `.github/aikido-plan.json` (see below)               |
+| PR governance                                    | `pr-governance.yml`     | Untitled or unscoped changes entering history                   | None                                                 |
+| Cited advisories                                 | `advisory-ids.yml`      | An exception that rests on an advisory nobody published         | Two examples, in `crates/xtask/src/advisories.rs`    |
+| Named products                                   | `forbidden-terms.yml`   | A public text that names a product of somebody else             | `crates/xtask/src/forbidden-terms-allowed-prose.txt` |
+| Promotion                                        | `promotion-guard.yaml`  | Something on `main` that did not come from `dev`                | None                                                 |
+| Scorecard                                        | `scorecard.yml`         | Settings of the repository that weaken unnoticed                | It reports, and stops nothing                        |
 
 The gates in bold are the subject of the rest of this page. The others are documented where they are
 configured.
 
 ## Container image vulnerabilities
 
-`supply-chain.yml` runs `syft scan dir:.`, which inventories the **dependency tree**. It never sees a
-built image, so the operating-system packages in the base layer - openssl, zlib, busybox, the
-packages CVEs are actually filed against - need a scan of their own.
+`supply-chain.yml` runs `syft scan dir:.`, which inventories the **dependency tree**: everything that
+`Cargo.lock` names. It never sees a built image, and what is in one is what somebody runs.
 
 That matters more here than in a typical project: openrunic ships images that clinics install and
-run on their own hardware. A vulnerable base layer is a vulnerable hospital server.
+run on their own hardware. A vulnerable image is a vulnerable hospital server.
+
+The images start from nothing, so there is no operating system in them whose packages could fall
+behind. What is in one is a program, the list of certificate authorities and the licences. The C library
+is part of the program. It comes with the compiler, stands on no list, and is replaced by raising the
+version in the Dockerfiles, which Dependabot proposes.
 
 `container-scan.yml` builds every Dockerfile in the tree and runs grype over the resulting image with
 `--fail-on critical`, the same threshold `supply-chain.yml` uses for dependencies. grype rather than
@@ -44,8 +54,8 @@ A program written in Rust does not say what it was built from. So the Dockerfile
 `cargo auditable`, which writes the list into the program, and the workflow fails when an image comes
 without one. An image with an old package in it would otherwise look as clean as one without.
 
-It also runs weekly on a schedule, because a base layer becomes vulnerable when a CVE is published,
-not when somebody commits.
+It also runs weekly on a schedule, because a package becomes vulnerable when a CVE is published, not when
+somebody commits.
 
 ## Infrastructure misconfiguration
 
@@ -133,9 +143,8 @@ real fixtures.
 ## Exception expiry
 
 Three of the gates above accept a finding rather than fixing it, through `.grype.yaml`,
-`.trivyignore` and `deny.toml`. Each of those files asks an entry for the same three things - a
-reason, an owner, and a date it must be looked at again - and `.trivyignore` puts the reasoning
-plainly: an exception without all three "is not an exception, it is a hole".
+`.trivyignore` and `deny.toml`. Each of those files asks an entry for the same three things: a
+reason, an owner, and a date it must be looked at again. An exception without all three is a hole.
 
 The date was the part nothing checked. An accepted finding therefore stayed accepted forever: the
 comment said November, nobody was told when November arrived, and the exception outlived the

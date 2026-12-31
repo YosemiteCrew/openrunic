@@ -1,9 +1,9 @@
 # What is planned
 
 What is described and not there yet, and which pillars of the product it is for. Each row leads to the issue that says
-what its users get, or to the part of the [capability map](emr-capabilities.md) that says what is missing. Where a feature
-has parts, they are listed below the table of its area, each with an issue of its own. When a feature ships, its row moves
-to that map.
+what its users get, or to the page that says what is missing, which is mostly the
+[capability map](emr-capabilities.md). Where a feature has parts, they are listed below the table of its area, each with an
+issue of its own. When a feature ships, its row moves to that map.
 
 What needs a licence or a certificate and no engineering stands in the capability map, with its reason.
 [feature-map.md](feature-map.md) is drawn from both pages by `cargo xtask roadmap`.
@@ -19,49 +19,68 @@ supply medicines. It is built once its design is agreed. The areas from "The way
 | Care plans, goals and care teams written in the chart               | **Planned** | Hospitals, Patients | [#299](https://github.com/YosemiteCrew/openrunic/issues/299) |
 | Referral cases that show what is missing and who does the next step | **Planned** | Hospitals           | [#471](https://github.com/YosemiteCrew/openrunic/issues/471) |
 | Imaging studies shown in the chart                                  | **Planned** | Hospitals           | [capability map](emr-capabilities.md#platform)               |
-| Incoming documents sorted on a screen                               | **Planned** | Hospitals           | [capability map](emr-capabilities.md#platform)               |
+| Documents added to a chart, and those that came in sorted           | **Planned** | Hospitals           | [capability map](emr-capabilities.md#platform)               |
 | Appointments moved and cancelled in the diary                       | **Planned** | Hospitals           | [capability map](emr-capabilities.md#clinical-core)          |
 | Specimens tracked on a page                                         | **Planned** | Hospitals           | [capability map](emr-capabilities.md#clinical-core)          |
+| Visits and their notes begun on a page                              | **Planned** | Hospitals           | [capability map](emr-capabilities.md#clinical-core)          |
+| Details of a registered patient corrected on a page                 | **Planned** | Hospitals           | [capability map](emr-capabilities.md#clinical-core)          |
+| Times shown in the time zone of the site                            | **Planned** | Hospitals, Patients | [capability map](emr-capabilities.md#clinical-core)          |
 
 ## Interoperability
 
-| Feature                                                          | State       | For                   | Described in                                                 |
-| ---------------------------------------------------------------- | ----------- | --------------------- | ------------------------------------------------------------ |
-| Immunisation reports with everything the national guide asks for | **Planned** | Hospitals             | [#937](https://github.com/YosemiteCrew/openrunic/issues/937) |
-| Preview of a C-CDA document before anything is imported          | **Planned** | Hospitals, Developers | [#477](https://github.com/YosemiteCrew/openrunic/issues/477) |
+| Feature                                                           | State       | For                   | Described in                                                 |
+| ----------------------------------------------------------------- | ----------- | --------------------- | ------------------------------------------------------------ |
+| Immunisation reports with everything the national guide asks for  | **Planned** | Hospitals             | [#937](https://github.com/YosemiteCrew/openrunic/issues/937) |
+| Preview of a C-CDA document before anything is imported           | **Planned** | Hospitals, Developers | [#477](https://github.com/YosemiteCrew/openrunic/issues/477) |
+| Orders, claims and results exchanged with laboratories and payers | **Planned** | Hospitals, Developers | [capability map](emr-capabilities.md#interoperability)       |
+| Programs that sign in without a person (SMART Backend Services)   | **Planned** | Developers            | [capability map](emr-capabilities.md#interoperability)       |
 
 ## Prescribing
 
-| Feature                                               | State       | For                 | Described in                                                 |
-| ----------------------------------------------------- | ----------- | ------------------- | ------------------------------------------------------------ |
-| Directory of pharmacies to choose from                | **Planned** | Hospitals, Patients | [#325](https://github.com/YosemiteCrew/openrunic/issues/325) |
-| Coverage and prior authorisation checked in the chart | **Planned** | Hospitals           | [#790](https://github.com/YosemiteCrew/openrunic/issues/790) |
-| Prescriptions written, signed and cancelled on a page | **Planned** | Hospitals           | [capability map](emr-capabilities.md#prescribing)            |
+| Feature                                                 | State       | For                 | Described in                                                 |
+| ------------------------------------------------------- | ----------- | ------------------- | ------------------------------------------------------------ |
+| Directory of pharmacies to choose from                  | **Planned** | Hospitals, Patients | [#325](https://github.com/YosemiteCrew/openrunic/issues/325) |
+| Coverage and prior authorisation checked in the chart   | **Planned** | Hospitals           | [#790](https://github.com/YosemiteCrew/openrunic/issues/790) |
+| Prescriptions written, signed and cancelled on a page   | **Planned** | Hospitals           | [capability map](emr-capabilities.md#prescribing)            |
+| Screening that a prescription needs before it is signed | **Planned** | Hospitals           | [capability map](emr-capabilities.md#prescribing)            |
 
 ## Revenue cycle
 
-| Feature                                     | State       | For                 | Described in                                        |
-| ------------------------------------------- | ----------- | ------------------- | --------------------------------------------------- |
-| Eligibility asked of the payer              | **Planned** | Hospitals           | [capability map](emr-capabilities.md#revenue-cycle) |
-| Agreed rates used when charges are captured | **Planned** | Hospitals           | [capability map](emr-capabilities.md#revenue-cycle) |
-| Bills paid in the portal                    | **Planned** | Hospitals, Patients | [capability map](emr-capabilities.md#platform)      |
-| Statements made on a page                   | **Planned** | Hospitals           | [capability map](emr-capabilities.md#revenue-cycle) |
+| Feature                                               | State       | For                 | Described in                                        |
+| ----------------------------------------------------- | ----------- | ------------------- | --------------------------------------------------- |
+| Eligibility asked of the payer                        | **Planned** | Hospitals           | [capability map](emr-capabilities.md#revenue-cycle) |
+| Agreed rates and discounts by income used for charges | **Planned** | Hospitals           | [capability map](emr-capabilities.md#revenue-cycle) |
+| Bills paid in the portal                              | **Planned** | Hospitals, Patients | [capability map](emr-capabilities.md#platform)      |
+| Statements made on a page                             | **Planned** | Hospitals           | [capability map](emr-capabilities.md#revenue-cycle) |
+| Insurance policies and insurers recorded on a page    | **Planned** | Hospitals           | [capability map](emr-capabilities.md#revenue-cycle) |
 
 ## Quality and compliance
 
-| Feature                                         | State       | For       | Described in                                                 |
-| ----------------------------------------------- | ----------- | --------- | ------------------------------------------------------------ |
-| Emergency access to a chart asked for on a page | **Planned** | Hospitals | [capability map](emr-capabilities.md#quality-and-compliance) |
-| Quality measures shown on a page                | **Planned** | Hospitals | [capability map](emr-capabilities.md#quality-and-compliance) |
+| Feature                                          | State       | For       | Described in                                                 |
+| ------------------------------------------------ | ----------- | --------- | ------------------------------------------------------------ |
+| Emergency access to a chart asked for on a page  | **Planned** | Hospitals | [capability map](emr-capabilities.md#quality-and-compliance) |
+| Quality measures and MIPS scores shown on a page | **Planned** | Hospitals | [capability map](emr-capabilities.md#quality-and-compliance) |
 
 ## Platform
 
-| Feature                                              | State       | For                             | Described in                                                 |
-| ---------------------------------------------------- | ----------- | ------------------------------- | ------------------------------------------------------------ |
-| Appointments asked for and cancelled in the portal   | **Planned** | Hospitals, Patients             | [capability map](emr-capabilities.md#platform)               |
-| Workspace for outside experts with records behind it | **Planned** | Patients                        | [#931](https://github.com/YosemiteCrew/openrunic/issues/931) |
-| Stockroom screens                                    | **Planned** | Hospitals                       | [capability map](emr-capabilities.md#platform)               |
-| Guided workflows for staff, patients and integrators | **Planned** | Hospitals, Patients, Developers | [#469](https://github.com/YosemiteCrew/openrunic/issues/469) |
+| Feature                                                     | State       | For                             | Described in                                                 |
+| ----------------------------------------------------------- | ----------- | ------------------------------- | ------------------------------------------------------------ |
+| Appointments asked for and cancelled in the portal          | **Planned** | Hospitals, Patients             | [capability map](emr-capabilities.md#platform)               |
+| Workspace for outside experts with records behind it        | **Planned** | Patients                        | [#931](https://github.com/YosemiteCrew/openrunic/issues/931) |
+| Stockroom screens                                           | **Planned** | Hospitals                       | [capability map](emr-capabilities.md#platform)               |
+| Guided workflows for staff, patients and integrators        | **Planned** | Hospitals, Patients, Developers | [#469](https://github.com/YosemiteCrew/openrunic/issues/469) |
+| First practice set up with one command                      | **Planned** | Hospitals                       | [guide](self-hosting.md#begin-with-a-practice-of-your-own)   |
+| Accounts of colleagues changed on a page                    | **Planned** | Hospitals                       | [capability map](emr-capabilities.md#platform)               |
+| Conversations with a patient begun on a page                | **Planned** | Hospitals, Patients             | [capability map](emr-capabilities.md#platform)               |
+| Laboratory reports and signed notes in the portal           | **Planned** | Patients                        | [capability map](emr-capabilities.md#platform)               |
+| Forms filled in by staff on a page                          | **Planned** | Hospitals                       | [capability map](emr-capabilities.md#platform)               |
+| Answers of a form used in searches, reports and graphs      | **Planned** | Hospitals                       | [capability map](emr-capabilities.md#platform)               |
+| What the assistant has prepared confirmed with a button     | **Planned** | Hospitals                       | [capability map](emr-capabilities.md#platform)               |
+| More that the assistant looks up and prepares for the staff | **Planned** | Hospitals                       | [#932](https://github.com/YosemiteCrew/openrunic/issues/932) |
+| Dictation through a hosted service, tried with a real one   | **Planned** | Hospitals, Patients             | [#585](https://github.com/YosemiteCrew/openrunic/issues/585) |
+| Patient list and registration in Spanish                    | **Planned** | Hospitals                       | [capability map](emr-capabilities.md#platform)               |
+| Patient portal as an image, started with all the rest       | **Planned** | Hospitals, Patients             | [runbook](ops-runbook.md#known-gaps)                         |
+| Files behind documents in the backup                        | **Planned** | Hospitals                       | [runbook](ops-runbook.md#the-files-behind-documents)         |
 
 ## The way in
 

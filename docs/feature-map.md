@@ -12,7 +12,7 @@ moves there.
 | ● Available now | In the current release. What stands after a colon says how far it goes                      |       44 |
 | ◐ Next          | The place where it plugs in is there. What plugs in mostly needs a licence or a certificate |        6 |
 | ○ Later         | Waits for a body outside of this repository                                                 |        3 |
-| ◇ Planned       | Described and not there yet                                                                 |       61 |
+| ◇ Planned       | Described and not there yet                                                                 |       80 |
 
 What is planned has 222 parts besides, each with an issue of its own. A figure such as (+3) in a picture says how many
 a feature has, and [what is planned](planned-features.md) lists them.
@@ -24,27 +24,27 @@ a feature has, and [what is planned](planned-features.md) lists them.
 mindmap
   root((openrunic))
     Hospitals
-      Clinical core, 11 of 19
-      Interoperability, 6 of 9
-      Prescribing, 2 of 8
-      Revenue cycle, 5 of 10
+      Clinical core, 11 of 22
+      Interoperability, 6 of 10
+      Prescribing, 2 of 9
+      Revenue cycle, 5 of 11
       Quality and compliance, 5 of 8
-      Platform, 10 of 14
+      Platform, 10 of 25
       Studies, 0 of 5
       From molecule to patient, 0 of 1
       Across all areas, 0 of 1
     Patients
-      Clinical core, 3 of 4
+      Clinical core, 3 of 5
       Prescribing, 0 of 1
       Revenue cycle, 1 of 2
       Quality and compliance, 2 of 2
-      Platform, 8 of 12
+      Platform, 8 of 16
       Studies, 0 of 6
       From molecule to patient, 0 of 1
       Across all areas, 0 of 1
     Developers
       Clinical core, 1 of 1
-      Interoperability, 9 of 10
+      Interoperability, 9 of 12
       Quality and compliance, 2 of 3
       Platform, 4 of 5
       Across all areas, 0 of 4
@@ -61,9 +61,9 @@ them.
 
 | Pillar     | Whom it is for                                                             | Available now | Next | Later | Planned |
 | ---------- | -------------------------------------------------------------------------- | ------------: | ---: | ----: | ------: |
-| Hospitals  | Care teams and the front desk, in the staff app                            |            39 |    6 |     3 |      27 |
-| Patients   | Patients and those who look after them, in the portal                      |            14 |    1 |     0 |      14 |
-| Developers | Everybody who builds on top, through open standards                        |            16 |    0 |     1 |       6 |
+| Hospitals  | Care teams and the front desk, in the staff app                            |            39 |    6 |     3 |      44 |
+| Patients   | Patients and those who look after them, in the portal                      |            14 |    1 |     0 |      19 |
+| Developers | Everybody who builds on top, through open standards                        |            16 |    0 |     1 |       8 |
 | Pharma     | Those who develop, test, make and supply medicines, in a workspace to come |             0 |    0 |     0 |      40 |
 
 ## How the pillars fit together
@@ -123,28 +123,28 @@ flowchart LR
   pillar --- a0["Clinical core"]:::area
   a0 --- a0now["● Patient registration, demographics<br/>● Scheduling, flow board<br/>● Encounters, clinical notes<br/>● Problem list, allergies, medications<br/>● Orders, specimens, results<br/>● Immunisations<br/>● Allergy screening at prescribing<br/>● Duplicate therapy screening<br/>● Vitals with growth percentiles<br/>● Clinical decision support (CDS Hooks)<br/>● Referral management: API only"]:::now
   a0 --- a0next["◐ Drug-drug interactions<br/>◐ Dose range, renal and weight dosing"]:::next
-  a0 -.- a0planned["◇ Care plans, goals and care teams written in the chart<br/>◇ Referral cases that show what is missing and who does the next step<br/>◇ Imaging studies shown in the chart<br/>◇ Incoming documents sorted on a screen<br/>◇ Appointments moved and cancelled in the diary<br/>◇ Specimens tracked on a page"]:::planned
+  a0 -.- a0planned["◇ Care plans, goals and care teams written in the chart<br/>◇ Referral cases that show what is missing and who does the next step<br/>◇ Imaging studies shown in the chart<br/>◇ Documents added to a chart, and those that came in sorted<br/>◇ Appointments moved and cancelled in the diary<br/>◇ Specimens tracked on a page<br/>◇ Visits and their notes begun on a page<br/>◇ Details of a registered patient corrected on a page<br/>◇ Times shown in the time zone of the site"]:::planned
   pillar --- a1["Interoperability"]:::area
   a1 --- a1now["● X12 eligibility (270/271): codec<br/>● X12 claims (837P), remittance (835), status (277), ack (999): codec<br/>● Prior authorisation (278): codec<br/>● C-CDA generate and import: API only<br/>● HL7 v2 interfaces (ADT, ORU, ORM, VXU): codec<br/>● Immunisation registry submission: API only"]:::now
   a1 --- a1later["○ Direct secure messaging"]:::later
-  a1 -.- a1planned["◇ Immunisation reports with everything the national guide asks for<br/>◇ Preview of a C-CDA document before anything is imported"]:::planned
+  a1 -.- a1planned["◇ Immunisation reports with everything the national guide asks for<br/>◇ Preview of a C-CDA document before anything is imported<br/>◇ Orders, claims and results exchanged with laboratories and payers"]:::planned
   pillar --- a2["Prescribing"]:::area
   a2 --- a2now["● Prescription authoring, sign, cancel: API only<br/>● Safety screening before signing: advisory"]:::now
   a2 --- a2next["◐ Transmission to pharmacy<br/>◐ Formulary and benefit check"]:::next
   a2 --- a2later["○ Controlled substances (EPCS)"]:::later
-  a2 -.- a2planned["◇ Directory of pharmacies to choose from<br/>◇ Coverage and prior authorisation checked in the chart<br/>◇ Prescriptions written, signed and cancelled on a page"]:::planned
+  a2 -.- a2planned["◇ Directory of pharmacies to choose from<br/>◇ Coverage and prior authorisation checked in the chart<br/>◇ Prescriptions written, signed and cancelled on a page<br/>◇ Screening that a prescription needs before it is signed"]:::planned
   pillar --- a3["Revenue cycle"]:::area
   a3 --- a3now["● Charge capture, claims, payments, remittance, statements<br/>● Eligibility checking: local only<br/>● Fee schedules, contract rates: library<br/>● Sliding scale, self-pay discounts: library<br/>● Collections and dunning"]:::now
   a3 --- a3next["◐ CPT and ICD-10 code sets"]:::next
-  a3 -.- a3planned["◇ Eligibility asked of the payer<br/>◇ Agreed rates used when charges are captured<br/>◇ Bills paid in the portal<br/>◇ Statements made on a page"]:::planned
+  a3 -.- a3planned["◇ Eligibility asked of the payer<br/>◇ Agreed rates and discounts by income used for charges<br/>◇ Bills paid in the portal<br/>◇ Statements made on a page<br/>◇ Insurance policies and insurers recorded on a page"]:::planned
   pillar --- a4["Quality and compliance"]:::area
   a4 --- a4now["● Break-glass access: API only<br/>● eCQM / quality measures: API only<br/>● MIPS / promoting interoperability: library"]:::now
   a4 --- a4later["○ ONC certification"]:::later
-  a4 -.- a4planned["◇ Emergency access to a chart asked for on a page<br/>◇ Quality measures shown on a page"]:::planned
+  a4 -.- a4planned["◇ Emergency access to a chart asked for on a page<br/>◇ Quality measures and MIPS scores shown on a page"]:::planned
   pillar --- a5["Platform"]:::area
   a5 --- a5now["● Forms engine<br/>● Assistant / agentic layer<br/>● Document management and scanning: API only<br/>● DICOM / imaging: API only<br/>● Internationalisation<br/>● Inventory and dispensing: API only"]:::now
   a5 --- a5next["◐ Telehealth"]:::next
-  a5 -.- a5planned["◇ Appointments asked for and cancelled in the portal<br/>◇ Stockroom screens<br/>◇ Guided workflows for staff, patients and integrators"]:::planned
+  a5 -.- a5planned["◇ Appointments asked for and cancelled in the portal<br/>◇ Stockroom screens<br/>◇ Guided workflows for staff, patients and integrators<br/>◇ First practice set up with one command<br/>◇ Accounts of colleagues changed on a page<br/>◇ Conversations with a patient begun on a page<br/>◇ Forms filled in by staff on a page<br/>◇ Answers of a form used in searches, reports and graphs<br/>◇ What the assistant has prepared confirmed with a button<br/>◇ More that the assistant looks up and prepares for the staff<br/>◇ Dictation through a hosted service, tried with a real one<br/>◇ Patient list and registration in Spanish<br/>◇ Patient portal as an image, started with all the rest<br/>◇ Files behind documents in the backup"]:::planned
   pillar --- a6["Studies"]:::area
   a6 -.- a6planned["◇ Trial data, filled in from the clinical record where a site runs openrunic (+18)<br/>◇ Results of a study reviewed by the investigators at the site<br/>◇ One profile of a site for every study it is asked to join<br/>◇ Ethics committee reviews, from the submission to the letter (+5)<br/>◇ Participants found in the practice and invited by their own clinician (+2)"]:::planned
   pillar --- a7["From molecule to patient"]:::area
@@ -169,7 +169,7 @@ flowchart LR
   pillar(["Patients"]):::pillar
   pillar --- a0["Clinical core"]:::area
   a0 --- a0now["● Problem list, allergies, medications<br/>● Orders, specimens, results<br/>● Immunisations"]:::now
-  a0 -.- a0planned["◇ Care plans, goals and care teams written in the chart"]:::planned
+  a0 -.- a0planned["◇ Care plans, goals and care teams written in the chart<br/>◇ Times shown in the time zone of the site"]:::planned
   pillar --- a1["Prescribing"]:::area
   a1 -.- a1planned["◇ Directory of pharmacies to choose from"]:::planned
   pillar --- a2["Revenue cycle"]:::area
@@ -178,7 +178,7 @@ flowchart LR
   pillar --- a3["Platform"]:::area
   a3 --- a3now["● Patient portal: reads, sign-in, messaging, forms<br/>● Forms engine<br/>● Assistant / agentic layer<br/>● Internationalisation"]:::now
   a3 --- a3next["◐ Telehealth"]:::next
-  a3 -.- a3planned["◇ Appointments asked for and cancelled in the portal<br/>◇ Workspace for outside experts with records behind it<br/>◇ Guided workflows for staff, patients and integrators"]:::planned
+  a3 -.- a3planned["◇ Appointments asked for and cancelled in the portal<br/>◇ Workspace for outside experts with records behind it<br/>◇ Guided workflows for staff, patients and integrators<br/>◇ Conversations with a patient begun on a page<br/>◇ Laboratory reports and signed notes in the portal<br/>◇ Dictation through a hosted service, tried with a real one<br/>◇ Patient portal as an image, started with all the rest"]:::planned
   pillar --- a4["Studies"]:::area
   a4 -.- a4planned["◇ Participants found in the practice and invited by their own clinician (+2)<br/>◇ Studies that people find for themselves<br/>◇ One app for participants: questionnaires, consent and visits<br/>◇ Questionnaires that say when they are due, late or closed<br/>◇ Study card that a participant can show to any doctor<br/>◇ Caregivers and representatives with a login of their own"]:::planned
   pillar --- a5["From molecule to patient"]:::area
@@ -205,7 +205,7 @@ flowchart LR
   a0 --- a0now["● Clinical decision support (CDS Hooks)"]:::now
   pillar --- a1["Interoperability"]:::area
   a1 --- a1now["● FHIR R4 boundary<br/>● SMART on FHIR discovery<br/>● SMART app launch and token exchange<br/>● X12 eligibility (270/271): codec<br/>● X12 claims (837P), remittance (835), status (277), ack (999): codec<br/>● Prior authorisation (278): codec<br/>● Bulk FHIR export ($export)<br/>● C-CDA generate and import: API only<br/>● HL7 v2 interfaces (ADT, ORU, ORM, VXU): codec"]:::now
-  a1 -.- a1planned["◇ Preview of a C-CDA document before anything is imported"]:::planned
+  a1 -.- a1planned["◇ Preview of a C-CDA document before anything is imported<br/>◇ Orders, claims and results exchanged with laboratories and payers<br/>◇ Programs that sign in without a person (SMART Backend Services)"]:::planned
   pillar --- a2["Quality and compliance"]:::area
   a2 --- a2later["○ ONC certification"]:::later
   pillar --- a3["Platform"]:::area
@@ -268,9 +268,12 @@ flowchart LR
 | Care plans, goals and care teams written in the chart               | ◇ Planned       | ✓         | ✓        |            |        | [#299](https://github.com/YosemiteCrew/openrunic/issues/299) |
 | Referral cases that show what is missing and who does the next step | ◇ Planned       | ✓         |          |            |        | [#471](https://github.com/YosemiteCrew/openrunic/issues/471) |
 | Imaging studies shown in the chart                                  | ◇ Planned       | ✓         |          |            |        | [capability map](emr-capabilities.md#platform)               |
-| Incoming documents sorted on a screen                               | ◇ Planned       | ✓         |          |            |        | [capability map](emr-capabilities.md#platform)               |
+| Documents added to a chart, and those that came in sorted           | ◇ Planned       | ✓         |          |            |        | [capability map](emr-capabilities.md#platform)               |
 | Appointments moved and cancelled in the diary                       | ◇ Planned       | ✓         |          |            |        | [capability map](emr-capabilities.md#clinical-core)          |
 | Specimens tracked on a page                                         | ◇ Planned       | ✓         |          |            |        | [capability map](emr-capabilities.md#clinical-core)          |
+| Visits and their notes begun on a page                              | ◇ Planned       | ✓         |          |            |        | [capability map](emr-capabilities.md#clinical-core)          |
+| Details of a registered patient corrected on a page                 | ◇ Planned       | ✓         |          |            |        | [capability map](emr-capabilities.md#clinical-core)          |
+| Times shown in the time zone of the site                            | ◇ Planned       | ✓         | ✓        |            |        | [capability map](emr-capabilities.md#clinical-core)          |
 
 ### Interoperability
 
@@ -289,19 +292,22 @@ flowchart LR
 | Immunisation registry submission: API only                          | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#interoperability)       |
 | Immunisation reports with everything the national guide asks for    | ◇ Planned       | ✓         |          |            |        | [#937](https://github.com/YosemiteCrew/openrunic/issues/937) |
 | Preview of a C-CDA document before anything is imported             | ◇ Planned       | ✓         |          | ✓          |        | [#477](https://github.com/YosemiteCrew/openrunic/issues/477) |
+| Orders, claims and results exchanged with laboratories and payers   | ◇ Planned       | ✓         |          | ✓          |        | [capability map](emr-capabilities.md#interoperability)       |
+| Programs that sign in without a person (SMART Backend Services)     | ◇ Planned       |           |          | ✓          |        | [capability map](emr-capabilities.md#interoperability)       |
 
 ### Prescribing
 
-| Feature                                               | State           | Hospitals | Patients | Developers | Pharma | Described in                                                 |
-| ----------------------------------------------------- | --------------- | --------- | -------- | ---------- | ------ | ------------------------------------------------------------ |
-| Prescription authoring, sign, cancel: API only        | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#prescribing)            |
-| Safety screening before signing: advisory             | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#prescribing)            |
-| Transmission to pharmacy                              | ◐ Next          | ✓         |          |            |        | [capability map](emr-capabilities.md#prescribing)            |
-| Controlled substances (EPCS)                          | ○ Later         | ✓         |          |            |        | [capability map](emr-capabilities.md#prescribing)            |
-| Formulary and benefit check                           | ◐ Next          | ✓         |          |            |        | [capability map](emr-capabilities.md#prescribing)            |
-| Directory of pharmacies to choose from                | ◇ Planned       | ✓         | ✓        |            |        | [#325](https://github.com/YosemiteCrew/openrunic/issues/325) |
-| Coverage and prior authorisation checked in the chart | ◇ Planned       | ✓         |          |            |        | [#790](https://github.com/YosemiteCrew/openrunic/issues/790) |
-| Prescriptions written, signed and cancelled on a page | ◇ Planned       | ✓         |          |            |        | [capability map](emr-capabilities.md#prescribing)            |
+| Feature                                                 | State           | Hospitals | Patients | Developers | Pharma | Described in                                                 |
+| ------------------------------------------------------- | --------------- | --------- | -------- | ---------- | ------ | ------------------------------------------------------------ |
+| Prescription authoring, sign, cancel: API only          | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#prescribing)            |
+| Safety screening before signing: advisory               | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#prescribing)            |
+| Transmission to pharmacy                                | ◐ Next          | ✓         |          |            |        | [capability map](emr-capabilities.md#prescribing)            |
+| Controlled substances (EPCS)                            | ○ Later         | ✓         |          |            |        | [capability map](emr-capabilities.md#prescribing)            |
+| Formulary and benefit check                             | ◐ Next          | ✓         |          |            |        | [capability map](emr-capabilities.md#prescribing)            |
+| Directory of pharmacies to choose from                  | ◇ Planned       | ✓         | ✓        |            |        | [#325](https://github.com/YosemiteCrew/openrunic/issues/325) |
+| Coverage and prior authorisation checked in the chart   | ◇ Planned       | ✓         |          |            |        | [#790](https://github.com/YosemiteCrew/openrunic/issues/790) |
+| Prescriptions written, signed and cancelled on a page   | ◇ Planned       | ✓         |          |            |        | [capability map](emr-capabilities.md#prescribing)            |
+| Screening that a prescription needs before it is signed | ◇ Planned       | ✓         |          |            |        | [capability map](emr-capabilities.md#prescribing)            |
 
 ### Revenue cycle
 
@@ -314,43 +320,56 @@ flowchart LR
 | Collections and dunning                                  | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#revenue-cycle) |
 | CPT and ICD-10 code sets                                 | ◐ Next          | ✓         |          |            |        | [capability map](emr-capabilities.md#revenue-cycle) |
 | Eligibility asked of the payer                           | ◇ Planned       | ✓         |          |            |        | [capability map](emr-capabilities.md#revenue-cycle) |
-| Agreed rates used when charges are captured              | ◇ Planned       | ✓         |          |            |        | [capability map](emr-capabilities.md#revenue-cycle) |
+| Agreed rates and discounts by income used for charges    | ◇ Planned       | ✓         |          |            |        | [capability map](emr-capabilities.md#revenue-cycle) |
 | Bills paid in the portal                                 | ◇ Planned       | ✓         | ✓        |            |        | [capability map](emr-capabilities.md#platform)      |
 | Statements made on a page                                | ◇ Planned       | ✓         |          |            |        | [capability map](emr-capabilities.md#revenue-cycle) |
+| Insurance policies and insurers recorded on a page       | ◇ Planned       | ✓         |          |            |        | [capability map](emr-capabilities.md#revenue-cycle) |
 
 ### Quality and compliance
 
-| Feature                                         | State           | Hospitals | Patients | Developers | Pharma | Described in                                                 |
-| ----------------------------------------------- | --------------- | --------- | -------- | ---------- | ------ | ------------------------------------------------------------ |
-| Hash-chained audit log                          | ● Available now | ✓         | ✓        | ✓          |        | [capability map](emr-capabilities.md#quality-and-compliance) |
-| Row-level security                              | ● Available now | ✓         | ✓        | ✓          |        | [capability map](emr-capabilities.md#quality-and-compliance) |
-| Break-glass access: API only                    | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#quality-and-compliance) |
-| eCQM / quality measures: API only               | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#quality-and-compliance) |
-| MIPS / promoting interoperability: library      | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#quality-and-compliance) |
-| ONC certification                               | ○ Later         | ✓         |          | ✓          |        | [capability map](emr-capabilities.md#quality-and-compliance) |
-| Emergency access to a chart asked for on a page | ◇ Planned       | ✓         |          |            |        | [capability map](emr-capabilities.md#quality-and-compliance) |
-| Quality measures shown on a page                | ◇ Planned       | ✓         |          |            |        | [capability map](emr-capabilities.md#quality-and-compliance) |
+| Feature                                          | State           | Hospitals | Patients | Developers | Pharma | Described in                                                 |
+| ------------------------------------------------ | --------------- | --------- | -------- | ---------- | ------ | ------------------------------------------------------------ |
+| Hash-chained audit log                           | ● Available now | ✓         | ✓        | ✓          |        | [capability map](emr-capabilities.md#quality-and-compliance) |
+| Row-level security                               | ● Available now | ✓         | ✓        | ✓          |        | [capability map](emr-capabilities.md#quality-and-compliance) |
+| Break-glass access: API only                     | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#quality-and-compliance) |
+| eCQM / quality measures: API only                | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#quality-and-compliance) |
+| MIPS / promoting interoperability: library       | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#quality-and-compliance) |
+| ONC certification                                | ○ Later         | ✓         |          | ✓          |        | [capability map](emr-capabilities.md#quality-and-compliance) |
+| Emergency access to a chart asked for on a page  | ◇ Planned       | ✓         |          |            |        | [capability map](emr-capabilities.md#quality-and-compliance) |
+| Quality measures and MIPS scores shown on a page | ◇ Planned       | ✓         |          |            |        | [capability map](emr-capabilities.md#quality-and-compliance) |
 
 ### Platform
 
-| Feature                                              | State           | Hospitals | Patients | Developers | Pharma | Described in                                                 |
-| ---------------------------------------------------- | --------------- | --------- | -------- | ---------- | ------ | ------------------------------------------------------------ |
-| Authentication and identity                          | ● Available now | ✓         | ✓        | ✓          |        | [capability map](emr-capabilities.md#platform)               |
-| Multi-tenant, multi-facility                         | ● Available now | ✓         | ✓        | ✓          |        | [capability map](emr-capabilities.md#platform)               |
-| Roles and permissions                                | ● Available now | ✓         | ✓        | ✓          |        | [capability map](emr-capabilities.md#platform)               |
-| Patient portal: reads, sign-in, messaging, forms     | ● Available now |           | ✓        |            |        | [capability map](emr-capabilities.md#platform)               |
-| Forms engine                                         | ● Available now | ✓         | ✓        |            |        | [capability map](emr-capabilities.md#platform)               |
-| Self-hosting, backup, restore, upgrade               | ● Available now | ✓         | ✓        | ✓          |        | [capability map](emr-capabilities.md#platform)               |
-| Assistant / agentic layer                            | ● Available now | ✓         | ✓        |            |        | [capability map](emr-capabilities.md#platform)               |
-| Document management and scanning: API only           | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#platform)               |
-| DICOM / imaging: API only                            | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#platform)               |
-| Telehealth                                           | ◐ Next          | ✓         | ✓        |            |        | [capability map](emr-capabilities.md#platform)               |
-| Internationalisation                                 | ● Available now | ✓         | ✓        |            |        | [capability map](emr-capabilities.md#platform)               |
-| Inventory and dispensing: API only                   | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#platform)               |
-| Appointments asked for and cancelled in the portal   | ◇ Planned       | ✓         | ✓        |            |        | [capability map](emr-capabilities.md#platform)               |
-| Workspace for outside experts with records behind it | ◇ Planned       |           | ✓        |            |        | [#931](https://github.com/YosemiteCrew/openrunic/issues/931) |
-| Stockroom screens                                    | ◇ Planned       | ✓         |          |            |        | [capability map](emr-capabilities.md#platform)               |
-| Guided workflows for staff, patients and integrators | ◇ Planned       | ✓         | ✓        | ✓          |        | [#469](https://github.com/YosemiteCrew/openrunic/issues/469) |
+| Feature                                                     | State           | Hospitals | Patients | Developers | Pharma | Described in                                                 |
+| ----------------------------------------------------------- | --------------- | --------- | -------- | ---------- | ------ | ------------------------------------------------------------ |
+| Authentication and identity                                 | ● Available now | ✓         | ✓        | ✓          |        | [capability map](emr-capabilities.md#platform)               |
+| Multi-tenant, multi-facility                                | ● Available now | ✓         | ✓        | ✓          |        | [capability map](emr-capabilities.md#platform)               |
+| Roles and permissions                                       | ● Available now | ✓         | ✓        | ✓          |        | [capability map](emr-capabilities.md#platform)               |
+| Patient portal: reads, sign-in, messaging, forms            | ● Available now |           | ✓        |            |        | [capability map](emr-capabilities.md#platform)               |
+| Forms engine                                                | ● Available now | ✓         | ✓        |            |        | [capability map](emr-capabilities.md#platform)               |
+| Self-hosting, backup, restore, upgrade                      | ● Available now | ✓         | ✓        | ✓          |        | [capability map](emr-capabilities.md#platform)               |
+| Assistant / agentic layer                                   | ● Available now | ✓         | ✓        |            |        | [capability map](emr-capabilities.md#platform)               |
+| Document management and scanning: API only                  | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#platform)               |
+| DICOM / imaging: API only                                   | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#platform)               |
+| Telehealth                                                  | ◐ Next          | ✓         | ✓        |            |        | [capability map](emr-capabilities.md#platform)               |
+| Internationalisation                                        | ● Available now | ✓         | ✓        |            |        | [capability map](emr-capabilities.md#platform)               |
+| Inventory and dispensing: API only                          | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#platform)               |
+| Appointments asked for and cancelled in the portal          | ◇ Planned       | ✓         | ✓        |            |        | [capability map](emr-capabilities.md#platform)               |
+| Workspace for outside experts with records behind it        | ◇ Planned       |           | ✓        |            |        | [#931](https://github.com/YosemiteCrew/openrunic/issues/931) |
+| Stockroom screens                                           | ◇ Planned       | ✓         |          |            |        | [capability map](emr-capabilities.md#platform)               |
+| Guided workflows for staff, patients and integrators        | ◇ Planned       | ✓         | ✓        | ✓          |        | [#469](https://github.com/YosemiteCrew/openrunic/issues/469) |
+| First practice set up with one command                      | ◇ Planned       | ✓         |          |            |        | [guide](self-hosting.md#begin-with-a-practice-of-your-own)   |
+| Accounts of colleagues changed on a page                    | ◇ Planned       | ✓         |          |            |        | [capability map](emr-capabilities.md#platform)               |
+| Conversations with a patient begun on a page                | ◇ Planned       | ✓         | ✓        |            |        | [capability map](emr-capabilities.md#platform)               |
+| Laboratory reports and signed notes in the portal           | ◇ Planned       |           | ✓        |            |        | [capability map](emr-capabilities.md#platform)               |
+| Forms filled in by staff on a page                          | ◇ Planned       | ✓         |          |            |        | [capability map](emr-capabilities.md#platform)               |
+| Answers of a form used in searches, reports and graphs      | ◇ Planned       | ✓         |          |            |        | [capability map](emr-capabilities.md#platform)               |
+| What the assistant has prepared confirmed with a button     | ◇ Planned       | ✓         |          |            |        | [capability map](emr-capabilities.md#platform)               |
+| More that the assistant looks up and prepares for the staff | ◇ Planned       | ✓         |          |            |        | [#932](https://github.com/YosemiteCrew/openrunic/issues/932) |
+| Dictation through a hosted service, tried with a real one   | ◇ Planned       | ✓         | ✓        |            |        | [#585](https://github.com/YosemiteCrew/openrunic/issues/585) |
+| Patient list and registration in Spanish                    | ◇ Planned       | ✓         |          |            |        | [capability map](emr-capabilities.md#platform)               |
+| Patient portal as an image, started with all the rest       | ◇ Planned       | ✓         | ✓        |            |        | [runbook](ops-runbook.md#known-gaps)                         |
+| Files behind documents in the backup                        | ◇ Planned       | ✓         |          |            |        | [runbook](ops-runbook.md#the-files-behind-documents)         |
 
 ### The way in
 

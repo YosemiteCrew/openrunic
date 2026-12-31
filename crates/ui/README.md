@@ -466,6 +466,9 @@ cargo run -p openrunic-ui --bin openrunic-gallery -- 127.0.0.1:0      # wherever
 cargo run -p openrunic-ui --bin openrunic-gallery -- --write FOLDER   # for any web server
 ```
 
+It has no panel to change properties: a state that is not there gets a story. It does not load the program
+that runs in the browser either, so what that adds, such as the arrow keys between tabs, is seen in the apps.
+
 The first page has one link for each story, which says `Component: Story`. That is how
 `crates/browser-tests` finds them, opens each, and asks axe about it. Only the text of something
 disabled may have less contrast than the rest: it is drawn at 42 percent, and nobody can use it.

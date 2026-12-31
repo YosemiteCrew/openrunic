@@ -1181,6 +1181,7 @@ fn modifier(
         (field!(line.charge).hidden())
         (field!(line.was).version())
         (Select {
+            class: "or-charge-line__modifier",
             label_hidden: true,
             disabled: is_locked,
             ..field!(line.modifier).select(&label, choices)

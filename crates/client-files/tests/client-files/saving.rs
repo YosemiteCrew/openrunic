@@ -1,7 +1,7 @@
 //! Forms that save themselves, and what keeps somebody from losing a text.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::{Arc, Mutex};
 
 use openrunic_browser_tests::{Failure, Page, button, field, heading, selector, text};
 
@@ -335,17 +335,114 @@ fn what_is_written_while_the_next_page_is_on_its_way_is_saved_before_it_comes() 
 
 #[test]
 fn the_browser_takes_along_what_is_not_saved_when_it_leaves() {
-    let status = Arc::new(AtomicU16::new(200));
-    on_with(LONG_PAUSE, notes(&status), |page, server| {
+    // The page has sent it as well while it asked, and nobody has answered that when the browser leaves.
+    let gate = Gate::default();
+    on_with(LONG_PAUSE, slowly(200, &gate), |page, server| {
         write(page, "Rash & fever")?;
         page.evaluate("void location.assign('/next')")?;
         page.sees(&heading("Next"))?;
-        page.wait_until("it is delivered", |_| Ok(!sent(server).is_empty()))?;
-        assert_eq!(sent(server), ["Rash %26 fever"]);
+        page.wait_until("it is delivered", |_| {
+            let mut asked = server.asked("/note").into_iter();
+            Ok(asked.any(|asked| asked.header("Sec-Fetch-Mode") == Some("no-cors")))
+        })?;
+        gate.open();
+        assert!(sent(server).iter().all(|text| text == "Rash %26 fever"));
         let last = server.asked("/note").pop().unwrap();
         assert_eq!(last.header("Sec-Fetch-Site"), Some("same-origin"));
         Ok(())
     });
+}
+
+#[test]
+fn the_browser_asks_before_it_leaves_until_the_server_has_said_that_it_has_the_text() {
+    let gate = Gate::default();
+    on_with(LONG_PAUSE, slowly(200, &gate), |page, server| {
+        page.press(&selector("#open"))?;
+        page.press(&field("Text"))?;
+        asks_before_leaving(page, false)?;
+        page.type_text("Rash")?;
+        page.stays_when_asked(true);
+        page.evaluate("void location.assign('/next')")?;
+        // Nobody has to wait for the pause. It is on its way as soon as there is a question.
+        page.wait_until("it is sent", |_| Ok(sent(server) == ["Rash"]))?;
+        asks_before_leaving(page, true)?;
+        gate.open();
+        page.sees(&text("Saved: Rash."))?;
+        asks_before_leaving(page, false)?;
+        assert_eq!(sent(server), ["Rash"]);
+        page.evaluate("void location.assign('/next')")?;
+        page.sees(&heading("Next"))
+    });
+}
+
+/// A browser that takes nothing along.
+const TAKES_NOTHING: &str = "Navigator.prototype.sendBeacon = () => false;";
+
+/// A note that the server keeps, on a page with a way to sign out.
+fn kept() -> impl Fn(&Request) -> Answer + Send + Sync {
+    let kept = Mutex::new(String::new());
+    move |request| match (request.path(), request.method.as_str()) {
+        ("/", _) => Answer::page("Home", r#"<a id="open" href="/note">Open</a>"#),
+        ("/sign-out", _) => Answer::page("Signed out", "<h1>Signed out</h1>"),
+        (_, method) => {
+            let mut kept = kept.lock().unwrap();
+            if method == "POST" {
+                *kept = request.value("text");
+            }
+            Answer::page(
+                "Note",
+                &format!(
+                    r#"<h1>{} letters are saved</h1><form id="note" method="post" action="/note" data-live data-saves>
+                       <label for="text">Text</label><textarea id="text" name="text">{kept}</textarea></form>
+                       <form id="idle" method="post" action="/sign-out" data-idle="900" hidden></form>
+                       <form method="post" action="/sign-out" data-plain><button>Sign out</button></form>"#,
+                    kept.len()
+                ),
+            )
+        }
+    }
+}
+
+#[test]
+fn nobody_signs_out_with_a_text_that_the_browser_does_not_take_along() {
+    // Together with the name of the field it is more than a browser takes.
+    let long = "a".repeat(64 * 1024);
+    for (takes, words) in [(TAKES_NOTHING, "Rash"), ("", &long)] {
+        on_with(&format!("{LONG_PAUSE}{takes}"), kept(), |page, server| {
+            page.press(&selector("#open"))?;
+            page.fill(&field("Text"), words)?;
+            page.stays_when_asked(true);
+            page.press(&button("Sign out"))?;
+            page.sees(&heading(format!("{} letters are saved", words.len())))?;
+            assert_eq!(sent(server), [words]);
+            assert!(server.asked("/sign-out").is_empty(), "they have stayed");
+            page.press(&button("Sign out"))?;
+            page.sees(&heading("Signed out"))
+        });
+    }
+}
+
+#[test]
+fn a_page_that_the_browser_brings_back_has_the_text_that_it_did_not_take_along() {
+    on_with(
+        &format!("{LONG_PAUSE}{TAKES_NOTHING}"),
+        kept(),
+        |page, server| {
+            write(page, "Rash")?;
+            page.evaluate(
+                "dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))",
+            )?;
+            holds(page, "document.body.innerText.trim() === ''")?;
+            page.wait_until("the page sends it", |_| Ok(sent(server) == ["Rash"]))?;
+            page.evaluate(
+                "dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))",
+            )?;
+            page.sees(&heading("4 letters are saved"))?;
+            holds(page, "document.getElementById('text').value === 'Rash'")?;
+            assert_eq!(sent(server), ["Rash"]);
+            Ok(())
+        },
+    );
 }
 
 /// The pause after the last key is over when a test says so, by its number.

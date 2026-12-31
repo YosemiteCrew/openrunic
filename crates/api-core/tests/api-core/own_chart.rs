@@ -134,15 +134,18 @@ async fn a_patient_sees_their_own_chart_and_nothing_else() {
         }
     }
 
-    let before = demo.trail().await.unwrap().len();
-    person.get(&ids[0][1]).await;
-    let entries = trail_since(&demo, before).await;
-    assert_eq!(actions(&entries), ["chart.access", "phi.read"]);
-    assert_eq!(noted(&entries[0], "relationship"), "own-record");
-    assert_eq!(
-        (entries[0].patient_id, entries[0].actor_type.as_str()),
-        (Some(me), "patient")
-    );
+    // Every entry is found by the patient, also the one about a video visit, which has only its appointment.
+    for path in &ids[0] {
+        let before = demo.trail().await.unwrap().len();
+        person.get(path).await;
+        let entries = trail_since(&demo, before).await;
+        assert_eq!(actions(&entries), ["chart.access", "phi.read"], "{path}");
+        assert_eq!(noted(&entries[0], "relationship"), "own-record", "{path}");
+        for entry in &entries {
+            let who = (entry.patient_id, entry.actor_type.as_str());
+            assert_eq!(who, (Some(me), "patient"), "{path}: {}", entry.action);
+        }
+    }
 
     // That somebody asked for the chart of another patient is written down as just that, however they asked.
     let their_letters = format!("{}?patientId={other}", all::<Document>());

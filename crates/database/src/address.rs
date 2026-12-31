@@ -6,15 +6,14 @@ use percent_encoding::percent_decode_str;
 use rustls::{ClientConfig, RootCertStore, crypto::aws_lc_rs::default_provider};
 use rustls_native_certs::{load_certs_from_paths, load_native_certs};
 use tokio_postgres::config::{Config, SslMode};
-use tokio_postgres_rustls::MakeRustlsConnect;
 
-use crate::Error;
+use crate::{Error, encryption::Encryption};
 
 /// An address, read into what it takes to connect.
 pub(crate) struct Address {
     pub config: Config,
     /// How to encrypt the connection, when the address asks for that.
-    pub tls: Option<MakeRustlsConnect>,
+    pub tls: Option<Encryption>,
 }
 
 impl Address {
@@ -84,7 +83,7 @@ impl Address {
 }
 
 /// What it takes to encrypt: the authorities to believe about who a server is.
-fn encrypted(authority: Option<&str>) -> Result<MakeRustlsConnect, Error> {
+fn encrypted(authority: Option<&str>) -> Result<Encryption, Error> {
     let refuse = |problem: &str| Error::Address(problem.to_owned());
     let found = match authority {
         Some(file) => {
@@ -106,5 +105,5 @@ fn encrypted(authority: Option<&str>) -> Result<MakeRustlsConnect, Error> {
         .map_err(|_| refuse("asks for encryption, which is not available"))?
         .with_root_certificates(roots)
         .with_no_client_auth();
-    Ok(MakeRustlsConnect::new(config))
+    Ok(Encryption::new(config))
 }

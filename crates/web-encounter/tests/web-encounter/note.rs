@@ -239,6 +239,34 @@ async fn a_text_that_arrives_late_does_not_take_the_place_of_a_newer_one() {
     assert_eq!(practice.says(note).await[3], "Review in May.");
 }
 
+/// Whoever closes the tab while a text is on its way sends what is there once more. Both can look at the note
+/// before one of them has written.
+#[tokio::test]
+async fn of_two_texts_that_overlap_the_newer_one_stays_and_is_written_once() {
+    let practice = practice().await;
+    for late in ["Review in May.", "Review"] {
+        let note = practice.note(json!({})).await;
+        let mut form = window(&practice, note).await;
+        let mut visitor = practice.clinician(&note_at(note)).await;
+        let as_it_was = serde_json::to_value(practice.kept(note).await).unwrap();
+        let begun = practice.server.now();
+        practice.server.passes(SignedDuration::from_secs(5));
+        form["plan"] = "Review in May.".into();
+        types(&mut visitor, &note_at(note), &form).await;
+        let written = practice.kept(note).await.updated_at;
+
+        practice.server.is_at(begun);
+        practice
+            .api
+            .answers_once("GET", &format!("/bff/v0/notes/{note}"), &as_it_was);
+        form["plan"] = late.into();
+        let answer = types(&mut visitor, &note_at(note), &form).await;
+        assert_eq!(answer.status(), 200, "{late}");
+        assert_eq!(practice.says(note).await[3], "Review in May.", "{late}");
+        assert_eq!(practice.kept(note).await.updated_at, written, "{late}");
+    }
+}
+
 /// The page looks at the note a moment before a colleague saves it, and writes a moment after.
 #[tokio::test]
 async fn whoever_is_a_moment_too_late_sees_what_the_note_says_now() {

@@ -18,6 +18,7 @@ mod address;
 pub mod audit;
 mod day;
 pub mod demo;
+mod encryption;
 mod error;
 mod filter;
 mod migrate;

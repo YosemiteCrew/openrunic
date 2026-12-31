@@ -271,7 +271,8 @@ async fn it_names_the_next_appointment_and_the_last_visit() {
     let patient = practice.newcomer(json!({})).await;
     let mut visitor = practice.clinician(&at(patient, "")).await;
     let shown = region(&visitor, "Appointments");
-    assert!(shown.contains("No appointment scheduled"), "{shown}");
+    let none = "No appointment scheduled at the sites you work at";
+    assert!(shown.contains(none), "{shown}");
     assert!(shown.contains("Last visit Not recorded"), "{shown}");
     // This morning is over, and one that was called off is not the next.
     practice
@@ -451,7 +452,7 @@ async fn a_fact_that_did_not_come_is_never_told_as_if_there_were_none() {
         (
             openrunic_api_patients::path::APPOINTMENTS,
             "Appointments",
-            "No appointment scheduled",
+            "No appointment scheduled at the sites you work at",
         ),
         (clinical::NOTES, "Appointments", "Last visit"),
         (clinical::ENCOUNTERS, "Appointments", "Last visit"),

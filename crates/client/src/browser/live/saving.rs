@@ -7,7 +7,7 @@ use js_sys::Reflect;
 use wasm_bindgen::prelude::*;
 use web_sys::{Event, HtmlElement, HtmlFormElement};
 
-use super::{Live, forms, is_kept, look, question, save, with};
+use super::{Live, forms, is_kept, look, question, save, send, with};
 use crate::browser::fields::reset;
 use crate::browser::marks::{Slow, is_busy};
 use crate::browser::page::{Listener, all, around, attempt, first, remove, window};
@@ -100,6 +100,13 @@ pub fn hear(visit: &Visit, answer: &Answer) {
         }
     }
     if is_in_trouble {
+        watch(form);
+    }
+}
+
+/// There may be something in this form from now on that has to be saved before the browser leaves.
+pub fn watch(form: &HtmlFormElement) {
+    if saves(form) {
         // The browser hears the same listener once, however often it is told of it.
         QUESTION.with(|question| {
             let question = question.as_ref().unchecked_ref();
@@ -124,11 +131,13 @@ pub fn is_in_trouble() -> bool {
     !forms(|live| live.is_in_trouble && live.form.is_connected()).is_empty()
 }
 
-/// The browser is about to leave a page with something that could not be saved. It asks in its own
-/// words. When the time is over nobody is asked, because nobody is there and the screen has to go
-/// dark.
+/// The browser is about to leave a page with something that the server has not said it has. It asks in
+/// its own words. When the time is over nobody is asked, because nobody is there and the screen has to
+/// go dark.
 fn ask_before_leaving(event: &Event) {
-    if is_in_trouble() && !presence::is_over() {
+    if !presence::is_over() && !unsaved(None).is_empty() {
+        // The server may have it before somebody has read the question.
+        save(|live| live.is_behind);
         event.prevent_default();
         // An older browser asks only when this says something.
         attempt(Reflect::set(
@@ -140,25 +149,35 @@ fn ask_before_leaving(event: &Event) {
 }
 
 /// The browser leaves, and nothing waits for an answer any more. It takes with it what was not sent
-/// yet, or may not be saved, and delivers that by itself.
-pub fn hand_over() {
+/// yet, or may not be saved, and delivers that by itself. Says whether it has taken all of it, which is
+/// no word from the server: a text still counts as one that may not be saved.
+pub fn hand_over() -> bool {
     if presence::is_over() {
-        return;
+        return true;
     }
     let mut left = unsaved(None);
     left.extend(forms(|live: &Live| {
         live.waiting.is_some() && is_kept(&live.form) && !saves(&live.form)
     }));
+    let mut has_all = true;
     for form in left {
-        // The page may be there for a while yet, and nothing goes out a second time.
-        with(&form, |live| {
-            live.waiting = None;
-            live.next = None;
-        });
-        if let Some(visit) = question(&form, Vec::new()) {
-            let body = visit.body.as_ref().map(JsCast::unchecked_ref);
-            let navigator = window().navigator();
-            attempt(navigator.send_beacon_with_opt_url_search_params(&visit.address, body));
+        let Some(visit) = question(&form, Vec::new()) else {
+            continue;
+        };
+        let body = visit.body.as_ref().map(JsCast::unchecked_ref);
+        let navigator = window().navigator();
+        let sent = navigator.send_beacon_with_opt_url_search_params(&visit.address, body);
+        if attempt(sent) == Some(true) {
+            // The page may be there for a while yet, and nothing goes out a second time.
+            with(&form, |live| {
+                live.waiting = None;
+                live.next = None;
+            });
+        } else {
+            // It takes 64 KiB at most, and some take nothing. The page sends it as long as it is there.
+            has_all = false;
+            send(&form, true);
         }
     }
+    has_all
 }

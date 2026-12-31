@@ -375,6 +375,8 @@ fn what_has_a_period_that_is_over_is_not_kept() {
         ("2026-08-16", true),
         ("2026-08-17", false),
         ("2027-01-01", false),
+        // Many a program writes this for never.
+        ("9999-12-31", false),
         ("2026-08-17T09:59:59Z", true),
         ("2026-08-17T10:00:00Z", false),
         // It is the same moment as nine o'clock in the time of the server.
@@ -435,6 +437,7 @@ fn what_is_still_to_come_counts_when_there_is_nothing_else() {
         ("2026-08", false),
         ("2026-08-18", true),
         ("2026-08-17", false),
+        ("9999-12-31", true),
         ("2026-08-17T10:00:01Z", true),
         ("2026-08-17T10:00:00Z", false),
         // Nobody can say when that is.

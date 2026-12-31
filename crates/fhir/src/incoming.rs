@@ -8,7 +8,7 @@
 use std::{cmp::Ordering, fmt, sync::LazyLock};
 
 use openrunic_database::tables::registration::AdministrativeGender;
-use openrunic_schema::{Instant, Issue, Reader};
+use openrunic_schema::{Day, Instant, Issue, Reader};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -136,11 +136,16 @@ impl Period {
 fn compared(date: &str, now: Instant) -> Option<Ordering> {
     // FHIR has no year 0000.
     let known = Some(date).filter(|date| !date.starts_with("0000"));
-    let first: Instant = first_moment(known?).parse().ok()?;
+    let first = first_moment(known?);
     let today = now.day().to_string();
     match today.get(..date.len()) {
-        Some(today) => Some(date.cmp(today)),
-        None => Some(first.cmp(&now)),
+        // The last day of the calendar begins after the last moment there is, and many a program writes it for never.
+        Some(today) => first
+            .get(..10)?
+            .parse::<Day>()
+            .ok()
+            .map(|_| date.cmp(today)),
+        None => first.parse::<Instant>().ok().map(|first| first.cmp(&now)),
     }
 }
 

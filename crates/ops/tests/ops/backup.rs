@@ -3,6 +3,7 @@
 
 use std::{
     fs::File,
+    process::{Command, Stdio},
     time::{Duration, SystemTime},
 };
 
@@ -947,6 +948,30 @@ fn whoever_is_still_connected_is_no_obstacle() {
     assert!(said.contains("\n  restored 9 rows in 0.0s\n"), "{said}");
     assert_eq!(live.replaced().len(), 1);
     assert_eq!(installation.folder.read("api"), "stayed out\n");
+}
+
+/// Whoever has tried a restore plans with that time. To build the image can take many minutes, and only the first time.
+#[test]
+fn how_long_a_restore_took_is_without_the_image() {
+    let database = Database::new(PRACTICE);
+    let installation = Installation::with(&database);
+    let backup = format!("backups/{}.manifest.json", take(&installation));
+    let other = Database(format!("{}_copy", database.0));
+    let installation = installation.docker("* build migrate", "sleep 2; echo image is built");
+
+    let folder = installation.folder.path();
+    let mut restore = Command::new(folder.join("bin/openrunic-ops"));
+    restore.args(["restore", &backup, "--into", &other.0]);
+    restore.env("PATH", folder.join("bin")).current_dir(folder);
+    let started = std::time::Instant::now();
+    let output = restore.stdin(Stdio::null()).output().unwrap();
+    let whole = started.elapsed().as_secs_f64();
+
+    let said = String::from_utf8(output.stdout).unwrap();
+    let (_, rest) = said.split_once("  restored 9 rows in ").expect(&said);
+    let took: f64 = rest.split_once('s').unwrap().0.parse().unwrap();
+    // It is rounded to a tenth.
+    assert!(took + 2.0 <= whole + 0.1, "{took} of {whole}: {said}");
 }
 
 #[test]

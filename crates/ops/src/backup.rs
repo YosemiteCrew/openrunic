@@ -333,7 +333,6 @@ pub(crate) fn restore(arguments: &Arguments, output: &mut Output) -> Result<Ende
     }
     output.line(format_args!("Restoring {}", backup.archive.display()));
     output.line(format_args!("  into database {into}"));
-    let started = Instant::now();
     checked(into)?;
     // Whatever can be found out has to be found out before anybody is interrupted.
     if !backup.is_unchanged()? {
@@ -353,6 +352,7 @@ pub(crate) fn restore(arguments: &Arguments, output: &mut Output) -> Result<Ende
         );
         return Ok(Ended::NotDone);
     }
+    let started = Instant::now();
     let replaced = if is_live {
         replace(&installation, &backup.archive).inspect_err(|_| {
             output.line("\n  Nothing was replaced. The live database is as it was.");

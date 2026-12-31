@@ -182,6 +182,9 @@ async fn what_somebody_has_at_the_moment_is_on_their_list_or_was_prescribed_here
         let mrn = json!({ "mrn": format!("OR-9000{number:02}") });
         let patient = practice.newcomer(mrn).await;
         let is_on_the_list = listed.is_some();
+        let is_over = listed
+            .as_ref()
+            .is_some_and(|(_, entry)| entry["effectiveEnd"] == json!(july));
         if let Some((name, entry)) = listed {
             practice.medicine(patient, name, entry).await;
         }
@@ -213,8 +216,10 @@ async fn what_somebody_has_at_the_moment_is_on_their_list_or_was_prescribed_here
             let times = usize::from(shown.contains(&name));
             assert_eq!(said.matches(name).count(), times, "{case}: {said}");
         }
-        // A prescription says how they are to take it, and how far it is.
-        if !is_on_the_list && !shown.is_empty() {
+        // A prescription says how they are to take it, and how far it is. That counts as well when it was given after the
+        // last day of what the list says.
+        let is_given_anew = is_over && shown == [warfarin];
+        if (!is_on_the_list && !shown.is_empty()) || is_given_anew {
             assert!(summary.contains("One tablet daily"), "{case}: {summary}");
             assert!(summary.to_uppercase().contains(state), "{case}: {summary}");
         }

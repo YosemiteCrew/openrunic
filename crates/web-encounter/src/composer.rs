@@ -23,7 +23,6 @@ use openrunic_app_core::{
     Answer, Asked, Change, Command, Failure, FailureKind, Form, Message, Mistakes, Page, PostForm,
     Reply, Visit, address, field, format, rows,
 };
-use openrunic_database::tables::clinical::ConditionClinicalStatus;
 use openrunic_database::tables::orders::{
     OrderPriority, ServiceRequestCategory as Category, ServiceRequestIntent,
     ServiceRequestStatus as Status,
@@ -836,9 +835,9 @@ impl<'a> Sheet<'a> {
                 orders: Ok(Vec::new()),
             };
         };
-        let active = ProblemQuery {
+        let current = ProblemQuery {
             patient_id: Some(patient),
-            clinical_status: Some(ConditionClinicalStatus::Active),
+            current_only: Some(Flag::True),
             ..ProblemQuery::default()
         };
         let subject = say!(visit.t, "orders.new.patientSubject");
@@ -850,7 +849,7 @@ impl<'a> Sheet<'a> {
             shown,
             patients,
             patient: Some(visit.get(&patient_path(patient)).await.map_err(about)),
-            problems: visit.all(PROBLEMS, &active).await,
+            problems: visit.all(PROBLEMS, &current).await,
             orders: orders.map(|orders| orders.into_iter().filter(is_other).collect()),
         }
     }

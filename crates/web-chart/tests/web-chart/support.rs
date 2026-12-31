@@ -241,6 +241,30 @@ impl Practice {
         (visit, Some(self.note(patient, visit, state, started).await))
     }
 
+    /// A visit with a note at a site where nobody of the demo practice works, so that only the note is seen here. It
+    /// answers with the visit.
+    pub async fn visit_elsewhere(&self, patient: Uuid, started: &str) -> Uuid {
+        use openrunic_database::tables::clinical::Encounter;
+        let site = json!({ "code": "FAR", "name": "Faraway annex", "timezone": "Etc/UTC" });
+        let known = Filter::default().is("code", "FAR");
+        let known = self.demo.rows::<Facility>(&known).await.unwrap().pop();
+        let site = match known {
+            Some(site) => site.id,
+            None => self.demo.insert::<Facility>(&site).await.unwrap().id,
+        };
+        let row = json!({
+            "facilityId": site,
+            "patientId": patient,
+            "providerId": self.provider,
+            "class": "AMBULATORY",
+            "status": "COMPLETED",
+            "startedAt": started,
+        });
+        let visit = self.demo.insert::<Encounter>(&row).await.unwrap().id;
+        self.note(patient, visit, "SIGNED", started).await;
+        visit
+    }
+
     /// A note about a visit, begun at this moment.
     pub async fn note(&self, patient: Uuid, visit: Uuid, state: &str, begun: &str) -> Uuid {
         use openrunic_database::tables::clinical::ClinicalNote;

@@ -161,12 +161,13 @@ impl FeeSheet {
         self.charges.iter().filter(|charge| !is_removed(charge))
     }
 
-    pub(crate) fn copay_due(&self) -> i64 {
-        let copay = self
-            .coverage
-            .as_ref()
-            .and_then(|coverage| coverage.copay_cents);
-        copay.map_or(0, i64::from)
+    /// What the patient has to pay at the visit. Nothing, when their insurance is there and nobody has written down how much
+    /// that is.
+    pub(crate) fn copay_due(&self) -> Option<i64> {
+        match &self.coverage {
+            Some(coverage) => coverage.copay_cents.map(i64::from),
+            None => Some(0),
+        }
     }
 
     /// What is wrong with the sheet, in the order of the lines. `lines` is what stands in the form.
@@ -209,7 +210,8 @@ impl FeeSheet {
                 )));
             }
         }
-        let open = self.collected.map(|collected| self.copay_due() - collected);
+        let open = self.copay_due().zip(self.collected);
+        let open = open.map(|(due, collected)| due - collected);
         if let Some(open) = open.filter(|open| *open > 0) {
             let amount = dollars(t, open).text();
             found.push(advises(say!(

@@ -41,8 +41,10 @@ pub(crate) struct Record {
     pub prescriptions: Answer<Vec<PrescriptionAnswer>>,
     /// The earliest first.
     pub appointments: Answer<Vec<AppointmentAnswer>>,
-    /// The newest first.
+    /// The newest first, and only those at the sites of whoever looks at it.
     pub visits: Answer<Vec<Visited>>,
+    /// At how many other visits a note was written.
+    pub visits_elsewhere: usize,
     /// The statements that say what they owe, or `None` for somebody who has nothing to do with money.
     pub statements: Option<Answer<Vec<StatementAnswer>>>,
     /// Whether whoever looks at it may write in a chart. When nobody can say so, it can still be read.
@@ -90,6 +92,10 @@ impl Record {
             statements,
         );
         let visits = encounters.and_then(|encounters| Ok(visits::joined(encounters, notes?)));
+        let (visits, visits_elsewhere) = match or_missing(visits)? {
+            Ok((visits, elsewhere)) => (Ok(visits), elsewhere),
+            Err(failure) => (Err(failure), 0),
+        };
         Ok(Self {
             patient,
             allergies: or_missing(allergies)?,
@@ -109,7 +115,8 @@ impl Record {
                 appointments.sort_by_key(|appointment| appointment.start);
                 appointments
             }),
-            visits: or_missing(visits)?,
+            visits,
+            visits_elsewhere,
             statements: statements.map(or_missing).transpose()?,
             may_record: may.map(|may| may.contains(&Permission::EncounterWrite)),
         })

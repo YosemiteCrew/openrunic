@@ -396,7 +396,7 @@ fn new_page(visit: &Visit, record: &Record, form: &Form<'_, Draft>, lookup: Look
                         mono: true,
                         ..field!(form.code).input(say!(t, "chart.problems.field.code"))
                     })
-                    (states(t, form, false))
+                    (states(t, form, None))
                     (Input {
                         kind: InputKind::Date,
                         ..field!(form.onset_date).input(say!(t, "chart.problems.column.since"))
@@ -450,7 +450,7 @@ impl Entry for ProblemAnswer {
                     hint: &code,
                     ..field!(form.display).input(say!(t, "chart.problems.column.problem"))
                 })
-                (states(t, form, true))
+                (states(t, form, Some(self)))
                 (ending(t, form))
             },
             press: Press::Submit,
@@ -484,7 +484,10 @@ impl SavedAtOnce for ProblemAnswer {
 }
 
 /// Of what kind it is, how it is going, and how sure they are. What was written down by mistake is on the chart already.
-fn states(t: Language, form: &Form<'_, Draft>, is_known: bool) -> Html {
+///
+/// The diagnoses of a visit are numbered, and its charges point at those numbers. So one that is `known` stays a diagnosis,
+/// or something else.
+fn states(t: Language, form: &Form<'_, Draft>, known: Option<&ProblemAnswer>) -> Html {
     use ConditionClinicalStatus::{Active, Inactive, Recurrence, Relapse, Remission, Resolved};
     use ConditionVerificationStatus::{
         Confirmed, Differential, EnteredInError, Provisional, Refuted, Unconfirmed,
@@ -495,10 +498,13 @@ fn states(t: Language, form: &Form<'_, Draft>, is_known: bool) -> Html {
         ConditionCategory::Surgery,
         ConditionCategory::Dental,
     ];
+    let is_diagnosis = |kind| kind == ConditionCategory::EncounterDiagnosis;
+    let numbered = known.filter(|known| known.encounter_id.is_some());
+    let kinds = kinds.into_iter().filter(|kind| {
+        numbered.is_none_or(|known| is_diagnosis(known.category) == is_diagnosis(*kind))
+    });
     let certainties = [Confirmed, Provisional, Unconfirmed, Differential, Refuted];
-    let certainties = certainties
-        .into_iter()
-        .chain(is_known.then_some(EnteredInError));
+    let certainties = certainties.into_iter().chain(known.map(|_| EnteredInError));
     html! {
         (field!(form.category).select(
             say!(t, "chart.problems.column.category"),

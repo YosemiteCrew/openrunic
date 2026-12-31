@@ -78,7 +78,15 @@ fn of_today(visit: &Visit, record: &Record) -> Html {
             |day| format::date(t, day),
         );
         return html! {
-            p class="or-body" { (say!(t, "chart.summary.noVisitToday", date = last)) }
+            p class="or-body" {
+                @if record.visits_elsewhere == 0 {
+                    (say!(t, "chart.summary.noVisitToday", date = last))
+                } @else {
+                    // Somebody else may have seen them this morning.
+                    (say!(t, "chart.summary.noVisitTodayHere", date = last))
+                }
+            }
+            (visits::elsewhere(t, record))
         };
     }
     html! {

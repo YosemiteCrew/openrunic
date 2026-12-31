@@ -1,6 +1,7 @@
 //! The visits of a patient, each with the notes that were written about it.
 
 use std::cmp::Reverse;
+use std::collections::HashSet;
 
 use maud::{Html, html};
 use openrunic_api_clinical::encounters::EncounterAnswer;
@@ -8,7 +9,7 @@ use openrunic_api_clinical::notes::NoteAnswer;
 use openrunic_api_patients::appointments::AppointmentAnswer;
 use openrunic_app_core::{Answer, format};
 use openrunic_database::tables::clinical::{EncounterStatus, NoteState};
-use openrunic_i18n::{Language, Message, message, say};
+use openrunic_i18n::{Language, Message, counted, message, say};
 use openrunic_schema::Day;
 use openrunic_ui::{Badge, BadgeTone, Card, Column, Table};
 use uuid::Uuid;
@@ -23,14 +24,19 @@ pub(crate) struct Visited {
     pub notes: Vec<NoteAnswer>,
 }
 
-/// Puts the notes to their visits, the newest visit first.
+/// Puts the notes to their visits, the newest visit first, and says at how many visits the others were written. The API
+/// only answers with visits at the sites of whoever is asking, and with every note. So those were somewhere else, and
+/// nobody should read that there were none.
 pub(crate) fn joined(
     mut encounters: Vec<EncounterAnswer>,
     mut notes: Vec<NoteAnswer>,
-) -> Vec<Visited> {
+) -> (Vec<Visited>, usize) {
     encounters.sort_by_key(|encounter| Reverse(encounter.started_at));
     notes.sort_by_key(|note| Reverse(note.created_at));
     notes.retain(|note| note.state != NoteState::EnteredInError);
+    let known: HashSet<Uuid> = encounters.iter().map(|encounter| encounter.id).collect();
+    let elsewhere: HashSet<Uuid> = notes.iter().map(|note| note.encounter_id).collect();
+    let elsewhere = elsewhere.difference(&known).count();
     let with_notes = |encounter: EncounterAnswer| {
         let notes = notes
             .iter()
@@ -38,7 +44,19 @@ pub(crate) fn joined(
         let notes = notes.cloned().collect();
         Visited { encounter, notes }
     };
-    encounters.into_iter().map(with_notes).collect()
+    (encounters.into_iter().map(with_notes).collect(), elsewhere)
+}
+
+/// That there were visits which whoever is looking cannot see, when there were any.
+pub(crate) fn elsewhere(t: Language, record: &Record) -> Html {
+    let count = record.visits_elsewhere;
+    html! {
+        @if count > 0 {
+            p class="or-caption" {
+                (counted!(t, "chart.visits.elsewhere.one", "chart.visits.elsewhere.other", count))
+            }
+        }
+    }
 }
 
 impl Visited {
@@ -219,13 +237,16 @@ pub(crate) fn panel(t: Language, record: &Record, staff: &Staff, visits: &[Visit
         (Card {
             title: say!(t, "chart.visits.title"),
             body: html! {
-                (Table {
-                    caption: say!(t, "chart.visits.caption"),
-                    id: "visits",
-                    rows: visits,
-                    row_id: &|visited| format!("visit-{}", visited.encounter.id),
-                    columns: &columns,
-                })
+                @if !visits.is_empty() {
+                    (Table {
+                        caption: say!(t, "chart.visits.caption"),
+                        id: "visits",
+                        rows: visits,
+                        row_id: &|visited| format!("visit-{}", visited.encounter.id),
+                        columns: &columns,
+                    })
+                }
+                (elsewhere(t, record))
             },
             ..Card::default()
         })
@@ -238,7 +259,11 @@ pub(crate) fn recent(t: Language, record: &Record, staff: &Staff, visits: &[Visi
     let recent: Vec<_> = been.take(3).collect();
     html! {
         @if recent.is_empty() {
-            p class="or-body" { (say!(t, "chart.summary.noVisits")) }
+            @if record.visits_elsewhere == 0 {
+                p class="or-body" { (say!(t, "chart.summary.noVisits")) }
+            } @else {
+                (elsewhere(t, record))
+            }
         } @else {
             ul class="or-chart-list" {
                 @for visited in recent {

@@ -543,10 +543,24 @@ async fn every_problem_that_is_active_can_be_the_reason_and_stands_there_once() 
         "verificationStatus": "CONFIRMED", "code": "I10", "codeSystem": "ICD10CM", "display": "Essential hypertension",
     });
     practice.demo.insert::<Condition>(&again).await.unwrap();
+    // What came back is there, and what was ruled out is not, whatever its state says.
+    for (display, code, state, certainty) in [
+        ("Gout", "M10.9", "RECURRENCE", "CONFIRMED"),
+        ("Pneumonia", "J18.9", "ACTIVE", "REFUTED"),
+        ("Bronchitis", "J40", "RESOLVED", "CONFIRMED"),
+    ] {
+        let more = json!({
+            "patientId": practice.tess, "category": "PROBLEM_LIST_ITEM", "clinicalStatus": state,
+            "verificationStatus": certainty, "code": code, "codeSystem": "ICD10CM", "display": display,
+            "recordedAt": "2020-01-05T09:00:00.000Z",
+        });
+        practice.demo.insert::<Condition>(&more).await.unwrap();
+    }
     let visitor = practice.composer(&[ECG]).await;
     let expected = [
         "Not linked yet",
         "Migraine without aura (G43.009)",
+        "Gout (M10.9)",
         "Essential hypertension (I10)",
         "Hypothyroidism (E03.9)",
         "Iron deficiency anaemia (D50.9)",

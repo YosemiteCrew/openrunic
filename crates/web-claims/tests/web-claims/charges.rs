@@ -133,22 +133,48 @@ async fn the_copay_is_taken_short_or_not_owed() {
     let patient = office.patient("Patientsson").await.id;
     let coverages: Vec<Coverage> = office.rows("patientId", patient).await;
     let first = coverages.iter().find(|one| one.member_id == "ZZ-4471-08");
-    let there = path::coverage(first.unwrap().id);
-    let biller = office.demo.signed_in_as("biller");
+    let this = Filter::default().is("id", first.unwrap().id);
     let mut visitor = office.biller(CHARGES).await;
     for (cents, badge, finding) in [
-        (3_000, "Copay collected $30.00", false),
-        (2_000, "Copay collected $30.00", false),
-        (5_050, "Copay outstanding $20.50", true),
-        (0, "No copay due", false),
+        (Some(3_000), "Copay collected $30.00", false),
+        (Some(2_000), "Copay collected $30.00", false),
+        (Some(5_050), "Copay outstanding $20.50", true),
+        (Some(0), "No copay due", false),
+        // Whoever reads that none is due does not ask for it at the desk.
+        (None, "Copay not recorded", false),
     ] {
+        // No request can take an amount away, so where there is none there never was one.
+        let practice = office.demo.open().await.unwrap();
         let copay = json!({ "copayCents": cents });
-        assert_eq!(biller.patch(&there, &copay).await.status, 200);
+        practice.update::<Coverage>(&this, &copay).await.unwrap();
+        practice.commit().await.unwrap();
         visitor.reload().await;
         visitor.sees(badge);
         let is_said = visitor.text().contains("Copay of $20.50 is not collected.");
-        assert_eq!(is_said, finding, "{cents}");
+        assert_eq!(is_said, finding, "{cents:?}");
+        assert_eq!(
+            visitor.text().contains("No copay due"),
+            cents == Some(0),
+            "{cents:?}"
+        );
     }
+}
+
+/// Without insurance on the day of the visit there is no copay, and that is known.
+#[tokio::test]
+async fn nobody_owes_a_copay_without_insurance() {
+    let office = office().await;
+    let patient = office.patient("Patientsson").await.id;
+    let mut visitor = office.biller(CHARGES).await;
+    visitor.sees("Copay collected $30.00");
+    let practice = office.demo.open().await.unwrap();
+    let theirs = Filter::default().is("patientId", patient);
+    let over = json!({ "effectiveFrom": "2020-01-01", "effectiveTo": "2020-12-31" });
+    practice.update::<Coverage>(&theirs, &over).await.unwrap();
+    practice.commit().await.unwrap();
+    visitor.reload().await;
+    visitor.sees("No copay due");
+    visitor.does_not_see("Copay not recorded");
 }
 
 /// What they pay online comes through a partner. Nobody at the desk is to ask for it a second time. The copay is in
@@ -1193,6 +1219,28 @@ async fn a_clinician_captures_charges_and_leaves_billing_to_others() {
         .press("Add DEMO-FLU-1, Influenza vaccine, one dose")
         .await;
     visitor.sees("DEMO-FLU-1 added");
+}
+
+/// Whether there is a claim is not theirs to see, so nothing on their page says that the charges are locked. What they add
+/// would be billed to the patient, because the claim does not have it.
+#[tokio::test]
+async fn a_clinician_adds_nothing_to_a_visit_that_is_billed() {
+    let office = office().await;
+    let mut biller = office.biller(CHARGES).await;
+    for button in [LINK, READY, "Mark ready"] {
+        biller.press(button).await;
+    }
+    biller.sees("Visit marked ready");
+    let visit = visit_of(&office, "Patientsson").await;
+    let before = kept(&office, &visit).await;
+    let mut visitor = office.at("clinician", CHARGES).await;
+    visitor
+        .press("Add DEMO-FLU-1, Influenza vaccine, one dose")
+        .await;
+    visitor.sees("This visit is billed already");
+    visitor.sees("Ask whoever bills it to change them.");
+    visitor.does_not_see("DEMO-FLU-1 added");
+    assert_eq!(kept(&office, &visit).await, before);
 }
 
 #[tokio::test]

@@ -45,6 +45,9 @@ it.
 other. A bar is as long as the largest of them, and "Over 90 days" is marked when anything is owed in one of them, so a credit
 in one currency hides no debt in another. Claims have no currency, and what payers owe counts in dollars.
 
+**The report has the visits at the sites that somebody works at,** because the API answers with no others. Its heading says
+so, and nobody takes its sums for those of the whole practice.
+
 **The report asks for every visit between two days,** so it covers at most 92 of them. The table shows the first 100. The
 sums and the file have all of them, and the page says so.
 

@@ -291,12 +291,15 @@ fn appointments(visit: &Visit, record: &Record) -> Html {
             Err(failure) => (missing(t, failure, say!(t, "chart.subject.appointments"))),
         }
         @match &record.visits {
-            Ok(visits) => p class="or-caption or-rail__meta" {
-                (say!(
-                    t,
-                    "chart.rail.appointments.lastVisit",
-                    date = format::date(t, visits::last(visits, today(visit))),
-                ))
+            Ok(visits) => {
+                p class="or-caption or-rail__meta" {
+                    (say!(
+                        t,
+                        "chart.rail.appointments.lastVisit",
+                        date = format::date(t, visits::last(visits, today(visit))),
+                    ))
+                }
+                (visits::elsewhere(t, record))
             },
             Err(failure) => (missing(t, failure, say!(t, "chart.subject.visits"))),
         }

@@ -25,6 +25,10 @@ and the vital signs as well as the visits. Only an appointment on another day ma
 in the chart. When nobody can say who is looking, the chart can be read all the same, and nothing can be written into
 it.
 
+**A visit somewhere else is not none.** The API answers with the visits at the sites of whoever is asking and with every
+note. So a note without its visit belongs to one at another site, and the page counts those. "No visits recorded" stands
+there only when there is no such note.
+
 **That nobody has asked is not that there is none.** "Allergies not recorded" stands there as loudly as an allergy.
 The API has no way to record that somebody asked and there was none, so the page does not offer it.
 
@@ -39,7 +43,8 @@ the first, and one whose severity nobody has judged comes before a moderate one,
 prescribed. A number of the active ones alone would hide that there is more to see.
 
 **What somebody has at the moment is on their list or was prescribed here.** The rail and the summary name both, and each
-medicine once. Whether a prescription still counts is decided in `openrunic_api_core::screening`, where the check of a
+medicine once. When it was prescribed again after the last day of what the list says, the directions of the prescription
+count. Whether a prescription still counts is decided in `openrunic_api_core::screening`, where the check of a
 medicine and the summary for another practice ask as well: what the list has said since then counts more. "No current
 medications" stands there only when both lists came and neither has one.
 
@@ -78,6 +83,9 @@ by the code. So a name that is typed over that of the code list is refused as lo
 **A medicine is checked again when they begin to take it.** One that was only planned was checked on the day it was
 planned, and an allergy may have been found since. An entry is not held against itself, so putting its name right is not
 a duplicate.
+
+**A diagnosis of a visit is not offered another kind.** The charges of the visit go by the number of the diagnosis, and the
+API refuses what would shift them.
 
 **A change is held against the row as it is at that moment.** The form carries the moment at which its row was changed
 last, and what its fields said then. When the row has moved, the page comes back with what is on the chart now above the

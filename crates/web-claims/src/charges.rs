@@ -1027,17 +1027,26 @@ fn copay(t: Language, sheet: &FeeSheet) -> Html {
     let Some(collected) = sheet.collected else {
         return Html::default();
     };
-    let (label, tone, icon) = if due == 0 {
-        let label = say!(t, "billing.charges.copay.none").to_owned();
-        (label, BadgeTone::Neutral, Some(Icon::Minus))
-    } else if collected >= due {
-        let amount = dollars(t, collected).text();
-        let label = say!(t, "billing.charges.copay.collected", amount = amount);
-        (label, BadgeTone::Success, None)
-    } else {
-        let amount = dollars(t, due - collected).text();
-        let label = say!(t, "billing.charges.copay.outstanding", amount = amount);
-        (label, BadgeTone::Danger, None)
+    let (label, tone, icon) = match due {
+        // Nobody asks for it at the desk when this says that there is none.
+        None => {
+            let label = say!(t, "billing.charges.copay.unknown").to_owned();
+            (label, BadgeTone::Danger, None)
+        }
+        Some(0) => {
+            let label = say!(t, "billing.charges.copay.none").to_owned();
+            (label, BadgeTone::Neutral, Some(Icon::Minus))
+        }
+        Some(due) if collected >= due => {
+            let amount = dollars(t, collected).text();
+            let label = say!(t, "billing.charges.copay.collected", amount = amount);
+            (label, BadgeTone::Success, None)
+        }
+        Some(due) => {
+            let amount = dollars(t, due - collected).text();
+            let label = say!(t, "billing.charges.copay.outstanding", amount = amount);
+            (label, BadgeTone::Danger, None)
+        }
     };
     html! { (Badge { label: &label, tone, icon, ..Badge::default() }) }
 }

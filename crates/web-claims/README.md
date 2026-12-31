@@ -85,8 +85,8 @@ the next one goes out as that one did.
 the payer has decided. Before that the API has zeros, and "0.00" would look like an answer.
 
 **A remittance line is compared with what the claim expects,** as soon as the claim knows it, and with the payer's own
-numbers until then. Where the payer allows nothing there is nothing to compare with. If it pays nothing either, it has
-refused the line, and the page says that.
+numbers until then. Where the payer allows nothing, or the remittance does not say what it allows, there is nothing to
+compare with. If it pays nothing either and leaves nothing to the patient, it has refused the line, and the page says that.
 
 **An exception is a line that somebody has to look at:** nobody has matched it, the payer has refused it, or it paid
 something else than expected. `RemittanceLineAnswer::is_exception` says so for the number that is counted when a remittance is
@@ -110,4 +110,8 @@ are three ranks, so all from the third place on have the last one. Moving one of
 same.
 
 **Whatever somebody may not see is left out.** A clinician captures charges and is not told that the copay is missing, only
-because they may not see payments.
+because they may not see payments. Nor does the page tell them that there is a claim. When there is one, the API refuses
+what they save, and says who can change the charges.
+
+**No copay on record is not that none is due.** The badge says which of the two it is, because nobody asks for a copay at the
+desk when the page says that there is none.

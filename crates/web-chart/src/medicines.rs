@@ -65,17 +65,22 @@ pub(crate) struct Current<'a> {
 }
 
 impl<'a> Current<'a> {
-    /// What the list says that they take, and after it what this practice has prescribed beside it, each medicine once.
+    /// What the list says that they take, and after it what this practice has prescribed beside it, each medicine once. An
+    /// entry can say so and be about an earlier time. The prescription is given later then, and its directions count.
     fn all(
         t: Language,
         listed: &'a [MedicationStatementAnswer],
         written: &'a [PrescriptionAnswer],
     ) -> Vec<Self> {
-        let taken = listed.iter().filter(|medicine| is_active(medicine));
-        let mut prescribed = beside_the_list(listed, written);
-        // Once is enough to say that they take it.
-        prescribed.retain(|one| !taken.clone().any(|entry| is_about(entry, *one)));
-        let taken = taken.map(|medicine| Self {
+        let prescribed = beside_the_list(listed, written);
+        let is_prescribed_anew = |entry: &&MedicationStatementAnswer| {
+            prescribed.iter().any(|one| is_about(*entry, *one))
+        };
+        let taken = listed
+            .iter()
+            .filter(|medicine| is_active(medicine) && !is_prescribed_anew(medicine));
+        let taken: Vec<_> = taken.collect();
+        let taken = taken.into_iter().map(|medicine| Self {
             name: &medicine.display,
             directions: directions(t, medicine),
             prescription: None,

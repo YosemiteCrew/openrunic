@@ -1,7 +1,7 @@
 //! What a patient suffers from: the section, and what can be written into it.
 
 use openrunic_api_clinical::path;
-use openrunic_app_core::testing::{Role, Visitor};
+use openrunic_app_core::testing::{Element, Role, Visitor};
 use openrunic_database::Filter;
 use openrunic_database::tables::clinical::{Condition, ConditionClinicalStatus};
 use serde_json::json;
@@ -197,6 +197,41 @@ async fn a_problem_needs_a_name_a_code_and_days_in_their_order() {
         mistake(&visitor, PROBLEM),
         "This is on the list of active problems already. Change that entry instead."
     );
+}
+
+/// The charges of a visit say by number which of its diagnoses they are for.
+#[tokio::test]
+async fn a_diagnosis_of_a_visit_is_not_offered_another_kind() {
+    let practice = practice().await;
+    let patient = practice.newcomer(json!({})).await;
+    let (visit, _) = practice
+        .visit(patient, "2026-07-30T09:00:00.000Z", None)
+        .await;
+    let diagnosis = json!({ "encounterId": visit, "category": "ENCOUNTER_DIAGNOSIS" });
+    let diagnosis = practice.problem(patient, "Cough", diagnosis).await;
+    let surgery = json!({ "encounterId": visit, "category": "SURGERY" });
+    let surgery = practice.problem(patient, "Appendectomy", surgery).await;
+    let long_ago = practice
+        .problem(
+            patient,
+            "Asthma",
+            json!({ "category": "ENCOUNTER_DIAGNOSIS" }),
+        )
+        .await;
+    let all = ["Problem list", "Visit diagnosis", "Surgery", "Dental"];
+    let others = ["Problem list", "Surgery", "Dental"];
+    let mut visitor = practice.clinician(&at(patient, "/problems/new")).await;
+    for (address, kinds) in [
+        ("/problems/new".to_owned(), &all[..]),
+        (format!("/problems/{diagnosis}"), &all[1..2]),
+        (format!("/problems/{surgery}"), &others[..]),
+        (format!("/problems/{long_ago}"), &all[..]),
+    ] {
+        visitor.open(&at(patient, &address)).await;
+        let list = visitor.find(Role::Combobox.named("Kind"));
+        let offered: Vec<_> = list.all(Role::Option).iter().map(Element::name).collect();
+        assert_eq!(offered, kinds, "{address}");
+    }
 }
 
 #[tokio::test]

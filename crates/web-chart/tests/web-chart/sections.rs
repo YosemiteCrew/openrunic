@@ -1,13 +1,13 @@
 //! The visits, the results and the documents of a patient.
 
-use openrunic_app_core::testing::Role;
+use openrunic_app_core::testing::{Role, Visitor};
 use openrunic_database::tables::clinical::{ClinicalNote, Encounter};
 use openrunic_database::tables::orders::{DiagnosticReport, ResultObservation};
 use openrunic_database::tables::registration::Document;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::support::{Practice, at, practice, with};
+use crate::support::{Practice, at, practice, region, with};
 
 pub async fn report(practice: &Practice, patient: Uuid, name: &str, different: Value) -> Uuid {
     let row = json!({
@@ -143,6 +143,78 @@ async fn a_note_is_signed_once_everybody_has_who_has_to() {
         .rows();
     let notes: Vec<_> = rows.iter().map(|row| row[4].as_str()).collect();
     assert_eq!(notes, ["Cosign pending", "Signed", "Draft"]);
+}
+
+/// The list has the visits of the sites that somebody works at. The notes of the others are in the chart as well, and whoever
+/// reads "No visits recorded" does not look for them.
+#[tokio::test]
+async fn a_visit_somewhere_else_is_not_told_as_if_there_were_none() {
+    let practice = practice().await;
+    let patient = practice.newcomer(json!({})).await;
+    let tabs = |visitor: &Visitor| {
+        (
+            region(visitor, "Appointments"),
+            visitor.find(Role::TabPanel).text(),
+        )
+    };
+    let one = "There is a note of 1 more visit, at a site you do not work at.";
+    let two = "There are notes of 2 more visits, at sites you do not work at.";
+
+    let mut visitor = practice.clinician(&at(patient, "?tab=visits")).await;
+    let (rail, visits) = tabs(&visitor);
+    assert!(!rail.contains("do not work"), "{rail}");
+    assert!(visits.contains("No visits recorded"), "{visits}");
+
+    // Two notes about one visit are one visit.
+    let today = "2026-08-12T08:00:00.000Z";
+    let elsewhere = practice.visit_elsewhere(patient, today).await;
+    practice.note(patient, elsewhere, "SIGNED", today).await;
+    visitor.reload().await;
+    let (rail, visits) = tabs(&visitor);
+    assert!(rail.contains(one), "{rail}");
+    assert!(
+        visits.contains(one) && !visits.contains("No visits recorded"),
+        "{visits}"
+    );
+    visitor.finds_no(Role::Table);
+    visitor.open(&at(patient, "")).await;
+    let (_, summary) = tabs(&visitor);
+    assert!(
+        summary.contains("No visit today at the sites you work at."),
+        "{summary}"
+    );
+    assert!(!summary.contains("No history yet"), "{summary}");
+    // It stands there below today, and in place of the last visits.
+    assert_eq!(summary.matches(one).count(), 2, "{summary}");
+    assert!(!summary.contains("No visits recorded"), "{summary}");
+
+    // One that is in the list has a note as well, and is not one more.
+    practice
+        .visit(patient, "2026-07-30T09:00:00.000Z", Some("SIGNED"))
+        .await;
+    practice
+        .visit_elsewhere(patient, "2026-06-30T09:00:00.000Z")
+        .await;
+    visitor.open(&at(patient, "?tab=visits")).await;
+    let (rail, visits) = tabs(&visitor);
+    assert!(
+        rail.contains("Last visit 30 Jul 2026") && rail.contains(two),
+        "{rail}"
+    );
+    assert!(visits.contains(two), "{visits}");
+    assert_eq!(
+        visitor
+            .find(Role::Table.named("Visits, most recent first"))
+            .rows()
+            .len(),
+        1
+    );
+    visitor.open(&at(patient, "")).await;
+    let (_, summary) = tabs(&visitor);
+    assert!(
+        summary.contains("The last recorded one there was 30 Jul 2026."),
+        "{summary}"
+    );
 }
 
 #[tokio::test]

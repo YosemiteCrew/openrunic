@@ -227,6 +227,7 @@ async fn is_blank(visit: &Visit, chart: &Chart) -> Answer<bool> {
         .iter()
         .filter(|one| !matches!(one.tab, Tab::Summary | Tab::CareTeam | Tab::Vitals));
     let has_nothing = lists.all(|one| count(chart, one.tab) == Some(0))
+        && record.visits_elsewhere == 0
         && record.statements.as_ref().is_none_or(is_empty)
         && record.appointments.as_ref().is_ok_and(is_nobody_expected);
     // The vital signs are only read here when they alone could say otherwise.
@@ -256,7 +257,7 @@ async fn panel(visit: &Visit, chart: &Chart, tab: Tab) -> Answer<Html> {
             visit,
             say!(t, "chart.subject.visits"),
             &record.visits,
-            |visited| match visited.is_empty() {
+            |visited| match visited.is_empty() && record.visits_elsewhere == 0 {
                 true => nothing(t, &NO_VISITS),
                 false => visits::panel(t, record, &chart.staff, visited),
             },

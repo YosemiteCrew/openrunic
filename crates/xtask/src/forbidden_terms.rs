@@ -428,12 +428,12 @@ pub fn scan(pattern: &str, folder: &Path) -> Result<(), Failure> {
     Ok(())
 }
 
-/// What a surface says.
+/// What a surface says, without its zeros. Some programs save a text with one of them behind every letter.
 fn read(folder: &Path, surface: &str) -> Result<String, Failure> {
     let contents = plain(&folder.join(surface));
     let folder = folder.display();
     match contents {
-        Ok(Some(contents)) => Ok(String::from_utf8_lossy(&contents).into_owned()),
+        Ok(Some(contents)) => Ok(String::from_utf8_lossy(&contents).replace('\0', "")),
         Ok(None) => Err(Failure::CouldNotRun(format!(
             "The '{surface}' surface is not a regular file. A surface must be a plain file in {folder}."
         ))),

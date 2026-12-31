@@ -85,9 +85,15 @@ pub fn collect(root: &Path, folder: &Path) -> Result<(), Failure> {
     let from = String::from_utf8_lossy(&from);
     let from = from.trim();
     // A file that became a link counts as well (T), since the name can be in what it points to. No
-    // program is started for any kind of file, whatever the settings say.
+    // program is started for any kind of file, whatever the settings say. And every file is a text here:
+    // of one that has a zero in it, Git would otherwise only say that it differs.
     let changes = |form| {
-        let how = ["--no-ext-diff", "--no-textconv", "--diff-filter=ACMRT"];
+        let how = [
+            "--text",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--diff-filter=ACMRT",
+        ];
         git(root, &[&["diff"], &how[..], &[form, from, HEAD]].concat())
     };
     let surfaces = [

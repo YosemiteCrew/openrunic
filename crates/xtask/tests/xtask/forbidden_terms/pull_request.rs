@@ -183,6 +183,39 @@ fn everything_is_written_down_from_where_the_two_parted() {
     assert_eq!(says("body"), "A chart.\r\n\r\nWith 100% of it.\n");
 }
 
+/// Git takes a file with a zero in it for something else than a text, and would only say that it differs. One that was
+/// saved as UTF-16 has one behind every letter.
+#[test]
+fn a_text_is_read_however_it_was_saved() {
+    let (github, checkout) = github_and_checkout();
+    let on = |arguments: &[&str]| does(github.path(), arguments);
+    on(&["checkout", "--quiet", "feat/chart"]);
+    let write = |name: &str, contents: &[u8]| fs::write(github.path().join(name), contents);
+    write("zero.md", b"Like Acme Health.\n\0\n").unwrap();
+    let wide = "\u{feff}Notes.\nLike Acme Health.\n".encode_utf16();
+    let wide: Vec<u8> = wide.flat_map(u16::to_le_bytes).collect();
+    write("wide.md", &wide).unwrap();
+    on(&["add", "--all"]);
+    on(&["commit", "--quiet", "--message", "docs: notes"]);
+    on(&["update-ref", "refs/pull/7/head", "HEAD"]);
+
+    assert_eq!(asks(&checkout, &["fetch"], &event().to_string()), is_done());
+    let collect = ["collect", "--dir", "surfaces"];
+    assert_eq!(asks(&checkout, &collect, &event().to_string()), is_done());
+    let ran = xtask(
+        checkout.path(),
+        &["forbidden-terms", "scan", "--dir", "surfaces"],
+        &[("FORBIDDEN_TERMS_PATTERN_B64", NAMES_B64)],
+    );
+    assert_eq!(ran.code, Some(1), "{}", ran.err);
+    let named: Vec<_> = ran
+        .err
+        .lines()
+        .filter(|line| line.starts_with("  ["))
+        .collect();
+    assert_eq!(named, ["  [diff] wide.md:2", "  [diff] zero.md:1"]);
+}
+
 /// A title that nobody has read looks like one with nothing wrong in it.
 #[test]
 fn what_github_does_not_say_is_not_an_empty_text() {

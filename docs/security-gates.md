@@ -79,30 +79,26 @@ Two scanners, for a reason worth knowing before you go looking for the second on
 
 What `cargo xtask compose` finds, and why each one matters:
 
-| Check                       | Severity | What it finds in a service                                                                                                                                     | Why                                                                          |
-| --------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `privileged-container`      | critical | `privileged: true`, for itself or for a command in `post_start` or `pre_stop`                                                                                  | Privileged is the host kernel; one application bug becomes host access       |
-| `secret-in-environment`     | critical | A value in `environment` whose name has one of `SECRET_WORDS` in it, such as `pass` or `token`, unless it is blank or meant to be replaced, such as `changeme` | The file ships in the repository, so everybody has it                        |
-| `docker-socket-mount`       | critical | `docker.sock`, `/`, `/run`, `/var` or `/var/run` in `volumes`, or as the `device` of a volume that is named there                                              | The Docker socket is root on the host by another name                        |
-| `datastore-port-published`  | high     | A port of `DATASTORE_PORTS`, the usual ones of databases, caches and message brokers, in `ports` on any address but loopback                                   | Only the application should reach a database                                 |
-| `host-namespace`            | high     | `host` for `network_mode`, `pid`, `ipc`, `userns_mode`, `cgroup` or `uts`                                                                                      | It removes the isolation                                                     |
-| `unconfined-container`      | high     | An option of `security_opt` that is `unconfined` or `disable`, such as `seccomp:unconfined`                                                                    | It takes away a protection that Docker puts between a container and its host |
-| `dangerous-capability`      | high     | `ALL`, `SYS_ADMIN`, `SYS_MODULE`, `SYS_PTRACE`, `SYS_RAWIO`, `NET_ADMIN` or `DAC_READ_SEARCH` in `cap_add`                                                     | They are privileged with extra steps                                         |
-| `unpinned-image`            | high     | An `image` without a tag, with `latest`, or with a tag or digest that is not there until somebody sets a variable                                              | Every clinic runs something slightly different                               |
-| `no-user` / `root-user`     | high     | No `user`, or `root` or `0`                                                                                                                                    | The container runs as root unless told otherwise                             |
-| `writable-root-filesystem`  | low      | No `read_only: true`                                                                                                                                           | It makes a foothold much harder to keep                                      |
-| `no-new-privileges-missing` | low      | No `no-new-privileges:true` in `security_opt`                                                                                                                  | A setuid binary inside the container can still escalate                      |
-| `no-healthcheck`            | low      | No `healthcheck`                                                                                                                                               | An operator cannot tell a hung container from a healthy one                  |
+| Check                       | Severity | What it finds in a service                                                                                                                                                                          | Why                                                                          |
+| --------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `privileged-container`      | critical | `privileged: true`, for itself or for a command in `post_start` or `pre_stop`                                                                                                                       | Privileged is the host kernel; one application bug becomes host access       |
+| `secret-in-environment`     | critical | A value in `environment` whose name has one of `SECRET_WORDS` in it, such as `pass` or `token`, or the password in an address there, unless it is blank or meant to be replaced, such as `changeme` | The file ships in the repository, so everybody has it                        |
+| `docker-socket-mount`       | critical | `docker.sock`, `/`, `/run`, `/var` or `/var/run` in `volumes`, or as the `device` of a volume that is named there                                                                                   | The Docker socket is root on the host by another name                        |
+| `datastore-port-published`  | high     | A port of `DATASTORE_PORTS`, the usual ones of databases, caches and message brokers, in `ports` on any address but loopback                                                                        | Only the application should reach a database                                 |
+| `host-namespace`            | high     | `host` for `network_mode`, `pid`, `ipc`, `userns_mode`, `cgroup` or `uts`                                                                                                                           | It removes the isolation                                                     |
+| `unconfined-container`      | high     | An option of `security_opt` that is `unconfined` or `disable`, such as `seccomp:unconfined`                                                                                                         | It takes away a protection that Docker puts between a container and its host |
+| `dangerous-capability`      | high     | `ALL`, `SYS_ADMIN`, `SYS_MODULE`, `SYS_PTRACE`, `SYS_RAWIO`, `NET_ADMIN` or `DAC_READ_SEARCH` in `cap_add`                                                                                          | They are privileged with extra steps                                         |
+| `unpinned-image`            | high     | An `image` without a tag, with `latest`, or with a tag or digest that is not there until somebody sets a variable                                                                                   | Every clinic runs something slightly different                               |
+| `no-user` / `root-user`     | high     | No `user`, or `root` or `0`                                                                                                                                                                         | The container runs as root unless told otherwise                             |
+| `writable-root-filesystem`  | low      | No `read_only: true`                                                                                                                                                                                | It makes a foothold much harder to keep                                      |
+| `no-new-privileges-missing` | low      | No `no-new-privileges:true` in `security_opt`                                                                                                                                                       | A setuid binary inside the container can still escalate                      |
+| `no-healthcheck`            | low      | No `healthcheck`                                                                                                                                                                                    | An operator cannot tell a hung container from a healthy one                  |
 
 It reads a file as Docker Compose does when nobody has set a variable. What stands behind `:-` or `-`, as
 in `${NAME:-value}`, is in the file and is judged like any other value. A variable without that is blank,
 so `user: ${USER_ID}` is no `user`. One that somebody has to set, as in `${NAME:?why}`, is up to them.
 `ports` are the exception and are taken as they are written, because whether a database can be reached is
 not left to a variable.
-
-One credential is in `docker-compose.yml` on purpose: `openrunic-evaluation-only`, for a first look on
-somebody's own computer. `ON_PURPOSE` in `crates/xtask/src/compose.rs` has it with its reason, and lets it
-through where `POSTGRES_PASSWORD` falls back to it and nowhere else.
 
 A check starts to pass files it never understood as soon as it guesses. So this one fails, whatever
 `--fail-on` says, for
@@ -119,7 +115,8 @@ What it does not see:
 
 - what somebody sets a variable to, what is in an `env_file`, and what an image brings with it
 - what is inside `build`, `deploy` and `healthcheck`, and a volume that only another file describes
-- a credential in a command, or in a variable whose name does not say so, such as a password in an address
+- a credential in a command, or in a variable whose name does not say so, unless it is the password in an
+  address
 - a datastore on another port than its usual one, and a capability that is not in the table
 - a tag that moves and is not `latest`
 - anything of the host in `volumes` that is not in the table, and where a relative path or a link leads

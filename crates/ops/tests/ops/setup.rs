@@ -2,7 +2,7 @@
 
 use std::fs;
 
-use crate::support::{Database, Folder, Installation, MIGRATIONS, PRACTICE};
+use crate::support::{Database, FORMER_WORD, Folder, Installation, MIGRATIONS, PRACTICE};
 
 /// An installation nobody has run yet, for this database.
 fn cloned(database: &Database) -> Installation {
@@ -228,26 +228,40 @@ The database did not start. `docker compose logs postgres` says why.
 
 #[test]
 fn a_password_everybody_can_read_is_named_when_it_cannot_be_changed_here() {
-    let database = Database::new(PRACTICE);
-    let installation = in_use(&database);
-    let example = installation.folder.read(".env.example");
-    installation.folder.write(".env", &example);
+    let line = "POSTGRES_PASSWORD=generate-me\n";
+    let former = format!("POSTGRES_PASSWORD={FORMER_WORD}\n");
+    // The word is in the file, or there is none, and then an earlier release took one of its own.
+    for (is_there, before, after) in [
+        (true, "  generated secrets for: API_SECRET\n", line),
+        (
+            false,
+            "  added to it: POSTGRES_PASSWORD\n  generated secrets for: API_SECRET\n",
+            &former,
+        ),
+    ] {
+        let database = Database::new(PRACTICE);
+        let installation = in_use(&database);
+        let example = installation.folder.read(".env.example");
+        let environment = example.replace(line, if is_there { line } else { "" });
+        installation.folder.write(".env", environment);
 
-    let said = installation.run(&["setup"]).succeeded();
+        let said = installation.run(&["setup"]).succeeded();
 
-    let expected = "
+        let expected = format!(
+            "
   found    ~/.env
-  generated secrets for: API_SECRET
-  left alone: POSTGRES_PASSWORD
-    The database was made with the word from .env.example as this password, and it
-    would not learn of another one from .env. Everybody can read that word. How to
-    change it in both places is in docs/self-hosting.md, under \"Security\".
+{before}  known to the database: POSTGRES_PASSWORD
+    It was made with a word from the source of openrunic as this password, and would
+    not learn of another one from .env. Everybody can read that word. How to change
+    it in both places is in docs/self-hosting.md, under \"Security\".
 
 Starting the database that is there
-";
-    assert!(said.contains(expected), "{said}");
-    let environment = installation.folder.read(".env");
-    assert!(environment.contains("\nPOSTGRES_PASSWORD=generate-me\n"));
+"
+        );
+        assert!(said.contains(&expected), "{said}");
+        let environment = installation.folder.read(".env");
+        assert!(environment.contains(&format!("\n{after}")), "{after}");
+    }
 
     let guide = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/self-hosting.md");
     let guide = fs::read_to_string(guide).unwrap();

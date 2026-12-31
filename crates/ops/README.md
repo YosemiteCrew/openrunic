@@ -74,8 +74,9 @@ for.
 - **One that is there is never replaced.** Everything else in the file stays as well, byte for byte.
 - **What a database was made with is not changed behind its back.** It knows its passwords from the
   first start, and would not learn of others. So when there is a database, a password in `.env` that is
-  still `generate-me` is only named. And when there is a database and no `.env`, nothing is started: new
-  passwords would lock everybody out.
+  still `generate-me` is only named. One that is missing for the owner of the database is what the releases
+  before 0.6.0 took by themselves, so that word is added, and named as well. And when there is a database
+  and no `.env`, nothing is started: new passwords would lock everybody out.
 - **What another program says about an error goes through `redact`.** `psql` can put the whole address
   of the database into it. What containers say while they start is passed on as it is.
 - **No program is started through a shell**, and the name of a database has to be a plain name.

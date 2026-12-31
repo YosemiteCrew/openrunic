@@ -8,7 +8,7 @@ use openrunic_ops::{
     environment::{Prepared, Settings, prepare},
 };
 
-use crate::support::{COMPOSE, Folder};
+use crate::support::{COMPOSE, FORMER_WORD, Folder};
 
 const EXAMPLE: &str = "\
 # openrunic configuration
@@ -31,9 +31,11 @@ fn files(example: &str, environment: Option<&str>) -> Folder {
     folder
 }
 
-/// What becomes of a file, with `<secret>` for every secret that was made, and what got one.
+/// What becomes of a file, with `<secret>` for every secret that was made, and what got one. The containers here
+/// start without any setting, so nothing is added to it.
 fn filled(environment: &str) -> (String, Vec<String>) {
     let folder = files(EXAMPLE, Some(environment));
+    folder.write("docker-compose.yml", "name: openrunic\n");
     let generated = prepare(folder.path(), false).unwrap().generated;
     (shown(&folder), generated)
 }
@@ -178,17 +180,20 @@ fn a_database_whose_file_is_lost_does_not_get_new_passwords() {
 fn what_a_new_release_cannot_start_without_is_added() {
     let example = "POSTGRES_PASSWORD=generate-me\nOPENRUNIC_DB_APP_USER=openrunic_app\n\
                    API_SECRET=\"generate-me\"\nWEB_PORT=3000\n";
-    let added = "
+    let added = format!(
+        "
 # Added by `cargo ops setup`. The containers do not start without these.
+POSTGRES_PASSWORD={FORMER_WORD}
 OPENRUNIC_DB_APP_USER=openrunic_app
 API_SECRET=<secret>
-";
+"
+    );
     let expected = Prepared {
-        added: names(&["OPENRUNIC_DB_APP_USER", "API_SECRET"]),
+        added: names(&["POSTGRES_PASSWORD", "OPENRUNIC_DB_APP_USER", "API_SECRET"]),
         generated: names(&["API_SECRET"]),
-        // The database was made with the default of the containers for this one, and would not learn of
-        // another. The other one only has a default.
-        missing: names(&["POSTGRES_PASSWORD", "WEB_PORT"]),
+        kept: names(&["POSTGRES_PASSWORD"]),
+        // The containers have a default for this one.
+        missing: names(&["WEB_PORT"]),
         ..Prepared::default()
     };
     // Whether or not somebody ended the last line.
@@ -210,12 +215,53 @@ API_SECRET=<secret>
 }
 
 #[test]
+fn a_database_from_before_keeps_the_password_that_it_was_made_with() {
+    // Nobody had to set one before 0.6.0. The containers took this word when it was not in the file, and when it was
+    // there without a value.
+    let known = format!("\nPOSTGRES_PASSWORD={FORMER_WORD}\n");
+    for before in [
+        "OWN=1\n",
+        "POSTGRES_PASSWORD=\n",
+        "POSTGRES_PASSWORD='' # none\n",
+        "POSTGRES_PASSWORD=first\nPOSTGRES_PASSWORD=\n",
+    ] {
+        for has_database in [true, false] {
+            let folder = files(EXAMPLE, Some(before));
+
+            let prepared = prepare(folder.path(), has_database).unwrap();
+
+            // A database that is still to be made gets a secret, like any other.
+            let (kept, generated) = if has_database {
+                (&["POSTGRES_PASSWORD"][..], &[][..])
+            } else {
+                (&[][..], &["POSTGRES_PASSWORD"][..])
+            };
+            assert_eq!(prepared.added, ["POSTGRES_PASSWORD"], "{before}");
+            assert_eq!(prepared.kept, kept, "{before}");
+            assert_eq!(prepared.generated, generated, "{before}");
+            let contents = folder.read(".env");
+            assert!(contents.starts_with(before), "{before}");
+            assert_eq!(contents.ends_with(&known), has_database, "{before}");
+            // From then on it is there.
+            let prepared = prepare(folder.path(), has_database).unwrap();
+            assert_eq!(prepared.added, [""; 0], "{before}");
+            assert_eq!(folder.read(".env"), contents, "{before}");
+        }
+    }
+}
+
+#[test]
 fn settings_of_somebodys_own_are_not_called_missing() {
     let folder = files("A=1\nB=2\nC=3\n", Some("A=x\nC=y\nOWN=z\n"));
     assert_eq!(prepare(folder.path(), false).unwrap().missing, ["B"]);
 
-    let folder = files("A=1\n", Some("export A = x\nOWN=z\n"));
-    assert_eq!(prepare(folder.path(), false).unwrap().missing, [""; 0]);
+    // Neither is one that somebody has set to nothing, unless the containers need it.
+    for environment in ["export A = x\nOWN=z\n", "A=\n"] {
+        let folder = files("A=1\n", Some(environment));
+        let prepared = prepare(folder.path(), false).unwrap();
+        assert_eq!(prepared, Prepared::default(), "{environment}");
+        assert_eq!(folder.read(".env"), environment);
+    }
 }
 
 #[test]

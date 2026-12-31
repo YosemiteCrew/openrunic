@@ -20,6 +20,10 @@ const TO_BE_MADE: &str = "generate-me";
 /// written into the file later on, and nobody could connect to it with that.
 const KNOWN_TO_THE_DATABASE: [&str; 2] = ["POSTGRES_PASSWORD", "OPENRUNIC_DB_APP_PASSWORD"];
 
+/// What the releases before 0.6.0 made a database with when nobody had set `POSTGRES_PASSWORD`. It knows no other word
+/// until somebody tells it one, so this goes into a file without that setting. Everybody can read it.
+const BEFORE_IT_WAS_REQUIRED: &str = "openrunic-evaluation-only";
+
 /// What an installation is set to. What it leaves out is what docker-compose.yml has for it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Settings {
@@ -85,7 +89,7 @@ pub struct Prepared {
     pub added: Vec<String>,
     /// Those a secret was made for.
     pub generated: Vec<String>,
-    /// Those that wait for a secret and did not get one, because the database knows them as they are.
+    /// Those that everybody can read and that did not get a secret, because the database knows them as they are.
     pub kept: Vec<String>,
     /// Those that `.env.example` has and this file does not.
     pub missing: Vec<String>,
@@ -155,8 +159,6 @@ fn complete(
     };
     let (example, compose) = (read(".env.example")?, read(COMPOSE_FILE)?);
     let compose = String::from_utf8_lossy(&compose);
-    // What has a default there is not added. A database that was made without the setting has taken the
-    // default over, and the next release may have another.
     let is_needed = |name: &str| compose.contains(&format!("${{{name}:?"));
 
     let (mut complete, mut prepared) = fill(current.unwrap_or(&example), has_database)?;
@@ -166,9 +168,14 @@ fn complete(
     for (name, value) in String::from_utf8_lossy(&example)
         .lines()
         .filter_map(setting)
-        .filter(|(name, _)| !has.iter().any(|(other, _)| other == name))
     {
-        if !is_needed(name) {
+        // The last line wins, and one that says nothing is as good as none where the containers need a value.
+        let there = has.iter().rfind(|(other, _)| *other == name);
+        let is_needed = is_needed(name);
+        if there.is_some_and(|(_, value)| !is_needed || !without_quotes(value).is_empty()) {
+            continue;
+        }
+        if !is_needed {
             prepared.missing.push(name.to_owned());
             continue;
         }
@@ -177,7 +184,10 @@ fn complete(
             complete.extend(format!("{start}{ADDED}").bytes());
         }
         let mut value = value.to_owned();
-        if waits(&value) {
+        if has_database && name == "POSTGRES_PASSWORD" {
+            BEFORE_IT_WAS_REQUIRED.clone_into(&mut value);
+            prepared.kept.push(name.to_owned());
+        } else if waits(&value) {
             value = secret()?;
             prepared.generated.push(name.to_owned());
         }

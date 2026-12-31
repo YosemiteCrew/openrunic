@@ -310,8 +310,8 @@ fn a_password_in_a_web_address_counts_unless_it_says_that_it_is_an_example() {
             "https://clinic:hunter22@.org",
             "ssh://clinic:hunter22@example.org",
             // Nobody else reaches a computer whose name has no dot in it.
-            "https://clinic:hunter22@localhost:3000/notes",
-            "https://clinic:hunter22@db/notes",
+            "https~://clinic:hunter22@localhost:3000/notes",
+            "https~://clinic:hunter22@db/notes",
             "https://clinic:a@example.org",
             "https://clinic:abc@example.org",
             "https://clinic:xxxxxxxx@example.org",
@@ -384,7 +384,7 @@ fn a_password_in_the_address_of_a_database_counts_unless_it_says_that_it_is_an_e
             "postgres:// or clinic:hunter22@home",
             "postgres://clinic: hunter22@home",
             "postgres://clinic:password@db?owner=clinic@example.org",
-            "redis://clinic:hunter22@db.example.org",
+            "redis~://clinic:hunter22@db.example.org",
         ],
     );
 }

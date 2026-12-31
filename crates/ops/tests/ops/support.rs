@@ -34,13 +34,17 @@ pub const PRACTICE: &str = r#"
 /// Where an installation has the migrations of its release.
 pub const MIGRATIONS: &str = "crates/database/migrations";
 
-/// What stands here for docker-compose.yml: two settings that it cannot do without, and one it can.
+/// What stands here for docker-compose.yml: three settings that it cannot do without, and one it can.
 pub const COMPOSE: &str = "\
 name: openrunic
 user: ${OPENRUNIC_DB_APP_USER:?required}
 secret: ${API_SECRET:?required}
-password: ${POSTGRES_PASSWORD:-a-default}
+password: ${POSTGRES_PASSWORD:?required}
+port: ${WEB_PORT:-3000}
 ";
+
+/// What a release before 0.6.0 made a database with when nobody had said anything else.
+pub const FORMER_WORD: &str = "openrunic-evaluation-only";
 
 /// A folder for one test, gone when the test is done.
 ///

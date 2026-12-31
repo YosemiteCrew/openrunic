@@ -3,16 +3,16 @@
 #   cargo ops setup
 #
 # That is the whole install. It writes a .env with generated secrets, and that is
-# not optional: the key of the session cookie and the password the API signs in
-# to the database with have no default below, and nothing starts without them.
+# not optional: the key of the session cookie and both passwords of the database
+# have no default below, and nothing starts without them.
 # Then it builds three images, starts Postgres, applies every migration, seeds a
 # demo practice, and serves the application. Building them takes some minutes the
 # first time, because every package is compiled. From then on
 # `docker compose up --detach` starts it again.
 #
-# Nothing else needs editing first. Those defaults are for an evaluation on a
-# machine you control. Before this is reachable from any network, replace them
-# and read docs/self-hosting.md.
+# Nothing else needs editing first. The defaults of the other settings are for an
+# evaluation on a machine you control. Before this is reachable from any network,
+# read docs/self-hosting.md.
 #
 # Nothing here publishes the database port. Postgres is reachable only from the
 # other containers on this network, and the backup and restore tooling works
@@ -39,7 +39,10 @@ services:
       - no-new-privileges:true
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-openrunic}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-openrunic-evaluation-only}
+      # Required, with no default. One in this file would be a password that
+      # everybody can read; `cargo ops setup` writes a generated one into .env on
+      # a first run.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required, and has no default. Run `cargo ops setup`, which writes it into .env.}
       POSTGRES_DB: ${POSTGRES_DB:-openrunic}
       # The role the API connects as, created by the init script mounted below.
       # It is NOT this container's POSTGRES_USER, and that is the whole point:
@@ -47,10 +50,8 @@ services:
       # bypasses every row-level security policy silently. An API pointed at it
       # works perfectly and proves nothing.
       #
-      # Required, with no default, unlike POSTGRES_PASSWORD above. This role is
-      # the one that touches patient rows, so a published default would be a
-      # credential this repository ships; `cargo ops setup` writes a generated
-      # one into .env on a first run.
+      # Both are required as well, for the same reason: this is the role that
+      # touches patient rows.
       OPENRUNIC_DB_APP_USER: ${OPENRUNIC_DB_APP_USER:?required, and has no default. Run `cargo ops setup` to write a .env.}
       OPENRUNIC_DB_APP_PASSWORD: ${OPENRUNIC_DB_APP_PASSWORD:?required, and has no default. Run `cargo ops setup` to write a .env with a generated one.}
       # Data checksums cost a few percent of throughput and are the difference
@@ -118,8 +119,8 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-openrunic}:${POSTGRES_PASSWORD:-openrunic-evaluation-only}@postgres:5432/${POSTGRES_DB:-openrunic}?schema=public
-      DIRECT_URL: postgresql://${POSTGRES_USER:-openrunic}:${POSTGRES_PASSWORD:-openrunic-evaluation-only}@postgres:5432/${POSTGRES_DB:-openrunic}?schema=public
+      DATABASE_URL: postgresql://${POSTGRES_USER:-openrunic}:${POSTGRES_PASSWORD:?required, and has no default. Run `cargo ops setup`, which writes it into .env.}@postgres:5432/${POSTGRES_DB:-openrunic}?schema=public
+      DIRECT_URL: postgresql://${POSTGRES_USER:-openrunic}:${POSTGRES_PASSWORD:?required, and has no default. Run `cargo ops setup`, which writes it into .env.}@postgres:5432/${POSTGRES_DB:-openrunic}?schema=public
       # The role the API connects as, which gets its rights here. When it does
       # not exist, the log of this container ends with how to make it.
       OPENRUNIC_DB_APP_USER: ${OPENRUNIC_DB_APP_USER:?required, and has no default. Run `cargo ops setup` to write a .env.}

@@ -174,10 +174,10 @@ pub(crate) fn setup(arguments: &Arguments, output: &mut Output) -> Result<bool, 
     if !kept.is_empty() {
         let kept = kept.join(", ");
         output.line(format_args!(
-            "  left alone: {kept}\n\
-             \x20   The database was made with the word from .env.example as this password, and it\n\
-             \x20   would not learn of another one from .env. Everybody can read that word. How to\n\
-             \x20   change it in both places is in docs/self-hosting.md, under \"Security\"."
+            "  known to the database: {kept}\n\
+             \x20   It was made with a word from the source of openrunic as this password, and would\n\
+             \x20   not learn of another one from .env. Everybody can read that word. How to change\n\
+             \x20   it in both places is in docs/self-hosting.md, under \"Security\"."
         ));
     }
     if !missing.is_empty() {

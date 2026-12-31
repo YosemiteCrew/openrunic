@@ -13,7 +13,7 @@
 //!
 //! - what somebody sets a variable to, what is in an `env_file`, and what an image brings with it,
 //! - what is inside `build`, `deploy` and `healthcheck`, and a volume that only another file describes,
-//! - a credential in a command, or in a variable whose name does not say so, such as a password in an address,
+//! - a credential in a command, or in a variable whose name does not say so, unless it is the password in an address,
 //! - a datastore on another port than its usual one, and a capability that is not on the list below,
 //! - a tag that moves and is not `latest`,
 //! - anything of the host that is mounted, but for the Docker socket and the folders above its usual place, and where
@@ -162,17 +162,6 @@ const PLACEHOLDERS: [&str; 6] = [
     "placeholder",
 ];
 
-/// The credentials that are in a file on purpose, each with its variable and as it is written there. The same value in
-/// another variable is none of them, and neither is one that nobody can replace.
-pub const ON_PURPOSE: &[(&str, &str)] = &[
-    // For a first look on somebody's own computer. Only the other containers reach that database, the people in it are
-    // invented, and `cargo ops setup` puts a password in the place of this one.
-    (
-        "POSTGRES_PASSWORD",
-        "${POSTGRES_PASSWORD:-openrunic-evaluation-only}",
-    ),
-];
-
 /// Something in a Compose file that should not be as it is.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Finding {
@@ -304,19 +293,29 @@ fn open_datastores(entry: &Value) -> Option<Vec<String>> {
     Some(said.collect())
 }
 
-/// The names of the credentials that stand in the file itself, or nothing when it cannot be read.
+/// The names of the variables with a credential that stands in the file itself, or nothing when it cannot be read.
 fn secrets(environment: &Value) -> Option<Vec<String>> {
     let mut secrets = Vec::new();
     for (key, value) in variables(environment)? {
-        let Some(value) = value.filter(|_| is_secret(&key)) else {
+        let is_secret = is_secret(&key);
+        let Some(value) = value.filter(|value| is_secret || value.contains("://")) else {
             continue;
         };
-        let is_on_purpose = ON_PURPOSE.contains(&(&key, &value));
-        if !is_on_purpose && !is_placeholder(&filled(&value, false)?.0) {
+        let (value, _) = filled(&value, false)?;
+        if is_secret && !is_placeholder(&value) || !passwords(&value).all(is_placeholder) {
             secrets.push(key);
         }
     }
     Some(secrets)
+}
+
+/// The passwords in the addresses of a value, as in `scheme://user:password@host/path`.
+fn passwords(value: &str) -> impl Iterator<Item = &str> {
+    value.split("://").skip(1).filter_map(|address| {
+        let host = address.split(['/', '?', '#']).next()?;
+        let (user, _) = host.rsplit_once('@')?;
+        Some(user.split_once(':')?.1)
+    })
 }
 
 /// Whether a service is privileged. A command that is started in it can be so by itself.
@@ -453,8 +452,8 @@ fn check_service(
     if let Some(environment) = set(service, "environment") {
         for key in secrets(environment).ok_or_else(|| refused("environment"))? {
             let message = format!(
-                "has a literal value for {key}. Credentials belong in an env file, never in a file \
-                 that ships in the repository."
+                "has a literal credential in {key}. Credentials belong in an env file, never in a \
+                 file that ships in the repository."
             );
             found(Severity::Critical, "secret-in-environment", &message);
         }

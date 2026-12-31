@@ -1,7 +1,7 @@
 //! What a Compose file may not leave open, and what the check says when it cannot tell.
 
 use crate::support::{Ran, Repository, xtask};
-use openrunic_xtask::compose::{Finding, ON_PURPOSE, Severity, check};
+use openrunic_xtask::compose::{Finding, Severity, check};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
@@ -470,34 +470,44 @@ fn a_value_that_is_to_be_replaced_is_no_credential() {
     );
 }
 
-/// It is let through where it stands, and is no password for anything else.
+/// The name of the variable says nothing about it then.
 #[test]
-fn a_credential_is_only_there_on_purpose_where_the_list_has_it() {
-    for (variable, written) in ON_PURPOSE {
-        let harmless = [
-            json!({ "environment": { *variable: written } }),
-            json!({ "environment": [format!("{variable}={written}")] }),
-        ];
-        // Nobody could replace the last one.
-        let value = written.split(":-").nth(1).unwrap().trim_end_matches('}');
-        let breaking = [
-            json!({ "environment": { format!("{variable}_2"): written } }),
-            json!({ "environment": { *variable: format!("{written}2") } }),
-            json!({ "environment": { *variable: value } }),
-        ];
-        only("secret-in-environment", &breaking, &harmless);
-    }
-}
-
-/// One that no file has any more would let somebody bring it back.
-#[test]
-fn every_credential_on_the_list_is_in_the_file_of_this_repository() {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docker-compose.yml");
-    let file = fs::read_to_string(file).unwrap();
-    for (variable, written) in ON_PURPOSE {
-        let line = format!("{variable}: {written}");
-        assert!(file.lines().any(|other| other.trim() == line), "{line}");
-    }
+fn a_password_in_an_address_is_not_in_the_file() {
+    // What stands behind the first `://`, and another one has a `~` in it. So no address with a password is in this file.
+    let environment = |behind: &&str| {
+        let address = format!("postgresql://{}", behind.replace('~', ""));
+        json!({ "environment": { "DATABASE_URL": address } })
+    };
+    let breaking = [
+        "clinic:hunter2@db/clinic",
+        "clinic:${PASSWORD:-hunter2}@db/clinic",
+        "${NAME:-clinic}:${PASSWORD:-hunter2}@db:5432/${NAME:-clinic}?schema=public",
+        ":hunter2@db",
+        // A part of it that somebody has to set does not take the rest away.
+        "clinic:hunter${NUMBER:?required}@db",
+        // The user ends at the first colon and the password at the last `@`, so neither of these is a word to replace.
+        "clinic:2:changeme@db",
+        "clinic:changeme@2@db",
+        "db/clinic,postgresql~://clinic:hunter2@other/clinic",
+    ];
+    let harmless = [
+        "clinic:${PASSWORD:?required, and has no default.}@db/clinic",
+        "clinic:${PASSWORD}@db/clinic",
+        "clinic:changeme@db/clinic",
+        "clinic:@db/clinic",
+        "clinic@db/clinic",
+        "db:5432/clinic",
+        // The password comes before the server, and there is none in what follows.
+        "db/clinic:hunter2@home",
+        "db?name=clinic:hunter2@home",
+        "db#clinic:hunter2@home",
+    ];
+    let breaking: Vec<_> = breaking.iter().map(environment).collect();
+    let mut harmless: Vec<_> = harmless.iter().map(environment).collect();
+    // What stands before a `://` is no address. A value without one, in a variable whose name says nothing, is not read.
+    let contact = "Mail: help@example.org, or see https://example.org";
+    harmless.push(json!({ "environment": { "CONTACT": contact, "MODE": "${LOUD:+loud}" } }));
+    only("secret-in-environment", &breaking, &harmless);
 }
 
 #[test]
@@ -587,6 +597,11 @@ fn a_setting_that_cannot_be_read_is_refused() {
         // Which variable gets a value is not for another variable to say.
         ("environment", json!(["${NAME:-POSTGRES_PASSWORD}=hunter2"])),
         ("environment", json!(["${ALL:-POSTGRES_PASSWORD=hunter2}"])),
+        // There are two ways to read this address.
+        (
+            "environment",
+            json!(["HOME=http://${USER:+me@}example.org"]),
+        ),
     ] {
         let why = format!("services.app.{key} is written in a way this check cannot read");
         let found = check(&with(&json!({ key: value })), "x");
@@ -918,10 +933,11 @@ services:
   clean:
     <<: *rest
     environment:
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-openrunic-evaluation-only}
+      DATABASE_URL: postgresql://openrunic:${POSTGRES_PASSWORD:?required, and has no default.}@db/openrunic
       SESSION_COOKIE_SECRET: ${SESSION_COOKIE_SECRET:?required, and has no default. Run `cargo ops setup`.}
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
     volumes: [pgdata:/data, './ops:/ops:ro']
+  address: { <<: *rest, environment: ['DATABASE_URL=postgresql://${NAME:-me}:${WORD:-hunter2}@db'] }
   image: { <<: *rest, image: 'postgres:${TAG:-latest}' }
   namespace: { <<: *rest, userns_mode: '${USERS:-host}' }
   option: { <<: *rest, security_opt: [no-new-privileges:true, seccomp=unconfined] }
@@ -937,11 +953,12 @@ volumes:
         let made = Repository::new().with("docker-compose.yml", file);
         let ran = compose(made.path(), &["--tracked", "--fail-on", "medium"]);
         assert_eq!(ran.code, Some(1), "{ran:?}");
-        assert_eq!(ran.err, "compose: 8 finding(s) at medium or above\n");
+        assert_eq!(ran.err, "compose: 9 finding(s) at medium or above\n");
         let found = ran.out.lines().filter(|line| line.contains("  services."));
         assert_eq!(
             found.collect::<Vec<_>>(),
             [
+                "  docker-compose.yml  services.address  [critical] secret-in-environment",
                 "  docker-compose.yml  services.password  [critical] secret-in-environment",
                 "  docker-compose.yml  services.start  [critical] privileged-container",
                 "  docker-compose.yml  services.volume  [critical] docker-socket-mount",
@@ -957,7 +974,7 @@ volumes:
             "    uses \"postgres:${TAG:-latest}\", which is not pinned. The same Compose file then ",
             "    shares the host user namespace (userns_mode: host), which removes the isolation ",
             "    sets `seccomp=unconfined`, which takes away a protection that Docker puts between ",
-            "    has a literal value for POSTGRES_PASSWORD. Credentials belong in an env file, ",
+            "    has a literal credential in POSTGRES_PASSWORD. Credentials belong in an env file, ",
         ] {
             assert!(ran.out.contains(said), "{said}");
         }

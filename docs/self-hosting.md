@@ -104,11 +104,12 @@ and it prints a lot on the way.
 ### 3. Or drive Docker Compose yourself
 
 The stack underneath is plain Docker Compose, so a machine with no Rust on it
-can run openrunic without the installer. Three values have no default and compose
+can run openrunic without the installer. Four values have no default and compose
 refuses to start without them: `SESSION_COOKIE_SECRET`, the key the web
-application seals its session cookie with, and the name and password of the
-database role the API connects as. That refusal is deliberate. A default would be
-a key that everybody can read in this repository, and a stack that will not come
+application seals its session cookie with, `POSTGRES_PASSWORD`, the password of
+the owner of the database, and the name and password of the database role the API
+connects as. That refusal is deliberate. A default would be a key that
+everybody can read in this repository, and a stack that will not come
 up and names the variable it wants is a much shorter afternoon.
 
 ```bash

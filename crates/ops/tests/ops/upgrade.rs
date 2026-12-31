@@ -540,7 +540,7 @@ fn a_release_that_waits_for_a_setting_does_not_replace_the_one_that_runs() {
         assert!(said.contains(&line), "{said}");
         let expected = "
   settings did not pass.
-    Run `cargo ops setup`, which makes a value for each and leaves the others in .env as they are.
+    Run `cargo ops setup`, which fills in each of them and leaves the others in .env as they are.
 
   Nothing has been applied. Re-run with --apply --force to override.
 ";

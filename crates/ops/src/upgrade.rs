@@ -212,8 +212,8 @@ fn preflight(installation: &Installation) -> Result<(Plan, [Check; 6]), Error> {
                 waiting => format!("without a value: {}", list(waiting)),
             },
             fix: Some(
-                "Run `cargo ops setup`, which makes a value for each and leaves the others in \
-                 .env as they are.",
+                "Run `cargo ops setup`, which fills in each of them and leaves the others in .env \
+                 as they are.",
             ),
         },
     ];

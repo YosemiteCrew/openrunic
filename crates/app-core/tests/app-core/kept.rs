@@ -299,10 +299,13 @@ async fn nothing_is_given_back_to_a_page_elsewhere() {
     let form = Request::post("/note")
         .header("sec-fetch-site", "cross-site")
         .header("content-type", "application/x-www-form-urlencoded")
-        .body("kept=true&text=planted".to_owned());
+        .body("kept=true&signed-in-as=clinician&text=planted".to_owned());
     let answer = server.visitor().send(form.unwrap()).await;
     assert_eq!(answer.status(), 403);
-    assert!(!String::from_utf8_lossy(answer.body()).contains("planted"));
+    let page = String::from_utf8_lossy(answer.body());
+    for given_back in ["planted", r#"name="kept""#] {
+        assert!(!page.contains(given_back), "{page}");
+    }
     assert!(api.asked().is_empty());
 }
 

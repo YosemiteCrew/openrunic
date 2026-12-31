@@ -45,6 +45,42 @@ fn a_command_that_does_not_exist_is_a_mistake() {
     }
 }
 
+/// `--into=copy` is a usual way to write it, and a flag is forgotten as easily. A restore that passed over either would put
+/// the backup in the place of the live database.
+#[test]
+fn a_word_that_a_command_does_not_know_ends_it() {
+    for (typed, unknown) in [
+        ("restore --yes --into=copy", "--into=copy"),
+        ("restore --yes --int", "--int"),
+        ("restore one.manifest.json -into copy --yes", "-into"),
+        ("restore one.manifest.json copy --yes", "copy"),
+        ("restore --into copy one.manifest.json two", "two"),
+        ("restore --apply", "--apply"),
+        ("upgrade --dry-run", "--dry-run"),
+        ("upgrade --apply --yes", "--yes"),
+        ("upgrade apply", "apply"),
+        ("setup --skip_build", "--skip_build"),
+        ("setup again", "again"),
+        ("backup --help", "--help"),
+        ("backup here", "here"),
+        ("verify-backup --yes", "--yes"),
+        ("verify-backup one two", "two"),
+        ("doctor --fix", "--fix"),
+        ("lint-migrations --dir=here", "--dir=here"),
+        ("lint-migrations here", "here"),
+        ("terminology verify --emit=there", "--emit=there"),
+        ("terminology verify --content there here", "here"),
+    ] {
+        let words: Vec<_> = typed.split(' ').map(str::to_owned).collect();
+        let mut output = Vec::new();
+        let error = run(&words, &mut output).unwrap_err().to_string();
+        let expected =
+            format!("This command does not know what to do with {unknown}, so nothing was done.");
+        assert!(error.starts_with(&expected), "{typed}: {error}");
+        assert_eq!(output, b"", "{typed}");
+    }
+}
+
 #[test]
 fn a_command_whose_output_was_lost_does_not_end_well() {
     let mut room = [0; 8];

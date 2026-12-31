@@ -190,15 +190,15 @@ fn a_database_whose_file_is_lost_does_not_get_new_passwords() {
 
 #[test]
 fn what_a_new_release_cannot_start_without_is_added() {
-    let example = "POSTGRES_PASSWORD=generate-me\nOPENRUNIC_DB_APP_USER=openrunic_app\n\
+    let example = "POSTGRES_PASSWORD=generate-me\nOTHER_SETTING=other\n\
                    API_SECRET=\"generate-me\"\nWEB_PORT=3000\n";
     let added = "
 # Added by `cargo ops setup`. The containers do not start without these.
-OPENRUNIC_DB_APP_USER=openrunic_app
+OTHER_SETTING=other
 API_SECRET=<secret>
 ";
     let expected = Prepared {
-        added: names(&["OPENRUNIC_DB_APP_USER", "API_SECRET"]),
+        added: names(&["OTHER_SETTING", "API_SECRET"]),
         generated: names(&["API_SECRET"]),
         // The containers have a default for this one.
         missing: names(&["WEB_PORT"]),
@@ -274,6 +274,31 @@ fn a_password_that_the_database_knows_is_never_made_up() {
         assert_eq!(prepared.added, added, "{before}");
         assert_eq!(prepared.generated, added, "{before}");
         assert!(folder.read(".env").starts_with(&before), "{before}");
+    }
+}
+
+/// The database makes the role once, under the name that stood there. With another one the containers start and nobody can
+/// sign in.
+#[test]
+fn the_name_that_the_database_knows_the_api_by_is_asked_for() {
+    let example = "OPENRUNIC_DB_APP_USER=openrunic_app\nAPI_SECRET=generate-me\n";
+    for before in ["API_SECRET=already-set\n", "OPENRUNIC_DB_APP_USER=\n"] {
+        let folder = files(example, Some(before));
+        let error = prepare(folder.path(), true).unwrap_err().to_string();
+        let usual = "\n\nOPENRUNIC_DB_APP_USER is the name that the API has in the database. Unless\n\
+                     somebody has chosen another, it is this:\n\n  OPENRUNIC_DB_APP_USER=openrunic_app";
+        assert!(
+            error.contains(" does not say OPENRUNIC_DB_APP_USER, and"),
+            "{error}"
+        );
+        assert!(
+            error.ends_with(usual) && !error.contains(FORMER_WORD),
+            "{error}"
+        );
+        assert_eq!(folder.read(".env"), before);
+
+        let prepared = prepare(folder.path(), false).unwrap();
+        assert!(prepared.added.contains(&"OPENRUNIC_DB_APP_USER".to_owned()));
     }
 }
 

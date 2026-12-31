@@ -37,11 +37,12 @@ pub const PRACTICE: &str = r#"
 /// Where an installation has the migrations of its release.
 pub const MIGRATIONS: &str = "crates/database/migrations";
 
-/// What stands here for docker-compose.yml: three settings that it cannot do without, and one it can.
+/// What stands here for docker-compose.yml: the settings that it cannot do without, and one it can.
 pub const COMPOSE: &str = "\
 name: openrunic
 user: ${OPENRUNIC_DB_APP_USER:?required}
 secret: ${API_SECRET:?required}
+setting: ${OTHER_SETTING:?required}
 password: ${POSTGRES_PASSWORD:?required}
 other: ${OPENRUNIC_DB_APP_PASSWORD:?required}
 port: ${WEB_PORT:-3000}
@@ -347,6 +348,17 @@ pub fn in_container() -> String {
     let (docker, container) = &*SERVER;
     // The words before the program are: compose -f <file> exec -T postgres.
     format!("shift 6; exec {docker} exec -i {container} \"$@\"")
+}
+
+/// What `docker` does to ask something in a database, next to what a command asks there.
+pub fn meanwhile(database: &Database, statement: &str) -> String {
+    let psql = in_container().replace("shift 6; exec ", "");
+    let statement = statement.replace('"', "\\\"");
+    let asks = format!(
+        "psql -U postgres -d {} -qc \"{statement}\" </dev/null >&2",
+        database.0
+    );
+    psql.replace("\"$@\"", &asks)
 }
 
 /// A database for one test, gone when the test is done.

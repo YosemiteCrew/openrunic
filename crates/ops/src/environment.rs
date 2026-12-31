@@ -19,9 +19,13 @@ const TO_BE_MADE: &str = "generate-me";
 /// The setting with the password of the owner of the database.
 pub(crate) const OWNERS_PASSWORD: &str = "POSTGRES_PASSWORD";
 
+/// The setting with the name that the API has in the database, and what it is unless somebody has chosen another.
+pub(crate) const APP_ROLE: &str = "OPENRUNIC_DB_APP_USER";
+pub(crate) const USUAL_APP_ROLE: &str = "openrunic_app";
+
 /// The settings that a database takes over when it is made. It does not learn of a value that is only
 /// written into the file later on, and nobody could connect to it with that.
-const KNOWN_TO_THE_DATABASE: [&str; 2] = [OWNERS_PASSWORD, "OPENRUNIC_DB_APP_PASSWORD"];
+const KNOWN_TO_THE_DATABASE: [&str; 3] = [OWNERS_PASSWORD, APP_ROLE, "OPENRUNIC_DB_APP_PASSWORD"];
 
 /// What the releases before 0.6.0 made a database with when nobody had set the password of its owner. Everybody can
 /// read it.
@@ -115,7 +119,7 @@ struct Complete {
 ///
 /// # Errors
 ///
-/// When there is a database and the file it was made with is gone or does not say its passwords, when one of the files
+/// When there is a database and the file it was made with is gone or does not say what that knows, when one of the files
 /// cannot be read or written, or when there are no random numbers. Nothing was changed then.
 pub fn prepare(installation: &Path, has_database: bool) -> Result<Prepared, Error> {
     let path = installation.join(".env");

@@ -21,6 +21,16 @@ pub(crate) const VOLUME: &str = "openrunic-pgdata";
 /// The migrations of the release that is checked out.
 pub(crate) const MIGRATIONS: &str = "crates/database/migrations";
 
+/// The setting that names the images. The stack has a name of its own for them, and the next `docker compose up` applies
+/// every migration in the one that has it. So what is built before anybody knows whether it will do gets another.
+const IMAGE_TAG: &str = "OPENRUNIC_IMAGE_TAG";
+
+/// What the image is called that applies the migrations of an upgrade, until they are applied.
+const FOR_UPGRADE: &str = "upgrade";
+
+/// What the image is called that gives the API its rights after a restore.
+const FOR_RESTORE: &str = "restore";
+
 /// The two ways Docker Compose comes: as a part of `docker`, and as a program of its own.
 const FORMS: [Form; 2] = [
     Form {
@@ -91,19 +101,25 @@ impl Installation {
     /// brings the tables up to date and gives the role the API connects as its rights.
     ///
     /// It is built from what is checked out. The image that is there can be the one of another
-    /// release, and would bring the tables to where that has them.
+    /// release, and would bring the tables to where that has them. While this has not worked, the stack still starts with
+    /// that one, because the version that runs has to be able to go on.
     pub(crate) fn migrate(&self, output: &mut Output) -> Result<bool, Error> {
-        let arguments = ["--build", "--exit-code-from", "migrate", "migrate"];
-        self.up(&arguments, output)
+        let mut migrate =
+            self.compose(&["up", "--build", "--exit-code-from", "migrate", "migrate"]);
+        migrate.env(IMAGE_TAG, FOR_UPGRADE);
+        shown(migrate, output)
     }
 
     /// Builds what [`grant`](Self::grant) runs, and answers whether that worked. It is built from what is
-    /// checked out as well: the image of another release may not know how to do this alone.
+    /// checked out as well: the image of another release may not know how to do this alone. The one that the stack starts
+    /// with stays as it is, because somebody can have checked out a release that they have not upgraded to yet.
     ///
     /// Docker may have thrown away what it kept of earlier builds. Then this takes as long as an installation,
     /// and needs the internet. So it comes before anything that people wait for.
     pub(crate) fn build_grant(&self, output: &mut Output) -> Result<bool, Error> {
-        shown(self.compose(&["build", "migrate"]), output)
+        let mut build = self.compose(&["build", "migrate"]);
+        build.env(IMAGE_TAG, FOR_RESTORE);
+        shown(build, output)
     }
 
     /// Gives the role the API connects as its rights in this database, and answers whether that worked.
@@ -113,6 +129,7 @@ impl Installation {
         // This counts for more than the same line in `.env`. The container of the database has that line
         // as well, so without `--no-deps` Compose would make it anew for another name.
         grant.env("POSTGRES_DB", database);
+        grant.env(IMAGE_TAG, FOR_RESTORE);
         shown(grant, output)
     }
 

@@ -158,9 +158,9 @@ and compares all of it. Run it after every backup. In CI it is a required leg. A
 backup that passes gets a file ending in `.verified` beside it. An upgrade asks for
 that file and compares the archive with its manifest again, because a copy can have
 been cut short since. `cargo ops backup` never deletes the newest backup that has the
-file and is still whole. A later check that fails or breaks off takes the file away,
-whatever the reason was: until one passes, nobody knows whether this backup can be
-restored.
+file and is still whole. A later check that fails or breaks off at the backup takes the
+file away: until one passes, nobody knows whether this backup can be restored. A disk or a
+server that does not answer just then says nothing about the backup, so then the file stays.
 
 `cargo ops restore --yes` restores beside the live database too, and only when all
 of it is there do the two change places, in one transaction. Until then nobody
@@ -170,13 +170,19 @@ somebody drops it.
 
 ### Restore drill
 
+**This deletes the live database**, to see whether the backup alone is enough. So it is for an
+installation that nobody works with.
+
 ```bash
-cargo ops backup
-cargo ops verify-backup
-docker compose exec -T postgres psql -U openrunic -d postgres \
-  -v ON_ERROR_STOP=1 -c 'DROP DATABASE openrunic WITH (FORCE);'
-cargo ops restore --yes && docker compose restart api
+cargo ops backup &&
+  cargo ops verify-backup &&
+  docker compose exec -T postgres psql -U openrunic -d postgres \
+    -v ON_ERROR_STOP=1 -c 'DROP DATABASE openrunic WITH (FORCE);' &&
+  cargo ops restore --yes && docker compose restart api
 ```
+
+The `&&` ends it at the first step that fails, also when the whole block is pasted. Without a
+backup that has just been verified nothing is deleted.
 
 The target is fifteen minutes end to end. CI holds `cargo ops verify-backup` to it.
 
@@ -188,7 +194,9 @@ it restores what an earlier release has left and upgrades that to this one.
 A backup holds no rights of the role that the API connects as, so every restore
 gives them in the database it has made. It runs the `migrate` image with the
 command `grant`, which does what `migrate` does at its end and applies nothing.
-It builds that image from what is checked out, before it touches any database. That
+It builds that image from what is checked out, before it touches any database, and calls it
+`openrunic-migrate:restore`. The stack goes on starting with its own, so a release that was
+checked out and not installed yet does not get into the database with the next `docker compose up`. That
 is quick as long as Docker has the layers of the last build. When they are gone, as
 after `docker builder prune` or on a new machine, it needs the internet and takes as
 long as an installation, so keep them if fifteen minutes count.
@@ -224,8 +232,9 @@ path.
 A destructive migration that has **already been applied** does not force a
 window. Its risk is spent; holding a later upgrade for it would be superstition.
 
-Migrations run before containers are replaced. If they fail, the previous
-containers are still running and still serving, and nothing has been swapped. New
+Migrations run before containers are replaced. If they fail, no container has been
+swapped, and those before the one that failed stay in the database. The version that is
+running goes on serving, unless somebody has stopped it for a maintenance window. New
 containers that do not become healthy have already taken the place of the previous
 ones. RELEASING.md has the way back from there.
 
@@ -275,13 +284,20 @@ this plan, and it keeps failing once the containers are stopped: stopping them
 is what makes the window safe, not what makes the migration additive. The check
 is reporting the SQL, not the traffic. When it is done, the new containers are up.
 
-**If the backup or its proof fails**, nothing has been changed.
-`docker compose start api web` brings back the version that was running.
+**If the backup or its proof fails**, or the last step says that nothing has been applied,
+nothing has been changed. `docker compose start api web` brings back the version that was
+running.
 
-**If the last step fails**, the database is the thing to fix and the containers are
-already down, so nothing is serving a half-migrated schema. Go back as
-[RELEASING.md](../RELEASING.md#rolling-back-a-release) says, and take the failure to
-the release notes before trying again.
+**If the migrations fail**, the containers are already down, so nothing is serving a
+half-migrated schema. The command looks into the database and says which of two it is. When
+nothing has been taken away yet, for example because the image could not be built, check the
+version before out and run `docker compose up --detach --build`. `docker compose start` does
+not bring it back, because it begins with the step that failed. Otherwise go back as
+[RELEASING.md](../RELEASING.md#rolling-back-a-release) says. Take the failure to the release
+notes before trying again.
+
+An upgrade builds the image for its migrations as `openrunic-migrate:upgrade`, whatever the
+plan is. Until they are applied, the stack goes on starting with the one of the version before.
 
 Do this outside clinic hours. The release notes say when a window is needed;
 `cargo ops upgrade` says so too, before anything is applied.

@@ -220,6 +220,16 @@ fn preflight(installation: &Installation) -> Result<(Plan, [Check; 6]), Error> {
     Ok((plan, checks))
 }
 
+/// Whether an upgrade that did not work has taken something away. It can end before its first migration, for example when
+/// its image cannot be built. When the database does not answer, nobody knows, and it may have.
+fn has_taken_away(installation: &Installation, plan: &Plan) -> bool {
+    let session = installation.session(&installation.settings.database);
+    let applied = session.and_then(|mut session| session.applied_migrations());
+    applied.map_or(true, |applied| {
+        plan.destructive.iter().any(|name| applied.contains(name))
+    })
+}
+
 /// Says what an upgrade would do, and does it when told to.
 pub(crate) fn upgrade(arguments: &Arguments, output: &mut Output) -> Result<bool, Error> {
     let installation = Installation::open()?;
@@ -283,7 +293,7 @@ pub(crate) fn upgrade(arguments: &Arguments, output: &mut Output) -> Result<bool
         } => {
             output.line(
                 "\n  Nothing has been applied, and --force does not change that. This upgrade takes\
-                 \n  something away, and there is no backup of today to bring it back from.",
+                 \n  something away, and only a good backup of today could bring that back.",
             );
             return Ok(false);
         }
@@ -299,9 +309,19 @@ pub(crate) fn upgrade(arguments: &Arguments, output: &mut Output) -> Result<bool
     // never misses anything: it only does not know what is new.
     if !installation.migrate(output)? {
         output.line(
-            "\nMigrations failed. The previous containers are still running and still\n\
-             serving. Nothing has been replaced.",
+            "\nMigrations failed. No container has been replaced. Those that were applied before the\n\
+             one that failed stay in the database.",
         );
+        output.line(if !plan.needs_a_window() {
+            "They only add, so the version before can go on. Check that one out again, and start it with\n\
+             `docker compose up --detach` the next time. `docker compose start` would repeat this step."
+        } else if has_taken_away(&installation, &plan) {
+            "This upgrade takes something away that the version before may still read. So do not start\n\
+             that one again before you have gone back as RELEASING.md says, under \"Rolling back a release\"."
+        } else {
+            "Nothing has been taken away yet, so the version before can go on. Check that one out and\n\
+             run `docker compose up --detach --build`."
+        });
         return Ok(false);
     }
     if !installation.up(&["--detach", "--build", "--wait", "api", "web"], output)? {

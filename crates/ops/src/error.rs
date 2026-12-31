@@ -4,7 +4,7 @@ use std::{
 };
 
 use crate::{
-    environment::{BEFORE_IT_WAS_REQUIRED, OWNERS_PASSWORD},
+    environment::{APP_ROLE, BEFORE_IT_WAS_REQUIRED, OWNERS_PASSWORD, USUAL_APP_ROLE},
     installation::VOLUME,
 };
 
@@ -26,6 +26,12 @@ pub enum Error {
     NoInstallation,
     /// There is no backup in this folder.
     NoBackup(PathBuf),
+    /// The command does not know what to do with this word.
+    Unknown(String),
+    /// The folder for backups is not there, and it is not one of the installation.
+    NoBackupFolder(PathBuf),
+    /// The backup with this manifest has the latest name, and that is after now.
+    AfterNow(PathBuf),
     /// This file does not describe a backup, and why.
     Manifest(PathBuf, Vec<String>),
     /// This archive is not the one its manifest describes.
@@ -76,6 +82,25 @@ impl fmt::Display for Error {
                 f,
                 "No backup found in {}. Run `cargo ops backup` first.",
                 folder.display()
+            ),
+            Self::Unknown(word) => write!(
+                f,
+                "This command does not know what to do with {word}, so nothing was done. What belongs \
+                 to a flag stands after a blank, as in `--into <db>`. `cargo ops --help` lists them all."
+            ),
+            Self::NoBackupFolder(folder) => write!(
+                f,
+                "{} is not there, so no backup was taken. When that folder is on another disk, see \
+                 whether the disk is mounted. When this is the first backup, make the folder and try \
+                 again.",
+                folder.display()
+            ),
+            Self::AfterNow(manifest) => write!(
+                f,
+                "By its name {} is the newest backup, and that is after now. So the clock of this \
+                 computer is wrong, or it was. Set it right, and move that backup to another folder. \
+                 As long as it is here, say which one is meant by naming its manifest.",
+                manifest.display()
             ),
             Self::Manifest(path, problems) => {
                 let path = path.display();
@@ -131,6 +156,16 @@ impl fmt::Display for Error {
                          database was made with a word that everybody can read, and this line says so\n\
                          until you change it:\n\
                          \n  {OWNERS_PASSWORD}={BEFORE_IT_WAS_REQUIRED}"
+                    )?;
+                }
+                if names.iter().any(|name| name == APP_ROLE) {
+                    write!(
+                        f,
+                        "\n\
+                         \n\
+                         {APP_ROLE} is the name that the API has in the database. Unless\n\
+                         somebody has chosen another, it is this:\n\
+                         \n  {APP_ROLE}={USUAL_APP_ROLE}"
                     )?;
                 }
                 Ok(())

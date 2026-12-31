@@ -451,12 +451,18 @@ By default they land in `./backups`, next to the code, which is **on the same
 disk as the database**. That is fine for testing and wrong for real use: one
 failed disk takes both.
 
-Set `OPENRUNIC_BACKUP_DIR` in `.env` to a path on a different disk, and copy
-those files somewhere else entirely - another building, or an object store -
+Make a folder on a different disk, and set `OPENRUNIC_BACKUP_DIR` in `.env` to its
+path. `cargo ops backup` does not make one outside the installation: when the disk
+is not mounted, it stops and says that the folder is not there. So make it below the
+place where the disk is mounted, and not that place itself. Each installation needs a
+folder of its own, because the newest backup in it is the one that counts.
+
+Copy those files somewhere else entirely - another building, or an object store -
 on a schedule. Backups older than `OPENRUNIC_BACKUP_RETAIN_DAYS` (30 by default)
 are deleted, but only ever right after a new backup has succeeded, so a run of
 failures cannot quietly age out your last good copy. The newest one that you have
-verified and that is still whole stays, however old it is.
+verified and that is still whole stays, however old it is. So does a verified one that
+cannot be read just then, and `cargo ops backup` names the file: look at that disk.
 
 ---
 
@@ -467,18 +473,23 @@ verified and that is still whole stays, however old it is.
 That version does not have the commands below yet.
 
 ```bash
-cargo ops backup && cargo ops verify-backup
-git pull
-cargo ops upgrade            # says what would happen, changes nothing
-cargo ops upgrade --apply    # does it
+cargo ops backup && cargo ops verify-backup &&
+  git pull &&
+  cargo ops upgrade
 ```
 
-`cargo ops upgrade` without `--apply` is a dry run. It tells you which database
-changes are pending and, importantly, whether they can be applied while people are
+`cargo ops upgrade` without `--apply` is a dry run. It changes nothing. It tells you which
+database changes are pending and, importantly, whether they can be applied while people are
 working. When it says that the release waits for a setting, `cargo ops setup` makes
 that one, or says what to do about it, and leaves the rest of `.env` alone.
 
-With `--apply` it compiles the new release first. That takes as long as the first
+When you agree with what it says:
+
+```bash
+cargo ops upgrade --apply
+```
+
+This compiles the new release first. That takes as long as the first
 install did, and your version keeps running meanwhile.
 
 Afterwards, sign in and open a patient. The upgrade is complete when the containers
@@ -511,15 +522,17 @@ docker compose stop web api &&
 
 The order matters. Whatever somebody writes after the backup is not in it, so
 nobody can write any more when it is taken. When a step fails, the ones after it do
-not run, and `docker compose start api web` brings back the version you had. The
-last step starts the new one.
+not run. If that is the backup or its check, or the last step says that nothing has been
+applied, `docker compose start api web` brings back the version you had. The last step
+starts the new one, and says how to go on if it fails.
 
 Do that outside clinic hours. The release notes will say when it is needed; it
 is rare, and it is never a surprise. Such an upgrade does not go on without a
 verified backup of the last day, whatever else you type.
 
-If the database change fails, the previous containers have not been replaced. If the
-new containers do not become healthy after it, they have taken the place of the
+If the database change fails, the previous containers have not been replaced, and what was
+applied before the failure stays. The command says whether the previous version can go on with
+that. If the new containers do not become healthy after it, they have taken the place of the
 previous ones already: `docker compose logs api web` says why, and
 [RELEASING.md](../RELEASING.md#rolling-back-a-release) has the way back.
 
@@ -673,13 +686,14 @@ openrunic keeps no passwords, and no list of who may do what. Both come from you
 sign-in server, in the access token. That has to be a signed one, a JWT, and these
 are the claims that openrunic reads:
 
-| Claim               | What it says                                                                                                                             |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `iss`, `aud`, `exp` | The address in `OIDC_ISSUER`, the name in `OIDC_AUDIENCE`, and how long the token counts                                                 |
-| `sub`               | The number that this person has in openrunic                                                                                             |
-| `tenant`            | The number of the practice                                                                                                               |
-| `roles`             | A list of what they do: `admin`, `clinician`, `front-desk`, `biller`, `stock-keeper`, `auditor`, `read-only`. Without one, nothing opens |
-| `facilities`        | A list with the numbers of the sites they work at. An `admin` needs none and has all of them                                             |
+| Claim               | What it says                                                                                                                                                                                                           |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `iss`, `aud`, `exp` | The address in `OIDC_ISSUER`, the name in `OIDC_AUDIENCE`, and how long the token counts                                                                                                                               |
+| `sub`               | The number that this person has in openrunic                                                                                                                                                                           |
+| `tenant`            | The number of the practice                                                                                                                                                                                             |
+| `roles`             | A list of what they do: `admin`, `clinician`, `front-desk`, `biller`, `stock-keeper`, `auditor`, `read-only`. Without one, nothing opens                                                                               |
+| `facilities`        | A list with the numbers of the sites they work at. An `admin` needs none and has all of them                                                                                                                           |
+| `purpose_of_use`    | Why they open records, for the audit trail: `TREAT` for care, `HPAYMT` for billing, `HOPERAT` for running the practice, `HCOMPL` for an audit, `HQUALIMP` for quality. Without it the trail says `TREAT` for everybody |
 
 **Most servers have a `sub` of their own for everybody, so this needs a rule there.**
 With a number that nobody in the practice has, people can look and cannot sign or

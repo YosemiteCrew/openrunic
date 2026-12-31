@@ -140,7 +140,7 @@ pub(crate) fn take(output: &mut Output) -> Result<bool, Error> {
     let installation = Installation::open()?;
     let settings = &installation.settings;
     let folder = &settings.backups;
-    fs::create_dir_all(folder).map_err(Error::file(folder))?;
+    make(folder, &installation.root)?;
     let created_at = Moment::now();
     let file = |ending: &str| folder.join(format!("{}{ending}", created_at.strftime(NAME)));
     let (archive, path) = (file(ARCHIVE), file(MANIFEST));
@@ -156,7 +156,7 @@ pub(crate) fn take(output: &mut Output) -> Result<bool, Error> {
     })?;
 
     // Only ever after a backup that worked, so that weeks of failures cannot delete the last good one.
-    let pruned = prune(folder, settings.keep_days, &archive)?;
+    let Pruned { files, doubtful } = prune(folder, settings.keep_days, &archive)?;
 
     let Manifest {
         row_counts,
@@ -174,14 +174,33 @@ pub(crate) fn take(output: &mut Output) -> Result<bool, Error> {
         "  contents  {total_rows} rows across {tables} tables"
     ));
     output.line(format_args!("  took      {}", seconds(started.elapsed())));
-    if pruned > 0 {
+    if files > 0 {
         output.line(format_args!(
-            "  pruned    {pruned} file(s) past the retention window"
+            "  pruned    {files} file(s) past the retention window"
+        ));
+    }
+    for (_, cause) in doubtful {
+        output.line(format_args!(
+            "  doubtful  nobody can tell now whether a verified backup is whole, so it stays: {cause}"
         ));
     }
     output.line("");
     output.line("A backup nobody has restored is a hypothesis. Run `cargo ops verify-backup`.");
     Ok(true)
+}
+
+/// Makes the folder for backups when it belongs to the installation. One elsewhere can be on a disk that is not mounted.
+/// Made anew it would be on the disk of the database, and nobody would know until that one fails.
+fn make(folder: &Path, installation: &Path) -> Result<(), Error> {
+    if folder.starts_with(installation) {
+        fs::create_dir_all(folder).map_err(Error::file(folder))?;
+    }
+    match fs::metadata(folder) {
+        Ok(found) if found.is_dir() => Ok(()),
+        // One that may not be looked at can be there.
+        Err(cause) if cause.kind() != ErrorKind::NotFound => Err(Error::file(folder)(cause)),
+        _ => Err(Error::NoBackupFolder(folder.to_owned())),
+    }
 }
 
 /// Writes both files of a backup, and answers with what is in the manifest.
@@ -236,11 +255,17 @@ fn write(
 pub(crate) fn verify(arguments: &Arguments, output: &mut Output) -> Result<bool, Error> {
     let installation = Installation::open()?;
     let path = chosen(arguments.positional(), &installation.settings.backups)?;
+    // Neither of these says anything about a backup, so what is known of it stays.
+    if installation.settings.database == SCRATCH {
+        return Err(Error::ScratchInUse(SCRATCH));
+    }
+    installation.session("postgres")?.version()?;
     let started = Instant::now();
     let verified = marker(&path);
-    let checks = try_out(&installation, path, output).inspect_err(|_| {
-        // It broke off, so nobody knows whether this one can be restored. It may have been good once.
-        if let Some(Err(cause)) = verified.as_deref().map(take_back) {
+    let checks = try_out(&installation, path, output).inspect_err(|cause| {
+        // It broke off at the backup, so nobody knows whether this one can be restored. It may have been good once.
+        let verified = verified.as_deref().filter(|_| is_about_a_backup(cause));
+        if let Some(Err(cause)) = verified.map(take_back) {
             output.line(format_args!(
                 "\nThis backup was verified before. That could not be taken back: {cause}\n\
                  So `cargo ops upgrade` would still count on it."
@@ -286,14 +311,20 @@ fn try_out(
     output: &mut Output,
 ) -> Result<Vec<Check>, Error> {
     let backup = Backup::read(manifest)?;
-    if installation.settings.database == SCRATCH {
-        return Err(Error::ScratchInUse(SCRATCH));
-    }
     output.line(format_args!("Verifying {}", backup.path.display()));
     output.line(format_args!("  taken {}", backup.manifest.created_at));
     output.line("");
     output.line("Restoring into a scratch database (the live one is not touched)");
     backup.verify(installation)
+}
+
+/// Whether a check that broke off with this has found something out about the backup. A file that cannot be read at the
+/// moment may be whole all the same.
+fn is_about_a_backup(cause: &Error) -> bool {
+    match cause {
+        Error::File(_, cause) => cause.kind() == ErrorKind::NotFound,
+        _ => true,
+    }
 }
 
 /// Takes back that somebody has verified a backup, when anybody ever has. An upgrade counts on what stands there.
@@ -398,7 +429,7 @@ pub(crate) fn restore(arguments: &Arguments, output: &mut Output) -> Result<Ende
         output.line(format_args!(
             "\nThe data is back, but the API cannot use it yet: giving it its rights failed.\n\
              The output above says why. Then run\n\
-             `POSTGRES_DB={into} docker compose run --rm --no-deps migrate grant`."
+             `OPENRUNIC_IMAGE_TAG=restore POSTGRES_DB={into} docker compose run --rm --no-deps migrate grant`."
         ));
     }
     let is_done = is_complete && is_usable;
@@ -481,11 +512,15 @@ pub(crate) fn way_back(folder: &Path) -> Result<(bool, String), Error> {
     let Some(path) = newest(folder)? else {
         return Ok((false, format!("no backup in {}", folder.display())));
     };
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let name = name.strip_suffix(MANIFEST).unwrap_or_default();
-    let age = taken(name).map_or(SignedDuration::MAX, |taken| {
-        Moment::now().duration_since(taken)
-    });
+    let age = age(&path);
+    if age.is_negative() {
+        let said = format!(
+            "newest backup {}, and that is after now, so the clock is wrong or was. Once it is right, \
+             move this one to another folder, because no other one counts as long as it is here",
+            path.display()
+        );
+        return Ok((false, said));
+    }
     let doubt = match doubt(&path, age) {
         Ok(doubt) => doubt.map(str::to_owned),
         // Whoever only looks wants to be told everything else as well.
@@ -520,12 +555,26 @@ fn doubt(manifest: &Path, age: SignedDuration) -> Result<Option<&'static str>, E
     })
 }
 
-/// The manifest that somebody has named, or that of the newest backup in a folder.
+/// The manifest that somebody has named, or that of the newest backup in a folder. Which one that is goes by the names,
+/// so nobody can say when one of them is from after now.
 fn chosen(manifest: Option<&str>, folder: &Path) -> Result<PathBuf, Error> {
-    match manifest {
-        Some(path) => typed_path(path),
-        None => newest(folder)?.ok_or_else(|| Error::NoBackup(folder.to_owned())),
+    if let Some(path) = manifest {
+        return typed_path(path);
     }
+    let newest = newest(folder)?.ok_or_else(|| Error::NoBackup(folder.to_owned()))?;
+    match age(&newest).is_negative() {
+        true => Err(Error::AfterNow(newest)),
+        false => Ok(newest),
+    }
+}
+
+/// How long ago the backup with this manifest was taken, by its name.
+fn age(manifest: &Path) -> SignedDuration {
+    let name = manifest.file_name().unwrap_or_default().to_string_lossy();
+    let taken = name.strip_suffix(MANIFEST).and_then(taken);
+    taken.map_or(SignedDuration::MAX, |taken| {
+        Moment::now().duration_since(taken)
+    })
 }
 
 /// The manifest of the newest backup in a folder. There is none in a folder that does not exist.
@@ -549,12 +598,22 @@ fn newest(folder: &Path) -> Result<Option<PathBuf>, Error> {
     Ok(newest.map(|name| folder.join(name)))
 }
 
-/// Deletes the backups that were more than `days` old when the one with this archive was written, and
-/// answers how many files those were. Nothing else in the folder is touched, whatever it is called.
+/// What became of the old backups.
+#[derive(Default)]
+struct Pruned {
+    /// How many files were deleted.
+    files: usize,
+    /// The names of the verified ones that could not be read, and why.
+    doubtful: Vec<(String, Error)>,
+}
+
+/// Deletes the backups that were more than `days` old when the one with this archive was written. Nothing else in the
+/// folder is touched, whatever it is called. One from after now neither counts nor goes: nobody can say how old it is.
 ///
 /// Nobody has verified the new one yet. So the newest that somebody has verified and that is still whole stays, however
-/// old it is, or the newest before this one when there is none like that.
-fn prune(folder: &Path, days: u32, archive: &Path) -> Result<usize, Error> {
+/// old it is, or the newest before this one when there is none like that. A verified one that cannot be read at the moment
+/// may be whole all the same: a disk can fail to answer once. So it stays as well.
+fn prune(folder: &Path, days: u32, archive: &Path) -> Result<Pruned, Error> {
     let written = |path: &Path| {
         let written = fs::metadata(path).and_then(|file| file.modified());
         written.map_err(Error::file(path))
@@ -562,7 +621,7 @@ fn prune(folder: &Path, days: u32, archive: &Path) -> Result<usize, Error> {
     let days = Duration::from_secs(u64::from(days) * 24 * 60 * 60);
     let oldest = written(archive)?.checked_sub(days);
     let Some(oldest) = oldest.filter(|_| !days.is_zero()) else {
-        return Ok(0);
+        return Ok(Pruned::default());
     };
     // The files of each backup, which are in the order in which they were taken.
     let mut backups: BTreeMap<String, Vec<(&str, PathBuf)>> = BTreeMap::new();
@@ -572,7 +631,7 @@ fn prune(folder: &Path, days: u32, archive: &Path) -> Result<usize, Error> {
         for ending in [ARCHIVE, MANIFEST, VERIFIED] {
             let name = file
                 .strip_suffix(ending)
-                .filter(|name| taken(name).is_some());
+                .filter(|name| taken(name).is_some_and(|at| at <= *Moment::now()));
             if let Some(name) = name {
                 let files = backups.entry(name.to_owned()).or_default();
                 files.push((ending, entry.path()));
@@ -592,7 +651,7 @@ fn prune(folder: &Path, days: u32, archive: &Path) -> Result<usize, Error> {
         }
     }
     if old.is_empty() {
-        return Ok(0);
+        return Ok(Pruned::default());
     }
 
     let path = |files: &[(&str, PathBuf)], ending| {
@@ -604,28 +663,45 @@ fn prune(folder: &Path, days: u32, archive: &Path) -> Result<usize, Error> {
         .filter(|(_, files)| path(files, ARCHIVE).is_some_and(|other| other != archive))
         .filter(|(_, files)| path(files, MANIFEST).is_some())
         .collect();
-    let is_good = |(_, files): &&(&String, &Vec<(&str, PathBuf)>)| {
+    let verified = earlier.iter().rev().filter_map(|(name, files)| {
         let manifest = path(files, MANIFEST).filter(|_| path(files, VERIFIED).is_some());
-        // One that cannot be read is as good as none.
-        manifest.is_some_and(|path| {
-            Backup::read(path)
-                .and_then(|it| it.is_unchanged())
-                .unwrap_or(false)
-        })
-    };
-    let stays = earlier.iter().rfind(is_good).or(earlier.last());
+        Some((*name, manifest?))
+    });
+    let (good, doubtful) = first_whole(verified);
+    let good = good.or(earlier.last().map(|(name, _)| *name));
 
-    let mut pruned = 0;
+    let mut deleted = 0;
     for (name, files) in old {
-        if stays.is_some_and(|(stays, _)| *stays == name) {
+        let is_doubtful = doubtful.iter().any(|(doubtful, _)| doubtful == name);
+        if good == Some(name) || is_doubtful {
             continue;
         }
         for (_, path) in files {
             fs::remove_file(path).map_err(Error::file(path))?;
-            pruned += 1;
+            deleted += 1;
         }
     }
-    Ok(pruned)
+    Ok(Pruned {
+        files: deleted,
+        doubtful,
+    })
+}
+
+/// The first of these backups that is as it was written, by its manifest, and those before it that could not be read, with
+/// the reason.
+fn first_whole<'a>(
+    verified: impl Iterator<Item = (&'a String, PathBuf)>,
+) -> (Option<&'a String>, Vec<(String, Error)>) {
+    let mut doubtful = Vec::new();
+    for (name, manifest) in verified {
+        match Backup::read(manifest).and_then(|it| it.is_unchanged()) {
+            Ok(true) => return (Some(name), doubtful),
+            Err(cause @ Error::File(..)) => doubtful.push((name.clone(), cause)),
+            // It has changed, or its manifest has, and that is certain.
+            Ok(false) | Err(_) => {}
+        }
+    }
+    (None, doubtful)
 }
 
 /// When a backup with this name was taken. There is no answer for a name that a backup does not get.

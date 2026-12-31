@@ -232,7 +232,7 @@ that points anywhere else.
 
 **For maintainers:**
 
-1. Point people back at the last good release straight away, so nobody new installs the bad one:
+1. Mark it on the Releases page straight away, so that whoever looks there finds the last good one:
 
    ```bash
    gh release edit api-v<previous> --latest
@@ -241,6 +241,9 @@ that points anywhere else.
 
    and add one line at the top of the bad release's notes saying it is withdrawn and which version
    to use instead.
+
+   That takes it away from nobody. The guide installs and upgrades from `main`, and the bad release is
+   there until the revert is. So do the next two steps at once.
 
 2. Revert the change on `dev` with a pull request (`git revert -m 1 <merge commit>` for a merged
    pull request), bump the patch version in the same pull request, and write its notes file. A

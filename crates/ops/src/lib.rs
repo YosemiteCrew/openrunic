@@ -92,6 +92,9 @@ pub fn run(arguments: &[String], output: &mut dyn Write) -> Result<Ended, Error>
         [command, rest @ ..] => (command.as_str(), rest),
         [] => ("--help", arguments),
     };
+    if let Some(unknown) = unknown(command, rest) {
+        return Err(Error::Unknown(unknown.to_owned()));
+    }
     let arguments = &Arguments(rest);
     let ended = match command {
         "doctor" => setup::doctor(output)?.into(),
@@ -111,6 +114,40 @@ pub fn run(arguments: &[String], output: &mut dyn Write) -> Result<Ended, Error>
         .lost
         .take()
         .map_or(Ok(ended), |cause| Err(Error::Output(cause)))
+}
+
+/// The first word that a command does not know what to do with. It is not passed over: with `--into=copy`, `-into copy` or
+/// only `copy` a restore would not know that it is to leave the live database alone.
+fn unknown<'a>(command: &str, words: &'a [String]) -> Option<&'a str> {
+    // Its flags, those that a word belongs to, and how many words it takes besides.
+    let (flags, with_a_word, mut others): (&[&str], &[&str], usize) = match command {
+        "setup" => (&["--skip-build"], &[], 0),
+        "verify-backup" => (&[], &[], 1),
+        "restore" => (&["--yes"], &["--into"], 1),
+        "upgrade" => (&["--apply", "--force"], &[], 0),
+        "lint-migrations" => (&["--annotate", "--strict"], &["--dir"], 0),
+        // It has a page of its own about itself.
+        "terminology" => (
+            &["--help"],
+            &["--manifest", "--content", "--format", "--emit"],
+            1,
+        ),
+        "doctor" | "backup" => (&[], &[], 0),
+        // It is no command either, and gets the list of them.
+        _ => return None,
+    };
+    let mut words = words.iter().map(String::as_str);
+    while let Some(word) = words.next() {
+        if with_a_word.contains(&word) {
+            words.next();
+        } else if !flags.contains(&word) {
+            if word.starts_with('-') || others == 0 {
+                return Some(word);
+            }
+            others -= 1;
+        }
+    }
+    None
 }
 
 /// Reports every migration that takes something away.
@@ -143,7 +180,7 @@ fn lint_migrations(arguments: &Arguments, output: &mut Output) -> Result<bool, E
     Ok(is_clean || !arguments.has("--strict"))
 }
 
-/// What was typed after the name of a command. What a command does not know, it ignores.
+/// What was typed after the name of a command, which knows what to do with every word of it.
 struct Arguments<'a>(&'a [String]);
 
 impl Arguments<'_> {

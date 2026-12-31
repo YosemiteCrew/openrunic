@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::support::{
-    Database, Installation, MIGRATIONS, PRACTICE, Ran, address, ask, forget, in_container,
-    one_at_a_time,
+    Database, Folder, Installation, MIGRATIONS, PRACTICE, Ran, address, ask, forget, in_container,
+    meanwhile, one_at_a_time,
 };
 
 /// Takes a backup and answers with its name, which its two files start with.
@@ -91,17 +91,6 @@ It takes up room. When nobody needs it any more:
 `docker compose exec postgres dropdb -U postgres {old}`.
 "
     )
-}
-
-/// What `docker` does to ask something in a database, next to what a command asks there.
-fn meanwhile(database: &Database, statement: &str) -> String {
-    let psql = in_container().replace("shift 6; exec ", "");
-    let statement = statement.replace('"', "\\\"");
-    let asks = format!(
-        "psql -U postgres -d {} -qc \"{statement}\" </dev/null >&2",
-        database.0
-    );
-    psql.replace("\"$@\"", &asks)
 }
 
 #[test]
@@ -202,9 +191,9 @@ fn a_good_backup_passes_every_check() {
         .unwrap()
         .to_owned();
 
-    // Named or not, and with a flag that means nothing here in front of it.
+    // Named or not.
     let path = format!("backups/{name}.manifest.json");
-    for arguments in [&[][..], &[path.as_str()], &["--quietly", &path]] {
+    for arguments in [&[][..], &[path.as_str()]] {
         let said = verify(&installation, arguments).succeeded();
         let expected = format!(
             "\
@@ -408,6 +397,32 @@ So `cargo ops upgrade` would still count on it.
     std::fs::remove_file(files.join(&verified)).unwrap();
     verify(&installation, &[]).succeeded();
     assert!(files.join(&verified).exists());
+}
+
+/// A file that nobody can read at the moment, a server that is down: the backup is what it was. Without the note that it is
+/// good the next backup would delete it as soon as it is old.
+#[test]
+fn a_check_that_finds_nothing_out_leaves_that_a_backup_was_verified() {
+    let database = Database::new(PRACTICE);
+    let installation = Installation::with(&database);
+    let name = take(&installation);
+    verify(&installation, &[]).succeeded();
+    let verified = format!("backups/{name}.verified");
+    let is_verified = || installation.folder.path().join(&verified).exists();
+    for ending in [".dump", ".manifest.json"] {
+        let file = format!("backups/{name}{ending}");
+        installation.folder.set_mode(&file, 0o000);
+        let said = verify(&installation, &[]).stopped();
+        installation.folder.set_mode(&file, 0o600);
+        assert_eq!(said, format!("~/{file}: Permission denied (os error 13)\n"));
+        assert!(is_verified(), "{ending}");
+    }
+
+    let down = "echo 'service \"postgres\" is not running' >&2; exit 1";
+    let installation = installation.docker("* exec -T postgres *", down);
+    let said = verify(&installation, &[]).stopped();
+    assert_eq!(said, "psql failed: service \"postgres\" is not running\n");
+    assert!(installation.folder.path().join(&verified).exists(), "down");
 }
 
 /// From the backup to the upgrade, with what a full disk or a copy that broke off leaves of one that was good.
@@ -761,7 +776,8 @@ fn the_newest_backup_that_somebody_has_verified_is_never_deleted() {
         backup(2, verified);
         backup(3, verified);
         cut(3, ending);
-        installation.run(&["backup"]).succeeded();
+        let said = installation.run(&["backup"]).succeeded();
+        assert!(!said.contains("doubtful"), "{said}");
         assert_eq!(left(), "222", "{ending}");
         backup(1, verified);
         backup(2, verified);
@@ -777,6 +793,63 @@ fn the_newest_backup_that_somebody_has_verified_is_never_deleted() {
     cut(2, ".dump");
     installation.run(&["backup"]).succeeded();
     assert_eq!(left(), "222");
+
+    // One from a time when the clock was ahead is not the newest, and nobody can say how old it is.
+    for endings in [&whole[..], verified] {
+        backup(1, endings);
+        backup(2, endings);
+        let ahead = "openrunic-20990101T000000Z";
+        installation.has_backup(ahead, endings);
+        for ending in endings {
+            let file = folder.path().join(format!("backups/{ahead}{ending}"));
+            let file = File::options().write(true).open(file).unwrap();
+            file.set_modified(SystemTime::UNIX_EPOCH).unwrap();
+        }
+        installation.run(&["backup"]).succeeded();
+        let files = folder.list("backups");
+        let ahead = files.iter().filter(|name| name.starts_with(ahead));
+        assert_eq!(ahead.count(), endings.len());
+        assert_eq!(left(), "2".repeat(endings.len()));
+    }
+}
+
+/// A disk can fail to answer once. That says nothing about the backup, and it may be the last one that somebody has verified.
+#[test]
+fn a_verified_backup_that_cannot_be_read_now_is_not_deleted() {
+    let database = Database::new(PRACTICE);
+    let installation = Installation::with(&database);
+    let folder = &installation.folder;
+    let of = |month: u32, ending: &str| format!("backups/openrunic-20260{month}01T000000Z{ending}");
+    let endings = [".dump", ".manifest.json", ".verified"];
+    for ending in [".dump", ".manifest.json"] {
+        for month in 1..=3 {
+            installation.has_backup(&format!("openrunic-20260{month}01T000000Z"), &endings);
+            for ending in endings {
+                let file = folder.path().join(of(month, ending));
+                let file = File::options().write(true).open(file).unwrap();
+                file.set_modified(SystemTime::UNIX_EPOCH).unwrap();
+            }
+        }
+        let unreadable = of(3, ending);
+        folder.set_mode(&unreadable, 0o000);
+        let said = installation.run(&["backup"]).succeeded();
+        folder.set_mode(&unreadable, 0o600);
+
+        let expected = format!(
+            "\n  doubtful  nobody can tell now whether a verified backup is whole, so it stays: ~/{unreadable}: \
+             Permission denied"
+        );
+        assert!(said.contains(&expected), "{said}");
+        // The one before it is whole, so that one stays too, and nothing is left of the first.
+        assert!(said.contains("\n  pruned    3 file(s) "), "{said}");
+        let left = folder.list("backups");
+        let stays = |month: &str| {
+            let of_it = format!("openrunic-20260{month}01T000000Z");
+            left.iter().filter(|name| name.starts_with(&of_it)).count()
+        };
+        assert_eq!(["1", "2", "3"].map(stays), [0, 3, 3], "{left:?}");
+        std::fs::remove_dir_all(folder.path().join("backups")).unwrap();
+    }
 }
 
 #[test]
@@ -825,6 +898,43 @@ fn a_full_disk_leaves_no_half_of_a_backup() {
         assert!(error.ends_with(&reason), "{error}");
         assert_eq!(folder.list("backups"), [""; 0]);
     }
+}
+
+/// Made anew it would be on the disk of the database, and the one it was meant for has only old ones.
+#[test]
+fn a_folder_on_another_disk_that_is_not_there_is_not_made() {
+    let database = Database::new(PRACTICE);
+    let installation = Installation::with(&database);
+    let disk = Folder::new();
+    let folder = disk.path().join("openrunic");
+    let environment = format!(
+        "POSTGRES_USER=postgres\nPOSTGRES_DB={}\nOPENRUNIC_BACKUP_DIR=\"{}\"\n",
+        database.0,
+        folder.display()
+    );
+    installation.folder.write(".env", environment);
+
+    let error = installation.run(&["backup"]).stopped();
+
+    let expected = " is not there, so no backup was taken. When that folder is on another disk, see whether the \
+                    disk is mounted. When this is the first backup, make the folder and try again.\n";
+    assert!(error.ends_with(expected), "{error}");
+    assert!(!folder.exists());
+    assert_eq!(installation.calls(), [""; 0]);
+    std::fs::write(&folder, "no folder").unwrap();
+    let error = installation.run(&["backup"]).stopped();
+    assert!(error.ends_with(expected), "{error}");
+    std::fs::remove_file(&folder).unwrap();
+    std::fs::create_dir(&folder).unwrap();
+    installation.run(&["backup"]).succeeded();
+    assert_eq!(folder.read_dir().unwrap().count(), 2);
+
+    // Not being allowed to look is not the same as finding none, and to mount the disk would not help.
+    disk.set_mode("", 0o000);
+    let error = installation.run(&["backup"]).stopped();
+    disk.set_mode("", 0o755);
+    let expected = format!("{}: Permission denied (os error 13)\n", folder.display());
+    assert_eq!(error, expected);
 }
 
 #[test]
@@ -1120,6 +1230,23 @@ fn the_newest_backup_is_the_one_that_is_meant() {
         "{error}"
     );
 
+    // With a clock that is wrong, or was, the last name is not that of the newest. Whoever names one gets that one.
+    let ahead = "backups/openrunic-20990101T000000Z.manifest.json";
+    folder.write(ahead, "{}");
+    let expected = "By its name ~/backups/openrunic-20990101T000000Z.manifest.json is the newest backup, and that \
+                    is after now. So the clock of this computer is wrong, or it was. Set it right, and move that \
+                    backup to another folder. As long as it is here, say which one is meant by naming its \
+                    manifest.\n";
+    for command in [&["restore", "--yes"][..], &["verify-backup"]] {
+        assert_eq!(installation.run(command).stopped(), expected);
+        let named = [command, &[ahead]].concat();
+        let error = installation.run(&named).stopped();
+        assert!(
+            error.contains("20990101T000000Z.manifest.json declares"),
+            "{error}"
+        );
+    }
+
     // Not being allowed to look is not the same as finding none.
     folder.set_mode("backups", 0o000);
     let error = installation.run(&["verify-backup"]).stopped();
@@ -1406,6 +1533,30 @@ The output above says why.
     assert_eq!(database.ask(&is_there), "0");
 }
 
+/// Somebody can have checked out the next release and not installed it yet. The stack starts with whatever has the tag
+/// of its own, and applies all that is in it.
+#[test]
+fn a_restore_leaves_the_image_alone_that_the_stack_starts_with() {
+    let database = Database::new(PRACTICE);
+    let installation = Installation::with(&database)
+        .docker("* build migrate", "echo \"built as $OPENRUNIC_IMAGE_TAG\"")
+        .docker("* run *", "echo \"rights from $OPENRUNIC_IMAGE_TAG\"");
+    let environment = format!(
+        "POSTGRES_USER=postgres\nPOSTGRES_DB={}\nOPENRUNIC_IMAGE_TAG=local\n",
+        database.0
+    );
+    installation.folder.write(".env", environment);
+    take(&installation);
+    let other = Database(format!("{}_copy", database.0));
+    for arguments in [&["restore", "--yes"][..], &["restore", "--into", &other.0]] {
+        let said = installation.run(arguments).succeeded();
+        for expected in ["\nbuilt as restore\n", "\nrights from restore\n"] {
+            assert!(said.contains(expected), "{said}");
+        }
+    }
+    forget(&database.replaced()[0]);
+}
+
 #[test]
 fn a_restored_database_the_api_cannot_use_yet_is_no_success() {
     let database = Database::new(PRACTICE);
@@ -1435,7 +1586,7 @@ grant failed
 
 The data is back, but the API cannot use it yet: giving it its rights failed.
 The output above says why. Then run
-`POSTGRES_DB={} docker compose run --rm --no-deps migrate grant`.
+`OPENRUNIC_IMAGE_TAG=restore POSTGRES_DB={} docker compose run --rm --no-deps migrate grant`.
 {}",
             database.0,
             if next.is_empty() {
@@ -1466,8 +1617,8 @@ fn a_practice_that_uses_the_name_for_verifying_is_not_overwritten() {
                     openrunic is using. Give it another name with POSTGRES_DB.\n";
     assert_eq!(error, expected);
     assert_eq!(installation.calls(), [""; 0]);
-    // It broke off like any other check.
-    assert!(!verified.exists());
+    // Nothing was found out about the backup.
+    assert!(verified.exists());
 }
 
 /// Every table a role may use, and how.

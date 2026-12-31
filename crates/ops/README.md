@@ -76,7 +76,8 @@ for.
   first start, and would not learn of others. So when there is a database, a password in `.env` that is
   still `generate-me`, or the word that the releases before 0.6.0 took by themselves, is only named. One
   that is missing or blank is asked for, and until somebody has put it back nothing is written and nothing
-  is started. It is the same when there is no `.env` at all: new passwords would lock everybody out.
+  is started. So is the name that the API has in the database. It is the same when there is no `.env` at
+  all: new passwords would lock everybody out.
 - **What another program says about an error goes through `redact`.** `psql` can put the whole address
   of the database into it. What containers say while they start is passed on as it is.
 - **No program is started through a shell**, and the name of a database has to be a plain name.
@@ -107,8 +108,9 @@ migrations, the number of rows in each table, and a digest of all there is about
 - **`verify-backup` restores into a database called `openrunic_verify`.** That stays until the next
   time, for whoever wants to look at what is different. It is as confidential as the live one.
 - **That it was good is written down**, in a file beside the two that ends in `.verified`. `upgrade` asks
-  for it, and it is taken away again when a later look finds something wrong or breaks off, whatever the
-  reason was.
+  for it, and it is taken away again when a later look finds something wrong or breaks off at the backup.
+  A file that cannot be read at that moment, or a server that does not answer, says nothing about the
+  backup, so then it stays.
 - **That it was good is not that it is.** A disk that was full, or a copy that broke off, can have left
   only a part of a backup since. So `upgrade` reads the manifest and compares the archive with it again.
 - **A restore first makes a database of its own.** Whether an archive can be read to its end is only
@@ -123,6 +125,21 @@ migrations, the number of rows in each table, and a digest of all there is about
 - **Old backups are deleted only after a new one has worked**, and only files with the names this
   gives them. The newest that was verified and is still whole stays, however old it is, or the newest
   before the new one when there is none like that. Nobody knows yet whether the new one is any good.
+  A verified one that cannot be read at that moment may be whole all the same, because a disk can fail
+  to answer once. So it stays as well, and `backup` names the file.
+- **A word that a command does not know what to do with ends it before anything is done.** `restore --into=copy --yes`
+  would otherwise replace the live database, because the name stands after a blank here. So would `restore copy --yes`
+  behind the name of a backup, where somebody has forgotten the flag.
+- **A folder for backups outside the installation is not made.** It can be on a disk that is not mounted, and the backup
+  would be on the disk of the database without anybody knowing. So a missing one ends the command.
+- **Which backup is the newest goes by the names.** When that one is from after now, the clock is wrong or was, and
+  nobody can say which one is meant. So `verify-backup` and `restore` want its name then, and an upgrade does not count
+  on it, nor on an older one as long as it is there. Once the clock is right, it belongs in another folder. `backup` passes
+  it over when it deletes old ones.
+- **An image that may not do gets a tag of its own.** It is `restore` for the one that gives the API its rights, and
+  `upgrade` for the one that applies the migrations of an upgrade. The one that the stack starts with applies every
+  migration in it. What is checked out can be a release that nobody has installed yet, or one whose migrations fail, and
+  the version that runs has to be able to start again.
 
 ## Upgrades
 
@@ -138,6 +155,10 @@ first step when
 `--force` goes on all the same, and says so. **Only a destructive migration without such a backup is
 never applied.** It needs `--force` in any case, so that word cannot also mean that nobody wants a way
 back.
+
+When the migrations fail, it says whether the version before can go on. It can as long as nothing was taken
+away, and the database is asked for that: the step can end before its first migration, for example when the
+image cannot be built.
 
 It does not take that backup itself. One that is taken by what is about to change the database is
 one that nobody has verified.

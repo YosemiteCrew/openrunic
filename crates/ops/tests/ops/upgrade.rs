@@ -10,7 +10,9 @@ use openrunic_ops::{
 };
 use openrunic_schema::Instant;
 
-use crate::support::{Database, Folder, Installation, MIGRATIONS, PRACTICE, one_at_a_time};
+use crate::support::{
+    Database, Folder, Installation, MIGRATIONS, PRACTICE, meanwhile, one_at_a_time,
+};
 
 const MAKES: &str = r#"CREATE TABLE "Encounter" ("id" TEXT NOT NULL, "note" TEXT);"#;
 const ADDS: &str = r#"ALTER TABLE "Encounter" ADD COLUMN "summary" TEXT;"#;
@@ -209,6 +211,18 @@ Upgrade pre-flight
         fs::remove_dir_all(&folder).unwrap();
     }
 
+    // Once the clock was ahead. Everything that was taken since has an earlier name.
+    backed_up(&installation, 1, &WHOLE);
+    let newest = backed_up(&installation, -5, &WHOLE);
+    let at_risk = looks(&format!(
+        "WARN  data at risk           9 rows across 4 tables; newest backup {newest}, \
+         and that is after now, so the clock is wrong or was. Once it is right, move this one to another \
+         folder, because no other one counts as long as it is here"
+    ));
+    let said = installation.run(&["upgrade"]).succeeded();
+    assert_eq!(said, format!("{at_risk}{RISK}{dry}"));
+    fs::remove_dir_all(&folder).unwrap();
+
     backed_up(&installation, 24, &[".manifest.json"]);
     let newest = backed_up(&installation, 23, &WHOLE);
     let safe = looks(&format!(
@@ -357,6 +371,55 @@ fn the_way_through_a_maintenance_window_is_the_same_everywhere_and_works() {
     assert_eq!(installation.started(), expected);
 }
 
+/// One step deletes the live database, and another one would put in the old release once more and say that it is the new.
+#[test]
+fn no_step_of_a_block_runs_after_one_that_failed() {
+    let blocks = [
+        ("docs/ops-runbook.md", "\n### Restore drill\n", 5),
+        (
+            "docs/ops-runbook.md",
+            "\n### When the plan is destructive\n",
+            4,
+        ),
+        ("docs/self-hosting.md", "\n### Restore\n", 2),
+        ("docs/self-hosting.md", "\n## Upgrades\n", 4),
+        (
+            "docs/self-hosting.md",
+            "\n**Some upgrades cannot work that way.**",
+            4,
+        ),
+    ];
+    for (path, part, steps) in blocks {
+        let page = page(path);
+        let (_, part) = page.split_once(part).unwrap();
+        let block = part.split("```").nth(1).unwrap();
+        let block = block.strip_prefix("bash\n").unwrap();
+        // Runs all of it, and the step with this number fails.
+        let run = |fails: usize| {
+            let folder = Folder::new();
+            let program = format!(
+                "log=\"${{0%/*}}/../log\"\necho \"${{0##*/}} $*\" >> \"$log\"\n\
+                 steps=0; while read -r _; do steps=$((steps + 1)); done < \"$log\"\n\
+                 [ $steps -ne {fails} ]"
+            );
+            for name in ["cargo", "docker", "git"] {
+                folder.program(name, &program);
+            }
+            let mut shell = Command::new("/bin/sh");
+            shell.args(["-c", block]).current_dir(folder.path());
+            shell.env("PATH", folder.path().join("bin"));
+            shell.output().unwrap();
+            let ran = folder.read("log");
+            ran.lines().map(str::to_owned).collect::<Vec<_>>()
+        };
+        let all = run(0);
+        assert_eq!(all.len(), steps, "{path}: {all:?}");
+        for fails in 1..steps {
+            assert_eq!(run(fails), all[..fails], "{path}");
+        }
+    }
+}
+
 #[test]
 fn whoever_goes_back_builds_the_release_they_go_back_to() {
     // The images have the same names in every release. Without `--build` the bad one would start again.
@@ -485,7 +548,7 @@ fn what_takes_something_away_is_never_applied_without_a_way_back() {
   migration safety did not pass.
     Follow \"When the plan is destructive\" under Upgrades in docs/ops-runbook.md.{RISK}
   Nothing has been applied, and --force does not change that. This upgrade takes
-  something away, and there is no backup of today to bring it back from.
+  something away, and only a good backup of today could bring that back.
 "
     );
     for arguments in [
@@ -503,10 +566,46 @@ fn what_takes_something_away_is_never_applied_without_a_way_back() {
     assert!(
         said.ends_with("\n  Nothing has been applied. Re-run with --apply --force to override.\n")
     );
-    let said = installation
-        .run(&["upgrade", "--apply", "--force"])
-        .succeeded();
+    let goes_on = ["upgrade", "--apply", "--force"];
+    let said = installation.run(&goes_on).succeeded();
     assert!(said.ends_with("\nUpgrade complete in 0.0s.\n"), "{said}");
+
+    // The guides have everything stopped for it. Whoever starts the old version on what is left of the tables gives
+    // people something that fails while they work.
+    let fails = |after: &str| {
+        let applies = meanwhile(&database, after);
+        format!("{applies}; echo cannot migrate; exit 1")
+    };
+    let failed = "
+Migrations failed. No container has been replaced. Those that were applied before the
+one that failed stay in the database.
+";
+    // Without a network its image cannot be built, and then nothing is different from before.
+    let installation = installation.docker("* up * migrate", "echo cannot migrate; exit 1");
+    let said = installation.run(&goes_on).refused();
+    let expected = format!(
+        "{failed}Nothing has been taken away yet, so the version before can go on. Check that one out and
+run `docker compose up --detach --build`.
+"
+    );
+    assert!(said.ends_with(&expected), "{said}");
+
+    let harmful = format!(
+        "{failed}This upgrade takes something away that the version before may still read. So do not start
+that one again before you have gone back as RELEASING.md says, under \"Rolling back a release\".
+"
+    );
+    let drops = r#"INSERT INTO "_prisma_migrations" VALUES ('20260105000000_drop', now())"#;
+    let installation = installation.docker("* up * migrate", &fails(drops));
+    let said = installation.run(&goes_on).refused();
+    assert!(said.ends_with(&harmful), "{said}");
+
+    // Nobody knows when the database is gone as well.
+    database.ask(r#"DELETE FROM "_prisma_migrations" WHERE migration_name LIKE '%drop'"#);
+    let hides = r#"ALTER TABLE "_prisma_migrations" RENAME COLUMN finished_at TO other"#;
+    let installation = installation.docker("* up * migrate", &fails(hides));
+    let said = installation.run(&goes_on).refused();
+    assert!(said.ends_with(&harmful), "{said}");
 }
 
 /// It was whole when somebody verified it. Then a disk ran full, or a copy of it broke off. The note that it is good is
@@ -542,7 +641,7 @@ fn a_backup_that_has_changed_since_it_was_verified_is_no_way_back() {
         assert!(said.contains(RISK), "{said}");
         let said = installation.run(ways[1]).refused();
         assert!(said_of_it(&said).starts_with(problem), "{said}");
-        let expected = "there is no backup of today to bring it back from.\n";
+        let expected = "only a good backup of today could bring that back.\n";
         assert!(said.ends_with(expected), "{said}");
         assert_eq!(installation.started(), [""; 0]);
 
@@ -621,16 +720,28 @@ fn an_upgrade_that_fails_says_what_is_running_now() {
 Applying
 cannot migrate
 
-Migrations failed. The previous containers are still running and still
-serving. Nothing has been replaced.
+Migrations failed. No container has been replaced. Those that were applied before the
+one that failed stay in the database.
+They only add, so the version before can go on. Check that one out again, and start it with
+`docker compose up --detach` the next time. `docker compose start` would repeat this step.
 ";
     assert!(said.ends_with(expected), "{said}");
     // The containers are not replaced by some that expect tables which are not there.
     assert_eq!(installation.started().len(), 1);
+    // The stack has a name of its own for the image, and would try the same again with its next start.
+    let tag = "echo \"tried as $OPENRUNIC_IMAGE_TAG\"; exit 1";
+    let environment = installation.folder.read(".env");
+    installation
+        .folder
+        .write(".env", format!("{environment}OPENRUNIC_IMAGE_TAG=local\n"));
+    let installation = installation.docker(migrate, tag);
+    let said = installation.run(&["upgrade", "--apply"]).refused();
+    assert!(said.contains("\ntried as upgrade\n"), "{said}");
 
-    let installation = installation
-        .docker(migrate, "echo migrated")
-        .docker("* up * api web", "echo unhealthy; exit 1");
+    let installation = installation.docker(migrate, "echo migrated").docker(
+        "* up * api web",
+        "echo \"unhealthy$OPENRUNIC_IMAGE_TAG\"; exit 1",
+    );
     let said = installation.run(&["upgrade", "--apply"]).refused();
     let expected = "
 Applying

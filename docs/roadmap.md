@@ -104,15 +104,15 @@ These cannot be started inside this repository. Each needs an external body, and
 
 ## Languages
 
-**es**: 2181 of 3351 messages (65%).
+**es**: 2190 of 3363 messages (65%).
 
 | Area      |  en |  es |                      |
 | --------- | --: | --: | -------------------- |
 | admin     | 468 | 468 | `██████████████████` |
 | assistant |  81 |   0 | `░░░░░░░░░░░░░░░░░░` |
 | auth      |  26 |  26 | `██████████████████` |
-| billing   | 613 | 613 | `██████████████████` |
-| chart     | 456 |   0 | `░░░░░░░░░░░░░░░░░░` |
+| billing   | 614 | 614 | `██████████████████` |
+| chart     | 459 |   0 | `░░░░░░░░░░░░░░░░░░` |
 | clinical  |  14 |   0 | `░░░░░░░░░░░░░░░░░░` |
 | common    |  47 |  47 | `██████████████████` |
 | downtime  |  23 |  23 | `██████████████████` |
@@ -123,7 +123,7 @@ These cannot be started inside this repository. Each needs an external body, and
 | nav       |  44 |  44 | `██████████████████` |
 | orders    | 215 |   0 | `░░░░░░░░░░░░░░░░░░` |
 | patients  | 137 |   0 | `░░░░░░░░░░░░░░░░░░` |
-| portal    | 356 | 356 | `██████████████████` |
+| portal    | 364 | 364 | `██████████████████` |
 | reports   | 113 | 113 | `██████████████████` |
 | results   | 115 |   0 | `░░░░░░░░░░░░░░░░░░` |
 | schedule  | 204 | 204 | `██████████████████` |

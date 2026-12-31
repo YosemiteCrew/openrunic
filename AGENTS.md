@@ -6,9 +6,10 @@ other agent runtimes; keep the two files in sync when editing either.
 ## What this repo is
 
 openrunic: open-source operating system for human health (AGPL-3.0-only). First product is a
-lightweight EMR. All of it is Rust in one Cargo workspace (ADR-0009): the API, both apps, the program in
-the browser, the commands for operators, and the checks that CI runs. Tests are `cargo test`, lint is
-Clippy, and formatting is rustfmt for Rust and `cargo xtask format` for Markdown, YAML, JSON and CSS.
+lightweight EMR. What we write is Rust in one Cargo workspace: the API, both apps, the program in the
+browser, the commands for operators, and the checks that CI runs. ADR-0009 lists what is not, and why. Tests
+are `cargo test`, lint is Clippy, and formatting is rustfmt for Rust and `cargo xtask format` for Markdown,
+YAML, JSON and CSS.
 
 ## Layout
 
@@ -86,12 +87,13 @@ cargo test -p openrunic-<crate>              # its tests
 cargo test -p openrunic-<crate> -- <words>   # those with these words in their name
 cargo clippy -p openrunic-<crate> --all-targets --all-features -- -D warnings
 cargo fmt --all && cargo xtask format        # lays out everything
-cargo xtask verify                           # every gate that needs only cargo, Git and a database
+cargo xtask verify                           # every gate that needs no scanner, browser or internet
 cargo xtask                                  # lists the other checks and chores
 ```
 
 Most tests need a Postgres of their own in `DATABASE_URL`. The README of `crates/database` has the
-commands that start one. CONTRIBUTING.md says how to run the API and the apps from the sources.
+commands that start one, and `docs/quality-gates.md` lists the programs that some tests start.
+CONTRIBUTING.md says how to run the API and the apps from the sources.
 
 `cargo xtask hooks`, once in every clone, sets up the checks before a commit and before a push.
 
@@ -99,11 +101,12 @@ commands that start one. CONTRIBUTING.md says how to run the API and the apps fr
 
 CI runs every gate on every pull request, whatever it changes: nothing works out which part of the
 repository a change touches, because a mistake in that would let something through that nobody has
-looked at. `cargo xtask verify` runs those that need nothing else, the quickest first. The others need a
-program that cargo does not bring, a browser, Docker or the internet:
+looked at. `cargo xtask verify` runs every one that needs no scanner, no browser and no internet, the
+quickest first. Others are run one by one:
 
 ```bash
 actionlint                                                      # .github/workflows
+zizmor --persona=pedantic --min-severity=low .github/           # and what a workflow may do
 shellcheck crates/xtask/hooks/*                                 # the Git hooks
 hadolint --config .hadolint.yaml $(git ls-files '*Dockerfile')  # Dockerfiles
 cargo deny --locked check                                       # what the programs are built from
@@ -117,9 +120,10 @@ convention: `cargo xtask pipelines` fails when CI runs a command of cargo or of 
 neither a step of `verify` nor left out there with a written reason, and `cargo xtask only-rust` does the
 same for every other program and for every action. So a new gate cannot be added to CI and forgotten here.
 
-Nothing here is a script. `cargo xtask only-rust` refuses a file in another language, and a step of a
-workflow that does more than call programs. What has to be decided or read out of an answer belongs in
-`crates/xtask`, or in `crates/ci` when the job may write something or holds a secret.
+Nothing here is a script but the few lines that hand a Git hook over to cargo. `cargo xtask only-rust`
+refuses any other, and a step of a workflow that does more than call programs. What has to be decided or
+read out of an answer belongs in `crates/xtask`, or in `crates/ci` when the job may write something or holds
+a secret.
 
 `cargo xtask roadmap --check` catches the one most people meet first: `docs/roadmap.md` is made from
 `docs/emr-capabilities.md`, the FHIR modules the API serves and the texts of the apps, so adding,
@@ -216,8 +220,8 @@ Before declaring a task finished, run and pass, scoped to what you changed:
 - **Do not add `#[allow]` to silence a lint.** Fix the root cause; if a lint is genuinely wrong for the
   repo, change it in the root `Cargo.toml` or in `clippy.toml` with justification.
 - **The same rule applies to stylesheets.** If a rule of `cargo xtask css` is wrong for this codebase,
-  change it in `crates/xtask/src/css` and say why. A comment that lifts a rule for the next line is
-  acceptable only for a single genuine exception and only with a `--` reason attached.
+  change it in `crates/xtask/src/css` and say why. A comment that lifts one for the next line,
+  `/* css-allow-next-line <rule> -- <reason> */`, is acceptable only for a single genuine exception.
 - **No colour literals in CSS.** Colour reaches a component through a design token, never as a hex
   value or a named colour; `cargo xtask css` enforces this for every property that is not a custom
   property definition. If a value seems to need a new colour, propose a token in

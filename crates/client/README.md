@@ -7,8 +7,10 @@ what somebody has typed, runs dialogs, lists and keys, and does what only a brow
 copy, notice that nobody is there any more.
 
 A page asks for all of that with attributes. There is no script to write, and this file is the whole
-list of what a page can ask for. It is Rust, compiled to WebAssembly; `crates/client-files` builds it
-into the two files the servers embed.
+list of what a page can ask for. The program is Rust, compiled to WebAssembly. A browser starts such a
+program from JavaScript, and lets it reach the page only through that. So `crates/client-files` builds
+two files for the servers to embed: the program, and the JavaScript that loads it, which wasm-bindgen
+writes in every build and nobody edits.
 
 Three rules hold everywhere:
 
@@ -35,8 +37,8 @@ Three rules hold everywhere:
 <body data-wait="Loading."></body>
 ```
 
-`openrunic_client_files::SCRIPT` and `PROGRAM` are the two files, each with its `name`, its
-`content_type` and its `bytes`. Serve both in one folder under those names: the script fetches the
+`openrunic_client_files::SCRIPT` and `PROGRAM` are the JavaScript and the program, each with its `name`,
+its `content_type` and its `bytes`. Serve both in one folder under those names: the script fetches the
 program from next to itself, and the names change with the content, so both may be cached for ever.
 
 The pages need this policy, and nothing wider:

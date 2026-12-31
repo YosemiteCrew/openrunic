@@ -72,7 +72,7 @@ Two scanners, for a reason worth knowing before you go looking for the second on
   reachable from the internet, so leaving it to nothing was not an option. It fails on medium and
   above, and reports the rest.
 
-What the Compose guard checks, and why each one:
+What `cargo xtask compose` checks, and why each one:
 
 | Check                       | Severity | Why                                                                    |
 | --------------------------- | -------- | ---------------------------------------------------------------------- |
@@ -121,7 +121,8 @@ summary: suppressed findings stay visible on every run, they just do not fail th
 Run it locally:
 
 ```bash
-uvx zizmor@1.17.0 --persona=pedantic --min-severity=low .github/
+cargo install zizmor --version 1.17.0 --locked   # the version that CI runs
+zizmor --persona=pedantic --min-severity=low .github/
 ```
 
 ## Synthetic data only

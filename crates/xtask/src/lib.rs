@@ -225,7 +225,7 @@ pub const TASKS: &[Task] = &[
     },
     Task {
         name: "verify",
-        about: "Every gate that needs nothing but cargo, Git and a database, the quickest first.",
+        about: "Every gate that needs no scanner, browser or internet, the quickest first.",
         run: verify::run,
     },
     Task {

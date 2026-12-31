@@ -794,12 +794,10 @@ impl<'c> Check<'c> {
     fn exceptions(&mut self) -> BTreeSet<(usize, &'c str)> {
         let mut exceptions = BTreeSet::new();
         for comment in self.comments.iter().filter(|comment| is_exception(comment)) {
-            let text = comment
-                .content
-                .trim()
-                .strip_prefix("stylelint-disable-next-line ");
+            let text = comment.content.trim().strip_prefix("css-allow-next-line ");
             let Some((rules, _)) = text.and_then(|text| text.split_once(" -- ")) else {
-                let why = "an exception is for the next line, and gives its reason after ` -- `";
+                let why = "an exception is for the next line, and says for which rule and why: \
+                           `css-allow-next-line <rule> -- <reason>`";
                 self.find(comment.span.start, "exception", why);
                 continue;
             };
@@ -811,8 +809,12 @@ impl<'c> Check<'c> {
 }
 
 /// Whether a comment is there to say that a rule does not hold.
+///
+/// Many people write the one of Stylelint by habit. It does nothing here, so it is refused, and whoever
+/// wrote it reads how it is done.
 fn is_exception(comment: &Comment<'_>) -> bool {
-    comment.content.trim_start().starts_with("stylelint-")
+    let text = comment.content.trim_start();
+    text.starts_with("css-allow") || text.starts_with("stylelint-")
 }
 
 fn has_declaration(block: &SimpleBlock<'_>) -> bool {

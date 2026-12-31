@@ -1,8 +1,8 @@
 //! What CI asks of a change, on your own computer and before you push it.
 //!
-//! It has every gate that needs nothing but cargo, Git and a database, in the order of what it costs,
-//! so that a mistake in the wording of a document does not wait for every test to run. It stops at the
-//! first one that does not pass.
+//! It has every gate that needs no scanner, no browser and no internet, in the order of what it costs, so
+//! that a mistake in the wording of a document does not wait for every test to run. It stops at the first
+//! one that does not pass. `docs/quality-gates.md` lists what the tests start besides cargo.
 //!
 //! The others are not in it, each for a reason that is written down: here for a command of cargo or of our
 //! own programs, and in `only_rust.rs` for any other program and for an action. One that was only skipped

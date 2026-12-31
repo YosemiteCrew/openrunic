@@ -142,7 +142,7 @@
   z-index: 3;
 }
 
-/* stylelint-disable-next-line no-descending-specificity -- The higher-specificity
+/* css-allow-next-line no-descending-specificity -- The higher-specificity
    `.or-table__row:not(:last-child) .or-table__td` rule above sets only
    border-bottom, and this rule sets only z-index and background, so neither can
    override the other and the source order is free. Reordering to satisfy the

@@ -91,10 +91,12 @@ a word of 256 letters in every field, and of a voice service that refuses. No pr
 
 **The browser is driven by a small client of our own.** Fewer than fifty commands go to it over a pipe. The crates
 that exist bring between 110 and 150 others, and what takes the work here would still be ours: finding by the
-accessibility tree the way people are told of a page, and saying what was there instead.
+accessibility tree the way people are told of a page, and saying what was there instead. What it asks inside a page
+is a line of JavaScript in the Rust sources, because the protocol of the browser takes nothing else.
 
-**The accessibility rules are fetched, not kept.** `src/accessibility.rs` names the version and its checksum. A
-run that cannot have exactly these rules ends with 2.
+**The accessibility rules are fetched, not kept.** They are axe-core, a library in JavaScript that others write. It
+comes from the npm registry and runs in the pages that are tested, and nothing that openrunic ships has it.
+`src/accessibility.rs` names the version and its checksum. A run that cannot have exactly these rules ends with 2.
 
 **Nothing outlives a run**, whatever becomes of it: the browser belongs to a small shell that ends it as soon as this
 program is gone.

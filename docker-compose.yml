@@ -322,13 +322,13 @@ services:
         reservations:
           memory: ${WEB_MEMORY_RESERVATION:-256m}
 
-# compose-guard reports three low-severity findings this file does not act on,
-# recorded here rather than left to look like an oversight:
+# `cargo xtask compose` reports two things of low severity that this file does
+# not act on, recorded here rather than left to look like an oversight:
 #
 #   no-healthcheck on api and web - both images carry a HEALTHCHECK instruction,
 #   which a container inherits. `depends_on: api: condition: service_healthy`
-#   below only works because of it, so the healthcheck demonstrably exists; the
-#   guard reads the compose file alone and cannot see it. On migrate the finding
+#   above only works because of it, so the healthcheck demonstrably exists; the
+#   check reads the compose file alone and cannot see it. On migrate the finding
 #   is not applicable: it runs to completion and exits.
 #
 #   writable-root-filesystem on all four - `read_only: true` needs a tmpfs for

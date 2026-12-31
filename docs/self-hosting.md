@@ -41,10 +41,17 @@ containers that openrunic builds for you.
 records and backups grow.
 
 Rust is a separate question. The commands for setup, backups and upgrades run
-from this repository rather than from inside a container, so a machine that will
-be looked after wants [rustup](https://rustup.rs) as well. The first of them takes
-a minute or two longer, because it builds the commands. Step 3 below is the path
-for a machine that has no Rust.
+from this repository rather than from inside a container, and the first of them
+takes a minute or two longer, because it builds them. So a machine that will be
+looked after wants two more things:
+
+- [rustup](https://rustup.rs), which installs Rust,
+- a C compiler, which Rust calls to put a program together. On Debian and Ubuntu
+  `sudo apt install build-essential` installs it, and on a Mac
+  `xcode-select --install`. Without it the first command stops and says that the
+  linker `cc` was not found.
+
+Step 3 below is the path for a machine that has neither.
 
 Check what you have:
 

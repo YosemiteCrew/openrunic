@@ -16,9 +16,17 @@ By participating, you agree to our [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Development setup
 
-You need [rustup](https://rustup.rs) and Docker, which runs the database. The tests of the workflows that
-make a release also need [`jq`](https://jqlang.org), and those that use a browser need Chrome or Chromium.
-rustup reads `rust-toolchain.toml` and installs the right compiler the first time cargo runs.
+You need:
+
+- [rustup](https://rustup.rs). It reads `rust-toolchain.toml` and installs the right Rust the first time cargo
+  runs.
+- A C compiler. Rust links every program with it, and it compiles the cryptography of the servers. On Debian
+  and Ubuntu `build-essential` has one, and on a Mac `xcode-select --install` brings it.
+- Docker, which runs the database.
+
+Some of the tests start other programs, such as `openssl` and [`jq`](https://jqlang.org), and those that use a
+browser need Chrome or Chromium. [docs/quality-gates.md](docs/quality-gates.md#on-your-own-computer) has the
+whole list.
 
 ```bash
 git clone https://github.com/YosemiteCrew/openrunic.git
@@ -45,7 +53,7 @@ cargo clippy -p openrunic-fhir --all-targets --all-features -- -D warnings
 
 cargo fmt --all        # lays out the Rust code
 cargo xtask format     # lays out Markdown, YAML, JSON and CSS
-cargo xtask verify     # every gate that needs nothing but cargo, Git and the database
+cargo xtask verify     # every gate that needs no scanner, browser or internet
 cargo xtask            # lists the other checks and chores
 ```
 
@@ -98,10 +106,11 @@ restores, upgrades, and what has to be true before it can hold a real record.
 
 ### Optional tools
 
-Three gates about workflows, Git hooks and Dockerfiles need programs that cargo does not bring:
+Four gates about workflows, Git hooks and Dockerfiles need programs that do not come with cargo:
 
 ```bash
 brew install actionlint shellcheck hadolint   # or your distribution's equivalent
+cargo install zizmor --version 1.17.0 --locked
 ```
 
 ## Repository structure
@@ -169,9 +178,9 @@ significantly extends a recorded decision, include a new ADR in the same PR.
 
 ## Quality gates
 
-Before you open a PR, `cargo xtask verify` should pass. It runs every gate that needs nothing but
-cargo, Git and the database, the quickest first, and stops at the first that fails. While you are still
-at work, the tests and Clippy for the crates you touch are enough:
+Before you open a PR, `cargo xtask verify` should pass. It runs every gate that needs no scanner, no
+browser and no internet, the quickest first, and stops at the first that fails. While you are still at
+work, the tests and Clippy for the crates you touch are enough:
 
 ```bash
 cargo test -p openrunic-fhir
@@ -190,13 +199,13 @@ gives to no fork. The analysis that looks for copied code and open findings is l
 `No named external product` ends red whatever is in the change. There is nothing for you to put right: a
 maintainer looks at both before it is merged.
 
-The gates that need another program, a
-browser or the internet are not part of `verify`, because a `verify` that left one out when its program
-is missing would report clean without having looked:
+The other gates are not part of `verify`, because a `verify` that left one out when its program is missing
+would report clean without having looked. These can be run one by one:
 
 | Gate                   | Local command                                                             |
 | ---------------------- | ------------------------------------------------------------------------- |
 | Workflows              | `actionlint`                                                              |
+| What a workflow may do | `zizmor --persona=pedantic --min-severity=low .github/`                   |
 | Git hooks              | `shellcheck crates/xtask/hooks/*`                                         |
 | Dockerfiles            | `hadolint --config .hadolint.yaml $(git ls-files '*Dockerfile')`          |
 | Licences, advisories   | `cargo deny --locked check`                                               |
@@ -242,8 +251,9 @@ CSS:
   PR rather than writing the value where it is used.
 - **BEM class names**: `block`, `block__element`, `block--modifier`, kebab-case within each part.
 
-A genuine one-off exception is a comment for the next line that names the rule and gives a reason after
-`--`. If a rule is wrong for this repository, change the rule in `crates/xtask/src/css`, and say why.
+A genuine one-off exception is a comment on the line before that names the rule and gives a reason:
+`/* css-allow-next-line color-named -- The reason. */`. If a rule is wrong for this repository, change the
+rule in `crates/xtask/src/css`, and say why.
 
 **Every new component needs an example in the gallery**, in every state it can be in. `cargo xtask
 gallery` fails without one, and CI draws each example in a real browser and checks it with axe.

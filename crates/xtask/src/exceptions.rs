@@ -59,9 +59,6 @@ const SOURCES: [Source; 4] = [
     },
 ];
 
-/// How the files end in which a scanner looks for a marker. An example of one in a document is not one.
-const CODE: [&str; 7] = ["rs", "ts", "tsx", "js", "jsx", "mjs", "cjs"];
-
 /// Something that was accepted.
 struct Accepted {
     file: String,
@@ -303,10 +300,8 @@ fn marked(root: &Path) -> Result<Vec<Accepted>, Failure> {
     // Only at the start of a comment. A sentence about the marker is not one.
     let marker = Regex::new(r"(?://|/\*)\s*nosec(?-u:\b)")?;
     let mut files = blobs::tracked(root)?;
-    files.retain(|file| {
-        let ending = file.path.rsplit_once('.');
-        ending.is_some_and(|(_, ending)| CODE.contains(&ending))
-    });
+    // An example of a marker in a document is not one, and `only-rust` refuses a script in any other language.
+    files.retain(|file| file.path.ends_with(".rs"));
     let mut accepted = Vec::new();
     for (file, text) in files.iter().zip(blobs::texts(root, &files)?) {
         let text = text.unwrap_or_default();

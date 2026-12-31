@@ -52,8 +52,9 @@ Each task is a function in the library with a line in `TASKS`. To add one, write
   since learned is one line in there. Its head says how to read it.
 - **A colour is written down in a custom property and nowhere else.** The token files consist of those. So anything that
   is drawn has its colour from a token, and a new colour is a new token.
-- **An exception in a stylesheet is for the next line.** It names the rule, or several with commas between them, and
-  gives its reason after `--`. Any other comment that tries to switch a rule off is a finding itself.
+- **An exception in a stylesheet is for the next line**, and reads `/* css-allow-next-line <rule> -- <reason> */`, with
+  commas between several rules. Any other comment that tries to switch a rule off is a finding itself. So is one for
+  Stylelint, which many people know and which does nothing here.
 - **An accepted finding is current until its day is over.** The comment above it gives a reason, an owner and
   `Re-review by: YYYY-MM-DD`, and speaks for the entries right below it as long as nothing else is between them. A scanner
   that brings a list of its own gets an entry in `SOURCES`.
@@ -100,6 +101,9 @@ Each task is a function in the library with a line in `TASKS`. To add one, write
 - **`cargo xtask hooks` comes right after cloning.** Git runs no hook that a repository brings until somebody in the clone
   tells it to, and nothing does that by itself. It is one setting, `core.hooksPath`, for all worktrees of the clone, and
   each runs the hooks it has checked out. Hooks that somebody chose stay, and it says how to have both.
+- **`.husky/` is for clones from before 0.6.0.** Git looks for the hooks there until somebody has run
+  `cargo xtask hooks`, and without these files it would run none and say nothing. Each hands over to the one of the same
+  name in `hooks/`. The folder goes with the release after 0.6.0.
 - **The types and the scopes are in `commit_message.rs`**, once for all three. What a program wrote is excused: a merge, a
   revert, a fixup, a release that is only a version. A title never is, because a person can edit it.
 - **`staged-files` goes by what is staged and not by what is on the disk.** Whoever stages half of what they did to a file
@@ -114,7 +118,7 @@ Each task is a function in the library with a line in `TASKS`. To add one, write
 
 | Task                    | Needs                                       | Holds                                                               |
 | ----------------------- | ------------------------------------------- | ------------------------------------------------------------------- |
-| `verify`                | a Postgres in `DATABASE_URL`                | a change to every gate that needs nothing else, the quickest first  |
+| `verify`                | a Postgres, and what the tests start        | a change to every gate that needs no scanner, browser or internet   |
 | `pipelines`             | nothing                                     | `verify` to what CI runs, and the workflows to each other           |
 | `coverage`              | the same Postgres, `cargo-llvm-cov`, Chrome | every crate by itself to 95% of its lines, functions and regions    |
 | `migrations [<commit>]` | the history                                 | every migration that was merged to what it said, and has it applied |
@@ -124,7 +128,8 @@ Each task is a function in the library with a line in `TASKS`. To add one, write
   neither is refused by `pipelines`. That goes for a new task as well as for a command that a workflow gains. Another
   program, or an action, needs its reason in `only_rust.rs`, and `only-rust` refuses it until then.
 - **`verify` never passes over a gate because a program is missing.** It would be green because it could not look. So what
-  needs a program that does not come with cargo is not in it, and `docs/quality-gates.md` has those commands.
+  needs a scanner, a browser or the internet is not in it. `docs/quality-gates.md` has the commands for that, and the
+  list of the programs that the tests start. A test that misses one of them fails.
 - **`coverage` never rounds up**, and a source file that the report leaves out is a finding. No test was built with it, so
   no number would ever show it. So is a test between the lines it tests, which would count as code that is covered, and a
   file with tests that nothing builds.

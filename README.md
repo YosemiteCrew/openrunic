@@ -179,9 +179,9 @@ emptied.
 
 | Layer           | Choice                                                                                       |
 | --------------- | -------------------------------------------------------------------------------------------- |
-| Language        | Rust, in one Cargo workspace ([ADR-0009](docs/adr/0009-rust.md))                             |
+| Language        | Rust, in one Cargo workspace. [ADR-0009](docs/adr/0009-rust.md) says what is not, and why    |
 | Web apps        | axum and maud: the staff EMR and the patient portal, with every page drawn on the server     |
-| In the browser  | One small WebAssembly program for what a page cannot do by itself, and no script to maintain |
+| In the browser  | A small WebAssembly program for what a page cannot do itself. Generated JavaScript loads it. |
 | API             | axum, serving FHIR R4 at the API boundary                                                    |
 | Database        | PostgreSQL, the relational source of truth, with row-level security                          |
 | Interop         | Codecs of our own for FHIR R4, C-CDA, HL7 v2 and X12, and CDS Hooks                          |
@@ -225,13 +225,14 @@ balances), `adapters` (partner seams for eRx, payments, video and clearinghouses
 `agent-tools` (the tool catalogue and the compartment rules the loop may reach), `assistant-panel`
 (the conversation, the same in both apps).
 
-**Development** - `xtask` (the checks and chores of this repository), `browser-tests` (both apps and the
-gallery, used as a person does).
+**Development** - `xtask` (the checks and chores of this repository), `ci` (what the workflows do besides
+that), `browser-tests` (both apps and the gallery, used as a person does).
 
 ## Getting started
 
-Prerequisites: [rustup](https://rustup.rs) and Docker, which runs PostgreSQL. rustup reads
-`rust-toolchain.toml` and installs the right compiler the first time cargo runs.
+Prerequisites: [rustup](https://rustup.rs), a C compiler, and Docker, which runs PostgreSQL. rustup reads
+`rust-toolchain.toml` and installs the right Rust the first time cargo runs. Rust links every program with
+the C compiler, which `build-essential` brings on Debian and Ubuntu and `xcode-select --install` on a Mac.
 
 ```bash
 export PGPASSWORD="$(openssl rand -hex 16)"
@@ -240,9 +241,12 @@ docker run --rm --detach --name openrunic-tests --publish 127.0.0.1:5432:5432 \
 export DATABASE_URL="postgresql://postgres:$PGPASSWORD@127.0.0.1:5432/postgres"
 
 cargo test -p openrunic-api-patients   # the tests of one crate
-cargo xtask verify                     # every gate that needs nothing but cargo, Git and the database
+cargo xtask verify                     # every gate that needs no scanner, browser or internet
 cargo xtask                            # lists the other checks and chores
 ```
+
+Some of the tests start other programs, such as `openssl` and `jq`.
+[docs/quality-gates.md](docs/quality-gates.md#on-your-own-computer) has the list.
 
 [CONTRIBUTING.md](CONTRIBUTING.md#run-it-from-the-sources) says how to start the API and both apps from
 the sources, on a database with the demo practice in it.
@@ -266,8 +270,8 @@ The public pages are open to everybody. To sign in as somebody of the demo pract
 
 Three keys in `.env.example` say `generate-me`: `POSTGRES_PASSWORD`, `OPENRUNIC_DB_APP_PASSWORD` and
 `SESSION_COOKIE_SECRET`. Replace all three. The staff app does not start with the last one as it is, but
-the database would, and everybody reading this repository knows that word. On a machine that has Rust,
-`cargo ops setup` does the same job and makes them for you.
+the database would, and everybody reading this repository knows that word. On a machine that has Rust and
+a C compiler, `cargo ops setup` does the same job and makes them for you.
 
 [`docs/self-hosting.md`](docs/self-hosting.md) is the full guide, written for whoever looks after
 the computers at a clinic rather than for a developer: what to run, how to back it up and restore

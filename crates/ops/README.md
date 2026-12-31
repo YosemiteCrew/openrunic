@@ -15,6 +15,10 @@ that is.
 | Does a migration destroy data, or break the version that is running? | `lint-migrations [--annotate] [--strict] [--dir <path>]`                                       |
 | May this code system be loaded?                                      | `terminology verify --manifest <path> --content <path> [--format ndjson\|tsv] [--emit <path>]` |
 
+The first call on a machine builds them, which takes Rust and a C compiler. Rust uses the C compiler only to link,
+because no package in here brings any C along. [docs/self-hosting.md](../../docs/self-hosting.md#what-you-need) says how to
+install both.
+
 It ends with 0 when it did what it is for and with 1 when not. What it did and what it found is on
 standard output, and the reason why it had to stop on standard error.
 

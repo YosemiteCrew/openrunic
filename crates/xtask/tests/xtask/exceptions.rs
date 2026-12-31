@@ -450,35 +450,35 @@ fn a_list_that_cannot_be_read_is_refused() {
 #[test]
 fn a_marker_in_the_code_is_an_entry_like_any_other() {
     let code = format!(
-        "const a = 1;
+        "let a = 1;
 // Owner: someone. Re-review by: 2026-11-18.
-const b = read(args); // {MARK}
-const c = read(args); //{MARK}: both are fine
+let b = read(args); // {MARK}
+let c = read(args); //{MARK}: both are fine
 
-const d = read(args); /* {MARK} */
+let d = read(args); /* {MARK} */
 /*
  * Owner: someone. Re-review by: 2026-11-18.
  */
-const e = read(args); /*{MARK}*/
+let e = read(args); /*{MARK}*/
 "
     );
     assert_eq!(
-        entries(&[("src/a.ts", &code)]),
+        entries(&[("src/a.rs", &code)]),
         [
-            "src/a.ts:3  nosec  2026-11-18",
-            "src/a.ts:4  nosec  2026-11-18",
-            "src/a.ts:6  nosec  undated",
+            "src/a.rs:3  nosec  2026-11-18",
+            "src/a.rs:4  nosec  2026-11-18",
+            "src/a.rs:6  nosec  undated",
             // The date has to be where somebody who removes the marker looks.
-            "src/a.ts:10  nosec  undated",
+            "src/a.rs:10  nosec  undated",
         ]
     );
-    let made = with(&[("src/a.ts", &code)]);
+    let made = with(&[("src/a.rs", &code)]);
     let Err(Failure::Found(report)) = checked(&made, "2026-11-19") else {
         panic!("a marker passed when its day was over");
     };
     assert!(report.starts_with("exception-expiry: 4 exception(s) need attention\n"));
     assert!(report.contains(
-        "  src/a.ts:3  nosec\n    This scanner suppression was due for re-review on 2026-11-18.\n"
+        "  src/a.rs:3  nosec\n    This scanner suppression was due for re-review on 2026-11-18.\n"
     ));
 }
 
@@ -487,20 +487,18 @@ const e = read(args); /*{MARK}*/
 fn talk_about_the_marker_is_not_one() {
     let talk = format!(
         "// The {MARK} marker silences every rule on its line.\n * A {MARK} in a comment.\n\
-         const label = '{MARK}';\nconst other = 1; // {MARK}urity\n"
+         let label = \"{MARK}\";\nlet other = 1; // {MARK}urity\n"
     );
-    assert_eq!(entries(&[("src/a.ts", &talk)]), [""; 0]);
+    assert_eq!(entries(&[("src/a.rs", &talk)]), [""; 0]);
 }
 
 #[test]
 fn a_marker_counts_only_in_code() {
     let marked = format!("let a = 1; // {MARK}\n");
-    for path in ["a.rs", "a.ts", "a.tsx", "a.js", "a.jsx", "a.mjs", "a.cjs"] {
-        assert_eq!(
-            entries(&[(path, &marked)]),
-            [format!("{path}:1  nosec  undated")]
-        );
-    }
+    assert_eq!(
+        entries(&[("src/a.rs", &marked)]),
+        ["src/a.rs:1  nosec  undated"]
+    );
     for path in [
         "README.md",
         "docs/a.md",
@@ -508,13 +506,13 @@ fn a_marker_counts_only_in_code() {
         "a.json",
         "a.css",
         "a.txt",
-        "ts",
+        "rs",
         "rs/a",
     ] {
         assert_eq!(entries(&[(path, &marked)]), [""; 0], "{path}");
     }
     // This is a film, and there is no text in it.
-    assert_eq!(entries(&[("a.ts", &format!("\0{marked}"))]), [""; 0]);
+    assert_eq!(entries(&[("a.rs", &format!("\0{marked}"))]), [""; 0]);
 }
 
 /// All of the above would also pass if this repository wrote its exceptions in a way that is not read.
@@ -537,12 +535,7 @@ fn everything_that_this_repository_accepts_is_found() {
     assert_eq!(report.matches("  deny.toml:").count(), entries.count());
 
     let pattern = format!("(//|/\\*) *{MARK}");
-    let code = ["*.rs", "*.ts", "*.tsx", "*.js", "*.jsx", "*.mjs", "*.cjs"];
-    let arguments = [
-        &["grep", "--cached", "-hE", &pattern, "--"],
-        code.as_slice(),
-    ]
-    .concat();
+    let arguments = ["grep", "--cached", "-hE", &pattern, "--", "*.rs"];
     // Git calls it a failure when there is nothing to be found.
     let marked = git(&root, &arguments).unwrap_or_default();
     let marked = String::from_utf8(marked).unwrap().lines().count();

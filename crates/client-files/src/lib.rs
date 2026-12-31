@@ -1,8 +1,8 @@
 //! The program for the browser, built, as the two files a server sends.
 //!
-//! The build script of this crate compiles `openrunic-client` for the browser and writes the
-//! script that starts it, so a server that depends on this crate always carries the program that
-//! belongs to its pages, and building it takes nothing but cargo.
+//! The build script of this crate compiles `openrunic-client` for the browser and has wasm-bindgen
+//! write the JavaScript that loads it. So a server that depends on this crate always carries the
+//! program that belongs to its pages.
 
 /// A file that is sent as it is.
 #[derive(Clone, Copy, Debug)]

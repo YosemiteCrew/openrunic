@@ -99,6 +99,7 @@ no practice at all. It reads these variables, and one that is blank counts as on
 | `OPENRUNIC_DB_APP_USER`      | The role that the application connects as. Without it, `openrunic_app`       |
 | `OPENRUNIC_DB_WAIT_ATTEMPTS` | How often to try to reach the database, a second apart. Without it, 60 times |
 | `OPENRUNIC_SEED`             | `never` for no demo practice. Without it, `if-empty`. No other word adds one |
+| `OPENRUNIC_ENV`              | With `production` it stops at an empty database, unless the seed is `never`  |
 
 It ends with 0, or with 1 and the reason in the last line. It can be run as often as you like, and
 it has to be run after an update. In a checkout of the repository,
@@ -267,9 +268,11 @@ a test a copy of it. `Database::seed` and `testing::demo` have the practice with
 then, with a week of work behind it, which is all that most tests need.
 
 Nothing is ever deleted here, so invented patients that end up next to real ones stay there. That is
-why `seed` refuses with `NODE_ENV=production`, with an `OPENRUNIC_ENV` other than `development`, with
-an `OPENRUNIC_SEED` other than `if-empty`, and when the database has a practice or it cannot be told
-whether it has one. In a demo environment, `OPENRUNIC_SEED_FORCE=1` adds it all the same.
+why `seed` refuses with an `OPENRUNIC_ENV` other than `development`, with an `OPENRUNIC_SEED` other
+than `if-empty`, and when the database has a practice or it cannot be told whether it has one. It also
+refuses with `NODE_ENV=production`. That was how a server said it before 0.6.0, and one that was set
+up then may say nothing else. Nothing but this reads it any more. In a demo environment,
+`OPENRUNIC_SEED_FORCE=1` adds the practice all the same.
 
 ## Tests
 

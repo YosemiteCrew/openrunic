@@ -454,7 +454,7 @@ const WRONG_SHEETS: &[(&str, usize, &str)] = &[
         7,
         "@property --turn {\n  syntax: '<angle>';\n  inherits: false;\n  initial-value: 0deg;\n}\na {\n  --turn: 1px;\n}",
     ),
-    ("exception", 1, "/* stylelint-disable */"),
+    ("exception", 1, "/* css-allow */"),
     ("import-notation", 1, "@import 'tokens.css';"),
     (
         "keyframe-block-no-duplicate-selectors",
@@ -1031,34 +1031,45 @@ fn a_rule_weighs_as_much_as_it_does_with_the_rules_around_it() {
 fn an_exception_is_for_one_line_and_gives_its_reason() {
     let css = |comment: &str| format!("a {{\n  {comment}\n  color: red;\n  fill: red;\n}}\n");
     let with_reason =
-        css("/* stylelint-disable-next-line color-named -- The printer only knows this one. */");
+        css("/* css-allow-next-line color-named -- The printer only knows this one. */");
     assert_eq!(found(&with_reason), [(4, "color-named")]);
-    let over_two_lines = css(
-        "/* stylelint-disable-next-line color-named -- The printer\n     only knows this one. */",
-    );
+    let over_two_lines =
+        css("/* css-allow-next-line color-named -- The printer\n     only knows this one. */");
     assert_eq!(found(&over_two_lines), [(5, "color-named")]);
     let for_two_rules =
-        css("/* stylelint-disable-next-line function-name-case, color-named -- A reason. */");
+        css("/* css-allow-next-line function-name-case, color-named -- A reason. */");
     assert_eq!(found(&for_two_rules), [(4, "color-named")]);
 
     for comment in [
-        "/* stylelint-disable-next-line color-named */",
-        "/* stylelint-disable-next-line color-named -- */",
-        "/* stylelint-disable-next-line -- A reason. */",
-        "/* stylelint-disable color-named -- A reason. */",
+        "/* css-allow-next-line color-named */",
+        "/* css-allow-next-line color-named -- */",
+        "/* css-allow-next-line -- A reason. */",
+        "/* css-allow color-named -- A reason. */",
+        "/* css-allow */",
+        "/* css-allow-line color-named -- A reason. */",
+        // What another check of stylesheets would take for one.
+        "/* stylelint-disable-next-line color-named -- A reason. */",
         "/* stylelint-disable */",
-        "/* stylelint-disable-line color-named -- A reason. */",
     ] {
         let expected = [(2, "exception"), (3, "color-named"), (4, "color-named")];
         assert_eq!(found(&css(comment)), expected, "{comment}");
     }
-    let of_another_rule = css("/* stylelint-disable-next-line function-name-case -- A reason. */");
+    // Whoever writes what the finding shows has written one that counts.
+    let refused = findings(&LANGUAGE, &css("/* css-allow */"));
+    let (_, shown) = refused[0].message.split_once('`').unwrap();
+    let shown = shown.trim_end_matches('`');
+    let comment = shown
+        .replace("<rule>", "color-named")
+        .replace("<reason>", "A reason.");
+    let as_shown = css(&format!("/* {comment} */"));
+    assert_eq!(found(&as_shown), [(4, "color-named")]);
+
+    let of_another_rule = css("/* css-allow-next-line function-name-case -- A reason. */");
     assert_eq!(
         found(&of_another_rule),
         [(3, "color-named"), (4, "color-named")]
     );
-    let only_an_exception =
-        "a {\n  /* stylelint-disable-next-line color-named -- A reason. */\n}\n";
+    let only_an_exception = "a {\n  /* css-allow-next-line color-named -- A reason. */\n}\n";
     assert_eq!(found(only_an_exception), [(1, "block-no-empty")]);
 }
 

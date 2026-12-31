@@ -109,7 +109,6 @@ updates:
       default-days: 5
     labels:
       - dependencies
-      - docker
     commit-message:
       prefix: build(repo)
     groups:

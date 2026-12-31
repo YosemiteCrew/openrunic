@@ -11,8 +11,8 @@
 //!   and the identifiers are from ranges that are never given out.
 //! - **The codes for procedures are invented as well**, under an address that cannot exist. The real
 //!   ones belong to a publisher who decides who may pass them on, so they must never be put here.
-//!   The LOINC, ICD-10-CM, CVX and `RxNorm` codes are real, and `THIRD-PARTY-NOTICES.md` has what
-//!   their owners ask for in return.
+//!   The LOINC, ICD-10-CM, CVX, `RxNorm` and SNOMED CT codes are real, and so are those for what
+//!   somebody works as. `THIRD-PARTY-NOTICES.md` has what their owners ask for in return.
 //! - **Today is Monday 17 August 2026.** The schedule, the results that wait to be looked at and the
 //!   vaccine that is about to expire are all arranged around that day.
 //! - **Every demo sign-in is one of the users in it**, found by mail address. One that has no user

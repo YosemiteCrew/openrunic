@@ -1,6 +1,6 @@
 [package]
 name = "openrunic-ci"
-description = "What the workflows do besides running checks: installing, promoting, releasing and publishing."
+description = "What the workflows do besides running checks: installing, summing up, promoting, releasing and publishing."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

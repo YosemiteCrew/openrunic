@@ -127,7 +127,7 @@ The programs
   crates/database           Every table, the migrations, and the program that applies them
   crates/ops                What an operator runs: install, backup, restore, upgrade
   crates/xtask              The checks and chores of this repository
-  crates/ci                 What the workflows do besides that: install, promote, release, publish
+  crates/ci                 What the workflows do besides that: install, sum up, promote, release, publish
 
 The API
   crates/api-core           What every route shares: who is asking, what they may open, what is written

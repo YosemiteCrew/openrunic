@@ -10,8 +10,9 @@
 # could ever get into this repository.
 backups/
 
-# What a Sonar scan leaves behind
+# What a Sonar scan leaves behind, and a program that was built to be measured and then started by hand
 .scannerwork/
+*.profraw
 
 # Other working copies inside this one
 worktrees/

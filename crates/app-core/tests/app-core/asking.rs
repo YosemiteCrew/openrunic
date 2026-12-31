@@ -1,8 +1,11 @@
 //! What the API is asked, and what is made of its answers.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
 
 use axum::Router;
+use axum::extract::ConnectInfo;
 use axum::http::Request;
 use axum::response;
 use axum::routing::{get, post};
@@ -15,6 +18,7 @@ use openrunic_app_core::{
 use openrunic_ui::Button;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use tokio::net::TcpListener;
 use uuid::Uuid;
 
 use crate::support::{complaint_of, says};
@@ -492,6 +496,32 @@ async fn a_stand_in_can_change_its_answer_after_the_next_question() {
         visitor.open("/named?many=1").await;
         visitor.sees(name);
     }
+}
+
+/// A computer has only so many ports, and many tests run on it at the same time.
+#[tokio::test]
+async fn a_stand_in_does_not_open_a_connection_for_each_question_that_it_passes_on() {
+    let callers = Arc::new(Mutex::new(BTreeSet::new()));
+    let seen = callers.clone();
+    let real = async move |ConnectInfo(caller): ConnectInfo<SocketAddr>| {
+        seen.lock().unwrap().insert(caller);
+        "[]"
+    };
+    let real = Router::new().route(NUMBERS, get(real));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let real = real.into_make_service_with_connect_info::<SocketAddr>();
+    tokio::spawn(async move { axum::serve(listener, real).await });
+    let api = StandIn::before(&address).await;
+    for _ in 0..20 {
+        let answer = reqwest::get(format!("{}{NUMBERS}", api.address()));
+        assert_eq!(answer.await.unwrap().text().await.unwrap(), "[]");
+    }
+    let connections = callers.lock().unwrap().len();
+    assert!(
+        connections < 5,
+        "{connections} connections for 20 questions"
+    );
 }
 
 #[tokio::test]

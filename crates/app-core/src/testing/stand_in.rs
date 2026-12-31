@@ -9,6 +9,7 @@ use axum::extract::{Request, State};
 use axum::http::StatusCode;
 use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
 use axum::response::Response;
+use reqwest::Client;
 use serde::Serialize;
 use serde_json::Value;
 use tokio::net::TcpListener;
@@ -30,8 +31,9 @@ pub struct StandIn {
 struct Said {
     answers: Vec<Told>,
     asked: Vec<Asked>,
-    /// The server that answers everything else.
-    behind: Option<String>,
+    /// The server that answers everything else, and what asks it. With a client for each question every one of them
+    /// would open a connection, and a computer that runs many tests has no ports left at some point.
+    behind: Option<(Client, String)>,
 }
 
 #[derive(Clone)]
@@ -89,7 +91,7 @@ impl StandIn {
             .map(|address| address.port())
             .unwrap_or_default();
         let said = Said {
-            behind,
+            behind: behind.map(|address| (Client::new(), address)),
             ..Said::default()
         };
         let stand_in = Self {
@@ -233,10 +235,9 @@ async fn answer(State(stand_in): State<StandIn>, request: Request) -> Response {
             Some((status, content_type, body)) => made(status, content_type, body.into()),
             None => silence(),
         },
-        (None, Some(behind)) => {
+        (None, Some((client, behind))) => {
             let content_type = parts.headers.get(CONTENT_TYPE).cloned();
-            let mut request =
-                reqwest::Client::new().request(parts.method, format!("{behind}{address}"));
+            let mut request = client.request(parts.method, format!("{behind}{address}"));
             if let Some(token) = token {
                 request = request.bearer_auth(token);
             }

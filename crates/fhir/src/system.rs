@@ -27,6 +27,8 @@ pub const NUCC: &str = "http://nucc.org/provider-taxonomy";
 pub const CARE_PLAN_CATEGORY: &str = "http://hl7.org/fhir/us/core/CodeSystem/careplan-category";
 /// A practice's own kinds of appointment.
 pub const APPOINTMENT_TYPE: &str = "https://openrunic.org/fhir/CodeSystem/appointment-type";
+/// What can be ordered from the list of the staff app.
+pub const ORDER_CATALOGUE: &str = "https://openrunic.org/fhir/CodeSystem/order-catalogue";
 /// What a laboratory calls a specimen.
 pub const ACCESSION: &str = "https://openrunic.org/fhir/sid/accession";
 

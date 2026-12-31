@@ -257,11 +257,16 @@ fn the_clinician_places_an_order(page: &mut Page<'_>, stage: &Stage<'_>) -> Resu
             page.press(&keep.first())?;
             page.sees(&text("Overridden"))?;
         }
+        // Only the practice knows who does it, so the page has a field for that and names nobody by itself.
+        let laboratory = "Testville Reference Lab";
+        page.fill(&field(exactly("Destination")), laboratory)?;
 
         page.press(&button(matching(r"^Sign \d+ order")).last())?;
         let signing = dialog("Sign these orders");
+        page.says(&signing, format!("to {laboratory}"))?;
         page.press(&button("Sign and mark as sent").inside(&signing))?;
-        sees_message(page, matching("(?i)order.* signed"))
+        sees_message(page, matching("(?i)order.* signed"))?;
+        page.sees(&text(format!("Marked as sent to {laboratory}.")))
     })
 }
 

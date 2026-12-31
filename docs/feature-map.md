@@ -34,7 +34,7 @@ mindmap
       From molecule to patient, 0 of 1
       Across all areas, 0 of 1
     Patients
-      Clinical core, 3 of 5
+      Clinical core, 2 of 4
       Prescribing, 0 of 1
       Revenue cycle, 1 of 2
       Quality and compliance, 2 of 2
@@ -62,7 +62,7 @@ them.
 | Pillar     | Whom it is for                                                             | Available now | Next | Later | Planned |
 | ---------- | -------------------------------------------------------------------------- | ------------: | ---: | ----: | ------: |
 | Hospitals  | Care teams and the front desk, in the staff app                            |            39 |    6 |     3 |      44 |
-| Patients   | Patients and those who look after them, in the portal                      |            14 |    1 |     0 |      19 |
+| Patients   | Patients and those who look after them, in the portal                      |            13 |    1 |     0 |      19 |
 | Developers | Everybody who builds on top, through open standards                        |            16 |    0 |     1 |       8 |
 | Pharma     | Those who develop, test, make and supply medicines, in a workspace to come |             0 |    0 |     0 |      40 |
 
@@ -168,7 +168,7 @@ Patients and those who look after them, in the portal.
 flowchart LR
   pillar(["Patients"]):::pillar
   pillar --- a0["Clinical core"]:::area
-  a0 --- a0now["● Problem list, allergies, medications<br/>● Orders, specimens, results<br/>● Immunisations"]:::now
+  a0 --- a0now["● Problem list, allergies, medications<br/>● Immunisations"]:::now
   a0 -.- a0planned["◇ Care plans, goals and care teams written in the chart<br/>◇ Times shown in the time zone of the site"]:::planned
   pillar --- a1["Prescribing"]:::area
   a1 -.- a1planned["◇ Directory of pharmacies to choose from"]:::planned
@@ -256,7 +256,7 @@ flowchart LR
 | Scheduling, flow board                                              | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#clinical-core)          |
 | Encounters, clinical notes                                          | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#clinical-core)          |
 | Problem list, allergies, medications                                | ● Available now | ✓         | ✓        |            |        | [capability map](emr-capabilities.md#clinical-core)          |
-| Orders, specimens, results                                          | ● Available now | ✓         | ✓        |            |        | [capability map](emr-capabilities.md#clinical-core)          |
+| Orders, specimens, results                                          | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#clinical-core)          |
 | Immunisations                                                       | ● Available now | ✓         | ✓        |            |        | [capability map](emr-capabilities.md#clinical-core)          |
 | Allergy screening at prescribing                                    | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#clinical-core)          |
 | Duplicate therapy screening                                         | ● Available now | ✓         |          |            |        | [capability map](emr-capabilities.md#clinical-core)          |

@@ -182,9 +182,8 @@ async fn whoever_sends_a_reason_twice_is_not_told_that_somebody_else_wrote_it() 
         "stage": "review", "step": "confirm", "lines.0.number": Uuid::now_v7(), "lines.0.order": pended,
         "lines.0.seen": order.updated_at, "lines.0.noted": order.note, "lines.0.code": order.code,
         "lines.0.system": order.code_system, "lines.0.name": order.display, "lines.0.category": "LAB",
-        "lines.0.destination": "", "lines.0.turnaround": "", "lines.0.priority": "ROUTINE",
-        "lines.0.specimen": "", "lines.0.diagnosis": "I10", "lines.0.cleared": "true",
-        "lines.0.reason": "sooner",
+        "lines.0.destination": "", "lines.0.priority": "ROUTINE", "lines.0.specimen": "",
+        "lines.0.diagnosis": "I10", "lines.0.cleared": "true", "lines.0.reason": "sooner",
     });
     let there = format!("/orders/new?patient={}", practice.tess);
     let mut visitor = practice.clinician(&there).await;
@@ -198,6 +197,21 @@ async fn whoever_sends_a_reason_twice_is_not_told_that_somebody_else_wrote_it() 
         (order.status, order.note.as_deref()),
         (Status::Transmitted, Some(noted))
     );
+}
+
+#[tokio::test]
+async fn an_order_of_the_demo_practice_is_recognised_as_the_same() {
+    let practice = practice().await;
+    // Tess waits for one already. Its code is from the same list.
+    let before = practice.ordered(practice.tess, "PRC-SPIRO").await.remove(0);
+    assert_eq!(before.status, Status::Signed);
+    assert_eq!(before.code_system, openrunic_fhir::system::ORDER_CATALOGUE);
+    let there = format!("/orders/new?patient={}", practice.tess);
+    let mut visitor = practice.clinician(&there).await;
+    add(&mut visitor, "Spirometry").await;
+    let warning = visitor.find(Role::Alert);
+    warning.says("Spirometry ordered");
+    warning.says("That order is signed. A second one asks for the same thing twice.");
 }
 
 #[tokio::test]

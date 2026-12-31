@@ -1332,6 +1332,19 @@ fn every_line_of_the_file_says_something() {
 }
 
 #[test]
+fn what_is_ordered_in_it_is_from_the_list_of_the_staff_app() {
+    let mut orders = 0;
+    for (table, row) in lines(DAY) {
+        // A line without one changes an order of the demo practice, which has another list.
+        if let ("ServiceRequest", Some(system)) = (table.as_str(), row.get("codeSystem")) {
+            assert_eq!(system, fhir::system::ORDER_CATALOGUE, "{row:?}");
+            orders += 1;
+        }
+    }
+    assert!(orders > 100, "{orders}");
+}
+
+#[test]
 fn nobody_in_it_can_be_reached_and_no_code_in_it_is_licensed() {
     let mut texts: Vec<(String, String, String)> = Vec::new();
     for (table, row) in lines(DAY) {
@@ -1366,6 +1379,7 @@ fn nobody_in_it_can_be_reached_and_no_code_in_it_is_licensed() {
                 "http://loinc.org",
                 "http://nucc.org/provider-taxonomy",
                 "http://snomed.info/sct",
+                fhir::system::ORDER_CATALOGUE,
             ];
             assert!(free.contains(&text.as_str()), "{table}.{column} is {text}");
         }

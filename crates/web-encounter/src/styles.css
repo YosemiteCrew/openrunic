@@ -396,10 +396,7 @@ button.or-slash__option:focus-visible {
   overflow-y: auto;
 }
 
-.or-picker__meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
+.or-picker__code {
   color: var(--text-secondary);
 }
 
@@ -435,7 +432,7 @@ button.or-slash__option:focus-visible {
 }
 
 /* The quieter colour is too weak on the wash. */
-.or-picker__option:is([aria-selected='true'], :hover) .or-picker__meta {
+.or-picker__option:is([aria-selected='true'], :hover) .or-picker__code {
   color: var(--text-ink);
 }
 

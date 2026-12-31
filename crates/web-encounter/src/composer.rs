@@ -11,7 +11,9 @@ use maud::{Html, html};
 use openrunic_api_clinical::path::PROBLEMS;
 use openrunic_api_clinical::problems::{ProblemAnswer, ProblemQuery};
 use openrunic_api_core::{Flag, Nothing, Page as Rows, Paging, Permission};
-use openrunic_api_orders::orders::{NewOrder, OrderAnswer, OrderChange, OrderQuery};
+use openrunic_api_orders::orders::{
+    LONGEST_PERFORMER, NewOrder, OrderAnswer, OrderChange, OrderQuery,
+};
 use openrunic_api_orders::path;
 use openrunic_api_patients::path::{PATIENTS, patient as patient_path};
 use openrunic_api_patients::patients::{PatientAnswer, PatientQuery, PatientSort};
@@ -26,16 +28,18 @@ use openrunic_database::tables::orders::{
     OrderPriority, ServiceRequestCategory as Category, ServiceRequestIntent,
     ServiceRequestStatus as Status,
 };
+use openrunic_fhir::system::ORDER_CATALOGUE;
 use openrunic_i18n::{Language, Message as Words, counted, message, say};
 use openrunic_schema::Instant;
 use openrunic_ui::{
     Alert, AlertTone, Badge, BadgeTone, Button, ButtonVariant, Card, CardTone, Column, EmptyState,
     Icon, Input, InputKind, Press, Select, Size, Table, Tag,
 };
+use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::catalogue::{self, CODES, Entry, SPECIMENS};
+use crate::catalogue::{self, Entry, SPECIMENS};
 use crate::orders::{ORDERS, priority, state};
 use crate::question::{Question, step};
 
@@ -183,8 +187,12 @@ struct Line {
     system: String,
     name: String,
     category: Category,
+    /// Who carries it out, as somebody has typed it. It is empty until then, and may stay so.
     destination: String,
-    turnaround: String,
+    /// How soon the result comes, which the catalogue used to say. Nothing reads it. A list that was on a screen at that
+    /// time still sends it, and a form with a field that nobody knows is refused.
+    #[serde(default, rename = "turnaround", skip_serializing)]
+    _turnaround: IgnoredAny,
     priority: OrderPriority,
     specimen: String,
     diagnosis: String,
@@ -203,11 +211,11 @@ impl Line {
             seen: None,
             noted: String::new(),
             code: entry.code.to_owned(),
-            system: CODES.to_owned(),
+            system: ORDER_CATALOGUE.to_owned(),
             name: entry.name.to_owned(),
             category: entry.category,
-            destination: entry.destination.to_owned(),
-            turnaround: entry.turnaround.to_owned(),
+            destination: String::new(),
+            _turnaround: IgnoredAny,
             priority: OrderPriority::Routine,
             specimen: entry.specimen.to_owned(),
             diagnosis: reason
@@ -220,6 +228,7 @@ impl Line {
 
     /// An order that is recorded already.
     fn recorded(order: &OrderAnswer) -> Self {
+        let destination = order.performing_lab_name.as_deref().unwrap_or_default();
         Self {
             number: Uuid::now_v7(),
             order: Some(order.id),
@@ -229,8 +238,8 @@ impl Line {
             system: order.code_system.clone(),
             name: order.display.clone(),
             category: order.category,
-            destination: order.performing_lab_name.clone().unwrap_or_default(),
-            turnaround: String::new(),
+            destination: destination.trim().to_owned(),
+            _turnaround: IgnoredAny,
             priority: order.priority,
             specimen: order.specimen_type_code.clone().unwrap_or_default(),
             diagnosis: order.reason_codes.first().cloned().unwrap_or_default(),
@@ -358,6 +367,25 @@ impl Line {
         }
     }
 
+    /// Why what stands here about where it goes cannot be recorded. `there` is the order in the ledger, if there is one.
+    ///
+    /// The API leaves alone what is not said. So a destination that somebody has emptied would stay on record, under a
+    /// message that there is none.
+    fn misdirected(&self, t: Language, there: Option<&OrderAnswer>) -> Option<String> {
+        let order = self.name.as_str();
+        if self.destination.chars().count() > LONGEST_PERFORMER {
+            return Some(say!(
+                t,
+                "orders.new.blocker.destinationTooLong",
+                order = order,
+                count = t.number(LONGEST_PERFORMER as u64)
+            ));
+        }
+        let is_kept = there.is_some_and(|there| !Self::recorded(there).destination.is_empty());
+        (is_kept && self.destination.is_empty())
+            .then(|| say!(t, "orders.new.blocker.destinationKept", order = order))
+    }
+
     /// What is different here from the order in the ledger, or `None` when nothing is.
     fn change(&self, t: Language, there: &OrderAnswer) -> Option<OrderChange> {
         let mut change = OrderChange::default();
@@ -366,6 +394,9 @@ impl Line {
         }
         if !self.specimen.is_empty() && there.specimen_type_code.as_ref() != Some(&self.specimen) {
             change.specimen_type_code = Some(self.specimen.clone());
+        }
+        if self.destination != Self::recorded(there).destination {
+            change.performing_lab_name = Some(self.destination.clone());
         }
         let first = there
             .reason_codes
@@ -434,9 +465,19 @@ impl Draft {
     /// Does what a button that belongs to one order asks for, and says what is wrong with that.
     fn press(&mut self, sheet: &Sheet<'_>) -> Mistakes {
         let mut mistakes = Mistakes::default();
+        for line in &mut self.lines {
+            line.destination = line.destination.trim().to_owned();
+        }
         // The same thing can be wanted twice. The catalogue says beside its name that it is on the list already.
         if let Some(entry) = catalogue::entry(&std::mem::take(&mut self.add)) {
-            self.lines.push(Line::of(entry, sheet.problems()));
+            let mut line = Line::of(entry, sheet.problems());
+            // Six tests mostly go to the same laboratory, and nobody types it six times.
+            let says_where =
+                |before: &&Line| before.category == line.category && !before.destination.is_empty();
+            if let Some(before) = self.lines.iter().rfind(says_where) {
+                line.destination.clone_from(&before.destination);
+            }
+            self.lines.push(line);
             self.search.clear();
         }
         if let Some(removed) = self.remove.take() {
@@ -654,6 +695,10 @@ async fn place(
     signs: bool,
 ) -> Result<(), Mistakes> {
     let t = change.t;
+    if let Some(text) = line.misdirected(t, there) {
+        // Whatever is before it on the list is done, so it is the first by now.
+        return Err(mistake("lines.0.destination", text));
+    }
     let mut order = match there {
         None => {
             let new = line.new_order(t, patient, by);
@@ -707,10 +752,12 @@ fn is_done(t: Language, done: &[Line], signs: bool) -> Message {
         );
         return Message::done(title, say!(t, "orders.new.pended.message"));
     }
-    let mut destinations: Vec<&str> = Vec::new();
+    let (mut destinations, mut nowhere): (Vec<&str>, Vec<&str>) = (Vec::new(), Vec::new());
     for line in done {
         let there = line.destination.as_str();
-        if !there.is_empty() && !destinations.contains(&there) {
+        if there.is_empty() {
+            nowhere.push(&line.name);
+        } else if !destinations.contains(&there) {
             destinations.push(there);
         }
     }
@@ -724,10 +771,17 @@ fn is_done(t: Language, done: &[Line], signs: bool) -> Message {
         return Message::done(title, say!(t, "orders.new.signed.nowhere"));
     }
     let destinations = t.list(&destinations);
-    Message::done(
-        title,
-        say!(t, "orders.new.signed.message", destinations = destinations),
-    )
+    let text = if nowhere.is_empty() {
+        say!(t, "orders.new.signed.message", destinations = destinations)
+    } else {
+        say!(
+            t,
+            "orders.new.signed.partlyNowhere",
+            destinations = destinations,
+            orders = t.list(&nowhere)
+        )
+    };
+    Message::done(title, text)
 }
 
 fn partly(t: Language, done: &[Line]) -> Html {
@@ -1236,11 +1290,7 @@ fn picker(t: Language, form: &Form<'_, Draft>, problems: &[ProblemAnswer]) -> Ht
                         name="add" value=(entry.code) data-label=(entry.name)
                         data-words=(entry.other_words()) hidden[!entry.is_meant(&draft.search)] {
                         span class="or-picker__name" { (entry.name) } " "
-                        span class="or-picker__meta or-small" {
-                            span class="or-mono" { (entry.code) } " "
-                            span { (entry.destination) } " "
-                            span { (entry.turnaround) }
-                        } " "
+                        span class="or-picker__code or-small or-mono" { (entry.code) } " "
                         span class="or-picker__flags" {
                             @if entry.reason(problems).is_some() {
                                 (Tag { label: say!(t, "orders.picker.onProblemList"), ..Tag::default() }) " "
@@ -1278,8 +1328,6 @@ fn carried(line: &Form<'_, Line>) -> Html {
         (field!(line.system).hidden())
         (field!(line.name).hidden())
         (field!(line.category).hidden())
-        (field!(line.destination).hidden())
-        (field!(line.turnaround).hidden())
         (field!(line.cleared).hidden())
     }
 }
@@ -1311,10 +1359,11 @@ fn drafts(t: Language, form: &Form<'_, Draft>, problems: &[ProblemAnswer]) -> Ht
 
 fn draft(t: Language, number: usize, line: &Form<'_, Line>, problems: &[ProblemAnswer]) -> Html {
     let order = line.values;
-    let (urgency, specimen, diagnosis) = (
+    let (urgency, specimen, diagnosis, destination) = (
         field!(line.priority),
         field!(line.specimen),
         field!(line.diagnosis),
+        field!(line.destination),
     );
     let priorities = [
         OrderPriority::Routine,
@@ -1375,9 +1424,6 @@ fn draft(t: Language, number: usize, line: &Form<'_, Line>, problems: &[ProblemA
                 (carried(line))
                 div class="or-cluster or-draft__meta" {
                     (Tag { label: category, ..Tag::default() })
-                    @for known in [&order.destination, &order.turnaround] {
-                        @if !known.is_empty() { (Tag { label: known, ..Tag::default() }) }
-                    }
                     @if order.diagnosis.is_empty() { (needs_diagnosis(t)) }
                 }
                 (noted(t, order))
@@ -1394,6 +1440,11 @@ fn draft(t: Language, number: usize, line: &Form<'_, Line>, problems: &[ProblemA
                     (Select {
                         hint: say!(t, "orders.draft.diagnosisHint"),
                         ..diagnosis.select(say!(t, "orders.draft.diagnosis"), diagnoses)
+                    })
+                    (Input {
+                        hint: say!(t, "orders.draft.destinationHint"),
+                        autocomplete: "off",
+                        ..destination.input(say!(t, "orders.draft.destination"))
                     })
                 }
                 div class="or-cluster" {
@@ -1574,6 +1625,7 @@ fn review(t: Language, form: &Form<'_, Draft>, patient: &str) -> Html {
                 (field!(line.priority).hidden())
                 (field!(line.specimen).hidden())
                 (field!(line.diagnosis).hidden())
+                (field!(line.destination).hidden())
             }
             (table(t, lines, patient))
         }

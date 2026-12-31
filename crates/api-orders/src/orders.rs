@@ -63,6 +63,9 @@ pub enum OrderSort {
     CreatedAt,
 }
 
+/// As many characters as the name of whoever carries an order out can have.
+pub const LONGEST_PERFORMER: usize = 256;
+
 /// An order to record. What is not given gets the value the table has for it.
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -130,7 +133,7 @@ pub struct OrderChange {
     pub requisition_number: Option<String>,
     /// Which laboratory is to do it.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 256))]
+    #[schemars(length(min = 1, max = LONGEST_PERFORMER))]
     pub performing_lab_name: Option<String>,
     /// For when it is planned.
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -106,7 +106,7 @@ async fn an_order_without_a_destination_and_one_from_nobody_known_say_so() {
             "Name not available",
             "12 Aug, 10:19",
             "Name not available",
-            "No destination yet"
+            "Not recorded"
         ]
     );
 }

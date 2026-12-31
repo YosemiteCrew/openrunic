@@ -105,10 +105,17 @@ out.
 after everybody. It has the orders in the charts that whoever is signed in may open, and below them how many are in
 closed ones and who can open those. When all of them are, it does not say that there are none.
 
-**The catalogue is a list in the code,** with the specimen and the laboratory of each order. A practice that wants
-its own needs a table for it. What somebody types has to stand in the name, the code, the kind or the other words of an
-order as it is, because Enter puts the first one on the list. The program in the browser and this server compare it
-with the same function, `openrunic_client::options::closeness`.
+**The catalogue is a fixed list of sixteen in the code,** the same for every practice, with what is true everywhere:
+the name, the kind, the specimen and the problems that an order is likely for. Its codes are from a list of our own,
+`openrunic_fhir::system::ORDER_CATALOGUE`. A practice that wants its own needs a table for it, and until there is one
+nothing else can be ordered here. What somebody types has to stand in the name, the code, the kind or the other words
+of an order as it is, because Enter puts the first one on the list. The program in the browser and this server compare
+it with the same function, `openrunic_client::options::closeness`.
+
+**Who carries out an order is typed by whoever writes it,** and may be left out. If the catalogue named somebody, that
+name would stand in the record of a patient as if the blood had been sent there. What was typed for one order is taken
+over for the next one of the same kind on the list. On an order that is recorded already it can be changed and not
+emptied, because the API leaves alone what nobody mentions, and the page says so.
 
 ## Tests
 

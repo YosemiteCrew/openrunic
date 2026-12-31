@@ -53,6 +53,19 @@ pub async fn add(visitor: &mut Visitor, name: &str) {
     visitor.press(Role::Option.named(&option.unwrap())).await;
 }
 
+/// The field that says where an order on the list goes: that of "Order 1: Ferritin".
+fn destination(order: &str) -> Named<'_> {
+    Role::TextBox
+        .named("Destination")
+        .within(Role::Region, order)
+}
+
+/// Where the first order goes, as it stands there before it is signed.
+fn reviewed(visitor: &Visitor) -> String {
+    let table = Role::Table.named("Orders drafted for Tess Patientsson");
+    visitor.find(table).rows()[0][5].clone()
+}
+
 /// The names of what is on the list.
 fn drafted(visitor: &Visitor) -> Vec<String> {
     let lists = visitor.all(Role::List);
@@ -144,8 +157,14 @@ async fn a_favourite_is_on_the_list_with_one_press_and_has_its_diagnosis() {
     let practice = practice().await;
     let visitor = practice.composer(&[ECG]).await;
     assert_eq!(drafted(&visitor), ["ECG, 12-lead PRC-ECG"]);
-    visitor.sees("Cedar Clinic, in-house");
     visitor.sees("No specimen is collected for procedure.");
+    // Who does it is not for the catalogue to say. The field is for whoever knows.
+    let field = visitor.find(Role::TextBox.named("Destination"));
+    assert_eq!(field.value(), "");
+    assert_eq!(
+        field.description(),
+        "Optional. Who carries it out, such as a laboratory."
+    );
     assert_eq!(
         visitor.find(Role::Combobox.named("Priority")).chosen(),
         "Routine"
@@ -175,7 +194,7 @@ async fn the_catalogue_is_searched_by_the_words_that_people_use() {
     visitor.press(button("Search")).await;
     assert_eq!(
         found(&visitor),
-        ["Ferritin LAB-FERRITIN Cedar Reference Lab Next working day On the problem list",]
+        ["Ferritin LAB-FERRITIN On the problem list"]
     );
     visitor.press(Role::Option.named(&found(&visitor)[0])).await;
     assert_eq!(drafted(&visitor), ["Ferritin LAB-FERRITIN"]);
@@ -337,7 +356,7 @@ async fn an_order_without_a_specimen_and_a_destination_says_so() {
 }
 
 #[tokio::test]
-async fn urgency_specimen_and_diagnosis_are_recorded_as_they_were_chosen() {
+async fn what_is_decided_about_an_order_is_recorded_like_that() {
     let practice = practice().await;
     let mut visitor = practice.composer(&[]).await;
     add(&mut visitor, "Ferritin").await;
@@ -348,7 +367,11 @@ async fn urgency_specimen_and_diagnosis_are_recorded_as_they_were_chosen() {
     visitor.choose("Priority", "Stat");
     visitor.choose("Specimen", "Blood, EDTA");
     visitor.choose("Diagnosis this order justifies", "Hypothyroidism (E03.9)");
-    // Whatever is pressed next, the choices stay.
+    visitor.fill("Destination", " Testville Reference Lab ");
+    // Whatever is pressed next, the choices stay. Enter in the field records nothing.
+    visitor.press_enter("Destination").await;
+    let recorded = practice.ordered(practice.tess, "LAB-FERRITIN").await;
+    assert!(recorded.is_empty());
     visitor.press(button("Review and sign")).await;
     let rows = visitor
         .find(Role::Table.named("Orders drafted for Tess Patientsson"))
@@ -361,7 +384,7 @@ async fn urgency_specimen_and_diagnosis_are_recorded_as_they_were_chosen() {
             "Stat",
             "Blood, EDTA",
             "E03.9",
-            "Cedar Reference Lab"
+            "Testville Reference Lab"
         ]
     );
     visitor.press(PEND).await;
@@ -377,8 +400,140 @@ async fn urgency_specimen_and_diagnosis_are_recorded_as_they_were_chosen() {
     assert_eq!(order.reason_codes, ["E03.9"]);
     assert_eq!(
         order.performing_lab_name.as_deref(),
-        Some("Cedar Reference Lab")
+        Some("Testville Reference Lab")
     );
+}
+
+#[tokio::test]
+async fn nobody_is_said_to_do_an_order_before_somebody_has_typed_who() {
+    let practice = practice().await;
+    let mut visitor = practice.composer(&[ECG]).await;
+    // Spaces are no name.
+    visitor.fill("Destination", "  ");
+    visitor.press(button("Review and sign")).await;
+    assert_eq!(reviewed(&visitor), "Not recorded");
+    visitor.press(PEND).await;
+    let order = practice.ordered(practice.tess, "PRC-ECG").await.remove(0);
+    assert_eq!(order.performing_lab_name, None);
+    // Another program is told nothing about it either. It is told whose code it is.
+    let outside = openrunic_fhir::service_request(&order);
+    assert_eq!(outside.get("performer"), None);
+    let coding = json!([{
+        "system": "https://openrunic.org/fhir/CodeSystem/order-catalogue", "code": "PRC-ECG",
+    }]);
+    assert_eq!(outside["code"]["coding"], coding);
+}
+
+#[tokio::test]
+async fn a_destination_is_taken_over_for_the_next_order_of_the_same_kind() {
+    let practice = practice().await;
+    let mut visitor = practice.composer(&[]).await;
+    let goes_to = |visitor: &Visitor, order: &str| visitor.find(destination(order)).value();
+    add(&mut visitor, "Ferritin").await;
+    add(&mut visitor, "Thyroid panel").await;
+    visitor.fill(destination("Order 1: Ferritin"), "Testville Reference Lab");
+    // Nobody has said yet who does the procedures.
+    visitor.press(button(ECG)).await;
+    assert_eq!(goes_to(&visitor, "Order 3: ECG, 12-lead"), "");
+    // An empty field is no answer, so the thyroid panel does not count.
+    visitor.press(button("HbA1c")).await;
+    assert_eq!(goes_to(&visitor, "Order 2: Thyroid panel"), "");
+    assert_eq!(
+        goes_to(&visitor, "Order 4: HbA1c"),
+        "Testville Reference Lab"
+    );
+    // What was said last counts, and only for what comes after it.
+    visitor.fill(destination("Order 4: HbA1c"), "Exampleton Hospital");
+    visitor.press(button("Lipid panel")).await;
+    assert_eq!(
+        goes_to(&visitor, "Order 5: Lipid panel"),
+        "Exampleton Hospital"
+    );
+    assert_eq!(
+        goes_to(&visitor, "Order 1: Ferritin"),
+        "Testville Reference Lab"
+    );
+}
+
+#[tokio::test]
+async fn a_destination_on_record_can_be_changed_and_not_emptied() {
+    let practice = practice().await;
+    let kept = "The destination of Ferritin is on record. It can be changed, but not emptied.";
+    // It is from the time when the catalogue named a laboratory by itself, and called itself something else.
+    let (pended, mut visitor) = practice
+        .opened(json!({
+            "performingLabName": "Cedar Reference Lab", "codeSystem": "http://example.invalid/fs/demo-orders",
+        }))
+        .await;
+    visitor.press(button("Back to building")).await;
+    let field = visitor.find(Role::TextBox.named("Destination"));
+    assert_eq!(field.value(), "Cedar Reference Lab");
+    // The API leaves alone what nobody mentions. So the page may not say that there is none.
+    visitor.fill("Destination", "");
+    visitor.press(PEND).await;
+    assert_eq!(visitor.status(), 422);
+    let field = visitor.find(Role::TextBox.named("Destination"));
+    assert_eq!(field.mistake().as_deref(), Some(kept));
+    visitor.press(SIGN).await;
+    visitor.press(button("Sign and mark as sent")).await;
+    assert_eq!(visitor.status(), 422);
+    visitor.find(Role::Alert).says(kept);
+    let there = practice.ferritin().await;
+    assert_eq!(
+        (there.status, there.performing_lab_name.as_deref()),
+        (Status::Pended, Some("Cedar Reference Lab"))
+    );
+    visitor.press(button("Back to building")).await;
+    visitor.fill("Destination", "Testville Reference Lab");
+    visitor.press(SIGN).await;
+    visitor.press(button("Sign and mark as sent")).await;
+    visitor.sees("Marked as sent to Testville Reference Lab.");
+    let there = practice.ferritin().await;
+    assert_eq!(
+        (there.status, there.performing_lab_name.as_deref()),
+        (Status::Transmitted, Some("Testville Reference Lab"))
+    );
+    let changed = practice.api.took("PATCH", &path::order(pended)).json();
+    assert_eq!(
+        changed,
+        json!({ "performingLabName": "Testville Reference Lab" })
+    );
+}
+
+#[tokio::test]
+async fn a_blank_destination_on_record_is_none() {
+    let practice = practice().await;
+    // The API takes it like that from another program.
+    let (_, mut visitor) = practice.opened(json!({ "performingLabName": " " })).await;
+    assert_eq!(reviewed(&visitor), "Not recorded");
+    visitor.press(SIGN).await;
+    visitor.press(button("Sign and mark as sent")).await;
+    visitor.sees("Marked as sent, with no destination recorded.");
+}
+
+#[tokio::test]
+async fn a_destination_that_nobody_could_record_is_said_at_the_field() {
+    let practice = practice().await;
+    let mut visitor = practice.composer(&[ECG]).await;
+    add(&mut visitor, "Ferritin").await;
+    visitor.fill(destination("Order 2: Ferritin"), &"é".repeat(257));
+    visitor.press(PEND).await;
+    assert_eq!(visitor.status(), 422);
+    // The one before it is recorded and has left the list.
+    visitor.sees("Done: ECG, 12-lead. The rest is still in the draft.");
+    let field = visitor.find(destination("Order 1: Ferritin"));
+    assert_eq!(
+        field.mistake().as_deref(),
+        Some("The destination of Ferritin is too long. There is room for 256 characters.")
+    );
+    let ferritin = practice.ordered(practice.tess, "LAB-FERRITIN").await;
+    assert!(ferritin.is_empty());
+    let longest = "é".repeat(256);
+    visitor.fill("Destination", &longest);
+    visitor.press(PEND).await;
+    visitor.sees("1 order pended");
+    let there = practice.ferritin().await;
+    assert_eq!(there.performing_lab_name, Some(longest));
 }
 
 /// What can be chosen as the reason of the only order on the list.
@@ -490,12 +645,13 @@ async fn signing_is_asked_about_and_sends_the_orders() {
     let practice = practice().await;
     let mut visitor = practice.composer(&[ECG]).await;
     add(&mut visitor, "Ferritin").await;
+    visitor.fill(destination("Order 2: Ferritin"), "Testville Reference Lab");
     visitor.press(button("Sign 2 orders")).await;
     let question = visitor.find(Role::Dialog.named("Sign these orders"));
     question.says("Signing marks 2 orders for Tess Patientsson as sent.");
     // "2 orders" is nothing that somebody could check.
-    question.says("ECG, 12-lead, routine, to Cedar Clinic, in-house");
-    question.says("Ferritin, routine, to Cedar Reference Lab");
+    question.says("ECG, 12-lead, routine, no destination recorded");
+    question.says("Ferritin, routine, to Testville Reference Lab");
     assert!(practice.ordered(practice.tess, "PRC-ECG").await.is_empty());
     visitor.press(button("Sign and mark as sent")).await;
     assert_eq!(
@@ -503,7 +659,11 @@ async fn signing_is_asked_about_and_sends_the_orders() {
         format!("/orders/new?patient={}", practice.tess)
     );
     visitor.sees("2 orders signed");
-    visitor.sees("Marked as sent to Cedar Clinic, in-house and Cedar Reference Lab. openrunic does not send orders itself");
+    // The laboratory did not get both of them.
+    visitor.sees(
+        "Marked as sent to Testville Reference Lab. No destination is recorded for ECG, 12-lead. openrunic does not \
+         send orders itself",
+    );
     visitor.sees("Nothing drafted yet");
     let mut numbers = Vec::new();
     for code in ["PRC-ECG", "LAB-FERRITIN"] {
@@ -519,6 +679,26 @@ async fn signing_is_asked_about_and_sends_the_orders() {
         "{numbers:?}"
     );
     assert_ne!(numbers[0], numbers[1]);
+}
+
+#[tokio::test]
+async fn after_signing_every_destination_is_named_once() {
+    let practice = practice().await;
+    let mut visitor = practice.composer(&[ECG]).await;
+    visitor.fill("Destination", "Our own nurse");
+    add(&mut visitor, "Ferritin").await;
+    visitor.fill(destination("Order 2: Ferritin"), "Testville Reference Lab");
+    add(&mut visitor, "Thyroid ultrasound").await;
+    visitor.fill(
+        destination("Order 3: Thyroid ultrasound"),
+        "Testville Reference Lab",
+    );
+    visitor.press(SIGN).await;
+    visitor.press(button("Sign and mark as sent")).await;
+    visitor.sees("3 orders signed");
+    visitor.sees(
+        "Marked as sent to Our own nurse and Testville Reference Lab. openrunic does not send orders itself",
+    );
 }
 
 #[tokio::test]
@@ -596,9 +776,31 @@ fn signed(number: Uuid) -> Value {
         "stage": "review", "step": "confirm",
         "lines.0.number": number, "lines.0.code": "PRC-ECG", "lines.0.system": "http://openrunic.dev/codes",
         "lines.0.name": ECG, "lines.0.category": "PROCEDURE", "lines.0.destination": "Cedar Clinic, in-house",
-        "lines.0.turnaround": "Same visit", "lines.0.priority": "ROUTINE", "lines.0.specimen": "",
-        "lines.0.diagnosis": "I10", "lines.0.cleared": "false",
+        "lines.0.priority": "ROUTINE", "lines.0.specimen": "", "lines.0.diagnosis": "I10",
+        "lines.0.cleared": "false",
     })
+}
+
+#[tokio::test]
+async fn a_list_from_before_the_destination_was_typed_still_opens() {
+    let practice = practice().await;
+    let there = format!("/orders/new?patient={}", practice.tess);
+    let mut visitor = practice.clinician(&there).await;
+    // It was on a screen, or kept for whoever had to sign in again, and says how soon the result comes.
+    let mut form = signed(Uuid::now_v7());
+    form["lines.0.system"] = json!("http://example.invalid/fs/demo-orders");
+    form["lines.0.turnaround"] = json!("Same visit");
+    form["step"] = json!("build");
+    let page = types(&mut visitor, &there, &form).await;
+    assert_eq!(page.status(), 200);
+    let page = String::from_utf8(page.into_body()).unwrap();
+    // Nobody has typed that name, and now somebody can take it away.
+    assert!(page.contains(r#"value="Cedar Clinic, in-house""#));
+    assert!(!page.contains("Same visit"));
+    form["step"] = json!("pend");
+    assert_eq!(types(&mut visitor, &there, &form).await.status(), 303);
+    let order = practice.ordered(practice.tess, "PRC-ECG").await.remove(0);
+    assert_eq!(order.status, Status::Pended);
 }
 
 #[tokio::test]

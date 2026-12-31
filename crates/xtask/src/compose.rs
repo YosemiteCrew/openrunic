@@ -4,16 +4,20 @@
 //! scanner that looks at everything else has no rules for it. So they are written out here, each with
 //! how much it matters and why.
 //!
-//! It is given the file as JSON, which CI makes with a YAML reader. Reading YAML by hand is how a
-//! check begins to pass files it never understood, and for the same reason a setting that is written
-//! in a way this cannot read is refused and not passed over.
+//! `yq` turns the file into JSON first. Reading YAML by hand is how a check begins to pass files it
+//! never understood, and for the same reason a setting that is written in a way this cannot read is
+//! refused and not passed over.
 
-use crate::Failure;
+use crate::{Failure, each};
+use openrunic_ci::program;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::ops::RangeInclusive;
 use std::path::Path;
-use std::{fs, io};
+use std::process::Command;
+
+/// The Compose files, in any folder: what has a name that Compose looks for, and what begins like one.
+const TRACKED: [&str; 2] = [":(glob)**/docker-compose*.y*ml", ":(glob)**/compose*.y*ml"];
 
 /// How much a finding matters.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -440,9 +444,22 @@ fn is_placeholder(value: &str) -> bool {
     PLACEHOLDERS.contains(&value.as_str()) || (is_to_fill_in && !value.contains(['\n', '\r']))
 }
 
-/// The task. It is given files, or `-` for its standard input, and `--fail-on` with the severity from
-/// which a finding counts. `--json` prints for a program.
-pub fn run(_root: &Path, arguments: &[String]) -> Result<(), Failure> {
+/// A Compose file as JSON.
+///
+/// A service can take over settings from elsewhere in the file, with `<<`, and have some of its own.
+/// Then its own count, wherever they stand. Compose reads it like that, and `yq` only when it is told
+/// to.
+fn read(file: &Path) -> Result<Value, String> {
+    let mut yq = Command::new("yq");
+    yq.args(["-o=json", "--yaml-fix-merge-anchor-to-spec", "."]);
+    let document = program::feed(yq.arg(file), &[])?;
+    serde_json::from_slice(&document).map_err(|error| error.to_string())
+}
+
+/// The task. It is given files, or `--tracked` for every one that Git tracks, and `--fail-on` with the
+/// severity from which a finding counts. `--json` prints for a program.
+pub fn run(root: &Path, arguments: &[String]) -> Result<(), Failure> {
+    let could_not_run = |why: String| Err(Failure::CouldNotRun(why));
     let mut is_json = false;
     let mut gate = Some("medium");
     let mut files = Vec::new();
@@ -451,38 +468,36 @@ pub fn run(_root: &Path, arguments: &[String]) -> Result<(), Failure> {
         match argument {
             "--json" => is_json = true,
             "--fail-on" => gate = rest.next(),
-            option if option.starts_with("--") => {}
-            file => files.push(file),
+            "--tracked" => files.extend(each::fitting(root, &TRACKED)?),
+            option if option.starts_with('-') => {
+                return could_not_run(format!("there is no option {option}."));
+            }
+            file => files.push(file.to_owned()),
         }
     }
     let named = |(name, _): &&(&str, Severity)| Some(*name) == gate;
     let Some((gate, severity)) = SEVERITIES.iter().find(named) else {
         let known = SEVERITIES.map(|(name, _)| name).join(", ");
-        return Err(Failure::CouldNotRun(format!(
-            "--fail-on must be one of {known}"
-        )));
+        return could_not_run(format!("--fail-on must be one of {known}"));
     };
     if files.is_empty() {
-        let why = "pass a Compose JSON file, or - for stdin";
-        return Err(Failure::CouldNotRun(why.to_owned()));
+        let why =
+            "there is no Compose file to look at. Name one, or --tracked for all that Git tracks.";
+        return could_not_run(why.to_owned());
     }
-    let mut findings = Vec::new();
-    for file in files {
-        let (label, text) = if file == "-" {
-            ("docker-compose.yml", io::read_to_string(io::stdin()))
-        } else {
-            (file, fs::read_to_string(file))
-        };
-        let refused = |why: String| Failure::CouldNotRun(format!("{label}: {why}"));
-        let text = text.map_err(|error| refused(error.to_string()))?;
-        let document = serde_json::from_str(&text).map_err(|error| refused(error.to_string()))?;
-        findings.extend(check(&document, label).map_err(refused)?);
+    let (mut findings, mut unread) = (Vec::new(), Vec::new());
+    for file in &files {
+        if !is_json {
+            println!("{file}");
+        }
+        match read(&root.join(file)).and_then(|document| check(&document, file)) {
+            Ok(found) => findings.extend(found),
+            Err(why) => unread.push(format!("{file}: {why}")),
+        }
     }
     if is_json {
         println!("{:#}", json!({ "findings": findings, "failOn": gate }));
-    } else if findings.is_empty() {
-        println!("compose: clean - no misconfiguration found.");
-    } else {
+    } else if !findings.is_empty() {
         println!("compose: {} finding(s), gating at {gate}\n", findings.len());
         for Finding {
             rule,
@@ -496,6 +511,11 @@ pub fn run(_root: &Path, arguments: &[String]) -> Result<(), Failure> {
             let severity = severity.as_str().unwrap_or_default();
             println!("  {file}  services.{service}  [{severity}] {rule}\n    {message}\n");
         }
+    } else if unread.is_empty() {
+        println!("compose: clean - no misconfiguration found.");
+    }
+    if !unread.is_empty() {
+        return could_not_run(unread.join("\n"));
     }
     match findings
         .iter()

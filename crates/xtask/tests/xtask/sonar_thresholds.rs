@@ -296,17 +296,20 @@ mod running {
     use crate::stand_in::{path_with, stand_in};
     use crate::support::{Ran, xtask};
 
-    /// Asks about the commit `new` of the pull request 53, or of the main branch, while this coverage is
-    /// published for it.
+    /// Asks about the commit `new` of the pull request 53, or of the main branch. There is one project
+    /// with this coverage, and another one that always meets the bar.
     fn measured(coverage: &str, arguments: &[&str]) -> Ran {
         let script = r#"
-            case $(cat) in
-              *'/project_pull_requests/list?project=made-up_Web"'*)
+            asked=$(cat)
+            case $asked in
+              *'/project_pull_requests/list?project=made-up_Web"'* | \
+              *'/project_pull_requests/list?project=made-up_Api"'*)
                 echo '{"pullRequests":[{"key":"53","commit":{"sha":"new"}}]}' ;;
               *'/project_branches/list?project=made-up_Web"'*)
                 echo '{"branches":[{"isMain":true,"commit":{"sha":"new"}}]}' ;;
               *'&pullRequest=53"'*)
-                echo '{"component":{"measures":[{"metric":"coverage","value":"COVERAGE"},
+                case $asked in *made-up_Web*) coverage=COVERAGE ;; *) coverage=100.0 ;; esac
+                echo '{"component":{"measures":[{"metric":"coverage","value":"'$coverage'"},
                   {"metric":"duplicated_lines_density","value":"0.0"},
                   {"metric":"violations","value":"0"}]}}' ;;
               *'/measures/component'*) echo '{"component":{}}' ;;
@@ -318,35 +321,49 @@ mod running {
         xtask(curl.path(), &arguments, &[("PATH", &path_with(&curl))])
     }
 
+    fn figures(project: &str, coverage: &str) -> String {
+        format!(
+            "sonar-thresholds: {project}\n  analysed:    new, pull request 53\n  \
+             coverage:    {coverage}%  (floor 95%)\n  duplication: 0.0%  (ceiling 0%)\n  \
+             issues:      0  (ceiling 0)\n  \
+             dashboard:   https://sonarcloud.io/dashboard?id={project}&pullRequest=53\n"
+        )
+    }
+
+    fn finished(code: i32, out: String, err: &str) -> Ran {
+        Ran {
+            code: Some(code),
+            out,
+            err: err.to_owned(),
+        }
+    }
+
     #[test]
-    fn a_project_that_meets_the_bar_passes_and_the_numbers_are_shown() {
-        let figures = "sonar-thresholds: made-up_Web\n  analysed:    new, pull request 53\n  \
-                       coverage:    96.4%  (floor 95%)\n  duplication: 0.0%  (ceiling 0%)\n  \
-                       issues:      0  (ceiling 0)\n  \
-                       dashboard:   https://sonarcloud.io/dashboard?id=made-up_Web&pullRequest=53\n";
-        let ran = measured("96.4", &["made-up_Web", "new", "53"]);
-        assert_eq!(
-            ran,
-            Ran {
-                code: Some(0),
-                out: format!("{figures}sonar-thresholds: the bar is met.\n"),
-                err: String::new(),
-            }
+    fn projects_that_meet_the_bar_pass_and_the_numbers_are_shown() {
+        let both = ["new", "53", "made-up_Api", "made-up_Web"];
+        let shown = figures("made-up_Api", "100.0") + &figures("made-up_Web", "96.4");
+        let met = shown + "sonar-thresholds: the bar is met.\n";
+        assert_eq!(measured("96.4", &both), finished(0, met, ""));
+    }
+
+    const LOW: &str = "sonar-thresholds: made-up_Web: coverage 94.4% is below the 95% floor\n";
+
+    /// Whichever comes first, one push shows everything there is to put right.
+    #[test]
+    fn every_project_is_looked_at_before_it_fails() {
+        let (api, web) = (
+            figures("made-up_Api", "100.0"),
+            figures("made-up_Web", "94.4"),
         );
-        let ran = measured("94.4", &["made-up_Web", "new", "53"]);
-        assert_eq!(
-            ran,
-            Ran {
-                code: Some(1),
-                out: figures.replace("96.4%", "94.4%"),
-                err: "sonar-thresholds: coverage 94.4% is below the 95% floor\n".into(),
-            }
-        );
+        let ran = measured("94.4", &["new", "53", "made-up_Web", "made-up_Api"]);
+        assert_eq!(ran, finished(1, format!("{web}{api}"), LOW));
+        let ran = measured("94.4", &["new", "53", "made-up_Api", "made-up_Web"]);
+        assert_eq!(ran, finished(1, format!("{api}{web}"), LOW));
     }
 
     #[test]
     fn a_main_branch_without_measures_fails_once_for_each() {
-        let ran = measured("96.4", &["made-up_Web", "new"]);
+        let ran = measured("96.4", &["new", "", "made-up_Web"]);
         assert_eq!(ran.code, Some(1));
         let shown = "  analysed:    new, the main branch\n  coverage:    (none)%";
         assert!(ran.out.contains(shown), "{}", ran.out);
@@ -356,36 +373,36 @@ mod running {
         assert!(
             lines
                 .iter()
-                .all(|line| line.starts_with("sonar-thresholds: "))
+                .all(|line| line.starts_with("sonar-thresholds: made-up_Web: "))
         );
     }
 
     #[test]
     fn a_project_that_could_not_be_measured_is_told_from_one_that_misses_the_bar() {
-        for (arguments, why) in [
-            (
-                &["another", "new"][..],
-                "https://sonarcloud.io/api/project_branches/list?project=another returned HTTP 404: \
-                 No such project",
-            ),
-            (
-                &["made-up_Web"],
-                "it needs a project, a commit and, if there is one, the number of its pull request.",
-            ),
-            (
-                &["made-up_Web", "new", "53", "54"],
-                "it needs a project, a commit and, if there is one, the number of its pull request.",
-            ),
+        let could_not_run = "sonar-thresholds could not run: ";
+        let gone = "https://sonarcloud.io/api/project_pull_requests/list?project=another returned \
+                    HTTP 404: No such project\n";
+        // The others are still looked at, and what they miss is still said.
+        let ran = measured(
+            "94.4",
+            &["new", "53", "made-up_Web", "another", "made-up_Api"],
+        );
+        let shown = figures("made-up_Web", "94.4") + &figures("made-up_Api", "100.0");
+        let why = format!("{could_not_run}{gone}{LOW}");
+        assert_eq!(ran, finished(2, shown, &why));
+
+        let needed = "it needs a commit, the number of its pull request or nothing in quotes, and \
+                      the projects.\n";
+        for arguments in [
+            &[][..],
+            &["new"],
+            &["new", "53"],
+            &["new", ""],
+            &["", "53", "made-up_Web"],
         ] {
             let ran = measured("96.4", arguments);
-            assert_eq!(
-                ran,
-                Ran {
-                    code: Some(2),
-                    out: String::new(),
-                    err: format!("sonar-thresholds could not run: {why}\n"),
-                }
-            );
+            let why = format!("{could_not_run}{needed}");
+            assert_eq!(ran, finished(2, String::new(), &why), "{arguments:?}");
         }
     }
 }

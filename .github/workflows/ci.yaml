@@ -161,19 +161,23 @@ jobs:
         with:
           programs: actionlint shellcheck hadolint
 
+      - name: Install xtask
+        uses: ./.github/actions/xtask
+
       # What may be merged and who may publish is written down in workflows. actionlint checks every
       # expression in them, every job that another one waits for, and the shell in between.
       - name: Workflows
         run: actionlint
 
-      # The lists come from Git, so a file that is not committed is not judged.
       - name: Shell scripts
         if: ${{ !cancelled() }}
-        run: git ls-files -z '*.sh' crates/xtask/hooks | xargs -0 -r shellcheck
+        run: xtask each '*.sh' crates/xtask/hooks -- shellcheck
 
+      # What stays out of an image can be in a file beside its Dockerfile, with a name that begins in the
+      # same way.
       - name: Dockerfiles
         if: ${{ !cancelled() }}
-        run: git ls-files -z '*Dockerfile' '*Dockerfile.*' | xargs -0 -r hadolint
+        run: xtask each '*Dockerfile' '*Dockerfile.*' ':!*.dockerignore' -- hadolint
 
   test:
     name: Tests and coverage
@@ -319,21 +323,16 @@ jobs:
       - name: Those that were merged are unchanged
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
-        run: xtask migrations ${BASE:+"$BASE"}
+        run: xtask migrations "$BASE"
 
-      # This does not fail, because a migration that takes something away is sometimes right. What must not
-      # happen is that nobody sees it. So one that this change adds is marked on its lines, where the
-      # reviewer is. Those that were merged are in the log: marked in every pull request, they would soon
-      # be what nobody looks at.
+      # This does not fail for what it finds, because a migration that takes something away is sometimes
+      # right. What must not happen is that nobody sees it. So one that this change adds is marked on its
+      # lines, where the reviewer is, and those that were merged are in the log.
       - name: Those that take something away are pointed out
         if: ${{ !cancelled() }}
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
-        run: |
-          cargo run --quiet --locked --package openrunic-ops -- lint-migrations --annotate > "$RUNNER_TEMP/said"
-          git diff --name-only --diff-filter=A "${BASE:-origin/dev}...HEAD" > "$RUNNER_TEMP/added"
-          awk -F '[=,]' 'FILENAME == ARGV[1] { added[$0]; next } !/^::/ || $2 in added' \
-            "$RUNNER_TEMP/added" "$RUNNER_TEMP/said"
+        run: xtask migration-notes "$BASE"
 
   # A whole working day of a practice, against the real API and a database, and the portal of its patients.
   # It shows as well what only a browser knows, such as whether a page is wider than the telephone it is on.
@@ -676,12 +675,8 @@ jobs:
           COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
           PULL_REQUEST: ${{ github.event.pull_request.number }}
         run: |
-          failed=0
-          for project in Api Web Portal; do
-            xtask sonar-thresholds "yosemitecrew_openrunic_$project" "$COMMIT" \
-              ${PULL_REQUEST:+"$PULL_REQUEST"} || failed=1
-          done
-          exit "$failed"
+          xtask sonar-thresholds "$COMMIT" "$PULL_REQUEST" \
+            yosemitecrew_openrunic_Api yosemitecrew_openrunic_Web yosemitecrew_openrunic_Portal
 
   # The one check of this workflow that the rules of `dev` and `main` ask for. What else they ask for is
   # in the rules, and not repeated here, where nothing would notice a change.

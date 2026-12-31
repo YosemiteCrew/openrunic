@@ -1,4 +1,4 @@
-//! `sonar-thresholds`: a project that was just analysed has to meet the bar this repository sets.
+//! `sonar-thresholds`: every project that was just analysed has to meet the bar this repository sets.
 //!
 //! The scan waits for a quality gate, and the only gate the plan of this organisation offers asks for
 //! less: 80% coverage and 3% duplication on new code, and nothing about issues. It judges a change by
@@ -202,32 +202,62 @@ pub fn get_json(
     Err(format!("{address} returned HTTP {status}: {why}"))
 }
 
-/// The task. It is told the key of a project, a commit and, if that belongs to one, the number of its
-/// pull request.
+/// The task. It is told a commit, the number of the pull request that ends with it, which is empty when
+/// there is none, and the keys of the projects. It looks at every one of them before it fails.
 pub fn run(_root: &Path, arguments: &[String]) -> Result<(), Failure> {
-    let (project, commit, pull_request) = match arguments {
-        [project, commit] => (project, commit, None),
-        [project, commit, number] => (project, commit, Some(number)),
+    let (commit, number, projects) = match arguments {
+        [commit, number, projects @ ..] if !commit.is_empty() && !projects.is_empty() => {
+            (commit, number, projects)
+        }
         _ => {
             return Err(Failure::CouldNotRun(
-                "it needs a project, a commit and, if there is one, the number of its pull request."
+                "it needs a commit, the number of its pull request or nothing in quotes, and the \
+                 projects."
                     .to_owned(),
             ));
         }
     };
-    let analysis = Analysis {
-        project: project.clone(),
-        commit: commit.clone(),
-        pull_request: pull_request.cloned(),
-    };
     let ask = |address: &str| curl::get(address, &[], LIMIT);
     let get = |address: &str| get_json(address, PAUSE, ask);
-    let measures = published(&analysis, get, curl::patience(INTERVAL, DEADLINE))
-        .map_err(Failure::CouldNotRun)?;
+    let (mut missed, mut unmeasured) = (Vec::new(), Vec::new());
+    for project in projects {
+        let analysis = Analysis {
+            project: project.clone(),
+            commit: commit.clone(),
+            pull_request: Some(number.clone()).filter(|number| !number.is_empty()),
+        };
+        match published(&analysis, get, curl::patience(INTERVAL, DEADLINE)) {
+            Ok(measures) => {
+                show(&analysis, &measures);
+                let breaches = breaches(&measures).into_iter();
+                missed.extend(breaches.map(|why| format!("sonar-thresholds: {project}: {why}")));
+            }
+            Err(why) => unmeasured.push(why),
+        }
+    }
+    if !unmeasured.is_empty() {
+        unmeasured.append(&mut missed);
+        return Err(Failure::CouldNotRun(unmeasured.join("\n")));
+    }
+    if !missed.is_empty() {
+        return Err(Failure::Found(missed.join("\n")));
+    }
+    println!("sonar-thresholds: the bar is met.");
+    Ok(())
+}
 
+/// Prints the measures of a project beside the bar.
+fn show(analysis: &Analysis, measures: &BTreeMap<String, String>) {
+    let Analysis {
+        project,
+        commit,
+        pull_request,
+    } = analysis;
     let shown = |metric: &str| measures.get(metric).map_or("(none)", String::as_str);
     let [coverage, duplication, issues] = METRICS.map(shown);
-    let of_pull_request = pull_request.map(|number| format!("&pullRequest={number}"));
+    let of_pull_request = pull_request
+        .as_ref()
+        .map(|number| format!("&pullRequest={number}"));
     println!("sonar-thresholds: {project}");
     println!("  analysed:    {commit}, {}", analysis.place());
     println!("  coverage:    {coverage}%  (floor {COVERAGE}%)");
@@ -237,13 +267,4 @@ pub fn run(_root: &Path, arguments: &[String]) -> Result<(), Failure> {
         "  dashboard:   {SERVER}/dashboard?id={project}{}",
         of_pull_request.unwrap_or_default()
     );
-    let breaches = breaches(&measures);
-    if breaches.is_empty() {
-        println!("sonar-thresholds: the bar is met.");
-        return Ok(());
-    }
-    Err(Failure::Found(format!(
-        "sonar-thresholds: {}",
-        breaches.join("\nsonar-thresholds: ")
-    )))
 }

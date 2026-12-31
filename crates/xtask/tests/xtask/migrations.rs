@@ -160,6 +160,20 @@ fn a_migration_that_nothing_applies_is_found() {
     assert_eq!(check(&comment), ran);
 }
 
+/// A workflow has no commit to name when a branch is new, and then its argument is empty.
+#[test]
+fn an_empty_argument_names_no_commit() {
+    let made = merged(NEW);
+    let place = ["update-ref", "refs/remotes/origin/dev", "merged"];
+    git(made.path(), &place).unwrap();
+    assert_eq!(xtask(made.path(), &["migrations", ""], &[]), passed(2, 0));
+    remove(&made, &format!("{NEW}/2_more"));
+    assert_eq!(
+        xtask(made.path(), &["migrations", ""], &[]),
+        refused("  2_more is not there any more\n")
+    );
+}
+
 /// Every one of these could be taken for a branch that changed no migration.
 #[test]
 fn a_comparison_that_compares_nothing_is_not_a_pass() {
@@ -174,8 +188,12 @@ fn a_comparison_that_compares_nothing_is_not_a_pass() {
     // There is no `origin/dev` here, and a branch called that in a clone is what it takes when it is
     // not told anything else.
     assert!(could_not_run(&made, &[]).contains("origin/dev"));
+    assert!(could_not_run(&made, &[""]).contains("origin/dev"));
     assert!(could_not_run(&made, &["nowhere"]).contains("nowhere"));
-    assert!(could_not_run(&made, &["merged", "dev"]).starts_with("name one commit"));
+    // The last one has Git compare this branch with itself.
+    for arguments in [&["merged", "dev"][..], &["", ""], &["--octopus"]] {
+        assert!(could_not_run(&made, arguments).starts_with("name one commit"));
+    }
 
     let elsewhere = merged("db/migrations");
     assert_eq!(

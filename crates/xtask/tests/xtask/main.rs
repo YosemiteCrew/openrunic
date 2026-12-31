@@ -23,6 +23,9 @@ mod css;
 #[cfg(test)]
 mod curl;
 #[cfg(test)]
+#[cfg(unix)]
+mod each;
+#[cfg(test)]
 mod empty_files;
 #[cfg(test)]
 mod exceptions;
@@ -41,6 +44,12 @@ mod gallery;
 mod hooks;
 #[cfg(test)]
 mod images;
+#[cfg(test)]
+#[cfg(unix)]
+mod infrastructure;
+#[cfg(test)]
+#[cfg(unix)]
+mod migration_notes;
 #[cfg(test)]
 mod migrations;
 #[cfg(test)]

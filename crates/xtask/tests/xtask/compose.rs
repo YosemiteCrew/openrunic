@@ -3,8 +3,6 @@
 use crate::support::{Ran, Repository, xtask};
 use openrunic_xtask::compose::{Finding, Severity, check};
 use serde_json::{Value, json};
-use std::io::Write;
-use std::process::{Command, Stdio};
 
 /// A file with one service that leaves nothing open, with some of its settings changed. A setting
 /// that is changed to `"absent"` is taken away.
@@ -406,9 +404,20 @@ fn a_setting_that_cannot_be_read_is_refused() {
     }
 }
 
-/// The finished program.
+/// The finished program, with a `yq` that hands a file on as it is. JSON is YAML already.
+#[cfg(unix)]
 mod running {
     use super::*;
+    use crate::stand_in::{path_with, path_with_git_alone, stand_in};
+    use std::fs;
+    use std::path::Path;
+
+    /// It has to be asked for what a service says itself to count, whatever it takes over with `<<`.
+    const YQ: &str = r#"
+test "$1 $2 $3" = '-o=json --yaml-fix-merge-anchor-to-spec .' || exit 9
+case "$4" in *refused*) echo 'Error: line 2: a tab' >&2; exit 1 ;; esac
+test -e "$4" || { echo 'Error: no such file' >&2; exit 1; }
+cat "$4""#;
 
     fn made() -> Repository {
         let open = with(&json!({ "privileged": true, "read_only": false }));
@@ -418,6 +427,20 @@ mod running {
             .with("low.json", with(&json!({ "read_only": false })).to_string())
             .with("odd.json", with(&json!({ "ports": "5432" })).to_string())
             .with("broken.json", "services:")
+    }
+
+    fn compose(folder: &Path, arguments: &[&str]) -> Ran {
+        let yq = stand_in("yq", YQ);
+        let arguments = [&["compose"], arguments].concat();
+        xtask(folder, &arguments, &[("PATH", &path_with(&yq))])
+    }
+
+    fn finished(code: i32, out: &str, err: &str) -> Ran {
+        Ran {
+            code: Some(code),
+            out: out.to_owned(),
+            err: err.to_owned(),
+        }
     }
 
     const OPEN: &str = "compose: 2 finding(s), gating at medium
@@ -435,32 +458,30 @@ mod running {
     #[test]
     fn it_stops_for_what_matters_enough_and_shows_the_rest() {
         let made = made();
-        let run = |arguments: &[&str]| {
-            let Ran { code, out, err } =
-                xtask(made.path(), &[&["compose"], arguments].concat(), &[]);
-            (code, out, err)
-        };
-        let clean = "compose: clean - no misconfiguration found.\n";
-        assert_eq!(run(&["clean.json"]), (Some(0), clean.into(), String::new()));
+        let run = |arguments: &[&str]| compose(made.path(), arguments);
+        let clean = "clean.json\ncompose: clean - no misconfiguration found.\n";
+        assert_eq!(run(&["clean.json"]), finished(0, clean, ""));
 
         let why = "compose: 1 finding(s) at medium or above\n";
-        assert_eq!(run(&["open.json"]), (Some(1), OPEN.into(), why.into()));
+        let open = format!("open.json\n{OPEN}");
+        assert_eq!(run(&["open.json"]), finished(1, &open, why));
         let same = run(&["--fail-on", "medium", "clean.json", "open.json"]);
-        assert_eq!(same, (Some(1), OPEN.into(), why.into()));
+        assert_eq!(same, finished(1, &format!("clean.json\n{open}"), why));
 
-        let (code, out, err) = run(&["low.json", "--fail-on", "medium"]);
-        assert_eq!((code, err.as_str()), (Some(0), ""));
-        assert!(out.starts_with("compose: 1 finding(s), gating at medium\n\n  low.json  "));
-        let (code, _, err) = run(&["low.json", "--fail-on", "low"]);
-        assert_eq!(code, Some(1));
-        assert_eq!(err, "compose: 1 finding(s) at low or above\n");
-        assert_eq!(run(&["low.json", "--fail-on", "high"]).0, Some(0));
-        assert_eq!(run(&["open.json", "--fail-on", "critical"]).0, Some(1));
+        let ran = run(&["low.json", "--fail-on", "medium"]);
+        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+        let low = "low.json\ncompose: 1 finding(s), gating at medium\n\n  low.json  ";
+        assert!(ran.out.starts_with(low), "{}", ran.out);
+        let ran = run(&["low.json", "--fail-on", "low"]);
+        assert_eq!(ran.code, Some(1));
+        assert_eq!(ran.err, "compose: 1 finding(s) at low or above\n");
+        assert_eq!(run(&["low.json", "--fail-on", "high"]).code, Some(0));
+        assert_eq!(run(&["open.json", "--fail-on", "critical"]).code, Some(1));
     }
 
     #[test]
     fn a_program_can_read_what_it_found() {
-        let ran = xtask(made().path(), &["compose", "--json", "low.json"], &[]);
+        let ran = compose(made().path(), &["--json", "low.json"]);
         assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
         assert_eq!(
             ran.out,
@@ -472,59 +493,108 @@ mod running {
         );
     }
 
+    /// Three that are open and one that is not. What has another name or was not committed is none.
     #[test]
-    fn it_reads_its_standard_input() {
-        let mut started = Command::new(env!("CARGO_BIN_EXE_xtask"))
-            .args(["compose", "-", "--fail-on", "low"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        let document = with(&json!({ "user": "root" })).to_string();
-        let mut input = started.stdin.take().unwrap();
-        input.write_all(document.as_bytes()).unwrap();
-        drop(input);
-        let ran = started.wait_with_output().unwrap();
-        assert_eq!(ran.status.code(), Some(1));
-        let out = String::from_utf8(ran.stdout).unwrap();
-        assert!(out.contains("  docker-compose.yml  services.app  [high] root-user\n"));
+    fn every_tracked_file_is_looked_at_before_it_fails() {
+        let open = with(&json!({ "user": "root" })).to_string();
+        let made = Repository::new()
+            .with("docker-compose.yml", &open)
+            .with("a b/compose.prod.yaml", &open)
+            .with(
+                "ops/docker-compose.override.yaml",
+                with(&json!({})).to_string(),
+            )
+            .with("ops/clinic/compose.yml", &open)
+            .with("ops/decompose.yml", &open)
+            .with("ops/compose.md", &open)
+            .with("compose/values.yml", &open);
+        fs::write(made.path().join("compose.yaml"), &open).unwrap();
+        let names = "a b/compose.prod.yaml\ndocker-compose.yml\nops/clinic/compose.yml\n\
+                     ops/docker-compose.override.yaml\n";
+        for folder in [made.path(), &made.path().join("ops")] {
+            let ran = compose(folder, &["--tracked", "--fail-on", "medium"]);
+            assert_eq!(ran.code, Some(1), "{ran:?}");
+            assert_eq!(ran.err, "compose: 3 finding(s) at medium or above\n");
+            let expected = format!("{names}compose: 3 finding(s), gating at medium\n\n");
+            assert!(ran.out.starts_with(&expected), "{}", ran.out);
+            for name in [
+                "a b/compose.prod.yaml",
+                "docker-compose.yml",
+                "ops/clinic/compose.yml",
+            ] {
+                let finding = format!("  {name}  services.app  [high] root-user\n");
+                assert!(ran.out.contains(&finding), "{}", ran.out);
+            }
+        }
+    }
+
+    /// One that nobody understood must not hide what is wrong in the others, and the other way round.
+    #[test]
+    fn a_file_it_cannot_read_is_not_a_clean_one() {
+        let made = made().with("refused.yml", "a:\n\tb: 1\n");
+        for (file, why) in [
+            ("gone.json", "Error: no such file"),
+            ("refused.yml", "Error: line 2: a tab"),
+            ("broken.json", "expected value at line 1 column 1"),
+            (
+                "odd.json",
+                "services.app.ports is written in a way this check cannot read",
+            ),
+        ] {
+            let why = format!("compose could not run: {file}: {why}\n");
+            let ran = compose(made.path(), &[file, "clean.json"]);
+            assert_eq!(ran, finished(2, &format!("{file}\nclean.json\n"), &why));
+            let ran = compose(made.path(), &[file, "open.json"]);
+            let shown = format!("{file}\nopen.json\n{OPEN}");
+            assert_eq!(ran, finished(2, &shown, &why));
+        }
+        let ran = compose(made.path(), &["broken.json", "gone.json"]);
+        let why = "compose could not run: broken.json: expected value at line 1 column 1\n\
+                   gone.json: Error: no such file\n";
+        assert_eq!(ran.err, why);
+
+        // Two answers, or none, are not one document either.
+        for (answer, why) in [
+            (
+                "echo null; echo null",
+                "trailing characters at line 2 column 1",
+            ),
+            ("true", "EOF while parsing a value at line 1 column 0"),
+            ("exit 3", "yq: exit status: 3"),
+        ] {
+            let yq = stand_in("yq", answer);
+            let arguments = ["compose", "clean.json"];
+            let ran = xtask(made.path(), &arguments, &[("PATH", &path_with(&yq))]);
+            let why = format!("compose could not run: clean.json: {why}\n");
+            assert_eq!(ran, finished(2, "clean.json\n", &why));
+        }
+        let path = path_with_git_alone();
+        let ran = xtask(made.path(), &["compose", "clean.json"], &[("PATH", &path)]);
+        let why = "compose could not run: clean.json: yq did not start: No such file or directory \
+                   (os error 2)\n";
+        assert_eq!(ran, finished(2, "clean.json\n", why));
     }
 
     #[test]
-    fn a_file_it_cannot_read_is_not_a_clean_one() {
-        let made = made();
+    fn it_is_never_asked_about_nothing_or_told_what_it_does_not_know() {
+        let nothing = "there is no Compose file to look at. Name one, or --tracked for all that Git \
+                       tracks.";
+        let severity = "--fail-on must be one of low, medium, high, critical";
         for (arguments, why) in [
-            (&[][..], "pass a Compose JSON file, or - for stdin"),
-            (&["--json"], "pass a Compose JSON file, or - for stdin"),
+            (&[][..], nothing),
+            (&["--json"], nothing),
+            (&["--tracked", "--fail-on", "medium"], nothing),
+            (&["clean.json", "--fail-on", "terrible"], severity),
+            (&["clean.json", "--fail-on"], severity),
             (
-                &["clean.json", "--fail-on", "terrible"],
-                "--fail-on must be one of low, medium, high, critical",
+                &["clean.json", "--fail-on=low"],
+                "there is no option --fail-on=low.",
             ),
-            (
-                &["clean.json", "--fail-on"],
-                "--fail-on must be one of low, medium, high, critical",
-            ),
-            (
-                &["clean.json", "gone.json"],
-                "gone.json: No such file or directory (os error 2)",
-            ),
-            (
-                &["broken.json"],
-                "broken.json: expected value at line 1 column 1",
-            ),
-            (
-                &["odd.json"],
-                "odd.json: services.app.ports is written in a way this check cannot read",
-            ),
+            (&["-"], "there is no option -."),
         ] {
-            let ran = xtask(made.path(), &[&["compose"], arguments].concat(), &[]);
-            let expected = Ran {
-                code: Some(2),
-                out: String::new(),
-                err: format!("compose could not run: {why}\n"),
-            };
-            assert_eq!(ran, expected, "{arguments:?}");
+            let ran = compose(made().path(), arguments);
+            let why = format!("compose could not run: {why}\n");
+            assert_eq!(ran, finished(2, "", &why), "{arguments:?}");
         }
     }
 }

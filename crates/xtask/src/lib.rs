@@ -75,7 +75,7 @@ pub const TASKS: &[Task] = &[
     },
     Task {
         name: "sonar-thresholds",
-        about: "The project that was just analysed meets the bar in docs/quality-gates.md.",
+        about: "Every project meets the bar in docs/quality-gates.md: <commit> <pull request or ''> <project>...",
         run: sonar_thresholds::run,
     },
     Task {
@@ -85,7 +85,7 @@ pub const TASKS: &[Task] = &[
     },
     Task {
         name: "compose",
-        about: "A Compose file, given as JSON, leaves no practice's server open.",
+        about: "No Compose file leaves a practice's server open: --tracked, or the named ones.",
         run: compose::run,
     },
     Task {
@@ -115,7 +115,7 @@ pub const TASKS: &[Task] = &[
     },
     Task {
         name: "infrastructure",
-        about: "Trivy finds nothing in the files that say how this is run, and has read them all.",
+        about: "Trivy finds nothing in the files that say how this is run, and has read every Dockerfile.",
         run: infrastructure::run,
     },
     Task {

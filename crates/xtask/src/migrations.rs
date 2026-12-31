@@ -14,7 +14,7 @@ use std::path::Path;
 
 /// Where migrations are. The second folder is where a branch has them that was made before they moved,
 /// and it can go when nothing is compared with one of those any more.
-const FOLDERS: [&str; 2] = [
+pub(crate) const FOLDERS: [&str; 2] = [
     "crates/database/migrations/",
     "packages/database/prisma/migrations/",
 ];
@@ -22,14 +22,24 @@ const FOLDERS: [&str; 2] = [
 /// The file with the list of what a database is given. A migration that is not on it is applied to none.
 const LIST: &str = "crates/database/src/migrate.rs";
 
+/// The commit to compare with, which is `origin/dev` when none is named. A workflow that has none to
+/// name gives an empty argument.
+pub(crate) fn compared_with(arguments: &[String]) -> Result<&str, Failure> {
+    match arguments {
+        [] => Ok("origin/dev"),
+        [commit] if commit.is_empty() => Ok("origin/dev"),
+        // Git would take it for an option, and one of them compares a branch with itself.
+        [commit] if !commit.starts_with('-') => Ok(commit),
+        _ => Err(Failure::CouldNotRun(
+            "name one commit to compare with, or none.".to_owned(),
+        )),
+    }
+}
+
 /// Compares what is staged with a commit, or with `origin/dev` when none is named.
 pub fn run(root: &Path, arguments: &[String]) -> Result<(), Failure> {
     let could_not_run = |why| Err(Failure::CouldNotRun(why));
-    let other = match arguments {
-        [] => "origin/dev",
-        [commit] => commit,
-        _ => return could_not_run("name one commit to compare with, or none.".to_owned()),
-    };
+    let other = compared_with(arguments)?;
     // Where this branch and the other one parted, and not where the other one has got to since. A
     // migration that was merged there in the meantime is not missing here.
     let parted = repo::git(root, &["merge-base", other, "HEAD"])?;

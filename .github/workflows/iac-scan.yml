@@ -51,40 +51,11 @@ jobs:
       # Any finding fails this, however small. One that is accepted goes into .trivyignore, whose header
       # says how.
       - name: Scan with Trivy
-        run: |
-          # Only these files, in folders of the same names. Trivy would otherwise try its rules on every
-          # YAML file there is.
-          mkdir -p target/reports "$RUNNER_TEMP/infrastructure"
-          dockerfiles=('*Dockerfile' '*Dockerfile.*' ':!*.dockerignore')
-          git ls-files -z -- "${dockerfiles[@]}" '*.tf' 'deploy/*' 'k8s/*' 'kubernetes/*' 'charts/*' |
-            xargs -0 cp --parents --target-directory="$RUNNER_TEMP/infrastructure"
-          result=0
-          trivy config --format json --output target/reports/trivy.json --exit-code 1 \
-            "$RUNNER_TEMP/infrastructure" || result=$?
-          trivy convert --format table target/reports/trivy.json
-          trivy convert --format sarif --output target/reports/trivy.sarif target/reports/trivy.json
-
-          # Trivy passes over a file it does not recognise, and nothing is found in that. So the ones it
-          # has read have to be the ones that are there.
-          diff <(git ls-files -- "${dockerfiles[@]}" | sort) <(jq -r '
-            .Results[] | select(.Type == "dockerfile" and .MisconfSummary.Successes > 0).Target
-          ' target/reports/trivy.json | sort)
-          exit "$result"
+        run: xtask infrastructure
 
       - name: Scan the Compose files
         if: ${{ !cancelled() }}
-        run: |
-          mapfile -t files < <(git ls-files -- ':(glob)**/docker-compose*.y*ml' ':(glob)**/compose*.y*ml')
-          # There is one, so an empty list would mean that this did not look in the right place.
-          test "${#files[@]}" -gt 0
-          failed=0
-          for file in "${files[@]}"; do
-            echo "$file"
-            # yq turns YAML into JSON. What reads YAML by itself passes over what it does not
-            # understand.
-            yq -o=json '.' "$file" | xtask compose - --fail-on medium || failed=1
-          done
-          exit "$failed"
+        run: xtask compose --tracked --fail-on medium
 
       - name: Keep the reports
         if: ${{ !cancelled() }}

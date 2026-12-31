@@ -35,7 +35,7 @@ use uuid::Uuid;
 
 use crate::{
     asks::{Ask, Chart},
-    assistant::a_model,
+    assistant::Model,
     support::{Books, OKAFOR, everything, what_no_route_writes, with_an_assistant},
 };
 
@@ -413,9 +413,9 @@ async fn told(who: &Person<'_>, question: &Value) -> Vec<Value> {
 /// before it has asked anything, so it is in what comes after that whether it worked.
 #[tokio::test]
 async fn the_assistant_says_so_as_well_when_the_database_goes_away() {
-    let model = a_model().await;
+    let model = Model::new().await;
     let settings = |name: &str| match name {
-        "OPENRUNIC_AGENT_BASE_URL" => Some(model.clone()),
+        "OPENRUNIC_AGENT_BASE_URL" => Some(model.address.clone()),
         _ => with_an_assistant(name),
     };
     let api = testing::start_with(&settings).await.unwrap();
@@ -457,7 +457,8 @@ async fn the_assistant_says_so_as_well_when_the_database_goes_away() {
 
     // An answer rests on what was read, or whoever asked is told that something did not work.
     let clinician = far.signed_in(clinician);
-    let question = json!({ "message": r#"chart_search {"resource":"patient"}"# });
+    model.calls("chart_search", &json!({ "resource": "patient" }));
+    let question = json!({ "message": "Who are our patients?" });
     for statements in 0.. {
         let lines = far.log().len();
         wire.allow(statements, Duration::ZERO);
@@ -489,10 +490,9 @@ async fn the_assistant_says_so_as_well_when_the_database_goes_away() {
                 "durationMinutes": 20,
             });
             wire.allow(usize::MAX, Duration::ZERO);
+            model.calls("appointments_propose", &input);
             let prepares = json!({
-                "message": format!("appointments_propose {input}"),
-                "mode": "propose",
-                "chartPatientId": patient,
+                "message": "Book a follow up.", "mode": "propose", "chartPatientId": patient,
             });
             let events = told(&desk, &prepares).await;
             let prepared = events.iter().find(|event| event["type"] == "proposal");

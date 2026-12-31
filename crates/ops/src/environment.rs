@@ -130,7 +130,7 @@ pub fn prepare(installation: &Path, has_database: bool) -> Result<Prepared, Erro
         lost,
     } = complete(installation, current.as_deref(), has_database)?;
     if !lost.is_empty() {
-        return Err(Error::LostPasswords(path, lost));
+        return Err(Error::LostSettings(path, lost));
     }
 
     // For its owner alone, before the first secret is in it. An old file as well, because it holds

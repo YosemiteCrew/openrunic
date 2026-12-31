@@ -37,7 +37,7 @@ pub enum Error {
     /// There is a database, and the file with the passwords it was made with is not there.
     LostEnvironment(PathBuf),
     /// There is a database, and this file does not say these passwords that it was made with.
-    LostPasswords(PathBuf, Vec<String>),
+    LostSettings(PathBuf, Vec<String>),
     /// The machine has no random numbers to make a secret of.
     Random(getrandom::Error),
 }
@@ -110,7 +110,7 @@ impl fmt::Display for Error {
                  over.",
                 path.display()
             ),
-            Self::LostPasswords(path, names) => {
+            Self::LostSettings(path, names) => {
                 write!(
                     f,
                     "{} does not say {}, and there is a database that was made with what stood there \

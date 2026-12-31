@@ -255,7 +255,7 @@ fn a_password_that_the_database_knows_is_never_made_up() {
     ] {
         let folder = files(example, Some(&before));
         let error = prepare(folder.path(), true).unwrap_err();
-        let Error::LostPasswords(path, asked) = &error else {
+        let Error::LostSettings(path, asked) = &error else {
             panic!("{before}: {error}");
         };
         assert_eq!(*path, folder.path().join(".env"));

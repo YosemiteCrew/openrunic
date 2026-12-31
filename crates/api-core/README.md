@@ -219,7 +219,10 @@ pub struct AppointmentQuery {
         .maybe_is("providerId", query.provider_id)
         .maybe_is("patientId", query.patient_id)
         .maybe_is("status", query.status)
-        .within("start", query.from, query.to);
+        .within("start", query.from, query.to)
+        .given(query.ends_after, |filter, moment| {
+            filter.after("end", moment)
+        });
 ```
 
 All of them are limited in the same way, by what `src/limits.rs` says about the table. That file is the

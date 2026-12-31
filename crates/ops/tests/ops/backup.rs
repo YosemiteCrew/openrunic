@@ -61,12 +61,17 @@ const GRANT: [&str; 2] = [
     "compose run --rm --no-deps -T migrate grant",
 ];
 
-/// What a restore says while it does that.
+/// What a restore says while it does the first of these, before it touches a database.
+const BUILT: &str = "
+Building the image that gives the API its rights
+image is built
+";
+
+/// What it says while it does the second, when all of the data is there.
 fn granted(database: &Database) -> String {
     format!(
         "
 Giving the API its rights in it
-image is built
 rights in {}
 ",
         database.0
@@ -823,7 +828,7 @@ fn a_restore_brings_back_exactly_what_was_there() {
             "\
 Restoring ~/backups/{name}.dump
   into database {database}
-{aside}
+{BUILT}{aside}
   restored 9 rows in 0.0s
   manifest recorded 9 rows
 {granted}
@@ -965,7 +970,7 @@ fn a_restore_next_to_the_live_database_leaves_that_alone() {
             "\
 Restoring ~/backups/{name}.dump
   into database {other}
-
+{BUILT}
   restored 9 rows in 0.0s
   manifest recorded 9 rows
 {granted}",
@@ -1138,7 +1143,7 @@ fn a_restore_that_breaks_off_leaves_the_live_database_as_it_was() {
     let expected = "pg_restore failed, so nothing was restored: pg_restore: error: ";
     assert!(error.starts_with(expected), "{error}");
     assert_eq!(contents(&database), before);
-    assert_eq!(installation.started(), [""; 0]);
+    assert_eq!(installation.started(), GRANT[..1]);
     // What there was of it is gone, because it would only take up room.
     assert_eq!(database.replaced(), [""; 0]);
     assert_eq!(database.beside("restored"), [""; 0]);
@@ -1258,22 +1263,46 @@ fn a_backup_of_a_later_release_is_not_taken_for_one_that_this_release_can_use() 
 }
 
 #[test]
+fn a_restore_touches_nothing_before_it_has_built_what_it_needs() {
+    let database = Database::new(PRACTICE);
+    let fails = "echo build failed; echo why >&2; exit 1";
+    let installation = Installation::with(&database).docker("* build migrate", fails);
+    take(&installation);
+    database.ask(r#"DELETE FROM "Encounter""#);
+    let before = contents(&database);
+    installation.calls();
+
+    let other = Database(format!("{}_copy", database.0));
+    for arguments in [&["restore", "--yes"][..], &["restore", "--into", &other.0]] {
+        let ran = installation.run(arguments);
+
+        assert_eq!((ran.code, ran.err.as_str()), (Some(1), "why\n"));
+        let expected = "
+Building the image that gives the API its rights
+build failed
+
+Nothing was restored, and nothing replaced: that image could not be built.
+The output above says why.
+";
+        assert!(ran.out.ends_with(expected), "{}", ran.out);
+        assert_eq!(installation.started(), GRANT[..1]);
+    }
+    assert_eq!(contents(&database), before);
+    assert_eq!(database.replaced(), [""; 0]);
+    let is_there = format!(
+        "SELECT count(*) FROM pg_database WHERE datname = '{}'",
+        other.0
+    );
+    assert_eq!(database.ask(&is_there), "0");
+}
+
+#[test]
 fn a_restored_database_the_api_cannot_use_yet_is_no_success() {
     let database = Database::new(PRACTICE);
-    let fails = |what: &str| format!("echo {what} failed; echo why >&2; exit 1");
     // Whichever release somebody goes on with later, they have to know that the tables are of another one.
-    for (step, said, next) in [
-        ("* build migrate", "build failed", ""),
-        ("* run *", "image is built\ngrant failed", EARLIER),
-        ("* run *", "image is built\ngrant failed", LATER),
-        ("* run *", "image is built\ngrant failed", BESIDE),
-    ] {
-        let what = if step.contains("build") {
-            "build"
-        } else {
-            "grant"
-        };
-        let installation = Installation::with(&database).docker(step, &fails(what));
+    for next in ["", EARLIER, LATER, BESIDE] {
+        let fails = "echo grant failed; echo why >&2; exit 1";
+        let installation = Installation::with(&database).docker("* run *", fails);
         let ahead = match next {
             EARLIER => 1,
             BESIDE => 2,
@@ -1292,10 +1321,10 @@ fn a_restored_database_the_api_cannot_use_yet_is_no_success() {
         let expected = format!(
             "
 Giving the API its rights in it
-{said}
+grant failed
 
 The data is back, but the API cannot use it yet: giving it its rights failed.
-The output above says why. Then run `docker compose build migrate` and
+The output above says why. Then run
 `POSTGRES_DB={} docker compose run --rm --no-deps migrate grant`.
 {}",
             database.0,

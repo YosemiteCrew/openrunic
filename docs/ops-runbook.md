@@ -185,6 +185,10 @@ it restores what an earlier release has left and upgrades that to this one.
 A backup holds no rights of the role that the API connects as, so every restore
 gives them in the database it has made. It runs the `migrate` image with the
 command `grant`, which does what `migrate` does at its end and applies nothing.
+It builds that image from what is checked out, before it touches any database. That
+is quick as long as Docker has the layers of the last build. When they are gone, as
+after `docker builder prune` or on a new machine, it needs the internet and takes as
+long as an installation, so keep them if fifteen minutes count.
 So the backup of an earlier release stays what that release can use. Which of the
 two releases to go on with is for the operator to say, and the restore says how. So
 that a script does not take it for a practice this release can use, it ends with 3 when
@@ -338,8 +342,9 @@ thirty-one minutes, CI says so rather than letting the documentation quietly
 become false.
 
 Conventions, matching the rest of `.github/workflows`: every action pinned to a
-full SHA with a trailing version comment, `permissions: contents: read` at the
-top, `persist-credentials: false` on every checkout, and no `secrets: inherit`.
+full SHA with a trailing version comment, `permissions: {}` or `contents: read` at
+the top and whatever a job needs besides at that job, `persist-credentials: false`
+on every checkout, and no `secrets: inherit`.
 
 ---
 
@@ -454,6 +459,7 @@ other two, and the Compose file does not start it.
 one without them has charts whose attachments cannot be opened.
 
 **The install budget is measured on one machine shape.** Almost all of it is
-compilation. Every release publishes its images, and the Compose file builds them
-all the same. With the published ones the first run would take about a minute, and
-that is the obvious next improvement to the operator experience.
+compilation. A release publishes the images of the API and of the staff app, but not
+the one that gets the database ready, and the Compose file builds all three. With
+published ones the first run would take about a minute, and that is the obvious
+next improvement to the operator experience.

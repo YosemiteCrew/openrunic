@@ -345,6 +345,14 @@ pub(crate) fn restore(arguments: &Arguments, output: &mut Output) -> Result<Ende
     } else {
         Vec::new()
     };
+    output.line("\nBuilding the image that gives the API its rights");
+    if !installation.build_grant(output)? {
+        output.line(
+            "\nNothing was restored, and nothing replaced: that image could not be built.\n\
+             The output above says why.",
+        );
+        return Ok(Ended::NotDone);
+    }
     let replaced = if is_live {
         replace(&installation, &backup.archive).inspect_err(|_| {
             output.line("\n  Nothing was replaced. The live database is as it was.");
@@ -384,7 +392,7 @@ pub(crate) fn restore(arguments: &Arguments, output: &mut Output) -> Result<Ende
     if !is_usable {
         output.line(format_args!(
             "\nThe data is back, but the API cannot use it yet: giving it its rights failed.\n\
-             The output above says why. Then run `docker compose build migrate` and\n\
+             The output above says why. Then run\n\
              `POSTGRES_DB={into} docker compose run --rm --no-deps migrate grant`."
         ));
     }

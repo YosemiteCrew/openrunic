@@ -97,18 +97,23 @@ impl Installation {
         self.up(&arguments, output)
     }
 
-    /// Gives the role the API connects as its rights in this database, and answers whether that worked.
-    /// Nothing else in it changes, whichever release its tables are from.
+    /// Builds what [`grant`](Self::grant) runs, and answers whether that worked. It is built from what is
+    /// checked out as well: the image of another release may not know how to do this alone.
     ///
-    /// It is what every migration ends with, and is built from what is checked out as well: the image of
-    /// another release may not know how to do this alone.
+    /// Docker may have thrown away what it kept of earlier builds. Then this takes as long as an installation,
+    /// and needs the internet. So it comes before anything that people wait for.
+    pub(crate) fn build_grant(&self, output: &mut Output) -> Result<bool, Error> {
+        shown(self.compose(&["build", "migrate"]), output)
+    }
+
+    /// Gives the role the API connects as its rights in this database, and answers whether that worked.
+    /// Nothing else in it changes, whichever release its tables are from. It is what every migration ends with.
     pub(crate) fn grant(&self, database: &str, output: &mut Output) -> Result<bool, Error> {
-        let build = self.compose(&["build", "migrate"]);
         let mut grant = self.compose(&["run", "--rm", "--no-deps", "-T", "migrate", "grant"]);
         // This counts for more than the same line in `.env`. The container of the database has that line
         // as well, so without `--no-deps` Compose would make it anew for another name.
         grant.env("POSTGRES_DB", database);
-        Ok(shown(build, output)? && shown(grant, output)?)
+        shown(grant, output)
     }
 
     /// Starts containers and shows what they say. Answers whether that worked.

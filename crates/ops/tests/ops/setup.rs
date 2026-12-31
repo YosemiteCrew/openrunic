@@ -67,7 +67,7 @@ fn a_first_run_ends_with_a_practice_somebody_can_be_booked_into() {
   generated secrets for: POSTGRES_PASSWORD, API_SECRET
 
 Building images and starting the stack
-  (first run compiles the whole workspace; later runs reuse the layers)
+  (this compiles the whole workspace, unless nothing in it has changed since the last time)
 
 containers are up
 
@@ -138,7 +138,6 @@ Starting the database that is there
 containers are up
 
 Starting the stack
-  (first run compiles the whole workspace; later runs reuse the layers)
 
 containers are up
 "

@@ -194,13 +194,12 @@ pub(crate) fn setup(arguments: &Arguments, output: &mut Output) -> Result<bool, 
 
     let builds = !arguments.has("--skip-build");
     let start = if builds {
-        "Building images and starting the stack"
+        "Building images and starting the stack\n\
+         \x20 (this compiles the whole workspace, unless nothing in it has changed since the last time)"
     } else {
         "Starting the stack"
     };
-    output.line(format_args!(
-        "\n{start}\n  (first run compiles the whole workspace; later runs reuse the layers)\n"
-    ));
+    output.line(format_args!("\n{start}\n"));
     let mut up = vec!["--detach", "--wait"];
     if builds {
         up.push("--build");

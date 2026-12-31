@@ -132,18 +132,15 @@ impl Period {
 }
 
 /// Whether a date is before, at or after this moment, as exactly as it is known: to the year, the month, the day or the
-/// second. Nothing when it is no date of FHIR, because then nobody can say.
+/// second. Nothing when it is no date of FHIR, such as one in a thirteenth month, because then nobody can say.
 fn compared(date: &str, now: Instant) -> Option<Ordering> {
+    // FHIR has no year 0000.
+    let known = Some(date).filter(|date| !date.starts_with("0000"));
+    let first: Instant = first_moment(known?).parse().ok()?;
     let today = now.day().to_string();
-    let has_its_shape = |(one, other): (u8, u8)| match other {
-        b'-' => one == b'-',
-        _ => one.is_ascii_digit(),
-    };
-    let is_known_to_the_day =
-        matches!(date.len(), 4 | 7 | 10) && date.bytes().zip(today.bytes()).all(has_its_shape);
     match today.get(..date.len()) {
-        Some(today) if is_known_to_the_day => Some(date.cmp(today)),
-        _ => date.parse().ok().map(|date: Instant| date.cmp(&now)),
+        Some(today) => Some(date.cmp(today)),
+        None => Some(first.cmp(&now)),
     }
 }
 
@@ -200,7 +197,7 @@ struct Coding {
 /// given on the ward, counts when there is no other, and so does one that is still to come, such as the next address.
 ///
 /// The record number is the exception, because everything else on a chart is found by it. Two that could
-/// both be the one are refused, whichever comes first.
+/// both be the one are refused, whichever comes first. One that is still to come is only taken when there is no other.
 ///
 /// # Errors
 ///
@@ -213,9 +210,9 @@ pub fn read_patient(mut resource: Value, now: Instant) -> Result<Value, PatientE
     leave_out_nothing(&mut resource);
     let mut sent = SHAPE.read(resource).map_err(PatientError::Refused)?;
     sent.keep_what_is_true(now);
-    let numbers = sent.record_numbers();
+    let numbers = sent.record_numbers(now);
     let mrn = *numbers.first().ok_or(PatientError::NoRecordNumber)?;
-    let problems = sent.problems();
+    let problems = sent.problems(now);
     if !problems.is_empty() {
         return Err(PatientError::Refused(problems));
     }
@@ -297,14 +294,14 @@ impl Incoming {
     ///
     /// It is known by its system, or else by what kind of number it says it is: whoever sends us a
     /// patient has no way to know what we call our own numbers. Of those, one that is only for a time or
-    /// comes second to another counts when there is no other.
-    fn record_numbers(&self) -> Vec<&str> {
+    /// comes second to another counts when there is no other. One that is not true yet comes after all that are.
+    fn record_numbers(&self, now: Instant) -> Vec<&str> {
         let rank = |number: &Identifier| {
             let is_ours = is(&number.system, system::MRN);
             let mut kinds = number.r#type.coding.iter();
             let is_one = is_ours || kinds.any(|kind| is(&kind.code, "MR"));
             let is_lesser = is(&number.r#use, "temp") || is(&number.r#use, "secondary");
-            is_one.then_some((!is_ours, is_lesser))
+            is_one.then_some((number.period.is_to_come(now), !is_ours, is_lesser))
         };
         let numbers = self.identifier.iter();
         let numbers = numbers.filter_map(|number| rank(number).zip(number.value.as_deref()));
@@ -315,8 +312,8 @@ impl Incoming {
     }
 
     /// What cannot be kept, and would change what the rest of it says.
-    fn problems(&self) -> Vec<Issue> {
-        let numbers = self.record_numbers();
+    fn problems(&self, now: Instant) -> Vec<Issue> {
+        let numbers = self.record_numbers(now);
         let is_open = numbers.iter().any(|number| Some(number) != numbers.first());
         let only_one = format!(
             "more than one record number, and a chart has one: only that one may have the system {}",

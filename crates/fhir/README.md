@@ -122,11 +122,11 @@ marriage, an address somebody moved away from and a number that was replaced are
 current ones, whether their `use` says so or the end of their `period`. An end that is only a year or a
 month is over when that is. One that is only for a time, such as the name a newborn is given on the ward,
 counts when there is no other, and so does one that is still to come, such as the address of next month. An
-end or a beginning that is no date of FHIR says nothing about either.
+end or a beginning that is no date of FHIR, such as one in a thirteenth month, says nothing about either.
 
 The record number does not go by its place, because everything else on a chart is found by it. It is the
-one with the system of ours, or else the one of type `MR`. One that is only for a time or marked as
-secondary counts when there is no other, and two that could both be it are refused.
+one with the system of ours, or else the one of type `MR`. One that is only for a time, marked as
+secondary or still to come counts when there is no other, and two that could both be it are refused.
 
 The chart keeps the sex at birth. US Core has an extension for that, and it counts before `gender`,
 which can be another. When nobody has said the first, `gender` is taken for it.

@@ -110,6 +110,10 @@ fn which_number_is_the_record_number_does_not_depend_on_its_place() {
         let kind = json!({ "coding": [{ "code": "MR" }] });
         json!({ "use": purpose, "type": kind, "value": value })
     };
+    let from = |start: &str, mut number: Value| {
+        number["period"] = json!({ "start": start });
+        number
+    };
     let read = |identifiers: Value| {
         read_patient(from_elsewhere(json!({ "identifier": identifiers })), now())
     };
@@ -128,6 +132,19 @@ fn which_number_is_the_record_number_does_not_depend_on_its_place() {
         // One that is only for a time, or beside another, counts when there is no other.
         (theirs("secondary", "ELSE-1"), json!({ "value": "ELSE-2" })),
         (ours("temp", "OR-1"), json!({})),
+        // One that is still to come does so too, whatever else it says of itself.
+        (ours("", "OR-1"), from("2026-09", ours("", "OR-2"))),
+        (ours("temp", "OR-1"), from("2027", ours("official", "OR-2"))),
+        (
+            theirs("secondary", "ELSE-1"),
+            from("2026-08-18", ours("official", "OR-2")),
+        ),
+        (from("2026-09", ours("", "OR-1")), json!({})),
+        // This one has begun.
+        (
+            from("2026-08-17", ours("", "OR-1")),
+            theirs("usual", "ELSE-1"),
+        ),
     ] {
         for identifiers in [json!([meant, other]), json!([other, meant])] {
             assert_eq!(read(identifiers).unwrap()["mrn"], meant["value"]);
@@ -140,6 +157,11 @@ fn which_number_is_the_record_number_does_not_depend_on_its_place() {
         (ours("usual", "OR-1"), ours("official", "OR-2")),
         (ours("temp", "OR-1"), ours("secondary", "OR-2")),
         (theirs("", "ELSE-1"), theirs("usual", "ELSE-2")),
+        (ours("", "OR-1"), from("2026-08", ours("", "OR-2"))),
+        (
+            from("2026-09", ours("", "OR-1")),
+            from("2027", ours("", "OR-2")),
+        ),
     ] {
         for identifiers in [json!([one, other]), json!([other, one])] {
             assert_eq!(
@@ -364,6 +386,12 @@ fn what_has_a_period_that_is_over_is_not_kept() {
         ("1.8.2026", false),
         ("20260801", false),
         ("2026/08/01", false),
+        ("0000", false),
+        ("2025-13", false),
+        ("2026-00", false),
+        ("2025-02-29", false),
+        ("2026-08-00", false),
+        ("0000-00-00", false),
     ] {
         let period = json!({ "start": "2019-01-01", "end": end });
         let columns = columns_of(json!({
@@ -411,6 +439,10 @@ fn what_is_still_to_come_counts_when_there_is_nothing_else() {
         ("2026-08-17T10:00:00Z", false),
         // Nobody can say when that is.
         ("9/1/2026", false),
+        ("2026-13", false),
+        ("2027-00", false),
+        ("2026-09-31", false),
+        ("9999-99-99", false),
     ] {
         let expected = if is_to_come {
             "Springfield"

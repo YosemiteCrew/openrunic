@@ -836,12 +836,46 @@ impl Caller {
         &self,
         wholes: impl IntoIterator<Item = Option<Uuid>>,
     ) -> Filter {
-        let parts = Filter::default().is_one_of(T::COLUMN, wholes);
+        self.for_reader::<Whole, T>(Filter::default().is_one_of(T::COLUMN, wholes))
+    }
+
+    /// These parts, without those that patients do not get to see when a patient asks.
+    fn for_reader<Whole: Kept, T: PartOf<Whole>>(&self, parts: Filter) -> Filter {
         if self.asked.principal.is_patient() {
             (T::FOR_PATIENTS)(parts)
         } else {
             parts
         }
+    }
+
+    /// Which of the rows that `of` holds for have a part like this: the reports with a value that is out of its limits. What
+    /// the database can tell of a part is asked for with `parts`, and `is_it` says the rest.
+    ///
+    /// Nobody is shown any of these rows, and whoever asks may not be allowed to see each of them. So what comes back is
+    /// only good for the filter of a [`list`](Self::list), which looks after that. A part that patients do not get to see
+    /// says nothing to them this way either.
+    ///
+    /// All parts that match are read in one go. That is little as long as `of` is about what somebody still has to do. For
+    /// everything that a practice has recorded in ten years, this would be a question for the database.
+    ///
+    /// # Errors
+    ///
+    /// When the database does not answer.
+    pub async fn with_a_part<Whole: Kept, T: PartOf<Whole>>(
+        &mut self,
+        of: Filter,
+        parts: Filter,
+        is_it: impl Fn(&T) -> bool,
+    ) -> Result<BTreeSet<Uuid>, Problem> {
+        let filter = self.for_reader::<Whole, T>(parts.whose::<Whole>(T::COLUMN, of));
+        let practice = self.practice().await?;
+        let mut parts: Vec<T> = practice.list(&filter, &[], 0..u32::MAX).await?;
+        parts.retain(is_it);
+        let mut wholes = BTreeSet::new();
+        for part in parts {
+            wholes.extend(identifier::<T>(&columns(&part)?, T::COLUMN)?);
+        }
+        Ok(wholes)
     }
 
     /// The rows that belong to this one, without those that name something in a closed chart in this column, and how many

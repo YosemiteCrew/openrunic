@@ -69,7 +69,8 @@ fn an_app_and_the_server_mean_the_same_by_everything_they_send() {
     query_there_and_back::<SpecimenQuery>(&query).unwrap();
     let query = format!("{page}&{days}&ids={id},{id}&patientId={id}&encounterId={id}");
     let query = format!("{query}&serviceRequestId={id}&status=CORRECTED&category=IMAGING");
-    let query = format!("{query}&abnormalFlag=CRITICAL&reviewed=false&sort=effectiveAt");
+    let query =
+        format!("{query}&abnormalFlag=CRITICAL&flagged=true&reviewed=false&sort=effectiveAt");
     query_there_and_back::<ReportQuery>(&format!("{query}&leaveOutClosed=true")).unwrap();
     query_there_and_back::<Seen>("unchangedSince=2026-08-14T09:00:00.000Z").unwrap();
     query_there_and_back::<AnalyteQuery>(&format!("{page}&sort=effectiveAt")).unwrap();

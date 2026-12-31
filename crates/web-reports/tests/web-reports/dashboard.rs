@@ -112,13 +112,7 @@ async fn every_number_is_counted_in_the_practice_and_says_what_it_is_a_number_of
 async fn a_critical_value_counts_in_a_report_that_is_not_marked_itself() {
     let practice = practice().await;
     let mut visitor = practice.at("clinician", "/reports").await;
-    let numbers = |visitor: &Visitor| {
-        let text = readout(visitor, "Results awaiting review");
-        let words = text.split(' ').map(str::parse);
-        let numbers: Vec<usize> = words.filter_map(Result::ok).collect();
-        <[usize; 2]>::try_from(numbers).unwrap()
-    };
-    let [waiting, abnormal] = numbers(&visitor);
+    let [waiting, abnormal] = counted_results(&visitor);
     let patient = practice.rows::<DiagnosticReport>().await[0].patient_id;
     let doctor = practice.demo.signed_in_as("clinician");
     for (flag, more) in [("NORMAL", 0), ("CRITICAL", 1)] {
@@ -128,8 +122,50 @@ async fn a_critical_value_counts_in_a_report_that_is_not_marked_itself() {
         let answer = doctor.post(RESULTS, &report).await;
         assert_eq!(answer.status, 201, "{answer}");
         visitor.open("/reports").await;
-        assert_eq!(numbers(&visitor), [waiting + 1 + more, abnormal + more]);
+        let expected = [waiting + 1 + more, abnormal + more];
+        assert_eq!(counted_results(&visitor), expected);
     }
+}
+
+/// A practice in which nobody looks through the results can have thousands of them, and this is the page that everybody opens
+/// first.
+#[tokio::test]
+async fn however_many_results_wait_only_their_number_is_asked_for() {
+    let practice = practice().await;
+    let patient = practice.rows::<DiagnosticReport>().await[0].patient_id;
+    let doctor = practice.demo.signed_in_as("clinician");
+    let mut visitor = practice.at("clinician", "/reports").await;
+    let before = counted_results(&visitor);
+    for number in 0..120 {
+        let flag = if number % 3 == 0 {
+            "ABNORMAL"
+        } else {
+            "NORMAL"
+        };
+        let value = json!({ "sequence": 0, "code": "2823-3", "display": "Potassium", "valueNumber": 4.2,
+            "unit": "mmol/L", "abnormalFlag": flag, "effectiveAt": "2026-08-12T07:05:00.000Z" });
+        let report = json!({ "patientId": patient, "code": "2823-3", "display": "Potassium", "results": [value] });
+        assert_eq!(doctor.post(RESULTS, &report).await.status, 201);
+    }
+    let asked = practice.api.asked().len();
+    visitor.open("/reports").await;
+    assert_eq!(counted_results(&visitor), [before[0] + 120, before[1] + 40]);
+    let asked = practice.api.asked().split_off(asked);
+    let about_results = asked
+        .iter()
+        .filter(|asked| asked.address.starts_with(RESULTS));
+    let about_results: Vec<_> = about_results.map(|asked| asked.address.as_str()).collect();
+    assert_eq!(about_results.len(), 2, "{about_results:?}");
+    let is_short = |address: &&str| address.contains("pageSize=1&");
+    assert!(about_results.iter().all(is_short), "{about_results:?}");
+}
+
+/// How many results wait, and how many of them are not normal.
+fn counted_results(visitor: &Visitor) -> [usize; 2] {
+    let text = readout(visitor, "Results awaiting review");
+    let words = text.split(' ').map(str::parse);
+    let numbers: Vec<usize> = words.filter_map(Result::ok).collect();
+    <[usize; 2]>::try_from(numbers).unwrap()
 }
 
 /// The number of a readout, and how much it is without.

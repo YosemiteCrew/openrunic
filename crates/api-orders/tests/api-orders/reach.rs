@@ -15,7 +15,10 @@ use openrunic_database::{
     tables::{
         Table,
         clinical::Immunization,
-        orders::{DiagnosticReport, ImagingStudy, ResultObservation, ServiceRequest, Specimen},
+        orders::{
+            AbnormalFlag, DiagnosticReport, ImagingStudy, ResultObservation, ServiceRequest,
+            Specimen,
+        },
         registration::Patient,
     },
     testing,
@@ -371,6 +374,24 @@ async fn a_patient_reads_only_the_values_of_a_report_that_are_settled() {
             assert_eq!(furthest.map(|value| value.display.as_str()), Some(worst));
         }
     }
+
+    // Asking for what is not normal must not tell a patient of a value that they do not see yet.
+    let value = json!({ "sequence": 0, "code": "2823-3", "display": "Potassium", "valueNumber": 6.9,
+        "abnormalFlag": "CRITICAL", "status": "PRELIMINARY", "effectiveAt": "2026-08-12T08:00:00.000Z" });
+    let early = with(clinic.testina.new_report(), json!({ "results": [value] }));
+    let early: ReportAnswer = told(&doctor.post(path::RESULTS, &early).await, 201);
+    for (person, flagged, expected) in [
+        (&doctor, true, vec![report.id, early.id]),
+        (&doctor, false, vec![]),
+        (&testina, true, vec![report.id]),
+        (&testina, false, vec![early.id]),
+    ] {
+        let both = format!("{}?ids={},{}", path::RESULTS, report.id, early.id);
+        let list = format!("{both}&flagged={flagged}&sort=createdAt&order=asc");
+        let found: Page<ReportAnswer> = told(&person.get(&list).await, 200);
+        let found: Vec<_> = found.iter().map(|report| report.id).collect();
+        assert_eq!(found, expected, "{flagged}");
+    }
 }
 
 #[tokio::test]
@@ -415,6 +436,11 @@ async fn a_list_of_the_whole_practice_can_do_without_closed_charts_and_says_how_
     let report: DiagnosticReport = clinic
         .add(testina.new_report(), with(critical.clone(), about))
         .await;
+    // The laboratory has only marked a value of this one.
+    let value = json!({ "sequence": 0, "code": "2823-3", "display": "Potassium", "valueNumber": 6.4,
+        "abnormalFlag": "CRITICAL", "effectiveAt": "2026-08-12T08:00:00.000Z" });
+    let marked = with(testina.new_report(), json!({ "results": [value] }));
+    told::<Value>(&clinic.doctor().post(path::RESULTS, &marked).await, 201);
     clinic
         .add::<ServiceRequest>(guest.new_order(), draft.clone())
         .await;
@@ -430,6 +456,11 @@ async fn a_list_of_the_whole_practice_can_do_without_closed_charts_and_says_how_
         rows.iter().map(|report| report.patient_id).collect()
     };
     let all = Filter::default;
+    let whole = format!("{}?pageSize=100", path::RESULTS);
+    let whole: Page<ReportAnswer> = told(&clinic.doctor().get(&whole).await, 200);
+    let mut flagged = whole.data;
+    flagged.retain(|report| report.flag() != AbnormalFlag::Normal);
+    let flagged: Vec<_> = flagged.iter().map(|report| report.patient_id).collect();
     for (list, narrower, whose) in [
         (path::ORDERS, "", orders(all()).await),
         (
@@ -443,6 +474,8 @@ async fn a_list_of_the_whole_practice_can_do_without_closed_charts_and_says_how_
             "&abnormalFlag=CRITICAL",
             reports(all().is("abnormalFlag", "CRITICAL")).await,
         ),
+        // Whoever counts them learns nothing about the values that were looked at for it, and neither does the trail.
+        (path::RESULTS, "&flagged=true", flagged),
     ] {
         let question = format!("{list}?pageSize=100&leaveOutClosed=true{narrower}");
         let before = clinic.demo.trail().await.unwrap().len();

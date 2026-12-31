@@ -21,6 +21,8 @@ pub struct Filter(Vec<Condition>);
 #[derive(Clone, Debug, PartialEq)]
 enum Condition {
     Compare(&'static str, &'static str, Option<String>),
+    /// Two columns of the same row, with the operator between them.
+    Beside(&'static str, &'static str, &'static str),
     OneOf(&'static str, Vec<String>),
     NoneOf(&'static str, Vec<String>),
     Set(&'static str, bool),
@@ -112,6 +114,16 @@ impl Filter {
         .given(to, |filter, to| {
             filter.and(Condition::Compare(column, "<", text(to)))
         })
+    }
+
+    /// The number in this column is as low as the one in the column `low` or lower, or as high as the one in `high` or
+    /// higher. A limit that is empty is none.
+    #[must_use]
+    pub fn is_at_a_limit(self, column: &'static str, [low, high]: [&'static str; 2]) -> Self {
+        let limits = [("<=", low), (">=", high)];
+        self.either(limits.map(|(operator, limit)| {
+            Self::default().and(Condition::Beside(column, operator, limit))
+        }))
     }
 
     /// The column has this in it somewhere, in capitals or not.
@@ -293,6 +305,12 @@ impl Statement {
                 .push(operator)
                 .push(" ")
                 .value(value.clone()),
+            Condition::Beside(column, operator, other) => self
+                .column(table, column)
+                .push(" ")
+                .push(operator)
+                .push(" ")
+                .column(table, other),
             Condition::OneOf(column, values) => self
                 .column(table, column)
                 .push(" = ANY (")

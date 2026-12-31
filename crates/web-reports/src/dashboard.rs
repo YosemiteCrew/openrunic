@@ -12,7 +12,7 @@ use openrunic_api_claims::claims::{ClaimAnswer, ClaimQuery, ClaimWindow};
 use openrunic_api_claims::path::CLAIMS;
 use openrunic_api_clinical::notes::{NoteAnswer, NoteQuery};
 use openrunic_api_clinical::path::NOTES;
-use openrunic_api_core::Flag;
+use openrunic_api_core::{Flag, Page as Rows, Paging};
 use openrunic_api_orders::path::RESULTS;
 use openrunic_api_orders::results::{ReportAnswer, ReportQuery};
 use openrunic_api_patients::appointments::{AppointmentAnswer, AppointmentQuery};
@@ -24,7 +24,6 @@ use openrunic_app_core::format::{self, Money, beside, sums};
 use openrunic_app_core::{Answer, Failure, FailureKind, Visit};
 use openrunic_database::tables::clinical::NoteState;
 use openrunic_database::tables::financial::ClaimStatus;
-use openrunic_database::tables::orders::AbnormalFlag;
 use openrunic_database::tables::scheduling::AppointmentStatus;
 use openrunic_i18n::{Language, Message, counted, message, say};
 use openrunic_schema::{Day, Instant};
@@ -79,8 +78,8 @@ struct Today {
     week: Option<Vec<AppointmentAnswer>>,
     /// The notes that their author has not signed.
     notes: Option<Vec<NoteAnswer>>,
-    /// The results that nobody has looked at.
-    results: Option<Vec<ReportAnswer>>,
+    /// How many results nobody has looked at, and how many of these are abnormal or critical.
+    results: Option<(u64, u64)>,
     drafts: Option<Vec<ClaimAnswer>>,
     /// The claims on which money is still to come.
     owed: Option<Vec<ClaimAnswer>>,
@@ -120,10 +119,6 @@ impl Today {
             state: Some(state),
             ..NoteQuery::default()
         });
-        let results = ReportQuery {
-            reviewed: Some(Flag::False),
-            ..ReportQuery::default()
-        };
         let claims = |status| ClaimQuery {
             status: Some(status),
             ..ClaimQuery::default()
@@ -137,13 +132,14 @@ impl Today {
             leave_out_closed: Some(Flag::True),
             ..WorklistQuery::default()
         };
-        let (weeks, results, months) = ([week], [results], [month]);
+        let (weeks, months) = ([week], [month]);
         let (drafts, owed) = ([claims(ClaimStatus::Draft)], OWED.map(claims));
         // Each of them takes a while, and none needs another one.
-        let (week, notes, results, drafts, owed, month, statements, staff) = tokio::join!(
+        let (week, notes, waiting, flagged, drafts, owed, month, statements, staff) = tokio::join!(
             every::<_, AppointmentAnswer>(visit, APPOINTMENTS, &weeks),
             every(visit, NOTES, &notes),
-            every(visit, RESULTS, &results),
+            unseen(visit, None),
+            unseen(visit, Some(Flag::True)),
             every(visit, CLAIMS, &drafts),
             every(visit, CLAIMS, &owed),
             every(visit, CLAIMS, &months),
@@ -151,7 +147,8 @@ impl Today {
             staff(visit),
         );
         let (notes, closed_notes) = notes?.unzip();
-        let (results, closed_results) = results?.unzip();
+        let (waiting, closed_results) = waiting?.unzip();
+        let results = waiting.zip(flagged?.map(|(flagged, _)| flagged));
         let (drafts, closed_drafts) = drafts?.unzip();
         let (owed, closed_owed) = owed?.unzip();
         let (month, closed_month) = month?.unzip();
@@ -201,7 +198,7 @@ impl Today {
         }
         nothing(self.week.as_ref())
             && nothing(self.notes.as_ref())
-            && nothing(self.results.as_ref())
+            && self.results.is_none_or(|(waiting, _)| waiting == 0)
             && nothing(self.drafts.as_ref())
             && nothing(self.owed.as_ref())
             && nothing(self.month.as_ref())
@@ -231,6 +228,26 @@ async fn every<Query: Serialize + Sync, Row: DeserializeOwned>(
         closed += left_out;
     }
     Ok(Some((rows, closed)))
+}
+
+/// How many results nobody has looked at, and how many more are in closed charts. There can be thousands, and the list says
+/// how long it is. So one row of it is enough.
+///
+/// How far from normal one is, is judged as in the queue that the number leads to: a critical value counts in a report
+/// without a flag of its own as well.
+async fn unseen(visit: &Visit, flagged: Option<Flag>) -> Answer<Option<(u64, u64)>> {
+    let query = ReportQuery {
+        paging: Paging {
+            page_size: 1,
+            leave_out_closed: Some(Flag::True),
+            ..Paging::default()
+        },
+        flagged,
+        reviewed: Some(Flag::False),
+        ..ReportQuery::default()
+    };
+    let found: Option<Rows<ReportAnswer>> = known(visit.find(RESULTS, &query).await)?;
+    Ok(found.map(|found| (found.page.total, found.left_out.unwrap_or_default())))
 }
 
 /// The part of the page with the dashboard.
@@ -273,7 +290,6 @@ fn draw(visit: &Visit, today: &Today) -> Html {
             .map(|notes| unsigned(visit, notes, closed.notes)),
         today
             .results
-            .as_ref()
             .map(|results| results_to_review(t, results, closed.results)),
         today
             .owed
@@ -453,17 +469,13 @@ fn unsigned(visit: &Visit, notes: &[NoteAnswer], closed: u64) -> Readout {
     }
 }
 
-/// The results nobody has looked at. How far from normal one is, is judged as in the queue that this leads to, so a critical
-/// value counts in a report without a flag of its own as well.
-fn results_to_review(t: Language, results: &[ReportAnswer], closed: u64) -> Readout {
-    let is_flagged = |report: &&ReportAnswer| report.flag() != AbnormalFlag::Normal;
-    let abnormal = results.iter().filter(is_flagged).count();
+fn results_to_review(t: Language, (waiting, flagged): (u64, u64), closed: u64) -> Readout {
     Readout {
         label: say!(t, "reports.tile.results"),
-        value: t.number(results.len()).to_string(),
+        value: t.number(waiting).to_string(),
         unit: say!(t, "reports.tile.results.unit"),
         state: None,
-        detail: say!(t, "reports.tile.results.detail", count = t.number(abnormal)),
+        detail: say!(t, "reports.tile.results.detail", count = t.number(flagged)),
         closed,
         days: None,
         address: "/results",

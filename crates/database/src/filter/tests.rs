@@ -30,3 +30,13 @@ fn a_table_can_be_asked_about_inside_a_question_about_itself() {
     let names = r#" AND "ttt"."priorClaimId" = "tt"."id"))"#;
     assert_eq!(statement.sql, [prior, last, names].concat());
 }
+
+#[test]
+fn a_number_is_compared_with_the_limits_beside_it() {
+    let mut statement = Statement::default();
+    let limits = ["referenceLow", "referenceHigh"];
+    statement.filter(&Filter::default().is_at_a_limit("valueNumber", limits));
+    let low = r#"(TRUE AND "t"."valueNumber" <= "t"."referenceLow")"#;
+    let high = r#"(TRUE AND "t"."valueNumber" >= "t"."referenceHigh")"#;
+    assert_eq!(statement.sql, format!(" AND (FALSE OR {low} OR {high})"));
+}

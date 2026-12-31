@@ -49,8 +49,10 @@ pub struct ReportQuery {
     pub status: Option<DiagnosticReportStatus>,
     /// About this kind of work, such as a laboratory test.
     pub category: Option<ServiceRequestCategory>,
-    /// This far from normal.
+    /// This far from normal as a whole, as far as the laboratory says it of the report.
     pub abnormal_flag: Option<AbnormalFlag>,
+    /// Whether it is abnormal or critical, as a whole or in any of its values.
+    pub flagged: Option<Flag>,
     /// Whether somebody has signed it off.
     pub reviewed: Option<Flag>,
     /// What to sort by.
@@ -695,7 +697,9 @@ pub(crate) fn routes() -> Vec<Route> {
     let id = "The result report's id (UUIDv7).";
     vec![
         RESULTS.list(list).describe(
-            "The sign-off queue is `reviewed=false`, usually with `abnormalFlag=CRITICAL` first. A \
+            "The sign-off queue is `reviewed=false`, usually with `abnormalFlag=CRITICAL` first. That is \
+             what the laboratory says about the whole report, and one that says nothing can have a \
+             critical value all the same: `flagged=true` finds it, and `mostAbnormal` is that value. A \
              create may carry its discrete analytes in `results`; they are written in the same \
              transaction and read back from `/results/{id}/observations`. A report that names an order \
              in `serviceRequestId` moves it to `RESULTED` when it is final and to `IN_PROGRESS` before \
@@ -757,6 +761,10 @@ async fn list(
             filter.is_set("reviewedAt", reviewed.into())
         })
         .within("issuedAt", query.from, query.to);
+    let filter = match query.flagged {
+        Some(flagged) => as_flagged(caller, filter, flagged.into()).await?,
+        None => filter,
+    };
     let order = query.order.of(match query.sort {
         ReportSort::IssuedAt => "issuedAt",
         ReportSort::EffectiveAt => "effectiveAt",
@@ -775,6 +783,39 @@ async fn list(
         page,
         left_out,
     }))
+}
+
+/// Of these reports those that [`ReportAnswer::flag`] calls normal, or with `true` the others.
+///
+/// Only the values of reports without a flag of their own have to be looked at, and of these only what could be further
+/// from normal than the report says.
+async fn as_flagged(
+    caller: &mut Caller,
+    reports: Filter,
+    flagged: bool,
+) -> Result<Filter, Problem> {
+    let normal = AbnormalFlag::Normal;
+    // A database cannot read the words beside a number. They can say that it is above its limit, but never of one that has
+    // not reached it.
+    let candidates = Filter::default().either([
+        Filter::default().is_none_of("abnormalFlag", [normal]),
+        Filter::default().is_none_of("interpretationCode", ["N"]),
+        Filter::default().is_at_a_limit("valueNumber", ["referenceLow", "referenceHigh"]),
+    ]);
+    let is_flagged = |value: &ResultObservation| distance(value).is_some_and(|flag| flag != normal);
+    let of = reports.clone().is("abnormalFlag", normal);
+    let by_a_value = caller
+        .with_a_part::<DiagnosticReport, _>(of, candidates, is_flagged)
+        .await?;
+    Ok(if flagged {
+        reports.either([
+            Filter::default().is_none_of("abnormalFlag", [normal]),
+            Filter::default().is_one_of("id", by_a_value),
+        ])
+    } else {
+        let normal = reports.is("abnormalFlag", normal);
+        normal.is_none_of("id", by_a_value)
+    })
 }
 
 /// Reports with what their analytes say, so that whoever has a list of them can tell which one cannot wait.

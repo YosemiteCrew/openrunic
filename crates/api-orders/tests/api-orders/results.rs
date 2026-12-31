@@ -1,5 +1,6 @@
 //! Results: what comes back from the laboratory, who looks at it, and what is off their list then.
 
+use openrunic_api_core::testing::Person;
 use openrunic_api_core::{Actor, Kind, Page, Principal};
 use openrunic_api_orders::{
     path,
@@ -418,7 +419,7 @@ async fn reports_are_found_by_what_they_say_and_by_whether_anybody_has_looked() 
     let of_testina = format!("patientId={}", clinic.testina.patient);
     let of_the_visit = format!("encounterId={}", clinic.dummonde.visit);
     let of_the_order = format!("serviceRequestId={}", order.id);
-    let questions: [(&str, &[Uuid]); 19] = [
+    let questions: [(&str, &[Uuid]); 22] = [
         ("", &[one, two]),
         (&of_testina, &[one]),
         (&of_the_visit, &[two]),
@@ -427,6 +428,8 @@ async fn reports_are_found_by_what_they_say_and_by_whether_anybody_has_looked() 
         ("status=CANCELLED", &[]),
         ("category=IMAGING", &[two]),
         ("abnormalFlag=CRITICAL", &[two]),
+        ("flagged=true", &[two]),
+        ("flagged=false", &[one]),
         ("reviewed=false", &[one]),
         ("reviewed=true", &[two]),
         ("from=2026-08-18T09:00:00.000Z", &[two]),
@@ -439,6 +442,7 @@ async fn reports_are_found_by_what_they_say_and_by_whether_anybody_has_looked() 
         ("sort=createdAt", &[two, one]),
         ("sort=createdAt&order=desc", &[one, two]),
         ("reviewed=false&abnormalFlag=CRITICAL", &[]),
+        ("reviewed=false&flagged=true", &[]),
     ];
     finds(&doctor, path::RESULTS, &[one, two], &questions).await;
 }
@@ -721,6 +725,68 @@ async fn a_report_is_as_far_from_normal_as_the_worst_that_is_said_of_it() {
         let report: ReportAnswer = told(&doctor.post(path::RESULTS, &new).await, 201);
         assert_eq!(report.abnormal_flag, whole);
         assert_eq!(report.flag(), flag, "{said}");
+    }
+}
+
+/// Every report of the practice of which this is so, page by page.
+async fn every(doctor: &Person<'_>, question: &str) -> Vec<ReportAnswer> {
+    let mut all = Vec::new();
+    loop {
+        let page = all.len() / 100 + 1;
+        let address = format!("{}?pageSize=100&page={page}{question}", path::RESULTS);
+        let found: Page<ReportAnswer> = told(&doctor.get(&address).await, 200);
+        all.extend(found.data);
+        if page as u64 >= found.page.total_pages {
+            assert_eq!(all.len() as u64, found.page.total, "{question}");
+            return all;
+        }
+    }
+}
+
+/// The dashboard counts them and the queue puts them first. So the list and [`ReportAnswer::flag`] say the same of every
+/// report, whatever stands beside a number.
+#[tokio::test]
+async fn the_reports_that_are_not_normal_can_be_listed_by_themselves() {
+    let clinic = Clinic::open().await;
+    let doctor = clinic.doctor();
+    let critical = json!({ "abnormalFlag": "CRITICAL" });
+    let taken_back = with(critical.clone(), json!({ "status": "CANCELLED" }));
+    let (usual, high) = (potassium(0, 4.2, json!({})), potassium(1, 5.2, json!({})));
+    let mut results = vec![
+        json!([]),
+        json!([usual, high]),
+        json!([potassium(0, 4.2, critical)]),
+        json!([potassium(0, 9.1, taken_back)]),
+    ];
+    let words = ["", "<3.5", "<= 3.5", ">5.1", "≥5.1", "< 4.2", "haemolysed"];
+    let codes = ["", "N", " N ", "H", " LL", "<", ">", "TOX"];
+    for value in [3.4, 3.5, 4.2, 5.1, 5.2] {
+        for beside in words.map(|words| codes.map(|code| (words, code))).concat() {
+            let (words, code) = beside;
+            let analyte = json!({ "valueText": words, "interpretationCode": code });
+            let mut left_out = Vec::new();
+            left_out.extend(words.is_empty().then_some("valueText"));
+            left_out.extend(code.is_empty().then_some("interpretationCode"));
+            // Not every value has both of its limits.
+            left_out.extend(["referenceLow", "referenceHigh"].get(results.len() % 4));
+            results.push(json!([without(potassium(0, value, analyte), &left_out)]));
+        }
+    }
+    for (number, results) in results.into_iter().enumerate() {
+        // Now and then the laboratory says something about the whole report as well.
+        let whole = ["ABNORMAL", "NORMAL"][usize::from(number % 50 > 0)];
+        let said = json!({ "abnormalFlag": whole, "results": results });
+        let new = with(clinic.testina.new_report(), said);
+        told::<ReportAnswer>(&doctor.post(path::RESULTS, &new).await, 201);
+    }
+
+    let all = every(&doctor, "").await;
+    for flagged in [true, false] {
+        let is_it = |report: &&ReportAnswer| (report.flag() != AbnormalFlag::Normal) == flagged;
+        let expected: Vec<_> = all.iter().filter(is_it).collect();
+        assert!(expected.len() > 50, "{}", expected.len());
+        let listed = every(&doctor, &format!("&flagged={flagged}")).await;
+        assert_eq!(listed.iter().collect::<Vec<_>>(), expected);
     }
 }
 

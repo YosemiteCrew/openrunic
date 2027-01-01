@@ -8,7 +8,7 @@ use jiff::SignedDuration;
 use maud::html;
 use openrunic_app_core::testing::{self, Role, Server, StandIn, Visitor};
 use openrunic_app_core::{
-    Answer, Change, Form, IDLE, Page, PostForm, Reply, SIGN_OUT, Visit, field,
+    Answer, Change, Form, IDLE, Mistakes, Page, PostForm, Reply, SIGN_OUT, Visit, field,
 };
 use openrunic_ui::Button;
 use serde::{Deserialize, Serialize};
@@ -18,6 +18,9 @@ use tokio::task::yield_now;
 /// Where the API keeps the note.
 const KEPT: &str = "/bff/v0/note";
 
+/// Where it keeps whom the note is about.
+const PATIENT: &str = "/bff/v0/patient";
+
 const TEXT: &str = "Rash on <b>both</b> arms & neck.\nNo fever.";
 
 #[derive(Default, Deserialize, Serialize)]
@@ -26,7 +29,8 @@ struct Note {
     text: String,
 }
 
-/// A form at `/note` that is kept, one at `/draft` that saves itself, and one at `/mark` that is neither.
+/// A form at `/note` that is kept, one at `/draft` that saves itself, and one at `/mark` that is neither. The ones at
+/// `/chart` and `/ward` are kept and need to know whom they are about: before the text is saved, and afterwards.
 fn page(visit: &Visit, form: &Form<Note>) -> Page {
     let text = field!(form.text);
     let fields = html! {
@@ -35,7 +39,7 @@ fn page(visit: &Visit, form: &Form<Note>) -> Page {
     };
     let form = PostForm {
         saves: visit.path == "/draft",
-        kept: visit.path == "/note",
+        kept: matches!(&*visit.path, "/note" | "/chart" | "/ward"),
         ..PostForm::new(visit.t, form, &visit.path, fields)
     };
     Page::new("Note", html! { (form) })
@@ -47,13 +51,28 @@ async fn show(visit: Visit) -> Answer {
 
 async fn save(change: Change<Note>) -> Answer<Reply> {
     let saved = change.post::<Value>(KEPT, &change.values).await;
+    answer(&change, saved)
+}
+
+fn answer(change: &Change<Note>, saved: Result<Value, Mistakes>) -> Answer<Reply> {
     let mistakes = saved.err().unwrap_or_default();
-    let page = page(&change, &change.form(&mistakes));
+    let page = page(change, &change.form(&mistakes));
     if mistakes.is_empty() {
         change.ask(page)
     } else {
         change.again(&mistakes, page)
     }
+}
+
+async fn look_and_save(change: Change<Note>) -> Answer<Reply> {
+    change.get::<Value>(PATIENT).await?;
+    save(change).await
+}
+
+async fn save_and_look(change: Change<Note>) -> Answer<Reply> {
+    let saved = change.post::<Value>(KEPT, &change.values).await;
+    change.get::<Value>(PATIENT).await?;
+    answer(&change, saved)
 }
 
 /// Somebody who has typed a text into the form at this address, and an API that would take it.
@@ -63,7 +82,9 @@ async fn writer(address: &str) -> (Server, StandIn, Visitor) {
     let pages = Router::new()
         .route("/note", get(show).post(save))
         .route("/draft", get(show).post(save))
-        .route("/mark", get(show).post(save));
+        .route("/mark", get(show).post(save))
+        .route("/chart", get(show).post(look_and_save))
+        .route("/ward", get(show).post(save_and_look));
     let server = Server::new(testing::app(pages), &api);
     let mut visitor = server.signed_in("clinician");
     visitor.open(address).await;
@@ -130,6 +151,122 @@ async fn a_text_outlives_a_session_that_the_api_has_ended() {
     visitor.press("Send it again").await;
     assert_eq!(visitor.status(), 200);
     assert_eq!(api.took("POST", KEPT).json(), json!({ "text": TEXT }));
+}
+
+#[tokio::test]
+async fn a_text_outlives_an_api_that_is_away_for_a_moment() {
+    let (_server, api, mut visitor) = writer("/chart").await;
+    let has_it = |visitor: &Visitor, status, why| {
+        assert_eq!(visitor.status(), status);
+        visitor.sees(why);
+        visitor.sees("What you typed is still here and is not shown.");
+        visitor.does_not_see("Rash");
+        visitor.finds_no(Role::Link.named("Sign in in a new tab"));
+        assert!(!visitor.cookies().is_empty(), "they are still signed in");
+    };
+    api.is_silent("GET", PATIENT);
+    visitor.press("Save").await;
+    has_it(&visitor, 503, "No connection to the server");
+    // Whoever presses it too early loses nothing.
+    let broken = json!({ "title": "Broken", "requestId": "req-7" });
+    api.says("GET", PATIENT, 500, &broken);
+    visitor.press("Send it again").await;
+    has_it(&visitor, 500, "The server could not answer");
+    visitor.sees("req-7");
+    assert!(api.asked().iter().all(|asked| asked.method == "GET"));
+    api.answers("GET", PATIENT, &json!({}));
+    visitor.press("Send it again").await;
+    assert_eq!((visitor.status(), visitor.address()), (200, "/chart"));
+    assert_eq!(api.took("POST", KEPT).json(), json!({ "text": TEXT }));
+    assert_eq!(visitor.find(Role::TextBox.named("Text")).value(), TEXT);
+}
+
+/// How often the API was asked to save something.
+fn saves(api: &StandIn) -> usize {
+    let asked = api.asked();
+    asked.iter().filter(|asked| asked.method == "POST").count()
+}
+
+/// The form is there again with the text in it. Nothing says that it is saved, or that it is not.
+#[track_caller]
+fn has_it_and_is_not_sure(visitor: &Visitor) {
+    assert_eq!((visitor.status(), visitor.address()), (422, "/ward"));
+    visitor.sees("It is not certain whether this was saved.");
+    visitor.sees("Check the record before you send it again.");
+    assert_eq!(visitor.find(Role::TextBox.named("Text")).value(), TEXT);
+}
+
+#[tokio::test]
+async fn a_text_that_may_be_saved_already_is_not_saved_a_second_time() {
+    let is_saved: fn(&StandIn) = |api| api.answers("POST", KEPT, &json!({}));
+    let is_lost: fn(&StandIn) = |api| api.is_silent("POST", KEPT);
+    for happens in [is_saved, is_lost] {
+        let (_server, api, mut visitor) = writer("/ward").await;
+        happens(&api);
+        api.is_silent("GET", PATIENT);
+        for button in ["Save", "Open it again"] {
+            visitor.press(button).await;
+            assert_eq!(visitor.status(), 503);
+            visitor.sees("No connection to the server");
+            visitor.sees("It is not certain whether this was saved.");
+            visitor.does_not_see("Rash");
+            visitor.finds_no(Role::Button.named("Send it again"));
+            assert_eq!(saves(&api), 1);
+        }
+        api.answers("GET", PATIENT, &json!({}));
+        api.answers("POST", KEPT, &json!({}));
+        visitor.press("Open it again").await;
+        has_it_and_is_not_sure(&visitor);
+        assert_eq!(saves(&api), 1);
+        // Whoever has looked decides.
+        visitor.press("Save").await;
+        assert_eq!(visitor.status(), 200);
+        assert_eq!(saves(&api), 2);
+    }
+}
+
+#[tokio::test]
+async fn a_text_that_was_saved_before_the_session_ended_is_not_saved_a_second_time() {
+    let (server, api, mut visitor) = writer("/ward").await;
+    let refusal = json!({ "detail": "The bearer token is not valid." });
+    api.says("GET", PATIENT, 401, &refusal);
+    visitor.press("Save").await;
+    has_it_and_hides_it(&visitor);
+    api.answers("GET", PATIENT, &json!({}));
+    signs_in_beside("clinician", &server, &mut visitor);
+    visitor.press("Send it again").await;
+    has_it_and_is_not_sure(&visitor);
+    assert_eq!(saves(&api), 1);
+}
+
+/// When the API has said no, it is certain that nothing was saved.
+#[tokio::test]
+async fn a_text_that_was_refused_can_be_sent_again() {
+    for status in [400, 401, 403, 404] {
+        let (_server, api, mut visitor) = writer("/ward").await;
+        api.says("POST", KEPT, status, &json!({ "title": "No" }));
+        api.is_silent("GET", PATIENT);
+        visitor.press("Save").await;
+        assert_eq!(visitor.status(), 503, "{status}");
+        visitor.sees("It was not saved this time, so send it again.");
+        api.answers("GET", PATIENT, &json!({}));
+        api.answers("POST", KEPT, &json!({}));
+        visitor.press("Send it again").await;
+        assert_eq!(visitor.status(), 200, "{status}");
+        assert_eq!(saves(&api), 2, "{status}");
+    }
+}
+
+#[tokio::test]
+async fn what_can_never_be_saved_is_not_sent_again() {
+    let (_server, api, mut visitor) = writer("/chart").await;
+    for status in [403, 404] {
+        visitor.open("/chart").await;
+        api.says("GET", PATIENT, status, &json!({ "title": "No" }));
+        visitor.press("Save").await;
+        assert_eq!(visitor.status(), status);
+        visitor.finds_no(Role::Button.named("Send it again"));
+    }
 }
 
 #[tokio::test]

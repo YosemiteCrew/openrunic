@@ -315,6 +315,37 @@ async fn a_place_of_service_that_is_not_in_the_list_stays_what_it_is() {
     assert_eq!(saved.city.as_deref(), Some("Testville"));
 }
 
+/// The facility is there, nobody hears of it, and the session is over by then. Whoever signs in again gets the form back
+/// as they typed it, and nothing is added a second time before they have looked.
+#[tokio::test]
+async fn a_facility_whose_answer_got_lost_with_the_session_is_not_added_a_second_time() {
+    let practice = practice().await;
+    let mut visitor = practice.admin(NEW).await;
+    visitor.fill("Facility name", "Example House");
+    visitor.fill("Short code", "EXH");
+    practice.api.loses_the_answer("POST", path::FACILITIES);
+    let over = json!({ "title": "Nobody is signed in" });
+    practice.api.says_once("GET", path::FACILITIES, 401, &over);
+    visitor.press("Save facility").await;
+    assert_eq!(visitor.status(), 401);
+    visitor.sees("What you typed is still here and is not shown.");
+    visitor.does_not_see("Example House");
+    practice.facility("Example House").await;
+    for (name, value) in practice.server.signed_in("admin").cookies() {
+        visitor.plant(&name, &value);
+    }
+    visitor.press("Send it again").await;
+    assert_eq!(visitor.status(), 422);
+    visitor.sees("It is not certain whether this was saved.");
+    visitor.does_not_see("Example House was added");
+    assert_eq!(visitor.find("Facility name").value(), "Example House");
+    let asked = practice.api.asked();
+    assert_eq!(
+        asked.iter().filter(|asked| asked.method == "POST").count(),
+        1
+    );
+}
+
 #[tokio::test]
 async fn a_new_facility_is_added_with_its_code() {
     let practice = practice().await;

@@ -23,7 +23,7 @@ use crate::cookie::Way;
 use crate::draw::Again;
 use crate::failure::{Failure, FailureKind};
 use crate::form::{Form, Mistakes};
-use crate::kept::{READER, SentAgain, Typed};
+use crate::kept::{Fate, READER, Typed};
 use crate::page::{Answer, Drawn, Message, Page, Reply};
 use crate::sent::{self, Sent};
 use crate::serve::Server;
@@ -68,8 +68,8 @@ pub struct Visit {
     /// Whether the program in the browser has sent this and can put the pieces of an answer where they
     /// belong.
     pub(crate) takes_pieces: bool,
-    /// Whether the form that they have sent comes from the page that had kept it.
-    pub(crate) sent_again: SentAgain,
+    /// What has become of the form that they have sent.
+    pub(crate) fate: Fate,
     /// In `State`, because it is the program's own and nothing that came with the request. That is also how the tools
     /// that follow what a visitor sends can tell the two apart.
     pub(crate) server: State<Arc<Server>>,
@@ -278,12 +278,15 @@ impl<F> Change<F> {
     ///
     /// What the API refused, field by field, ready to be shown in the form: [`Change::again`]. It is not a
     /// [`Failure`] and cannot be passed on with `?`, because what somebody typed would be gone then.
+    ///
+    /// A page that had kept the form may not know whether all of it was saved then. In that case the API is not asked a
+    /// second time: the form comes back and says so, and whoever sent it can look before they save it once more.
     pub async fn post<T: DeserializeOwned>(
         &self,
         path: &str,
         body: &(impl Serialize + Sync),
     ) -> Result<T, Mistakes> {
-        Ok(self.visit.call(Method::POST, path, Some(body)).await?)
+        self.save(Method::POST, path, body).await
     }
 
     /// Asks the API a question that is too long for an address, such as whether a medicine goes with the others that
@@ -312,7 +315,21 @@ impl<F> Change<F> {
         path: &str,
         body: &(impl Serialize + Sync),
     ) -> Result<T, Mistakes> {
-        Ok(self.visit.call(Method::PATCH, path, Some(body)).await?)
+        self.save(Method::PATCH, path, body).await
+    }
+
+    async fn save<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        body: &(impl Serialize + Sync),
+    ) -> Result<T, Mistakes> {
+        if self.visit.fate.is_unsure() {
+            return Err(Failure::new(FailureKind::Unreachable).into());
+        }
+        let answer = self.visit.call(method, path, Some(body)).await;
+        self.visit.fate.hear(&answer);
+        Ok(answer?)
     }
 
     /// Has the API work on something and tell bit by bit how far it is: the assistant.
@@ -369,7 +386,7 @@ impl<F> Change<F> {
     /// page, so it has to be a whole one, also where the program in the browser takes only the form out of it otherwise.
     #[must_use]
     pub fn is_sent_again(&self) -> bool {
-        self.visit.sent_again.is_so()
+        self.visit.fate.is_sent_again()
     }
 
     /// Answers bit by bit: `work` adds to the page what arrives, and may take a while.

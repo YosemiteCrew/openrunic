@@ -245,7 +245,7 @@ async fn signing_a_report_off_is_written_down_with_every_task_that_ended() {
     let two: Task = clinic.add(new, json!({ "status": "ON_HOLD" })).await;
     let mut reader = Reader::of(&clinic).await;
 
-    let note = json!({ "note": "Called the patient." });
+    let note = json!({ "reviewNote": "Called the patient." });
     let step = path::review_result(report.id);
     assert_eq!(clinic.doctor().post(&step, &note).await.status, 200);
     let fields = ["reviewNote", "reviewedAt", "reviewedById"];

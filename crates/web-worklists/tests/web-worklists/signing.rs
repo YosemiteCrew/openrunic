@@ -326,12 +326,26 @@ async fn a_report_that_a_colleague_has_signed_is_not_signed_again() {
 async fn a_signature_that_is_refused_or_gets_lost_keeps_the_note() {
     let (api, mut visitor) = stand_in().await;
     waiting(&api, &[report(10, "Lipid panel", json!({}))]);
-    let refusal = problem(403, "Forbidden", "You may not sign results.");
-    api.says("POST", &review_result(id(10)), 403, &refusal);
     visitor
         .open(&format!("/results?report={}&ask=note", id(10)))
         .await;
+    visitor
+        .find(Role::Dialog)
+        .says("Whoever may read the report reads it as well, and that can be the patient.");
     visitor.fill(NOTE, "Start a statin.");
+    // An API that is older than the page does not know the note by this name.
+    let unknown = json!({
+        "type": "about:blank", "title": "Unprocessable Content", "status": 422,
+        "detail": "The request is not valid.",
+        "errors": [{ "path": "", "message": "Unrecognized key: \"reviewNote\"" }],
+    });
+    api.says("POST", &review_result(id(10)), 422, &unknown);
+    visitor.press(Role::Button.named("Sign with note")).await;
+    visitor.does_not_see("Lipid panel signed");
+    assert_eq!(visitor.find(NOTE).value(), "Start a statin.");
+
+    let refusal = problem(403, "Forbidden", "You may not sign results.");
+    api.says("POST", &review_result(id(10)), 403, &refusal);
     visitor.press(Role::Button.named("Sign with note")).await;
 
     let question = visitor.find(Role::Dialog.named("Sign with a note"));
@@ -349,7 +363,7 @@ async fn a_signature_that_is_refused_or_gets_lost_keeps_the_note() {
 
     // It is sent again as it was, and backing out forgets it.
     let sent = api.took("POST", &review_result(id(10))).json();
-    assert_eq!(sent, json!({ "note": "Start a statin." }));
+    assert_eq!(sent, json!({ "reviewNote": "Start a statin." }));
     visitor.press("Cancel").await;
     visitor.sees("1 waiting");
     visitor.press("Sign with note").await;

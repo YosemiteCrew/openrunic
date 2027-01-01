@@ -267,10 +267,14 @@ pub struct ReportDetails {
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Review {
-    /// What the reviewer has to say about it. It is kept beside the text of the report.
+    /// What the reviewer has to say about it. It is kept beside the text of the report, and whoever reads the one reads the
+    /// other.
+    ///
+    /// Up to 0.6 this was `note`. That took the place of the text, so it came with all of the text in it. Under two names
+    /// neither side takes the one for the other: an API of then would throw the text away, and this one would have it twice.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(max = LONGEST_NOTE))]
-    pub note: Option<String>,
+    pub review_note: Option<String>,
 }
 
 impl Rules for Review {}
@@ -943,7 +947,7 @@ async fn review(
     let signed = json!({
         "reviewedAt": caller.now(),
         "reviewedById": user,
-        "reviewNote": review.note.filter(|note| !note.is_empty()),
+        "reviewNote": review.review_note.filter(|note| !note.is_empty()),
     });
     let report = caller.update(report, &signed).await?;
     finish_tasks(caller, &report, user).await?;

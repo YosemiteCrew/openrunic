@@ -1260,7 +1260,7 @@ async fn whoever_signs_a_report_off_is_on_record_with_the_time() {
     let new = json!({ "narrative": "Haemoglobin is low." });
     let first = report(&clinic, new.clone()).await.id;
     let before = Instant::now();
-    let note = json!({ "note": "Discussed with the patient." });
+    let note = json!({ "reviewNote": "Discussed with the patient." });
     let answer = doctor.post(&path::review_result(first), &note).await;
     let reviewed: ReportAnswer = told(&answer, 200);
     assert_eq!(reviewed.reviewed_by_id, Some(doctor.user));
@@ -1281,7 +1281,7 @@ async fn whoever_signs_a_report_off_is_on_record_with_the_time() {
     changes_only(&doctor, &path::result(first), &correction).await;
 
     // Whoever has nothing to add leaves no note.
-    for nothing in [json!({}), json!({ "note": "" })] {
+    for nothing in [json!({}), json!({ "reviewNote": "" })] {
         let step = path::review_result(report(&clinic, new.clone()).await.id);
         let answer = doctor.post(&step, &nothing).await;
         says(
@@ -1295,6 +1295,25 @@ async fn whoever_signs_a_report_off_is_on_record_with_the_time() {
     }
     let step = path::review_result(report(&clinic, new.clone()).await.id);
     says(&just(&doctor, &step).await, 200, &new);
+}
+
+/// The pages of 0.6 send the text of the laboratory along, in front of the note. Their API kept both in the place of the text,
+/// and here the text would be there twice.
+#[tokio::test]
+async fn a_note_with_the_text_in_it_is_refused_and_nothing_is_signed() {
+    let clinic = Clinic::open().await;
+    let doctor = clinic.doctor();
+    let new = json!({ "narrative": "Haemoglobin is low." });
+    let report = report(&clinic, new.clone()).await.id;
+    let both = json!({ "note": "Haemoglobin is low.\n\nNote for the record: Call them." });
+    let problem = refused(&doctor.post(&path::review_result(report), &both).await, 422);
+    assert!(problem.errors[0].message.contains("note"), "{problem:?}");
+    let now = json!({ "reviewedAt": null, "reviewNote": null });
+    says(
+        &doctor.get(&path::result(report)).await,
+        200,
+        &with(new, now),
+    );
 }
 
 /// Earlier releases put the note below the text. Such a report can still be corrected as a whole.
@@ -1315,9 +1334,9 @@ async fn a_text_and_the_note_about_it_can_be_so_long_and_no_longer() {
 
     let step = path::review_result(written.id);
     let note = "\u{e4}".repeat(5_000);
-    let too_long = json!({ "note": format!("{note}a") });
+    let too_long = json!({ "reviewNote": format!("{note}a") });
     assert_eq!(wrong(&doctor.post(&step, &too_long).await).len(), 1);
-    let answer = doctor.post(&step, &json!({ "note": note })).await;
+    let answer = doctor.post(&step, &json!({ "reviewNote": note })).await;
     let signed = json!({ "narrative": longest, "reviewNote": note });
     says(&answer, 200, &signed);
 
@@ -1336,7 +1355,7 @@ async fn a_report_is_signed_off_once() {
     let step = path::review_result(report(&clinic, json!({})).await.id);
     let reviewed: ReportAnswer = told(&just(&doctor, &step).await, 200);
     for person in [&doctor, &colleague] {
-        let again = person.post(&step, &json!({ "note": "Mine." })).await;
+        let again = person.post(&step, &json!({ "reviewNote": "Mine." })).await;
         let problem = refused(&again, 409);
         assert_eq!(problem.kind, Kind::Conflict);
         assert_eq!(problem.detail, "That result has already been reviewed.");

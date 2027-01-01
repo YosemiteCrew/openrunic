@@ -161,7 +161,7 @@ async fn sign_one(shown: Shown, id: Uuid, change: Change<Signature>) -> Answer<R
     }
     let typed = change.values.note.trim();
     let review = Review {
-        note: (!typed.is_empty()).then(|| typed.to_owned()),
+        review_note: (!typed.is_empty()).then(|| typed.to_owned()),
     };
     if typed.chars().count() > LONGEST_NOTE {
         let mut mistakes = Mistakes::default();

@@ -1,6 +1,6 @@
 //! The first page of billing: where the money is today, and the workbench that moves it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use maud::{Html, html};
 use openrunic_api_claims::claims::{ClaimAnswer, ClaimQuery};
@@ -8,9 +8,7 @@ use openrunic_api_claims::path::CLAIMS;
 use openrunic_api_claims::remittances::RemittanceAnswer;
 use openrunic_api_core::Flag;
 use openrunic_api_payments::path::WORKLIST;
-use openrunic_api_payments::worklist::{
-    AgeingBucket, NextAction, Worklist, WorklistEntry, WorklistQuery,
-};
+use openrunic_api_payments::worklist::{AgeingBucket, Worklist, WorklistEntry, WorklistQuery};
 use openrunic_app_core::format::{Money, beside, sums};
 use openrunic_app_core::{Answer, Closed, Page, Visit, closed};
 use openrunic_database::tables::financial::{ClaimStatus, RemittanceStatus};
@@ -18,6 +16,7 @@ use openrunic_i18n::{Language, Message, counted, message, say};
 use openrunic_ui::{
     Badge, BadgeTone, Button, ButtonVariant, Card, Icon, Press, Size, StatusTone, VitalStat,
 };
+use uuid::Uuid;
 
 use crate::shared::{dollars, known, strip, sum};
 use crate::stage::TURNED_DOWN;
@@ -67,7 +66,7 @@ struct Today {
     denied: Option<Vec<ClaimAnswer>>,
     /// The remittances that the page behind this number lists.
     remittances: Option<Vec<RemittanceAnswer>>,
-    /// What patients owe.
+    /// What patients owe, and what they have paid too much.
     owed: Option<Vec<WorklistEntry>>,
     /// How much there is of each in accounts that are closed to whoever is looking.
     closed: ClosedAccounts,
@@ -109,7 +108,7 @@ impl Today {
             ready,
             denied,
             remittances: listed.map(|(remittances, _)| remittances),
-            owed: worklist.map(|worklist| still_owed(worklist.items)),
+            owed: worklist.map(|worklist| worklist.items),
             closed: ClosedAccounts {
                 ready: not_ready.unwrap_or_default(),
                 denied: not_denied.unwrap_or_default(),
@@ -117,13 +116,6 @@ impl Today {
             },
         })
     }
-}
-
-/// Without the statements that are paid. They stay in the list of the API, and the older they are the more they look like
-/// something to chase.
-fn still_owed(mut entries: Vec<WorklistEntry>) -> Vec<WorklistEntry> {
-    entries.retain(|entry| entry.action != NextAction::Settled);
-    entries
 }
 
 pub(crate) async fn show(visit: Visit) -> Answer {
@@ -197,12 +189,7 @@ fn readouts(t: Language, today: &Today) -> Html {
         (label, t.number(count).to_string(), red_if(count > 0), words)
     });
     let owed = today.owed.as_ref().map(|owed| {
-        let (state, words) = if over_90(owed).next().is_some() {
-            (
-                StatusTone::Danger,
-                say!(t, "billing.home.someOver90").to_owned(),
-            )
-        } else {
+        let (state, words) = if over_90(owed).is_empty() {
             let words = counted!(
                 t,
                 "billing.home.accountCount.one",
@@ -210,6 +197,11 @@ fn readouts(t: Language, today: &Today) -> Html {
                 accounts(owed),
             );
             (StatusTone::Neutral, words)
+        } else {
+            (
+                StatusTone::Danger,
+                say!(t, "billing.home.someOver90").to_owned(),
+            )
         };
         let label = say!(t, "billing.home.patientAr");
         (label, beside(&come_to(t, owed)), state, words)
@@ -230,6 +222,9 @@ fn readouts(t: Language, today: &Today) -> Html {
         .collect();
     html! {
         @if !readouts.is_empty() { (strip(say!(t, "billing.home.strip"), &readouts)) }
+        @if today.owed.iter().flatten().any(WorklistEntry::is_worked_out) {
+            p class="or-caption" { (say!(t, "billing.statements.counted")) }
+        }
         (closed(t, Closed::Accounts, today.closed.ready + today.closed.denied + today.closed.owed))
     }
 }
@@ -248,16 +243,43 @@ fn come_to<'a>(t: Language, owed: impl IntoIterator<Item = &'a WorklistEntry>) -
     sums(t, owed.map(|entry| (&*entry.currency, entry.adds())))
 }
 
-fn over_90<'a>(
+/// Whoever owes something in these balances, and how much in each currency. A statement keeps its balance and its age when
+/// it is paid without being brought up to date. That adds nothing, and what somebody has paid too much on one of them is
+/// there for the others.
+fn who_owes<'a>(
     owed: impl IntoIterator<Item = &'a WorklistEntry>,
-) -> impl Iterator<Item = &'a WorklistEntry> {
-    let entries = owed.into_iter();
-    entries.filter(|entry| entry.bucket == AgeingBucket::Over90)
+) -> BTreeMap<(Uuid, String), i64> {
+    let mut accounts: BTreeMap<_, i64> = BTreeMap::new();
+    for entry in owed {
+        *accounts.entry(account(entry)).or_default() += entry.adds();
+    }
+    accounts.retain(|_, cents| *cents > 0);
+    accounts
 }
 
-/// How many patients they are. One can owe for more than one statement.
+/// Another program may write the three letters small. It is the same money.
+fn account(entry: &WorklistEntry) -> (Uuid, String) {
+    (entry.patient_id, entry.currency.to_ascii_uppercase())
+}
+
+/// What is over 90 days old, of everybody who still owes something for that and altogether.
+fn over_90(owed: &[WorklistEntry]) -> Vec<&WorklistEntry> {
+    let old = || {
+        let entries = owed.iter();
+        entries.filter(|entry| entry.bucket == AgeingBucket::Over90)
+    };
+    let (altogether, for_that) = (who_owes(owed), who_owes(old()));
+    let owes = |entry: &&WorklistEntry| {
+        let account = account(entry);
+        altogether.contains_key(&account) && for_that.contains_key(&account)
+    };
+    old().filter(owes).collect()
+}
+
+/// How many patients owe something in these. One can owe for more than one statement.
 fn accounts<'a>(owed: impl IntoIterator<Item = &'a WorklistEntry>) -> usize {
-    let patients: BTreeSet<_> = owed.into_iter().map(|entry| entry.patient_id).collect();
+    let owes = who_owes(owed).into_keys();
+    let patients: BTreeSet<_> = owes.map(|(patient, _)| patient).collect();
     patients.len()
 }
 
@@ -296,13 +318,24 @@ fn areas(t: Language) -> Html {
 /// The money that has waited longest, because the chance to get it falls with every month. With `closed` balances that
 /// are not among these nobody can say that nothing is so old.
 fn aged(t: Language, owed: &[WorklistEntry], closed: u64) -> Html {
-    let accounts = accounts(over_90(owed));
+    let old = over_90(owed);
+    let accounts = accounts(old.iter().copied());
     let sentence = counted!(
         t,
         "billing.home.agedSentence.one",
         "billing.home.agedSentence.other",
         accounts,
     );
+    // What somebody has paid too much on a newer statement is there for the old ones.
+    let altogether = who_owes(owed);
+    let for_that = who_owes(old.iter().copied()).into_iter();
+    let to_collect: Vec<_> = for_that
+        .filter_map(|(account, cents)| {
+            let left = cents.min(*altogether.get(&account)?);
+            Some((account.1, left, left < cents))
+        })
+        .collect();
+    let has_credit = to_collect.iter().any(|(.., is_less)| *is_less);
     let (label, tone) = if accounts > 0 {
         (say!(t, "billing.home.workTheseFirst"), BadgeTone::Danger)
     } else {
@@ -314,11 +347,19 @@ fn aged(t: Language, owed: &[WorklistEntry], closed: u64) -> Html {
             title: say!(t, "billing.home.agedBalances"),
             body: html! {
                 p class="or-body" {
-                    @for amount in come_to(t, over_90(owed)) {
+                    @for amount in come_to(t, old) {
                         (Money { is_total: true, ..amount }) " "
                     }
                     (sentence) " "
                     @if accounts > 0 || closed == 0 { (Badge { label, tone, ..Badge::default() }) }
+                }
+                @if has_credit {
+                    p class="or-body" {
+                        @for amount in sums(t, to_collect.iter().map(|(currency, left, _)| (&**currency, *left))) {
+                            (Money { is_total: true, ..amount }) " "
+                        }
+                        (say!(t, "billing.home.leftToCollect"))
+                    }
                 }
                 (Button {
                     label: say!(t, "billing.home.openStatements"),

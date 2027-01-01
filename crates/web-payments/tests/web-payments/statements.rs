@@ -65,7 +65,7 @@ async fn what_two_statements_ask_for_is_in_the_ageing_once() {
     let office = office_today().await;
     let first = office.statement(3_300).await;
     office.charges_more_since(&first).await;
-    let why = "The sums by age count it once, without what was paid after the statement.";
+    let why = "it counts once, without what was paid since.";
     office.at(STATEMENTS).await.does_not_see(why);
     another(&office, &first, 4_800).await;
     let visitor = office.at(STATEMENTS).await;

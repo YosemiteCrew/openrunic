@@ -104,14 +104,14 @@ These cannot be started inside this repository. Each needs an external body, and
 
 ## Languages
 
-**es**: 2192 of 3365 messages (65%).
+**es**: 2193 of 3366 messages (65%).
 
 | Area      |  en |  es |                      |
 | --------- | --: | --: | -------------------- |
 | admin     | 468 | 468 | `██████████████████` |
 | assistant |  81 |   0 | `░░░░░░░░░░░░░░░░░░` |
 | auth      |  26 |  26 | `██████████████████` |
-| billing   | 615 | 615 | `██████████████████` |
+| billing   | 616 | 616 | `██████████████████` |
 | chart     | 459 |   0 | `░░░░░░░░░░░░░░░░░░` |
 | clinical  |  14 |   0 | `░░░░░░░░░░░░░░░░░░` |
 | common    |  47 |  47 | `██████████████████` |

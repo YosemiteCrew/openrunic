@@ -352,20 +352,26 @@ fn cents_after(text: &str, word: &str) -> i64 {
     digits.parse().unwrap()
 }
 
+/// What patients and payers owe together, and what payers do of every age.
+async fn owed(practice: &Practice) -> [i64; 2] {
+    let visitor = practice.at("biller", "/reports").await;
+    let ages = visitor.find(Role::List.named("Accounts receivable by age"));
+    let ages = entries(&ages);
+    let by_age = ages.iter().map(|age| cents_after(age, "Payer")).sum();
+    let all = readout(&visitor, "Accounts receivable");
+    [cents_after(&all, "receivable"), by_age]
+}
+
 /// The second payer is asked for what the first one has left, for what nobody else is asked for, and for all of it once the
 /// first claim is void.
 #[tokio::test]
 async fn a_charge_that_two_payers_are_asked_for_is_owed_once() {
     let practice = practice().await;
-    let owed = async || {
-        let visitor = practice.at("biller", "/reports").await;
-        let ages = visitor.find(Role::List.named("Accounts receivable by age"));
-        let ages = entries(&ages);
-        let by_age = ages.iter().map(|age| cents_after(age, "Payer")).sum();
-        let all = readout(&visitor, "Accounts receivable");
-        [cents_after(&all, "receivable"), by_age]
-    };
+    let owed = async || owed(&practice).await;
     let before = owed().await;
+    let confirmed = "The second payer has not confirmed it.";
+    let report = async || practice.at("biller", "/reports").await;
+    report().await.does_not_see(confirmed);
     let claims = practice.rows::<Claim>().await;
     let one = |status| claims.iter().find(|claim| claim.status == status).unwrap();
     let (first, second) = (one(ClaimStatus::Paid), one(ClaimStatus::Submitted));
@@ -398,6 +404,7 @@ async fn a_charge_that_two_payers_are_asked_for_is_owed_once() {
     demo.commit().await.unwrap();
     let less = i64::from(charged) - 1_500;
     assert_eq!(owed().await, before.map(|cents| cents - less));
+    report().await.sees(confirmed);
 
     // Another charge over 50 dollars that the first one was not asked for.
     let mut another = lines
@@ -424,6 +431,56 @@ async fn a_charge_that_two_payers_are_asked_for_is_owed_once() {
         .unwrap();
     demo.commit().await.unwrap();
     assert_eq!(owed().await, before.map(|cents| cents + 5_000));
+}
+
+/// The first payer leaves 20 dollars. The second one has paid 5 and goes by the whole charge, so it says that the patient has to
+/// pay the rest of all of it. The third one is asked for 15, which is all that is left to ask for.
+#[tokio::test]
+async fn what_a_second_payer_says_about_the_whole_charge_is_not_owed_by_the_third() {
+    let practice = practice().await;
+    let before = owed(&practice).await;
+    let claims = practice.rows::<Claim>().await;
+    let one = |status| claims.iter().find(|claim| claim.status == status).unwrap();
+    let first = one(ClaimStatus::Paid);
+    let (denied, submitted) = (one(ClaimStatus::Denied), one(ClaimStatus::Submitted));
+    let lines = practice.rows::<ClaimLine>().await;
+    let charge = lines.iter().find(|line| line.claim_id == first.id);
+    let charge = charge.unwrap().charge_item_id;
+    // They come one after the other as they were recorded.
+    let [second, third] = [denied.id.min(submitted.id), denied.id.max(submitted.id)];
+    let is = |column, id| Filter::default().is(column, id);
+    let demo = practice.demo.open().await.unwrap();
+    for (id, status, [paid, adjusted, for_patient], after) in [
+        (first.id, ClaimStatus::Paid, [6_000, 2_000, 2_000], None),
+        (second, ClaimStatus::Denied, [500, 0, 9_500], Some(first.id)),
+        (third, ClaimStatus::Submitted, [0, 0, 0], Some(second)),
+    ] {
+        let says = json!({
+            "patientId": first.patient_id,
+            "encounterId": first.encounter_id,
+            "secondaryOfId": after,
+            "status": status,
+            "totalChargedCents": 10_000,
+            "totalPaidCents": paid,
+            "totalAdjustedCents": adjusted,
+            "patientResponsibilityCents": for_patient,
+        });
+        demo.update::<Claim>(&is("id", id), &says).await.unwrap();
+        let line = json!({ "chargeItemId": charge, "chargedCents": 10_000 });
+        demo.update::<ClaimLine>(&is("claimId", id), &line)
+            .await
+            .unwrap();
+    }
+    demo.commit().await.unwrap();
+    // Before, each of the two was asked for a charge of its own. What a payer has denied is open until somebody pays it.
+    let denied =
+        denied.total_charged_cents - denied.total_paid_cents - denied.patient_responsibility_cents;
+    let submitted = submitted.total_charged_cents
+        - submitted.total_paid_cents
+        - submitted.total_adjusted_cents
+        - submitted.patient_responsibility_cents;
+    let less = i64::from(denied) + i64::from(submitted) - 1_500;
+    assert_eq!(owed(&practice).await, before.map(|cents| cents - less));
 }
 
 /// A statement of $1,000.00 and one of 500.00 euros are not $1,500.00.

@@ -516,6 +516,8 @@ fn with(claims: &[ClaimAnswer], status: ClaimStatus) -> usize {
 struct Debts<'a> {
     /// What payers owe altogether. A claim has no currency of its own, and counts in dollars.
     payers: [i64; AGES.len()],
+    /// Whether some of it was worked out from what other payers have left.
+    worked_out: bool,
     /// What patients owe: each balance with its currency.
     patients: [Vec<(&'a str, i64)>; AGES.len()],
 }
@@ -524,6 +526,7 @@ impl<'a> Debts<'a> {
     fn of(claims: &[ClaimAnswer], statements: &'a [WorklistEntry], today: Day) -> Self {
         let mut debts = Self {
             payers: [0; AGES.len()],
+            worked_out: claims.iter().any(ClaimAnswer::is_worked_out),
             patients: Default::default(),
         };
         for claim in claims {
@@ -677,6 +680,7 @@ fn ageing(t: Language, debts: &Debts, closed: u64) -> Html {
             body: html! {
                 p class="or-small" { (say!(t, "reports.aging.lead")) }
                 (drawn::bars(title, &ages))
+                @if debts.worked_out { p class="or-caption" { (say!(t, "billing.claims.workedOut")) } }
                 (not_counted(t, closed))
                 a class="or-link" href=(BILLING) { (say!(t, "reports.aging.link")) }
             },

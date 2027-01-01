@@ -75,6 +75,12 @@ Payments that patients make, statements and collections are in
   left. When several claims come after it, for some of its charges each, what it has left goes to the one that was recorded
   first, up to what that asks for of these charges, and the rest to the next. So it may stand on another claim than it
   should, and the sum of all is right.
+- **A claim leaves no more than it was asked for.** A second payer can go by the whole charge, and then what it says that the
+  patient has to pay has in it what the first one has settled. A third payer is asked for what the second one was asked for,
+  without what that has paid and what is still open there. So what one payer after the other has paid and what is open on
+  their claims never comes to more than the charge.
+- **What is open on a claim to a second payer is worked out** from what the ones before have left. Its own payer has not said
+  so, and a page that adds up claims says that beside the sum.
 - **Whoever records a claim and may not open the account is not told what is open on it.** That would say what another payer
   has left. The answer has no `openCents` then.
 - **A denial belongs to the time of the decision.** With `window=adjudicatedAt` a period is about when the payer decided,

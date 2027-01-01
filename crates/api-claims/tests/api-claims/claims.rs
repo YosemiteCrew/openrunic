@@ -864,6 +864,12 @@ async fn a_claim_says_what_its_payer_has_still_to_pay() {
     // A payer can also add to what is owed, and that is an adjustment below nothing.
     let more = over_100_dollars(&office, Submitted, [0, -250, 0], json!({})).await;
     assert_eq!(open_on(&office, more.id).await, 10_250);
+    // It has paid 20 dollars too much, whatever it says about the patient.
+    for for_patient in [0, 500] {
+        let settled = [12_000, 0, for_patient];
+        let credit = over_100_dollars(&office, Partial, settled, json!({})).await;
+        assert_eq!(open_on(&office, credit.id).await, -2_000);
+    }
 }
 
 #[tokio::test]
@@ -871,12 +877,19 @@ async fn a_second_payer_has_open_what_the_first_one_has_left() {
     use ClaimStatus::{Denied, Paid, Partial, Rebilled, Submitted, Void};
     const NOTHING: Settled = [0, 0, 0];
     const LEAVES_20: Settled = [6_000, 2_000, 2_000];
-    let cases: [(Decided, Decided, i64); 12] = [
+    let cases: [(Decided, Decided, i64); 14] = [
         // Nobody knows what is left before the first one has decided.
         ((Submitted, NOTHING), (Submitted, NOTHING), 0),
         ((Paid, LEAVES_20), (Submitted, NOTHING), 2_000),
         // Nobody has said whose the rest is.
         ((Paid, [6_000, 2_000, 0]), (Submitted, NOTHING), 2_000),
+        // It says more about the patient than it has left.
+        ((Paid, [6_000, 2_000, 3_000]), (Submitted, NOTHING), 2_000),
+        (
+            (Partial, [4_000, 3_000, 5_000]),
+            (Submitted, NOTHING),
+            3_000,
+        ),
         // The other 30 dollars are still open on the first claim.
         (
             (Partial, [4_000, 1_000, 2_000]),
@@ -918,6 +931,76 @@ async fn a_third_payer_has_open_what_the_second_one_has_left() {
         let after = json!({ "secondaryOfId": second.id });
         let third = over_100_dollars(&office, Submitted, [0, 0, 0], after).await;
         assert_eq!(open_on(&office, third.id).await, 300);
+    }
+}
+
+/// A second payer can go by the whole charge. Then what it says that the patient has to pay has in it what the first one had
+/// settled, and nobody is asked for that again. What is open on both claims and what the second one has paid never comes to more
+/// than the first one has left.
+#[tokio::test]
+async fn a_third_payer_has_open_no_more_than_the_second_one_was_asked_for() {
+    use ClaimStatus::{Denied, Paid, Partial, Rebilled, Submitted};
+    let cases: [(Decided, [i64; 2]); 13] = [
+        ((Denied, [0, 0, 10_000]), [0, 2_000]),
+        ((Denied, [0, 1_000, 9_000]), [1_000, 1_000]),
+        ((Denied, [0, 1_500, 500]), [1_500, 500]),
+        ((Partial, [500, 0, 9_500]), [0, 1_500]),
+        // It allows more than the first one did, so it takes off less.
+        ((Partial, [500, 1_000, 8_500]), [0, 1_500]),
+        ((Partial, [500, 200, 300]), [1_000, 300]),
+        ((Partial, [500, 8_000, 300]), [1_200, 300]),
+        // It says more about the patient than it has left. That is no credit.
+        ((Partial, [500, 8_000, 3_000]), [0, 1_500]),
+        // It has paid more than there was to pay.
+        ((Partial, [2_500, 0, 500]), [0, 0]),
+        ((Rebilled, [0, 0, 10_000]), [0, 2_000]),
+        // Nothing is open on a paid claim. What it says about the patient is left all the same.
+        ((Paid, [0, 3_000, 7_000]), [0, 2_000]),
+        ((Paid, [500, 6_500, 3_000]), [0, 1_500]),
+        ((Paid, [500, 1_500, 0]), [0, 0]),
+    ];
+    for (second, open) in cases {
+        let office = unbilled().await;
+        let claim = |status, settled, except| over_100_dollars(&office, status, settled, except);
+        let first = claim(Paid, [6_000, 2_000, 2_000], json!({})).await.id;
+        let after = json!({ "secondaryOfId": first });
+        let after = claim(second.0, second.1, after).await.id;
+        let third = json!({ "secondaryOfId": after });
+        let third = claim(Submitted, [0, 0, 0], third).await.id;
+        let are_open = [open_on(&office, after).await, open_on(&office, third).await];
+        assert_eq!(are_open, open, "{second:?}");
+    }
+}
+
+/// Whatever the second payer answers, no dollar of what the first one has left is asked for twice.
+#[tokio::test]
+async fn nothing_is_asked_of_two_payers_whatever_the_second_one_says() {
+    use ClaimStatus::{Denied, Paid, Partial, Rebilled, Submitted};
+    let office = unbilled().await;
+    let claim = |status, settled, except| over_100_dollars(&office, status, settled, except);
+    let first = claim(Paid, [6_000, 2_000, 2_000], json!({})).await.id;
+    let second = json!({ "secondaryOfId": first });
+    let second = claim(Partial, [0, 0, 0], second).await.id;
+    let third = json!({ "secondaryOfId": second });
+    let third = claim(Submitted, [0, 0, 0], third).await.id;
+    for status in [Denied, Partial, Rebilled, Paid] {
+        for paid in [0, 500, 2_000] {
+            for adjusted in [0, 1_500, 5_000, 8_000] {
+                for for_patient in [0, 500, 3_000, 10_000] {
+                    let says = json!({
+                        "status": status,
+                        "totalPaidCents": paid,
+                        "totalAdjustedCents": adjusted,
+                        "patientResponsibilityCents": for_patient,
+                    });
+                    office.becomes(second, says.clone()).await;
+                    let second = open_on(&office, second).await;
+                    let third = open_on(&office, third).await;
+                    assert!(second >= 0 && third >= 0, "{says}");
+                    assert!(paid + second + third <= 2_000, "{says}");
+                }
+            }
+        }
     }
 }
 

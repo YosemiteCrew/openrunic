@@ -418,9 +418,9 @@ pub struct ClaimTotals {
     /// billed again.
     ///
     /// What one payer after the other is asked for is open once. Of a charge that an earlier claim asks for as well, a claim to
-    /// a second payer has no more open than that one has left, and nothing until that one is decided on. A charge that no
-    /// earlier claim asks for is open in full, whichever claim `secondaryOfId` names. A claim that another one has replaced
-    /// has nothing open.
+    /// a second payer has no more open than that one has left, and nothing until that one is decided on. This is worked out, and
+    /// the second payer has not confirmed it. A charge that no earlier claim asks for is open in full, whichever claim
+    /// `secondaryOfId` names. A claim that another one has replaced has nothing open.
     ///
     /// Whoever records a claim for somebody whose account they may not open does not get to know this.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -443,6 +443,12 @@ impl ClaimTotals {
 }
 
 impl ClaimAnswer {
+    /// Whether what is open on it was worked out from what the payers before have left. Its own payer has not said that much.
+    #[must_use]
+    pub fn is_worked_out(&self) -> bool {
+        self.secondary_of_id.is_some() && self.totals.open() != 0
+    }
+
     /// The claim with what is in its lines and in its history, and with what the others say about it. There may be some of
     /// other claims among all of them, because a list asks for them at once.
     fn new(

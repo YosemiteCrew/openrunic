@@ -38,13 +38,29 @@ impl Others {
 
     /// How much the payer of this claim has still to pay or to decide about.
     pub(crate) fn open(&self, claim: &Claim) -> i64 {
-        let mut settled = vec![claim.total_paid_cents, claim.patient_responsibility_cents];
-        // What a payer takes off because it does not want to pay settles nothing while the claim stands.
-        if claim.status != ClaimStatus::Denied {
-            settled.push(claim.total_adjusted_cents);
-        }
-        let asked = self.0.get(&claim.id).filter(|_| !is_over(claim));
-        asked.map_or(0, |asked| rest(claim, *asked, &settled))
+        self.0.get(&claim.id).map_or(0, |asked| open(claim, *asked))
+    }
+}
+
+/// How much of what it is asked for the payer of this claim has still to pay or to decide about.
+fn open(claim: &Claim, asked: i64) -> i64 {
+    if is_over(claim) {
+        return 0;
+    }
+    let settled = settled(claim);
+    // Less than nothing is open when it has paid too much, and not when it says too much about the patient.
+    let least = rest(claim, asked, settled).min(0);
+    let for_patient = i64::from(claim.patient_responsibility_cents);
+    rest(claim, asked, settled + for_patient).max(least)
+}
+
+/// What the payer of this claim has settled itself. What it takes off because it does not want to pay settles nothing while the
+/// claim stands.
+fn settled(claim: &Claim) -> i64 {
+    let paid = i64::from(claim.total_paid_cents);
+    match claim.status {
+        ClaimStatus::Denied => paid,
+        _ => paid + i64::from(claim.total_adjusted_cents),
     }
 }
 
@@ -110,23 +126,26 @@ fn asked(claims: &[Claim], lines: &[ClaimLine]) -> BTreeMap<Uuid, i64> {
 }
 
 /// What the payer of this claim has left for the claims after it. Nobody knows that before it has decided.
+///
+/// A second payer can go by the whole charge, and then what it says that the patient has to pay has in it what was settled
+/// before. No more is left than it was asked for, without what it has paid and what is still open there.
 fn leaves(claim: &Claim, asked: i64) -> i64 {
-    match claim.status {
-        ClaimStatus::Paid => {
-            let settled = [claim.total_paid_cents, claim.total_adjusted_cents];
-            rest(claim, asked, &settled).max(0)
-        }
-        // What the patient does not have to pay is still open there.
-        ClaimStatus::Partial | ClaimStatus::Denied | ClaimStatus::Rebilled => {
-            claim.patient_responsibility_cents.into()
-        }
+    let settled = settled(claim);
+    let most = asked - i64::from(claim.total_paid_cents) - open(claim, asked).max(0);
+    let for_patient = i64::from(claim.patient_responsibility_cents)
+        .min(most)
+        .min(i64::from(claim.total_charged_cents) - settled);
+    let left = match claim.status {
+        // Nothing is open there any more, also when nobody has said whose the rest is.
+        ClaimStatus::Paid => rest(claim, asked, settled).max(for_patient),
+        ClaimStatus::Partial | ClaimStatus::Denied | ClaimStatus::Rebilled => for_patient,
         _ => 0,
-    }
+    };
+    left.max(0)
 }
 
 /// What is left of what a payer is asked for, once this much of the claim is settled.
-fn rest(claim: &Claim, asked: i64, settled: &[i32]) -> i64 {
-    let settled: i64 = settled.iter().copied().map(i64::from).sum();
+fn rest(claim: &Claim, asked: i64, settled: i64) -> i64 {
     let whole = i64::from(claim.total_charged_cents) - settled;
     // A second payer can say once more what the first one has paid and taken off, and then it is settled here as well.
     if whole <= asked {

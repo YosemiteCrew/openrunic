@@ -110,11 +110,18 @@ async fn a_claim_to_a_second_payer_counts_with_what_the_first_one_has_left() {
         .unwrap();
     practice.commit().await.unwrap();
     assert_eq!(open().await, before - i64::from(charged) + 1_500);
+    let confirmed = "The second payer has not confirmed it.";
+    office.biller(CLAIMS).await.sees(confirmed);
     // Nobody else is asked for them when the first claim is void.
     office
         .changes(first, json!({ "status": ClaimStatus::Void }))
         .await;
     assert_eq!(open().await, before);
+    // It has decided about all of it, so nothing is left to work out.
+    office
+        .changes(second, json!({ "status": ClaimStatus::Paid }))
+        .await;
+    office.biller(CLAIMS).await.does_not_see(confirmed);
 }
 
 #[tokio::test]

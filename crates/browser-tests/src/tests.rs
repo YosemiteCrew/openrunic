@@ -1,5 +1,6 @@
 //! What is left of a program that was kept, tried with some that are smaller than a browser.
 
+use crate::Browser;
 use crate::connection::{ANSWERS_WITHIN, Connection};
 use crate::keeper::keep;
 use crate::kept::Kept;
@@ -146,4 +147,21 @@ fn a_program_that_talks_nonsense_is_ended_and_said_to_be_gone() {
     let words = "could not run: the browser went away, and it printed nothing";
     assert_eq!(said, [words; 2]);
     assert!(!folder.exists());
+}
+
+#[test]
+fn a_browser_that_says_nothing_is_given_up_when_its_time_is_over() {
+    let folder = folder("silent");
+    let mut browser = Browser {
+        connection: Connection::new(start(&folder, "sleep", &["60"])),
+        name: String::new(),
+    };
+    let patience = Duration::from_millis(50);
+    let asked = Instant::now();
+    let given_up = browser.ask_within(patience, "Browser.getVersion", json!({}));
+    assert!(asked.elapsed() < ANSWERS_WITHIN);
+    assert_eq!(
+        given_up.unwrap_err().to_string(),
+        "could not run: the browser did not answer Browser.getVersion within 50ms"
+    );
 }

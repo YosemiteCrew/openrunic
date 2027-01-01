@@ -15,6 +15,10 @@ use std::time::{Duration, Instant};
 /// How long the browser may take to answer.
 pub(crate) const ANSWERS_WITHIN: Duration = Duration::from_secs(30);
 
+/// How long it may take until it answers for the first time. A computer that has not run one before reads all of it from
+/// its disk, and several can start at once.
+pub(crate) const STARTS_WITHIN: Duration = Duration::from_secs(120);
+
 pub(crate) struct Connection {
     browser: Kept,
     messages: Receiver<Value>,
@@ -96,8 +100,8 @@ pub(crate) fn answer(method: &str, message: &Value) -> Result<Value, String> {
     }
 }
 
-pub(crate) fn silent(method: &str) -> Failure {
+pub(crate) fn silent(method: &str, patience: Duration) -> Failure {
     Failure::CouldNotRun(format!(
-        "the browser did not answer {method} within {ANSWERS_WITHIN:?}"
+        "the browser did not answer {method} within {patience:?}"
     ))
 }

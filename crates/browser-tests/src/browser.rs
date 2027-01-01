@@ -1,6 +1,6 @@
 //! A browser that belongs to a test run.
 
-use crate::connection::{ANSWERS_WITHIN, Connection, answer, silent};
+use crate::connection::{ANSWERS_WITHIN, Connection, STARTS_WITHIN, answer, silent};
 use crate::kept::Kept;
 use crate::page::Page;
 use crate::told::{at, word};
@@ -8,7 +8,7 @@ use crate::{Failure, Situation};
 use serde_json::{Value, json};
 use std::env;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Where an installed browser usually is.
 const PLACES: &[&str] = &[
@@ -49,7 +49,7 @@ const SWITCHES: &[&str] = &[
 /// A browser of its own for a test run: it starts empty, and nothing of it is left afterwards.
 pub struct Browser {
     pub(crate) connection: Connection,
-    name: String,
+    pub(crate) name: String,
 }
 
 impl Browser {
@@ -85,7 +85,7 @@ impl Browser {
             connection: Connection::new(browser),
             name: String::new(),
         };
-        let version = browser.ask("Browser.getVersion", json!({}))?;
+        let version = browser.ask_within(STARTS_WITHIN, "Browser.getVersion", json!({}))?;
         // A page is not told that nobody is looking.
         browser.name = word(&version, "/userAgent").replace("Headless", "");
         Ok(browser)
@@ -103,14 +103,23 @@ impl Browser {
 
     /// Tells the browser itself to do something, and waits for its answer.
     pub(crate) fn ask(&mut self, method: &str, parameters: Value) -> Result<Value, Failure> {
+        self.ask_within(ANSWERS_WITHIN, method, parameters)
+    }
+
+    pub(crate) fn ask_within(
+        &mut self,
+        patience: Duration,
+        method: &str,
+        parameters: Value,
+    ) -> Result<Value, Failure> {
         let number = self.connection.send(None, method, parameters)?;
-        let until = Instant::now() + ANSWERS_WITHIN;
+        let until = Instant::now() + patience;
         while let Some(message) = self.connection.next(until)? {
             if *at(&message, "/id") == number {
                 return answer(method, &message).map_err(Failure::CouldNotRun);
             }
         }
-        Err(silent(method))
+        Err(silent(method, patience))
     }
 }
 

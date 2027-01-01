@@ -26,6 +26,8 @@ env:
   # Nothing is compiled twice here, and nobody opens a debugger.
   CARGO_INCREMENTAL: 0
   CARGO_PROFILE_DEV_DEBUG: 0
+  # Twice as many as there are processors. Most tests wait for the database, and others can go on meanwhile.
+  RUST_TEST_THREADS: 8
 
 defaults:
   run:
@@ -196,6 +198,8 @@ jobs:
           # Not a secret: this server is made for the job and gone when it ends, and only the runner can
           # reach it.
           POSTGRES_PASSWORD: ${{ github.run_id }}
+          # Eight tests at a time come close to the 100 that it has otherwise.
+          POSTGRES_INITDB_ARGS: --set max_connections=300
         ports:
           - 5432:5432
         options: >-
@@ -258,6 +262,7 @@ jobs:
         image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
         env:
           POSTGRES_PASSWORD: ${{ github.run_id }}
+          POSTGRES_INITDB_ARGS: --set max_connections=300
         ports:
           - 5432:5432
         options: >-

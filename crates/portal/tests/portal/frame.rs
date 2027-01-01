@@ -44,6 +44,27 @@ async fn every_section_is_a_link_in_the_navigation_once() {
     assert_eq!(navigation(&visitor), named(&SECTIONS));
 }
 
+/// A long one says where the bar on a phone may break it. Read out with that in it, it could sound like several words.
+#[tokio::test]
+async fn a_name_in_the_navigation_is_heard_in_one_piece() {
+    let (mut visitor, api) = signed_in().await;
+    api.answers("GET", TOOLS, &assistant(&[]));
+    for language in ["en", "es"] {
+        visitor.reads(language);
+        visitor.open("/").await;
+        let links = visitor.find(Role::Navigation).all(Role::Link);
+        let seen: Vec<_> = links.iter().map(Element::text).collect();
+        assert!(seen.iter().any(|name| name.contains('\u{ad}')), "{seen:?}");
+        let heard: Vec<_> = links.iter().map(Element::name).collect();
+        assert_eq!(
+            heard,
+            seen.iter()
+                .map(|name| name.replace('\u{ad}', ""))
+                .collect::<Vec<_>>()
+        );
+    }
+}
+
 #[tokio::test]
 async fn the_assistant_is_the_last_section_and_only_where_there_is_one() {
     let (mut visitor, api) = signed_in().await;

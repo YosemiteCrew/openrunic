@@ -10,7 +10,7 @@ use crate::patient_record::{self, record};
 use crate::portal::capabilities_with_dictation;
 use crate::support::{open, tests};
 use openrunic_browser_tests::{Answer, Failure, Page, StandIn, Test, matching, selector, text};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// The letters a reason for an appointment may have, without a place where a line could end.
 const LONGEST: usize = 256;
@@ -47,7 +47,21 @@ const SCREENS: [(&str, &str); 7] = [
     ("assistant", "/assistant"),
 ];
 
-/// Every screen at the size of the page they are given.
+/// The names in the navigation that go on in the next line where no word of them may be broken: after a letter, and
+/// without a hyphen.
+const BROKEN_NAMES: &str = "[...document.querySelectorAll('.portal__nav-label')].filter(label=>{\
+     const text=label.firstChild, range=document.createRange(); let above=null, last='';\
+     return [...text.data].some((letter,at)=>{\
+       range.setStart(text,at); range.setEnd(text,at+1);\
+       const box=[...range.getClientRects()].filter(box=>box.width>0).pop();\
+       const may=' \\u00ad'.includes(last); last=letter;\
+       if(!box||letter==='\\u00ad') return false;\
+       const is_below=above!==null&&box.top-above>2; above=box.top;\
+       return is_below&&!may;\
+     });\
+   }).map(label=>label.textContent)";
+
+/// Every screen at the size of the page they are given, and the bar that leads to them.
 pub fn screens(api: &StandIn) -> Vec<Test<'_>> {
     let screens = SCREENS.iter().map(|&(name, path)| {
         Test::new(
@@ -55,7 +69,11 @@ pub fn screens(api: &StandIn) -> Vec<Test<'_>> {
             move |page| a_screen_stays_within_the_window_whatever_the_record_holds(page, api, path),
         )
     });
-    screens.collect()
+    let bar = Test::new(
+        "the bar breaks a name only where the language does",
+        |page| the_bar_breaks_a_name_only_where_the_language_does(page, api),
+    );
+    screens.chain([bar]).collect()
 }
 
 /// What is the same at every size.
@@ -148,6 +166,41 @@ fn a_screen_stays_within_the_window_whatever_the_record_holds(
     expect(
         width <= window,
         &format!("{path} is {width} pixels wide in a window of {window}"),
+    )
+}
+
+/// On a phone the bar at the bottom is too narrow for some of the names. They go on in the next line after a syllable, with a
+/// hyphen, and every entry is large enough for a thumb.
+fn the_bar_breaks_a_name_only_where_the_language_does(
+    page: &mut Page<'_>,
+    api: &StandIn,
+) -> Result<(), Failure> {
+    let record = everything();
+    api.answers(move |request| match request.address.as_str() {
+        "/bff/v0/agent/tools" => Answer::json(200, record.get("assistant").unwrap_or(&Value::Null)),
+        _ => patient_record::answer(&record, request),
+    });
+    open(page, "/")?;
+    let entries = selector(".portal__nav-link");
+    let sections = page.count(&entries)?;
+    expect(
+        sections == SCREENS.len(),
+        &format!("the bar has {sections} entries, and it is narrowest with all of them"),
+    )?;
+    for number in 0..sections {
+        let entry = page.area_of(&entries.clone().at(number))?;
+        expect(
+            entry.width.min(entry.height) >= 44.0,
+            &format!(
+                "entry {number} is {} by {} pixels large",
+                entry.width, entry.height
+            ),
+        )?;
+    }
+    let broken = page.evaluate(BROKEN_NAMES)?;
+    expect(
+        broken == json!([]),
+        &format!("these are broken in the middle of a syllable: {broken}"),
     )
 }
 

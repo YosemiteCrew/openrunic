@@ -55,7 +55,8 @@ pub struct AppointmentAnswer {
     pub join_url: Option<String>,
     /// How to get there.
     pub directions_url: Option<String>,
-    /// Whether it was cancelled.
+    /// Whether it was cancelled. An API of 0.6.0 does not say it, and only a reason tells it there.
+    #[serde(default)]
     pub cancelled: bool,
     /// Why it was cancelled, when somebody said so.
     pub cancelled_reason: Option<String>,

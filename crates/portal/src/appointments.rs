@@ -67,8 +67,9 @@ fn to_come(t: Language, appointment: &AppointmentAnswer) -> Html {
 }
 
 fn gone_by(t: Language, appointment: &AppointmentAnswer) -> Html {
+    let cancelled = appointment.cancelled || appointment.cancelled_reason.is_some();
     let became = html! {
-        @if appointment.cancelled {
+        @if cancelled {
             p class="portal-record__meta" {
                 (Badge { label: say!(t, "portal.appointments.cancelledBadge"), ..Badge::default() })
                 @if let Some(why) = &appointment.cancelled_reason { " " (why) }

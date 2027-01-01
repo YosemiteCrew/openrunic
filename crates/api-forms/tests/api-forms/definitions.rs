@@ -4,15 +4,16 @@ use openrunic_api_core::{
     Page,
     testing::{Answered, Demo, Person},
 };
-use openrunic_api_forms::{definitions::DefinitionAnswer, path};
+use openrunic_api_forms::{definitions::DefinitionAnswer, path, submissions::SubmissionAnswer};
 use openrunic_database::tables::forms::{FormDefinition, FormStatus};
 use openrunic_schema::Instant;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::support::{
-    complaints, confined_to, entries, everything, finds, form, in_the_portal, new_form, noted,
-    only_at, practice, program, refused, row, rows, says, sorts, testina, text, told, with, wrong,
+    complaints, confined_to, entries, everything, finds, form, in_the_portal, listed, new_form,
+    noted, only_at, practice, program, refused, row, rows, says, sorts, submission, testina, text,
+    told, with, wrong,
 };
 
 /// The least that has to be said to publish this form.
@@ -632,6 +633,33 @@ async fn a_form_that_asks_nothing_stays_a_draft() {
         assert_eq!(refused(&answer, 422), "The form asks nothing.");
         assert_eq!(wrong(&answer), [why]);
         assert!(everything(&demo).await == before);
+    }
+}
+
+/// Up to 0.6.0 a form like that could be published. It is left as it is, with everything that was sent in on it, until
+/// somebody retires it.
+#[tokio::test]
+async fn a_form_that_asks_nothing_and_is_published_already_can_be_read_and_retired() {
+    let demo = practice().await;
+    let clinician = demo.signed_in_as("clinician");
+    let nothing = json!({ "status": "PUBLISHED", "definition": { "fields": [] } });
+    let old = form(&demo, nothing).await;
+    let sent = json!({ "formDefinitionId": old.id, "status": "COMPLETED", "values": {} });
+    let sent = submission(&demo, testina(&demo).await, sent).await.id;
+    for status in [FormStatus::Published, FormStatus::Retired] {
+        if status == FormStatus::Retired {
+            let address = path::retire_definition(old.id);
+            told::<DefinitionAnswer>(&clinician.post(&address, &json!({})).await, 200);
+        }
+        let named = format!("{}?key={}", path::DEFINITIONS, old.key);
+        assert_eq!(listed(&clinician.get(&named).await), [old.id]);
+        let form: DefinitionAnswer = told(&clinician.get(&path::definition(old.id)).await, 200);
+        assert_eq!(
+            (form.status, json!(form.definition)),
+            (status, old.definition.clone())
+        );
+        let read: SubmissionAnswer = told(&clinician.get(&path::submission(sent)).await, 200);
+        assert_eq!(read.form_definition_id, old.id);
     }
 }
 

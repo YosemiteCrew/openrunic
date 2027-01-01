@@ -238,6 +238,13 @@ running goes on serving, unless somebody has stopped it for a maintenance window
 containers that do not become healthy have already taken the place of the previous
 ones. RELEASING.md has the way back from there.
 
+The API is replaced first, and the pages once it is healthy. For that moment the pages of
+the version before may still ask the new API. What they get and do not know they leave
+out. What they send and the API does not take any more is refused, and nothing of it is
+recorded: whoever reads that on a page loads it again after the upgrade. Both programs are
+of one version otherwise, after an upgrade and after going back, and pages that stay ahead
+of their API are not supported.
+
 A setting that the new containers cannot start without is found before that, by the
 `settings` check. `cargo ops setup` makes a value for it, except for a password that
 the database knows. For that one it says what to do, and starts nothing.

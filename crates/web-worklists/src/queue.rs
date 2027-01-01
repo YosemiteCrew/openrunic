@@ -54,7 +54,7 @@ impl Queue {
     /// is furthest from normal, and of what is equally far the newest.
     fn of(mut rows: Vec<ReportAnswer>) -> Self {
         rows.sort_by_key(|report| {
-            let distance = match report.flag() {
+            let distance = match report.abnormal_flag {
                 AbnormalFlag::Critical => 0,
                 AbnormalFlag::Abnormal => 1,
                 AbnormalFlag::Normal => 2,
@@ -68,7 +68,7 @@ impl Queue {
         let waits = |report: &&ReportAnswer| report.reviewed_at.is_none();
         let waiting = rows.iter().filter(waits).count();
         let critical = rows.iter().take(waiting);
-        let critical = critical.filter(|report| report.flag() == AbnormalFlag::Critical);
+        let critical = critical.filter(|report| report.abnormal_flag == AbnormalFlag::Critical);
         let shown = critical.count().max(ROWS);
         let total = rows.len() as u64;
         rows.truncate(shown);
@@ -108,7 +108,7 @@ pub(crate) fn is_for_a_batch(report: &ReportAnswer) -> bool {
 /// Whether there are values in a report, and each of them is known to be in its range.
 fn is_in_range(report: &ReportAnswer) -> bool {
     let is_judged = report.analyte_count > 0 && report.unjudged_count == 0;
-    is_judged && report.flag() == AbnormalFlag::Normal
+    is_judged && report.abnormal_flag == AbnormalFlag::Normal
 }
 
 /// Whether the laboratory has changed a report that was final.
@@ -297,7 +297,7 @@ pub(crate) fn status_badge(t: Language, status: Status) -> Html {
 /// back is not far from anything, and one without a flag is not known to be near when it has no values, or has one that
 /// nobody has judged.
 pub(crate) fn badges(t: Language, report: &ReportAnswer) -> Html {
-    let flag = report.flag();
+    let flag = report.abnormal_flag;
     let is_known = flag != AbnormalFlag::Normal || is_in_range(report);
     let worst = report.most_abnormal.as_ref();
     let worst = worst.map(|worst| measured(worst, worst.unit.as_deref().unwrap_or_default()));

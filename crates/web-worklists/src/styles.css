@@ -139,12 +139,23 @@
   margin-bottom: var(--space-4);
 }
 
-/* The text of the laboratory and a note under it are paragraphs of their own. */
 .or-reading__narrative {
   max-width: 68ch;
   margin-bottom: var(--space-4);
   white-space: pre-line;
   overflow-wrap: anywhere;
+}
+
+/* What somebody here has written is set apart from the words of the laboratory. */
+.or-reading__note {
+  max-width: 68ch;
+  margin-bottom: var(--space-4);
+  padding-inline-start: var(--space-4);
+  border-inline-start: 3px solid var(--border-hairline);
+}
+
+.or-reading__note .or-reading__narrative {
+  margin-bottom: var(--space-1);
 }
 
 .or-reading__state {

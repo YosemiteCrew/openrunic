@@ -544,40 +544,45 @@ impl Chart {
             return self.example(name, &either[0]);
         }
         let least = |limits: &str| schema[limits].as_f64();
-        Ok(match schema["type"].as_str().unwrap_or("object") {
-            "string" => match schema["format"].as_str() {
-                // Whoever makes something new may give it an identifier, and then it is one that nobody has.
-                Some("uuid") if name == "id" => json!(Uuid::now_v7()),
-                Some("uuid") => json!(self.named(name)?),
-                Some("date") => json!(long_ago().to_string()[..10]),
-                Some("date-time") => json!(long_ago()),
-                Some("email") => json!(format!("{}@example.org", self.word())),
-                Some(other) => panic!("nothing is known about a text that is a {other}"),
-                None => json!(self.text(schema)),
-            },
-            "boolean" => json!(true),
-            "integer" => json!(least("minimum").map_or(1.0, |least| least.max(1.0)) as i64),
-            "number" => json!(1),
-            "array" => json!([self.example(name, &schema["items"])?]),
-            _ => {
-                let required = schema["required"].as_array().into_iter().flatten();
-                let required: BTreeSet<_> = required.filter_map(Value::as_str).collect();
-                let mut fields = Map::new();
-                let mut first = None;
-                for (field, schema) in schema["properties"].as_object().into_iter().flatten() {
-                    let is_id = schema["format"] == "uuid" && !LEFT_OUT.contains(&field.as_str());
-                    if required.contains(field.as_str()) || is_id {
-                        fields.insert(field.clone(), self.example(field, schema)?);
-                    } else if schema["format"] != "uuid" {
-                        first = first.or(Some((field, schema)));
+        // What can be null as well says both, and null last.
+        let kind = &schema["type"];
+        Ok(
+            match kind.as_str().or(kind[0].as_str()).unwrap_or("object") {
+                "string" => match schema["format"].as_str() {
+                    // Whoever makes something new may give it an identifier, and then it is one that nobody has.
+                    Some("uuid") if name == "id" => json!(Uuid::now_v7()),
+                    Some("uuid") => json!(self.named(name)?),
+                    Some("date") => json!(long_ago().to_string()[..10]),
+                    Some("date-time") => json!(long_ago()),
+                    Some("email") => json!(format!("{}@example.org", self.word())),
+                    Some(other) => panic!("nothing is known about a text that is a {other}"),
+                    None => json!(self.text(schema)),
+                },
+                "boolean" => json!(true),
+                "integer" => json!(least("minimum").map_or(1.0, |least| least.max(1.0)) as i64),
+                "number" => json!(1),
+                "array" => json!([self.example(name, &schema["items"])?]),
+                _ => {
+                    let required = schema["required"].as_array().into_iter().flatten();
+                    let required: BTreeSet<_> = required.filter_map(Value::as_str).collect();
+                    let mut fields = Map::new();
+                    let mut first = None;
+                    for (field, schema) in schema["properties"].as_object().into_iter().flatten() {
+                        let is_id =
+                            schema["format"] == "uuid" && !LEFT_OUT.contains(&field.as_str());
+                        if required.contains(field.as_str()) || is_id {
+                            fields.insert(field.clone(), self.example(field, schema)?);
+                        } else if schema["format"] != "uuid" {
+                            first = first.or(Some((field, schema)));
+                        }
                     }
+                    if let (true, Some((field, schema))) = (required.is_empty(), first) {
+                        fields.insert(field.clone(), self.example(field, schema)?);
+                    }
+                    Value::Object(fields)
                 }
-                if let (true, Some((field, schema))) = (required.is_empty(), first) {
-                    fields.insert(field.clone(), self.example(field, schema)?);
-                }
-                Value::Object(fields)
-            }
-        })
+            },
+        )
     }
 
     /// The row that a field with this name can name.

@@ -79,6 +79,7 @@ gender identity. Where neither has a place for a fact there is an extension of o
 | `form-gap`                    | what a form does at a question and FHIR cannot say, in words   |
 | `medication-source`           | how it is known that somebody takes a medicine                 |
 | `related-person-portal-proxy` | that somebody may use the portal for the patient               |
+| `review-note`                 | what somebody wrote about a report when they signed it         |
 | `specimen-type`               | what a laboratory wants collected                              |
 
 ## Forms

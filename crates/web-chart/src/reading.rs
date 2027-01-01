@@ -3,7 +3,7 @@
 
 use maud::{Html, html};
 use openrunic_api_clinical::observations::ObservationAnswer;
-use openrunic_api_orders::results::{AnalyteAnswer, judged};
+use openrunic_api_orders::results::AnalyteAnswer;
 use openrunic_app_core::format::{self, Range, Reading};
 use openrunic_database::tables::orders::AbnormalFlag;
 use openrunic_i18n::{Language, Message, message, say};
@@ -45,11 +45,9 @@ impl<'a> From<&'a AnalyteAnswer> for Measured<'a> {
             low: analyte.reference_low,
             high: analyte.reference_high,
             normal: analyte.reference_range_text.as_deref(),
-            judged: judged(
-                analyte.abnormal_flag,
-                analyte.interpretation_code.as_deref(),
-                None,
-            ),
+            judged: analyte
+                .abnormal_flag
+                .judged(analyte.interpretation_code.as_deref(), None),
             code: analyte.interpretation_code.as_deref(),
             marked: message!("results.reading.flagged"),
         }
@@ -71,11 +69,10 @@ impl<'a> From<&'a ObservationAnswer> for Measured<'a> {
             high: observation.reference_high,
             normal: None,
             // Nobody at the practice marks what they measure. A program that sends it can.
-            judged: judged(
-                AbnormalFlag::Normal,
-                observation.interpretation_code.as_deref(),
-                None,
-            ),
+            judged: observation
+                .interpretation_code
+                .as_deref()
+                .and_then(AbnormalFlag::by_code),
             code: observation.interpretation_code.as_deref(),
             marked: message!("chart.reading.flagged"),
         }

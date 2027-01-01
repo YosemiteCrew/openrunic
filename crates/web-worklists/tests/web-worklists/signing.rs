@@ -92,7 +92,7 @@ async fn every_question_can_be_left_without_signing_anything() {
 }
 
 #[tokio::test]
-async fn a_note_goes_below_what_the_laboratory_wrote() {
+async fn a_note_stands_beside_what_the_laboratory_wrote() {
     let clinic = clinic().await;
     let film = clinic.report("Chest X-ray, two views").await;
     let wrote = film.narrative.clone().unwrap();
@@ -109,11 +109,14 @@ async fn a_note_goes_below_what_the_laboratory_wrote() {
     said.says("Chest X-ray, two views signed");
     said.says("Your note is on the report, and the result has left the queue.");
     let signed = clinic.report_now(film.id).await;
-    // It says that it is a note, because whoever reads the chart later would take it for a part of the report.
-    let expected = format!("{wrote}\n\nNote for the record: Call the patient.");
-    assert_eq!(signed.narrative, Some(expected));
-    visitor.sees("Note for the record: Call the patient.");
+    assert_eq!(signed.narrative.as_ref(), Some(&wrote));
+    assert_eq!(signed.review_note.as_deref(), Some("Call the patient."));
     visitor.sees(&wrote);
+    // Whose words these are stands with them, and not only where the signature is.
+    let text = visitor.text();
+    let note = text.split("Note for the record").nth(1).unwrap();
+    assert!(note.trim_start().starts_with("Call the patient."), "{note}");
+    assert_eq!(note.matches("by Adaeze Okafor, MD").count(), 2, "{note}");
 }
 
 #[tokio::test]
@@ -129,8 +132,11 @@ async fn a_report_without_a_text_has_the_note_alone_and_none_when_nothing_was_wr
     visitor.fill(NOTE, "Repeat potassium today.");
     visitor.press(Role::Button.named("Sign with note")).await;
     let signed = clinic.report_now(panel.id).await;
-    let expected = "Note for the record: Repeat potassium today.";
-    assert_eq!(signed.narrative.as_deref(), Some(expected));
+    let note = Some("Repeat potassium today.");
+    assert_eq!(
+        (signed.narrative, signed.review_note.as_deref()),
+        (None, note)
+    );
 
     visitor
         .open(&format!("/results?report={}&ask=note", count.id))
@@ -139,15 +145,15 @@ async fn a_report_without_a_text_has_the_note_alone_and_none_when_nothing_was_wr
     visitor.press(Role::Button.named("Sign with note")).await;
     visitor.sees("The result has left the queue.");
     visitor.does_not_see("Your note is on the report");
-    assert_eq!(clinic.report_now(count.id).await.narrative, None);
+    assert_eq!(clinic.report_now(count.id).await.review_note, None);
 }
 
 #[tokio::test]
 async fn a_note_has_the_same_room_however_long_the_report_is() {
     let clinic = clinic().await;
     let film = clinic.report("Chest X-ray, two views").await;
-    // A new report cannot have a longer text.
-    let wrote = "ö".repeat(20_000);
+    // No report can have a longer text.
+    let wrote = "ö".repeat(25_100);
     let laboratory = clinic.demo.signed_in_as("clinician");
     let answer = laboratory
         .patch(&result(film.id), &json!({ "narrative": wrote }))
@@ -173,37 +179,8 @@ async fn a_note_has_the_same_room_however_long_the_report_is() {
     let note = "ä".repeat(5000);
     visitor.fill(NOTE, &note);
     visitor.press(Role::Button.named("Sign with note")).await;
-    let signed = clinic.report_now(film.id).await.narrative.unwrap();
-    assert!(signed == format!("{wrote}\n\nNote for the record: {note}"));
-}
-
-/// A program can correct a report, and make its text longer than that of a new one.
-#[tokio::test]
-async fn a_note_below_a_longer_text_is_told_how_much_room_is_left() {
-    let clinic = clinic().await;
-    let film = clinic.report("Chest X-ray, two views").await;
-    let wrote = "ö".repeat(24_000);
-    let laboratory = clinic.demo.signed_in_as("clinician");
-    let answer = laboratory
-        .patch(&result(film.id), &json!({ "narrative": wrote }))
-        .await;
-    assert_eq!(answer.status, 200, "{}", answer.text());
-    let mut visitor = clinic
-        .doctor(&format!("/results?report={}&ask=note", film.id))
-        .await;
-    visitor.fill(NOTE, &"ä".repeat(1078));
-    visitor.press(Role::Button.named("Sign with note")).await;
-    assert_eq!(visitor.status(), 422);
-    let mistake = visitor.find(NOTE).mistake().unwrap();
-    assert!(
-        mistake.contains("There is room for 1,077 characters."),
-        "{mistake}"
-    );
-    let note = "ä".repeat(1077);
-    visitor.fill(NOTE, &note);
-    visitor.press(Role::Button.named("Sign with note")).await;
-    let signed = clinic.report_now(film.id).await.narrative.unwrap();
-    assert!(signed == format!("{wrote}\n\nNote for the record: {note}"));
+    let signed = clinic.report_now(film.id).await;
+    assert!(signed.narrative == Some(wrote) && signed.review_note == Some(note));
 }
 
 #[tokio::test]
@@ -244,8 +221,10 @@ async fn a_report_that_has_changed_since_it_was_read_is_not_signed() {
     writer.press(Role::Button.named("Sign with note")).await;
     writer.sees("Comprehensive metabolic panel signed");
     let signed = clinic.report_now(panel.id).await;
-    let expected = "Note for the record: Repeat potassium today.";
-    assert_eq!(signed.narrative.as_deref(), Some(expected));
+    assert_eq!(
+        signed.review_note.as_deref(),
+        Some("Repeat potassium today.")
+    );
 }
 
 /// Between the last look at a report and the signature there is a moment as well.
@@ -347,12 +326,26 @@ async fn a_report_that_a_colleague_has_signed_is_not_signed_again() {
 async fn a_signature_that_is_refused_or_gets_lost_keeps_the_note() {
     let (api, mut visitor) = stand_in().await;
     waiting(&api, &[report(10, "Lipid panel", json!({}))]);
-    let refusal = problem(403, "Forbidden", "You may not sign results.");
-    api.says("POST", &review_result(id(10)), 403, &refusal);
     visitor
         .open(&format!("/results?report={}&ask=note", id(10)))
         .await;
+    visitor
+        .find(Role::Dialog)
+        .says("Whoever may read the report reads it as well, and that can be the patient.");
     visitor.fill(NOTE, "Start a statin.");
+    // An API that is older than the page does not know the note by this name.
+    let unknown = json!({
+        "type": "about:blank", "title": "Unprocessable Content", "status": 422,
+        "detail": "The request is not valid.",
+        "errors": [{ "path": "", "message": "Unrecognized key: \"reviewNote\"" }],
+    });
+    api.says("POST", &review_result(id(10)), 422, &unknown);
+    visitor.press(Role::Button.named("Sign with note")).await;
+    visitor.does_not_see("Lipid panel signed");
+    assert_eq!(visitor.find(NOTE).value(), "Start a statin.");
+
+    let refusal = problem(403, "Forbidden", "You may not sign results.");
+    api.says("POST", &review_result(id(10)), 403, &refusal);
     visitor.press(Role::Button.named("Sign with note")).await;
 
     let question = visitor.find(Role::Dialog.named("Sign with a note"));
@@ -370,8 +363,7 @@ async fn a_signature_that_is_refused_or_gets_lost_keeps_the_note() {
 
     // It is sent again as it was, and backing out forgets it.
     let sent = api.took("POST", &review_result(id(10))).json();
-    let expected = "Note for the record: Start a statin.";
-    assert_eq!(sent, json!({ "note": expected }));
+    assert_eq!(sent, json!({ "reviewNote": "Start a statin." }));
     visitor.press("Cancel").await;
     visitor.sees("1 waiting");
     visitor.press("Sign with note").await;
@@ -394,8 +386,10 @@ async fn a_signature_that_arrived_although_the_answer_did_not_is_not_asked_for_a
     api.answers_once("GET", &result(id(10)), &lipids);
     lists(&api, RESULTS, &[signed]);
     visitor.press("Sign result").await;
-    let sent = api.took("POST", &review_result(id(10))).address;
-    assert!(sent.contains("unchangedSince="), "{sent}");
+    let sent = api.took("POST", &review_result(id(10)));
+    let address = &sent.address;
+    assert!(address.contains("unchangedSince="), "{address}");
+    assert_eq!(sent.json(), json!({ "reviewNote": null }));
 
     visitor
         .find(Role::Alert)
@@ -572,9 +566,10 @@ async fn a_batch_of_which_nothing_arrives_says_so() {
     said.says(
         "2 results were not confirmed as signed. The queue has been read again to show where they stand.",
     );
-    // One that fails does not keep the next one back, and each is signed as it was read a moment before.
+    // One that fails does not keep the next one back, and each is signed as it was read a moment before. The note is named
+    // although there is none, so that an API that is older than the page refuses this signature as well.
     let signed = api.took("POST", &review_result(id(11)));
-    assert_eq!(signed.json(), json!({}));
+    assert_eq!(signed.json(), json!({ "reviewNote": null }));
     let seen = "?unchangedSince=2026-08-12T09%3A40%3A00.000Z";
     assert!(signed.address.ends_with(seen), "{}", signed.address);
 }

@@ -4,6 +4,11 @@
 
 Accepted
 
+Amended 2026-12-27 by [ADR-0009](0009-rust.md), in two names and not in the decision. There is no list
+called `SUPERVISORY_READS` and none called `READ_EVERYTHING`. `of_roles` in
+`crates/api-core/src/permission.rs` gives the `read-only` role every permission that ends in `.read`
+except `audit.read`, which it names.
+
 ## Date
 
 2026-09-03

@@ -1,0 +1,589 @@
+/* The frame of the staff app, its command palette, and the page for signing in. */
+
+:root {
+  /* A workstation without the family of the design system gets a humanist sans, and not the serifs that a browser
+     takes by itself. The first name in each list is the one of the design system. */
+  --font-display:
+    'Bricolage Grotesque', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', roboto,
+    'Helvetica Neue', arial, sans-serif;
+  --font-text: var(--font-display);
+  --font-mono: 'Spline Sans Mono', ui-monospace, 'SFMono-Regular', menlo, consolas, monospace;
+  --shell-gutter: var(--space-5);
+  --shell-rail-w: 320px;
+  --shell-topbar-h: 56px;
+
+  /* The guidelines ask for a caution in caramel, and the design system has no token for it yet. It is mixed from
+     the ones there are, so that every caution in the app looks the same. */
+  --or-status-caution: var(--caramel);
+  --or-status-caution-wash: color-mix(in srgb, var(--caramel) 16%, var(--bone));
+}
+
+/* The frame ----------------------------------------------------------------- */
+
+.or-app {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  background: var(--bg-page);
+}
+
+/* On a narrow screen there is only the button that opens the rail, and it has a row of its own. */
+.or-app__nav {
+  padding: var(--space-3) var(--shell-gutter) 0;
+}
+
+.or-app__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+@media (min-width: 1024px) {
+  .or-app {
+    flex-direction: row;
+  }
+
+  .or-app__nav {
+    padding: 0;
+  }
+}
+
+.or-app__main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--space-5);
+  padding: var(--space-5) var(--shell-gutter) var(--space-8);
+}
+
+/* It gets the focus from the link past the navigation. Nobody can press it, so it has no ring. */
+.or-app__main:focus {
+  outline: none;
+}
+
+/* What stands beside a page goes below it where there is no room, and never disappears. Its column is only there
+   when it is: 320 empty pixels are what a form builder needs to build in. */
+@media (min-width: 1280px) {
+  .or-app__main {
+    gap: var(--space-6);
+  }
+
+  .or-app__main:has(> .or-app__rail) {
+    grid-template-columns: minmax(0, 1fr) var(--shell-rail-w);
+  }
+}
+
+.or-app__page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+.or-app__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.or-app__heading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+/* The heading for something that went wrong begins with "this screen". */
+.or-app__heading > h1::first-letter {
+  text-transform: uppercase;
+}
+
+.or-app__description {
+  max-width: 68ch;
+  color: var(--text-secondary);
+}
+
+.or-app__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+/* A label that is longer than a phone is wide goes on a second line. */
+.or-app__actions > .or-btn {
+  max-width: 100%;
+  text-align: center;
+  white-space: normal;
+}
+
+.or-app__content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+.or-app__rail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+/* The top bar --------------------------------------------------------------- */
+
+.or-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: var(--shell-topbar-h);
+  padding: var(--space-2) var(--shell-gutter);
+  border-bottom: var(--hairline) solid var(--border-hairline);
+  background: var(--bg-page);
+}
+
+.or-topbar__context,
+.or-topbar__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.or-topbar__area {
+  font-family: var(--font-text);
+  font-size: var(--text-small);
+  font-weight: var(--wght-semibold);
+  color: var(--text-ink);
+}
+
+.or-topbar__user {
+  font-family: var(--font-text);
+  font-size: var(--text-small);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+/* A button that looks like a field, because it opens a place to type. */
+.or-topbar__command {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--control-h-sm);
+  padding: 0 var(--space-3);
+  border: var(--hairline) solid var(--border-hairline);
+  border-radius: var(--radius-field);
+  background: var(--surface-field);
+  color: var(--text-secondary);
+  font-family: var(--font-text);
+  font-size: var(--text-small);
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+@media (hover: hover) {
+  .or-topbar__command:hover {
+    background: var(--surface-card);
+    color: var(--text-ink);
+  }
+}
+
+.or-topbar__command:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.or-topbar__kbd {
+  padding: 0 var(--space-2);
+  border: var(--hairline) solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  background: var(--bg-page);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  color: var(--text-secondary);
+}
+
+/* On a telephone the label would push the bar into a second row. It is still what the button is called. */
+@media (max-width: 767px) {
+  .or-topbar__command-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+/* The breadcrumb ------------------------------------------------------------ */
+
+.or-breadcrumb__list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-family: var(--font-text);
+  font-size: var(--text-small);
+  color: var(--text-secondary);
+}
+
+.or-breadcrumb__item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.or-breadcrumb__link,
+.or-breadcrumb__link:visited {
+  color: var(--text-link);
+  text-decoration: none;
+}
+
+.or-breadcrumb__link:hover {
+  color: var(--text-link-hover);
+  text-decoration: underline;
+}
+
+.or-breadcrumb__separator {
+  color: var(--text-decorative);
+}
+
+.or-breadcrumb [aria-current='page'] {
+  color: var(--text-ink);
+}
+
+/* The command palette ------------------------------------------------------- */
+
+.or-palette__panel {
+  position: fixed;
+  inset: var(--space-7) var(--space-4) auto;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: min(640px, 100% - 2 * var(--space-4));
+  max-width: none;
+  max-height: min(560px, 80vh);
+  margin: 0 auto;
+  padding: var(--space-4);
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: var(--surface-card);
+  color: var(--text-ink);
+  box-shadow: var(--shadow-overlay);
+  animation: or-fade-up var(--dur-fast) var(--ease-out);
+}
+
+/* Closed, it is not displayed, and a browser only does that by itself when nothing here says how it is. */
+.or-palette__panel[open] {
+  display: flex;
+}
+
+.or-palette__panel::backdrop {
+  background: var(--scrim-espresso);
+}
+
+/* The same as a page. */
+.or-palette-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-width: 640px;
+}
+
+.or-palette__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.or-palette__group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.or-palette__group-label {
+  margin: 0;
+  padding: var(--space-2) var(--space-2) var(--space-1);
+  color: var(--text-secondary);
+}
+
+.or-palette__count {
+  font-weight: var(--wght-regular);
+}
+
+/* A line is a link or a button, and both look the same. */
+.or-palette__option,
+.or-palette__option:visited,
+.or-palette__option:hover {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 40px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-left: 2px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font-family: var(--font-text);
+  font-size: var(--text-small);
+  color: var(--text-ink);
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+/* The one that Enter opens has an edge as well as a darker ground, so it is not marked by colour alone. */
+.or-palette__option[aria-selected='true'] {
+  border-left-color: var(--action-accent);
+  background: var(--surface-wash);
+}
+
+.or-palette__icon {
+  flex: 0 0 auto;
+  width: 16px;
+  color: var(--text-secondary);
+}
+
+.or-palette__option[aria-selected='true'] .or-palette__icon {
+  color: var(--terracotta-deep);
+}
+
+.or-palette__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.or-palette__meta,
+.or-palette__hint {
+  display: inline-flex;
+  gap: var(--space-2);
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  white-space: nowrap;
+}
+
+/* The ground is darker here, so the words are too. */
+.or-palette__option[aria-selected='true'] :is(.or-palette__meta, .or-palette__hint) {
+  color: var(--text-ink);
+}
+
+/* The list before it has no line then, and still has a gap behind it. */
+.or-palette__empty {
+  margin: calc(-1 * var(--space-3)) 0 0;
+  padding: var(--space-4) var(--space-2);
+  color: var(--text-secondary);
+}
+
+.or-palette__footer {
+  margin: 0;
+  padding-top: var(--space-2);
+  border-top: var(--hairline) solid var(--border-hairline);
+  color: var(--text-secondary);
+}
+
+/* Signing in ---------------------------------------------------------------- */
+
+.or-auth {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 100dvh;
+  padding: var(--space-6) var(--space-4);
+  background: var(--bg-page);
+}
+
+.or-auth:focus {
+  outline: none;
+}
+
+/* Wide enough for the longest name on one line, and narrow enough to see a single field at a glance. */
+.or-auth__panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  width: 100%;
+  max-width: 26rem;
+}
+
+.or-auth__intro {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.or-auth__title {
+  font-family: var(--font-display);
+  font-size: var(--text-h3);
+  line-height: var(--lh-h3);
+  color: var(--text-heading);
+}
+
+.or-auth__lede {
+  font-family: var(--font-text);
+  font-size: var(--text-small);
+  line-height: var(--lh-small);
+  color: var(--text-secondary);
+}
+
+.or-auth__form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.or-auth__sso {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-bottom: var(--space-4);
+  border-bottom: var(--hairline) solid var(--border-hairline);
+}
+
+/* The line is for what comes after it. */
+.or-auth__sso:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.or-auth__sso-link {
+  display: block;
+  padding: var(--space-3);
+  border: var(--hairline) solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  color: var(--text-heading);
+  font-family: var(--font-text);
+  font-weight: var(--wght-semibold);
+  text-align: center;
+  text-decoration: none;
+}
+
+.or-auth__sso-link:hover,
+.or-auth__sso-link:focus-visible {
+  border-color: var(--text-heading);
+}
+
+.or-auth__demo {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-top: var(--space-4);
+  border-top: var(--hairline) solid var(--border-hairline);
+}
+
+.or-auth__demo-legend {
+  font-family: var(--font-text);
+  font-size: var(--text-caption);
+  font-weight: var(--wght-semibold);
+  letter-spacing: var(--track-overline);
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.or-auth__demo-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* What several areas use --------------------------------------------------- */
+
+.or-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.or-stack-tight {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+/* A warning about a patient, in three degrees. It says its degree in words as well. */
+.or-alert {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+  border-left: 3px solid transparent;
+}
+
+.or-alert__tier {
+  color: var(--text-ink);
+}
+
+.or-alert__title {
+  font-weight: var(--wght-semibold);
+  color: var(--text-ink);
+}
+
+.or-alert__detail,
+.or-alert__reason {
+  max-width: 68ch;
+  color: var(--text-ink);
+}
+
+.or-alert__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+}
+
+.or-alert--info {
+  background: var(--status-neutral-wash);
+  border-left-color: var(--status-neutral);
+}
+
+.or-alert--caution {
+  background: var(--or-status-caution-wash);
+  border-left-color: var(--or-status-caution);
+  color: var(--text-ink);
+}
+
+.or-alert--critical {
+  background: var(--status-danger-wash);
+  border-left-color: var(--status-danger);
+}
+
+/* On paper ------------------------------------------------------------------ */
+
+/* What leads through the app means nothing there. */
+@media print {
+  .or-app__nav,
+  .or-topbar,
+  .or-app__actions,
+  .or-messages {
+    display: none;
+  }
+
+  .or-app__main {
+    display: block;
+    padding: 0;
+  }
+}

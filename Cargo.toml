@@ -1,0 +1,109 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+# Every crate inherits these, so the release version is written once for Rust
+# and the release workflow has one Cargo manifest to check.
+[workspace.package]
+version = "0.6.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+repository = "https://github.com/YosemiteCrew/openrunic"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+# A panic in a request handler is an outage for whoever is at the desk, so a
+# library here answers with a value the caller has to deal with.
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+# An exception says why with `expect`, which also fails as soon as nothing needs it any more.
+allow_attributes = "deny"
+# Clippy does not count these six among `all`. Sonar has a rule for each of them, and its scan here goes
+# without Clippy.
+mem_forget = "deny"
+overly_complex_bool_expr = "deny"
+redundant_closure_for_method_calls = "deny"
+redundant_else = "deny"
+unused_rounding = "deny"
+wildcard_imports = "deny"
+
+# The tests spend most of their time in packages of others, which read JSON, HTML and what the database says.
+[profile.dev.package."*"]
+opt-level = 1
+
+# Whoever signs in to Postgres hashes the password 4,096 times, and the tests sign in thousands of times.
+[profile.dev.package.postgres-protocol]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3
+
+[workspace.dependencies]
+jiff = { version = "1.1", default-features = false, features = ["std"] }
+openrunic-adapters = { path = "crates/adapters" }
+openrunic-agent = { path = "crates/agent" }
+openrunic-agent-tools = { path = "crates/agent-tools" }
+openrunic-api = { path = "crates/api" }
+openrunic-api-assistant = { path = "crates/api-assistant" }
+openrunic-api-claims = { path = "crates/api-claims" }
+openrunic-api-clinical = { path = "crates/api-clinical" }
+openrunic-api-core = { path = "crates/api-core" }
+openrunic-api-exchange = { path = "crates/api-exchange" }
+openrunic-api-fhir = { path = "crates/api-fhir" }
+openrunic-api-forms = { path = "crates/api-forms" }
+openrunic-api-inbox = { path = "crates/api-inbox" }
+openrunic-api-medications = { path = "crates/api-medications" }
+openrunic-api-orders = { path = "crates/api-orders" }
+openrunic-api-patients = { path = "crates/api-patients" }
+openrunic-api-payments = { path = "crates/api-payments" }
+openrunic-api-platform = { path = "crates/api-platform" }
+openrunic-api-portal = { path = "crates/api-portal" }
+openrunic-api-stock = { path = "crates/api-stock" }
+openrunic-app-core = { path = "crates/app-core" }
+openrunic-assistant-panel = { path = "crates/assistant-panel" }
+openrunic-browser-tests = { path = "crates/browser-tests" }
+openrunic-ccda = { path = "crates/ccda" }
+openrunic-cds-hooks = { path = "crates/cds-hooks" }
+openrunic-ci = { path = "crates/ci" }
+openrunic-client = { path = "crates/client" }
+openrunic-client-files = { path = "crates/client-files" }
+openrunic-clinical-safety = { path = "crates/clinical-safety" }
+openrunic-collections = { path = "crates/collections" }
+openrunic-database = { path = "crates/database" }
+openrunic-fhir = { path = "crates/fhir" }
+openrunic-forms-engine = { path = "crates/forms-engine" }
+openrunic-growth = { path = "crates/growth" }
+openrunic-hl7v2 = { path = "crates/hl7v2" }
+openrunic-i18n = { path = "crates/i18n" }
+openrunic-inventory = { path = "crates/inventory" }
+openrunic-portal = { path = "crates/portal" }
+openrunic-portal-assistant = { path = "crates/portal-assistant" }
+openrunic-portal-record = { path = "crates/portal-record" }
+openrunic-quality = { path = "crates/quality" }
+openrunic-schema = { path = "crates/schema" }
+openrunic-terminology = { path = "crates/terminology" }
+openrunic-ui = { path = "crates/ui" }
+openrunic-web = { path = "crates/web" }
+openrunic-web-admin = { path = "crates/web-admin" }
+openrunic-web-assistant = { path = "crates/web-assistant" }
+openrunic-web-chart = { path = "crates/web-chart" }
+openrunic-web-claims = { path = "crates/web-claims" }
+openrunic-web-encounter = { path = "crates/web-encounter" }
+openrunic-web-front-desk = { path = "crates/web-front-desk" }
+openrunic-web-payments = { path = "crates/web-payments" }
+openrunic-web-public = { path = "crates/web-public" }
+openrunic-web-reports = { path = "crates/web-reports" }
+openrunic-web-worklists = { path = "crates/web-worklists" }
+schemars = { version = "1.2", features = ["preserve_order"] }
+serde = { version = "1", features = ["derive"] }
+# Without `float_roundtrip` a decimal can be read one bit away from what was sent. `preserve_order`
+# keeps a document's fields in the order it was written in, or a type was declared in.
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+uuid = "1"

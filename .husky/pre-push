@@ -1,1 +1,2 @@
-pnpm run lint && pnpm run type-check
+# For a clone that still has its hooks from the time before Rust. A new one uses crates/xtask/hooks.
+exec crates/xtask/hooks/pre-push "$@"

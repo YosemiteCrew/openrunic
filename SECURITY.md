@@ -70,8 +70,8 @@ If you are ever unsure whether something is in scope, ask first via the reportin
 
 ## Scope
 
-**In scope**: vulnerabilities in the code in this repository (apps, packages, CI configuration)
-and in official release artifacts once they exist.
+**In scope**: vulnerabilities in the code in this repository (crates, container files, CI configuration)
+and in the images and files of an official release.
 
 **Out of scope**:
 

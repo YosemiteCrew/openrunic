@@ -1,0 +1,260 @@
+/* What both apps have on every page. */
+
+/* A status line has a line to itself wherever there is one. A browser would put it into the middle of the text
+   before it. */
+output {
+  display: block;
+  margin: 0;
+}
+
+/* A set of controls that belong together, without the frame a browser draws around it. The first line lets it
+   get narrower than what is in it. */
+fieldset {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+/* The next page takes a moment, and this one is still here. */
+html[data-loading] {
+  cursor: progress;
+}
+
+/* Only there while it has the focus, at the top left, over everything else. */
+.or-skip-link {
+  position: fixed;
+  top: var(--space-2);
+  left: var(--space-2);
+  z-index: 90;
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
+  color: var(--text-ink);
+  font-family: var(--font-text);
+  font-size: var(--text-small);
+  text-decoration: none;
+  transform: translateY(calc(-100% - var(--space-4)));
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+/* Its shadow comes with it: that of a link above the window would lie over the corner of every page. */
+.or-skip-link:focus-visible {
+  box-shadow: var(--shadow-overlay);
+  transform: translateY(0);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* The banner for when there is no connection. It cannot be overlooked, because somebody who does not
+   notice that nothing is saved goes on writing. It stands above the page and not over it, so it never
+   covers what somebody is reaching for. Without a state there is nothing in it. */
+.or-connection[data-status] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 1rem 1.25rem;
+  border-bottom: 3px solid var(--status-danger-solid-edge);
+  background: var(--status-danger-solid);
+  color: var(--text-inverse);
+  font-size: 0.95rem;
+  line-height: 1.5;
+}
+
+.or-connection__body {
+  flex: 1 1 24rem;
+  min-width: 0;
+}
+
+.or-connection__title {
+  margin: 0 0 0.25rem;
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+
+.or-connection__detail,
+.or-connection__action {
+  margin: 0.25rem 0 0;
+}
+
+/* First what happened, then what to do. */
+.or-connection__action {
+  opacity: 0.92;
+}
+
+.or-connection__check {
+  flex: 0 0 auto;
+  padding: 0.5rem 0.9rem;
+  border: 1px solid currentColor;
+  border-radius: 0.375rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.or-connection__check:hover {
+  background: color-mix(in oklab, var(--text-inverse) 12%, transparent);
+}
+
+.or-connection__check:focus-visible {
+  outline: 3px solid var(--text-inverse);
+  outline-offset: 2px;
+}
+
+/* What was just done. It stays where it is while the page scrolls: a confirmation that scrolls away is
+   one that nobody sees. */
+.or-messages {
+  position: fixed;
+  bottom: var(--space-5);
+  left: var(--space-5);
+  z-index: 80;
+  max-width: min(420px, calc(100vw - 2 * var(--space-5)));
+}
+
+/* What stands where something did not come. */
+.or-error-state__body,
+.or-failed {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  align-items: flex-start;
+  max-width: 68ch;
+}
+
+.or-error-state__body {
+  margin-bottom: var(--space-4);
+}
+
+.or-error-state__meta {
+  color: var(--text-secondary);
+}
+
+/* A page without the app around it. */
+.or-alone {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-width: 40rem;
+  margin: 3rem auto;
+  padding: 2rem;
+  border: var(--hairline) solid var(--border-hairline);
+  border-radius: 0.75rem;
+  background: var(--surface-card);
+  color: var(--text-ink);
+  line-height: 1.6;
+}
+
+.or-alone:focus {
+  outline: none;
+}
+
+.or-alone > * {
+  margin: 0;
+}
+
+.or-alone__title {
+  font-size: 1.4rem;
+}
+
+.or-alone__title::first-letter {
+  text-transform: uppercase;
+}
+
+.or-alone__reference {
+  padding-top: 1rem;
+  border-top: var(--hairline) solid var(--border-hairline);
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+}
+
+/* What is wrong with a form, above it. */
+.or-mistakes {
+  border: var(--hairline) solid var(--status-danger);
+}
+
+/* It does not stand on the edge of the form. One that lays out its parts itself has its own distance. */
+form:not([class]) > .or-mistakes {
+  margin-bottom: var(--space-5);
+}
+
+/* The page starts with it so that it is read out. There is nothing to press, so it has no ring around it. */
+.or-mistakes__body:focus {
+  outline: none;
+}
+
+.or-mistakes__title {
+  margin: 0 0 var(--space-3);
+}
+
+.or-mistakes__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding-left: var(--space-5);
+}
+
+/* Controls that answer one question together. */
+.or-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.or-group__question {
+  margin-bottom: var(--space-2);
+  padding: 0;
+  font-family: var(--font-text);
+  font-size: var(--text-small);
+  font-weight: var(--wght-medium);
+  color: var(--text-ink);
+}
+
+.or-group__mistake {
+  margin: 0;
+  font-family: var(--font-text);
+  font-size: var(--text-caption);
+  color: var(--status-danger);
+}
+
+/* An amount of money. The digits have one width, so that amounts stand under each other. */
+.or-money {
+  display: inline-flex;
+  gap: var(--space-2);
+  align-items: baseline;
+  justify-content: flex-end;
+  font-variant-numeric: tabular-nums;
+}
+
+.or-money--total {
+  font-size: var(--text-body-lg);
+  font-weight: var(--wght-semibold);
+}
+
+.or-money__label {
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+}
+
+/* A row of things that belong together. They take a second line when there is no room. */
+.or-cluster {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+}
+
+/* What is there for whoever looks for it. */
+.or-muted {
+  color: var(--text-secondary);
+}
+
+/* A list without the dots. */
+.or-plainlist {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}

@@ -1,0 +1,510 @@
+/* The note of a visit, and the orders that come from it. */
+
+/* The note of a visit ------------------------------------------------------- */
+
+.or-note {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+/* Caution is a caramel wash with espresso ink; signed is the olive wash. Both
+   carry a badge with a word in it, so neither is colour alone. */
+.or-note__banner--caution {
+  background: var(--status-caution-wash);
+  color: var(--text-ink);
+}
+
+.or-note__banner--signed {
+  background: var(--status-success-wash);
+}
+
+.or-note__banner-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.or-note__banner-row p {
+  flex: 1;
+  min-width: 260px;
+  margin: 0;
+  max-width: 68ch;
+}
+
+.or-note__blocks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+/* What became of the text stands beside the button that saves it, and keeps its place while it is empty. */
+.or-note__save {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-3);
+}
+
+.or-note__state {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.or-note__state-not {
+  color: var(--status-danger);
+  font-weight: var(--wght-semibold);
+}
+
+.or-note__choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+}
+
+.or-note__mistake {
+  margin: var(--space-2) 0 0;
+  color: var(--status-danger);
+}
+
+.or-note__footnote {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.or-note__addendum-label {
+  display: block;
+  margin: var(--space-3) 0 var(--space-2);
+  font-family: var(--font-text);
+  font-size: var(--text-small);
+  font-weight: var(--wght-medium);
+  color: var(--text-ink);
+}
+
+.or-note__addendum-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+
+.or-note-block__hint {
+  margin: 0 0 var(--space-2);
+  color: var(--text-secondary);
+}
+
+.or-note-block__margin {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.or-note-block__field {
+  width: 100%;
+  padding: var(--space-3);
+  border: var(--hairline) solid var(--border-hairline);
+  border-radius: var(--radius-field);
+  background: var(--surface-field);
+  color: var(--text-ink);
+  font-family: var(--font-text);
+  font-size: var(--text-body);
+  line-height: var(--lh-body);
+  resize: vertical;
+}
+
+.or-note-block__field:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.or-note-block__locked {
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--bg-page);
+}
+
+/* What somebody else has saved, beside what is typed here. */
+.or-note-block__other {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--status-caution);
+}
+
+.or-note-dictation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin-top: var(--space-2);
+}
+
+.or-note-dictation p {
+  margin: 0;
+}
+
+/* Where the browser cannot do it nothing is said about that beside each of the
+   blocks. */
+.or-note-dictation:has([data-part='start']:disabled) {
+  display: none;
+}
+
+.or-note-dictation__status {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.or-note-dictation p.or-note-dictation__heard {
+  color: var(--text-ink);
+}
+
+/* Exactly as it was signed, line breaks included. */
+.or-note-block__text {
+  max-width: 68ch;
+  margin: 0;
+  white-space: pre-line;
+}
+
+.or-note-block__absent {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+/* The list that a slash opens ----------------------------------------------- */
+
+/* In the flow rather than floating: a menu that overlaps the line being written
+   is a menu that hides the sentence it is meant to finish. All of it is there at
+   once: nobody could scroll it with the keyboard while they are writing. */
+.or-slash {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: var(--space-2) 0 0;
+  padding: var(--space-2);
+  border: var(--hairline) solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface-field);
+  list-style: none;
+}
+
+.or-slash__option {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--space-3);
+  row-gap: 2px;
+  padding: var(--space-2) var(--space-3);
+  border-left: 2px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--text-ink);
+  font-family: var(--font-text);
+  font-size: var(--text-small);
+  cursor: pointer;
+}
+
+/* The same line as a button, for a browser that cannot open the list by itself. */
+button.or-slash__option {
+  width: 100%;
+  border-top: 0;
+  border-right: 0;
+  border-bottom: 0;
+  background: transparent;
+  text-align: left;
+}
+
+/* An edge marks it as well as the wash, so it is never the colour alone. */
+.or-slash__option[aria-selected='true'] {
+  border-left-color: var(--action-accent);
+  background: var(--surface-wash);
+}
+
+/* The quieter colour is too weak on the wash. */
+.or-slash__option[aria-selected='true'] > * {
+  color: var(--text-ink);
+}
+
+button.or-slash__option:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.or-slash__icon {
+  grid-row: span 2;
+  color: var(--text-secondary);
+}
+
+.or-slash__group {
+  grid-column: 3;
+  color: var(--text-secondary);
+}
+
+.or-slash__preview {
+  grid-column: 2 / span 2;
+  color: var(--text-secondary);
+}
+
+.or-slash__empty {
+  display: block;
+  color: var(--text-secondary);
+}
+
+/* What nothing answers has a text in the place of the list, and the text goes when the list is closed. */
+.or-slash[role='listbox']:not(:has([role='option']:not([hidden]))),
+.or-slash[hidden] + .or-slash__empty {
+  display: none;
+}
+
+/* The signature, and what was added after it -------------------------------- */
+
+.or-signature__attestation {
+  max-width: 68ch;
+  margin: 0 0 var(--space-3);
+}
+
+.or-signature__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--space-3);
+  margin: 0;
+}
+
+.or-signature__pair dt {
+  color: var(--text-secondary);
+}
+
+.or-signature__pair dd {
+  margin: var(--space-1) 0 0;
+}
+
+.or-signature__awaits {
+  margin: var(--space-3) 0 0;
+  color: var(--text-secondary);
+}
+
+.or-signature__addenda {
+  margin-top: var(--space-4);
+  padding-top: var(--space-3);
+  border-top: var(--hairline) solid var(--border-hairline);
+}
+
+.or-signature__addenda-title {
+  margin: 0 0 var(--space-3);
+}
+
+.or-signature__addenda-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.or-signature__addendum {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.or-signature__addendum-text {
+  max-width: 68ch;
+  margin: 0;
+  white-space: pre-line;
+}
+
+/* Orders -------------------------------------------------------------------- */
+
+.or-cluster-tight {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.or-keyvalues {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1);
+  margin: 0 0 var(--space-4);
+}
+
+.or-keyvalues dt {
+  color: var(--text-secondary);
+}
+
+.or-keyvalues dd {
+  margin: 0 0 var(--space-3);
+  color: var(--text-ink);
+}
+
+.or-composer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.or-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.or-steps__step {
+  font-family: var(--font-text);
+  font-size: var(--text-small);
+  color: var(--text-secondary);
+}
+
+/* Weight and a line mark the step somebody is at, so it is seen without colours as well. */
+.or-steps__step[aria-current='step'] {
+  color: var(--text-ink);
+  font-weight: var(--wght-semibold);
+  box-shadow: inset 0 -2px 0 var(--action-accent);
+}
+
+.or-picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.or-picker__favourites {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+/* A long name breaks where the column is narrow, as it is beside the assistant, and stays inside the card. */
+.or-picker__favourites .or-btn {
+  white-space: normal;
+}
+
+/* As high as six orders. Everything is in it, so that something is found while somebody types. */
+.or-picker__list {
+  display: flex;
+  flex-direction: column;
+  max-height: 408px;
+  overflow-y: auto;
+}
+
+.or-picker__code {
+  color: var(--text-secondary);
+}
+
+.or-picker__option {
+  display: grid;
+  flex: none;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  min-height: var(--control-h-sm);
+  padding: var(--space-3);
+  border: 0;
+  border-bottom: var(--hairline) solid var(--border-hairline);
+  border-left: 2px solid transparent;
+  background: transparent;
+  color: var(--text-ink);
+  font-family: var(--font-text);
+  font-size: var(--text-body);
+  text-align: left;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .or-picker__option:hover {
+    background: var(--surface-wash);
+  }
+}
+
+/* An edge marks it as well as the wash, so it is never the colour alone. */
+.or-picker__option[aria-selected='true'] {
+  border-left-color: var(--action-accent);
+  background: var(--surface-wash);
+}
+
+/* The quieter colour is too weak on the wash. */
+.or-picker__option:is([aria-selected='true'], :hover) .or-picker__code {
+  color: var(--text-ink);
+}
+
+/* Without an order in it there is nothing to frame. The text behind it says so. */
+.or-picker__list:not(:has([role='option']:not([hidden]))) {
+  display: none;
+}
+
+.or-picker__option:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.or-picker__flags {
+  display: flex;
+  flex-wrap: wrap;
+  grid-row: 1 / span 2;
+  grid-column: 2;
+  gap: var(--space-2);
+}
+
+.or-picker__empty {
+  padding: var(--space-3);
+  color: var(--text-secondary);
+}
+
+.or-drafts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.or-draft__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-3);
+}
+
+.or-draft__code {
+  color: var(--text-secondary);
+}
+
+.or-draft__meta {
+  margin-bottom: var(--space-4);
+}
+
+.or-draft__fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-4);
+  margin-bottom: var(--space-4);
+}
+
+.or-draft__note {
+  align-self: end;
+  color: var(--text-secondary);
+}
+
+/* What somebody has typed about an order keeps its lines. */
+.or-order__typed {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+/* In a table a long text takes several lines. It stands in the column that stays in place, and in one line it would
+   lie over all the others. */
+.or-table__td .or-order__typed {
+  display: block;
+  width: max-content;
+  max-width: min(20rem, 45cqi);
+}

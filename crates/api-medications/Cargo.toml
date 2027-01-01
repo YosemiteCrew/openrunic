@@ -1,0 +1,27 @@
+[package]
+name = "openrunic-api-medications"
+description = "What a patient takes, prescriptions and their way to the pharmacy, and the check against the chart"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+openrunic-api-core.workspace = true
+openrunic-adapters.workspace = true
+openrunic-clinical-safety.workspace = true
+openrunic-database.workspace = true
+openrunic-fhir.workspace = true
+openrunic-schema.workspace = true
+schemars = { workspace = true, features = ["uuid1"] }
+serde.workspace = true
+serde_json.workspace = true
+uuid = { workspace = true, features = ["serde"] }
+
+[dev-dependencies]
+openrunic-api-core = { workspace = true, features = ["testing"] }
+tokio = { version = "1", features = ["macros", "rt", "sync", "test-util"] }

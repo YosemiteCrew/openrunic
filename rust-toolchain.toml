@@ -1,0 +1,6 @@
+[toolchain]
+channel = "1.101.0"
+profile = "minimal"
+components = ["clippy", "rustfmt", "llvm-tools"]
+# What crates/client is built for. It runs in the browser.
+targets = ["wasm32-unknown-unknown"]

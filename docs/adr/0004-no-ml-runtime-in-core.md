@@ -4,6 +4,11 @@
 
 Accepted
 
+Amended 2026-12-29 in what is there, and not in any decision. Neither of the first two points below has
+been built. No record holds a plain wording for its code, so the portal shows every term as it was
+recorded, and nothing searches the text of the notes. When either comes, it comes in the way that is
+decided here.
+
 Amended by [ADR-0005](0005-agentic-layer.md), narrowly and in one clause only. ADR-0005 defines a
 deployer-configured remote inference endpoint as a new adapter class and amends "never on the
 request path" to read "never on a **clinical** request path" for that class alone. Everything else

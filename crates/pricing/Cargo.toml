@@ -1,0 +1,11 @@
+[package]
+name = "openrunic-pricing"
+description = "Fee schedules and sliding-scale discounts for the Openrunic EMR: what a practice bills, and what it will be paid."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

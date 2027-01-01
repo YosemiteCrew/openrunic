@@ -1,0 +1,17 @@
+[package]
+name = "openrunic-mips"
+description = "MIPS scoring for the Openrunic EMR: the categories an EMR can compute, and the one it cannot."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+openrunic-quality.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+jiff.workspace = true

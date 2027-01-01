@@ -1,0 +1,138 @@
+/* Checkbox - independent on/off choices and consent rows. The native input carries the
+   behaviour and stays visually hidden; the 18px box beside it carries the look. No hover
+   skin: the box has a resting, a checked, a focus and an error state only. */
+
+.or-checkbox {
+  /* How far down the box stands. Base: on the first line of a label padded out to a 44px touch row. */
+  --or-checkbox-box-top: var(--space-4);
+
+  position: relative;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 10px;
+  /* The design system's 2px label/hint gap. */
+  row-gap: 2px;
+  align-items: start;
+  font-family: var(--font-text);
+}
+
+/* With no words beside it there is no line to stand on, only the row of a table. */
+.or-checkbox:has(> .or-checkbox__box:last-child) {
+  --or-checkbox-box-top: 0px;
+}
+
+/* Not drawn, but there: for the keyboard, for a screen reader, and for the pointer. It lies over the
+   box, so that a click on what looks like the control is a click on the control, also in a table where
+   no label is to be seen. 44px on a phone, 24px from md, centred on the box. */
+.or-checkbox__input {
+  position: absolute;
+  top: calc(var(--or-checkbox-box-top) - 13px);
+  left: -13px;
+  width: 44px;
+  height: 44px;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.or-checkbox__box {
+  --or-checkbox-box-bg: var(--surface-field);
+  --or-checkbox-box-border: var(--hazelnut);
+
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-top: var(--or-checkbox-box-top);
+  border: 1.5px solid var(--or-checkbox-box-border);
+  border-radius: var(--radius-sm);
+  background: var(--or-checkbox-box-bg);
+  color: var(--bone);
+  /* The check mark is drawn above the input, and a click goes through it. */
+  pointer-events: none;
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
+}
+
+.or-checkbox__check {
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+.or-checkbox__label {
+  grid-column: 2;
+  min-width: 0;
+  /* Base: grows the tap target past 44px. The exact resting row returns at md. */
+  padding-block: var(--space-3);
+  font-size: var(--text-body);
+  line-height: var(--lh-body);
+  color: var(--espresso);
+  cursor: pointer;
+}
+
+.or-checkbox__hint {
+  display: flex;
+  grid-column: 2;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-secondary);
+}
+
+.or-checkbox__hint-icon {
+  flex: 0 0 auto;
+}
+
+@media (min-width: 768px) {
+  .or-checkbox {
+    --or-checkbox-box-top: 3px;
+  }
+
+  .or-checkbox__input {
+    top: calc(var(--or-checkbox-box-top) - 3px);
+    left: -3px;
+    width: 24px;
+    height: 24px;
+  }
+
+  .or-checkbox__label {
+    padding-block: 0;
+  }
+}
+
+/* States ----------------------------------------------------------------- */
+
+.or-checkbox--error .or-checkbox__box {
+  --or-checkbox-box-border: var(--danger);
+}
+
+.or-checkbox--error .or-checkbox__hint {
+  color: var(--danger);
+}
+
+.or-checkbox__input:checked + .or-checkbox__box {
+  --or-checkbox-box-bg: var(--action-primary);
+  --or-checkbox-box-border: var(--action-primary);
+}
+
+.or-checkbox__input:checked + .or-checkbox__box .or-checkbox__check {
+  opacity: 1;
+}
+
+.or-checkbox__input:focus-visible + .or-checkbox__box {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.or-checkbox--disabled {
+  opacity: 0.42;
+}
+
+.or-checkbox--disabled .or-checkbox__input,
+.or-checkbox--disabled .or-checkbox__label {
+  cursor: not-allowed;
+}

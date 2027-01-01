@@ -1,0 +1,33 @@
+[package]
+name = "openrunic-web-admin"
+description = "The administration: who works here and what each role allows, the facilities, and the audit trail."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+axum = { version = "0.8", default-features = false }
+jiff.workspace = true
+maud = "0.28"
+openrunic-api-core.workspace = true
+openrunic-api-patients.workspace = true
+openrunic-api-platform.workspace = true
+openrunic-app-core.workspace = true
+openrunic-database.workspace = true
+openrunic-i18n.workspace = true
+openrunic-schema.workspace = true
+openrunic-ui.workspace = true
+openrunic-web-reports.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { version = "1", features = ["macros"] }
+uuid.workspace = true
+
+[dev-dependencies]
+openrunic-app-core = { workspace = true, features = ["testing"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

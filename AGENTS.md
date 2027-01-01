@@ -6,114 +6,150 @@ other agent runtimes; keep the two files in sync when editing either.
 ## What this repo is
 
 openrunic: open-source operating system for human health (AGPL-3.0-only). First product is a
-lightweight EMR. pnpm 10 + Turborepo monorepo on Node 22; tests are Vitest; lint is ESLint 9 flat
-config; formatting is Prettier (repo config).
+lightweight EMR. What we write is Rust in one Cargo workspace: the API, both apps, the program in the
+browser, the commands for operators, and the checks that CI runs. ADR-0009 lists what is not, and why. Tests
+are `cargo test`, lint is Clippy, and formatting is rustfmt for Rust and `cargo xtask format` for Markdown,
+YAML, JSON and CSS.
 
 ## Layout
 
 ```text
-apps/web              Next.js 16, the staff EMR. Sign-in, schedule, chart, orders, results,
-                      billing, admin, plus the public marketing pages and the clinician assistant
-apps/portal           Next.js 16, the patient portal, including the patient assistant surface
-apps/api              Hono, the FHIR R4 API boundary and the BFF the apps call
+The programs
+  crates/api                The API: every route, the partners and the settings in one server
+  crates/web                The staff app
+  crates/portal             The patient portal
+  crates/database           Every table, the migrations, and the program that applies them
+  crates/ops                What an operator runs: install, backup, restore, upgrade
+  crates/xtask              The checks and chores of this repository
+  crates/ci                 What the workflows do besides that: install, sum up, promote, release, publish
 
-packages/types        Shared TypeScript types
-packages/fhir         FHIR R4 types and domain<->FHIR mappers; EVERY mapper needs round-trip tests
-packages/database     Prisma 7 + Postgres, the relational source of truth, plus row-level security
-packages/ui           The design system: tokens, components, Storybook
-packages/agent        The assistant loop and provider wiring (ADR-0005)
-packages/agent-tools  The tool catalogue, allowlist and compartment rules the loop may reach
-packages/x12          X12 eligibility, claims, remittance and prior-authorisation codecs
-packages/collections  Chasing an unpaid patient balance: when the next notice is due, when to stop
-packages/mips         MIPS scoring: the categories an EMR can compute, and the one it cannot
-packages/pricing      Fee schedules and sliding-scale discounts; what is billed, what is allowed
-packages/quality      Electronic clinical quality measures; what a practice did, and what this will not claim
-packages/ccda         C-CDA R2.1 document codec; generate and import, with its own XML reader
-packages/inventory    Stock, lots and dispensing: what is on the shelf, which lot it leaves from
-packages/i18n         Message catalogues, locale negotiation and the translator the apps render through
-packages/hl7v2        HL7 v2 codec: ADT, ORU, ORM, VXU and acknowledgements
-packages/cds-hooks    CDS Hooks 2.0 protocol: discovery, request validation, cards
-packages/growth       Growth percentiles; CDC LMS reference data, generated and verified
-packages/forms-engine The form definition and rendering engine
-packages/terminology  Bring-your-own terminology; nothing licence-restricted is ever committed
-packages/adapters     Partner seams (eRx, payments, video, clearinghouse), demo implementations
+The API
+  crates/api-core           What every route shares: who is asking, what they may open, what is written
+                            down. Its README says how to add a route
+  crates/api-*              The routes, a crate for each area
 
-docs/adr              Architecture decisions. Read them before the code they govern:
-                      0002 relational Postgres with FHIR at the boundary (schema and FHIR work)
-                      0004 no ML runtime in the core deployment
-                      0005 the agentic layer, and its binding rules
-                      0006 the patient assistant surface
-docs/quality-gates.md Every gate CI enforces, what it is for, and where its exceptions live
+The apps
+  crates/app-core           What the pages of both apps share. Its README says how to write a page
+  crates/ui                 The design system: tokens, components and their gallery
+  crates/i18n               The texts of both apps in every language
+  crates/web-*              The screens of the staff app, a crate for each area
+  crates/portal-*           The bigger areas of the portal
+  crates/assistant-panel    The conversation with an assistant, the same in both apps
+  crates/client             The program in the browser, compiled to WebAssembly
+  crates/client-files       Builds it for the servers, and tests it in a real browser
+  crates/browser-tests      The tests that use the apps and the gallery as a person does
+
+Health data
+  crates/fhir               FHIR R4: the types, and the way between them and our own tables
+  crates/ccda               C-CDA R2.1 documents, written and read
+  crates/hl7v2              HL7 v2: ADT, ORU, ORM, VXU and acknowledgements
+  crates/x12                X12 5010: eligibility, claims, remittance, prior authorisation
+  crates/cds-hooks          CDS Hooks 2.0: discovery, requests and cards
+  crates/terminology        Bring your own terminology; nothing licence-restricted is committed
+
+The rules of a practice
+  crates/clinical-safety    Allergies and duplicate therapy, looked at when something is prescribed
+  crates/growth             Growth percentiles from the reference data of the CDC
+  crates/forms-engine       The definition of a form, and what an answer to it has to look like
+  crates/inventory          Stock, lots and dispensing, from a ledger that is only added to
+  crates/pricing            Fee schedules and sliding-scale discounts
+  crates/collections        Chasing an unpaid balance: the next notice, and when to stop
+  crates/quality            Electronic clinical quality measures
+  crates/mips               The MIPS categories that follow from them
+  crates/adapters           The partners: prescriptions, payments, video, claims, each with a demo
+
+The assistant
+  crates/agent              The loop, the approvals and the budget (ADR-0005)
+  crates/agent-tools        The tools it may use, and which records each may reach
+
+Shared
+  crates/schema             What a value has to look like, said once: checked and published
+
+docs/adr                    Architecture decisions. Read them before the code they govern:
+                            0002 relational Postgres with FHIR at the boundary (tables and FHIR)
+                            0004 no ML runtime in the core deployment
+                            0005 the assistant, and its binding rules
+                            0006 the assistant of the patients
+                            0009 Rust: what is written with what, and why
+docs/quality-gates.md       Every gate CI enforces, what it is for, and where its exceptions live
 ```
 
-Each app and most packages carry their own `AGENTS.md` with the rules specific to it. Read the one
-for the directory you are working in; it says the things that are true there and nowhere else.
+Each crate has a README with what is specific to it: what it is for, how it is used, and what was
+decided there. Read the one of the crate you are working in; it says the things that are true there and
+nowhere else.
 
 ## Commands
 
-Always scope commands to the workspaces you are touching; repo-wide runs are the slow path.
+Always scope commands to the crates you are touching; a run over the whole workspace is the slow path.
 
 ```bash
-pnpm --filter <workspace> dev|test|lint|type-check
-pnpm turbo run build --filter=<workspace>
-pnpm verify                     # every gate that runs from this repo's own dependencies
+cargo test -p openrunic-<crate>              # its tests
+cargo test -p openrunic-<crate> -- <words>   # those with these words in their name
+cargo clippy -p openrunic-<crate> --all-targets --all-features -- -D warnings
+cargo fmt --all && cargo xtask format        # lays out everything
+cargo xtask verify                           # every gate that needs no scanner, browser or internet
+cargo xtask                                  # lists the other checks and chores
 ```
+
+Most tests need a Postgres of their own in `DATABASE_URL`. The README of `crates/database` has the
+commands that start one, and `docs/quality-gates.md` lists the programs that some tests start.
+CONTRIBUTING.md says how to run the API and the apps from the sources.
+
+`cargo xtask hooks`, once in every clone, sets up the checks before a commit and before a push.
 
 ## Repo-wide gates
 
-These are not per-workspace. CI runs them on every pull request whatever changed, because the
-per-workspace lint and type-check matrix is empty for a change that only touches docs, workflows or
-scripts, and that is precisely the change these catch.
+CI runs every gate on every pull request, whatever it changes: nothing works out which part of the
+repository a change touches, because a mistake in that would let something through that nobody has
+looked at. `cargo xtask verify` runs every one that needs no scanner, no browser and no internet, the
+quickest first. Others are run one by one:
 
 ```bash
-pnpm run format:check           # Prettier, whole tree
-pnpm run lint:css               # stylelint, every .css file
-pnpm run check:secrets          # secretlint, working tree
-pnpm run check:ci-scripts:test  # node --test over scripts/ci and scripts/roadmap
-pnpm run roadmap:check          # docs/roadmap.md still matches what it is generated from
-pnpm run lint:workflows         # actionlint, .github/workflows (also shellchecks inline run: blocks)
-pnpm run lint:shell             # shellcheck, tracked .sh files
-pnpm run lint:docker            # hadolint, tracked Dockerfiles
+actionlint                                                      # .github/workflows
+zizmor --persona=pedantic --min-severity=low .github/           # and what a workflow may do
+cargo xtask each '*Dockerfile' '*Dockerfile.*' ':!*.dockerignore' -- hadolint  # Dockerfiles
+cargo deny --locked check                                       # what the programs are built from
+cargo xtask coverage                                            # each crate by itself, to 95%
+cargo run -p openrunic-browser-tests                            # both apps in a real browser
 ```
 
-`pnpm verify` runs the first five; they need nothing beyond `pnpm install`. The last three need
-native binaries (`brew install actionlint shellcheck hadolint`, or the distribution equivalent), so
-they stay out of `verify` rather than failing on a machine that has not installed them - a `verify`
-that skipped a gate when its binary is missing would report clean because it could not run. CI
-installs its own pinned, checksum-verified copies.
+They stay out of `verify` rather than being passed over where a program is missing - a `verify` that
+skipped a gate would report clean because it could not run. Which side a gate is on is not a
+convention: `cargo xtask pipelines` fails when CI runs a command of cargo or of our own programs that is
+neither a step of `verify` nor left out there with a written reason, and `cargo xtask only-rust` does the
+same for every other program and for every action. So a new gate cannot be added to CI and forgotten here.
 
-`roadmap:check` catches the one most people meet first: `docs/roadmap.md` is generated from
-`docs/emr-capabilities.md`, the served FHIR module list and the message catalogues, so adding,
-removing or splitting a catalogue key makes the committed page stale.
+Nothing here is a script but three files in `.husky`, for clones that are older than 0.6.0.
+`cargo xtask only-rust` refuses a file of a kind that nobody has written down there, and a step of a
+workflow that does more than call programs. What has to be decided or read out of an answer belongs in
+`crates/xtask`, or in `crates/ci` when the job can publish something or is given a secret.
 
-Which side of `verify` a gate is on is not a convention. `scripts/ci/verify-covers-gates.test.mjs`
-asserts that every root script is either in the chain or excluded with a written reason, so a new
-gate cannot be added to CI and forgotten here.
-
-`pnpm run lint:css:fix` applies the stylelint fixes that are safe to automate. Read the diff: a fix
-that changes the cascade is not safe to automate, and stylelint does not know the difference.
+`cargo xtask roadmap --check` catches the one most people meet first: `docs/roadmap.md` is made from
+`docs/emr-capabilities.md`, the FHIR modules the API serves and the texts of the apps, so adding,
+removing or splitting a text makes the committed page stale. `docs/feature-map.md` is made from the
+capability map and `docs/planned-features.md`: a feature that ships moves from the second to the first.
+`cargo xtask roadmap` writes both again.
 
 ## The bar
 
 Numbers, not adjectives. CI enforces all of these, so a change that lowers one is a change that
 needs an argument rather than a nudge.
 
-- **Coverage floors**: `web`, `api` and `portal` at statements 95, functions 95, lines 95, with
-  branches at 90 for the two Next.js apps and 95 for `api`. Set in `COVERAGE_FLOORS` in
-  `.github/workflows/_test.yaml`. Raise them as suites grow; never lower one to land a change.
+- **Coverage**: every crate at 95% of its lines, its functions and its regions, each crate by itself.
+  The number is `BAR` in `crates/xtask/src/coverage.rs`. Never lower it to land a change.
+- **Clippy**: every warning is an error. Library code does not panic: the lints are in the root
+  `Cargo.toml`.
 - **Sonar**: 95% coverage, zero duplication and zero open issues. Whole-branch figures on a push
   to `main`; on a pull request, coverage and duplication are whole-project figures while
   `violations` counts the issues open on the PR itself (see `docs/quality-gates.md` for the scope
-  semantics). Enforced by `scripts/ci/sonar-thresholds.mjs` in `_sonar.yaml`,
+  semantics). Enforced by `cargo xtask sonar-thresholds` in `ci.yaml`,
   because this organisation's SonarCloud plan will not accept a custom quality gate;
   `docs/quality-gates.md` has the detail. A finding that is genuinely wrong gets a narrow exclusion
-  in the app's `sonar-project.properties`, with rationale and a revisit condition - never a lower
-  number.
-- **React Doctor**: 95 minimum, run with `pnpm run doctor`. Note that the score comes from a remote
-  service while the diagnostics are computed locally; `docs/quality-gates.md` explains the
-  trade-off.
-- **Accessibility**: every Storybook story passes axe in CI. `apps/web` has no stories, so its
-  accessibility evidence is keyboard-driven tests, named in the file that relies on them.
+  in the `sonar-project.properties` of its project, with rationale and a revisit condition - never a
+  lower number.
+- **Accessibility**: every example in the gallery of the design system passes axe in CI, and so does every
+  screen that the walk through a working day opens. A new component needs an example in each state it can
+  be in.
 
 ## Writing for the next reader
 
@@ -128,36 +164,33 @@ This codebase is commented unusually heavily and deliberately so. Match it.
 - The same applies to a PR body, an ADR and a README. If you change what the code does, find every
   sentence that described the old behaviour.
 - When you suppress a finding, the rationale goes next to the suppression, names what was verified,
-  and carries a revisit condition. `apps/web/sonar-project.properties` and `.github/zizmor.yml` are
-  the worked examples.
+  and carries a revisit condition. `crates/api/sonar-project.properties` is the worked example.
 
 ## Definition of done
 
 Before declaring a task finished, run and pass, scoped to what you changed:
 
-1. `pnpm --filter <ws> lint`
-2. `pnpm --filter <ws> type-check`
-3. Targeted Vitest run for the changed code (`pnpm --filter <ws> test`)
-4. `pnpm turbo run build --filter=<ws>` when the change affects build output
-5. `pnpm run format:check`, plus `pnpm run lint:css` if you touched CSS, `pnpm run lint:workflows`
-   if you touched `.github/`, `pnpm run lint:shell` if you touched a `.sh` file, and
-   `pnpm run lint:docker` if you touched a Dockerfile
+1. `cargo fmt --all` and `cargo xtask format`
+2. `cargo clippy -p openrunic-<crate> --all-targets --all-features -- -D warnings`
+3. `cargo test -p openrunic-<crate>`, for each crate you changed and for those that use it
+4. `cargo run -p openrunic-browser-tests` when a screen, a stylesheet or the program in the browser changed
+5. `cargo xtask verify`, plus `actionlint` or `hadolint` if you touched a workflow or a Dockerfile
 
 ## Commit and PR conventions
 
-- Conventional Commits, enforced by commitlint. Types:
+- Conventional Commits, enforced by a hook and in CI. Types:
   `build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test`. Scopes:
-  `web|portal|api|database|fhir|types|ui|lib|repo|ci|docs`. `commitlint.config.cjs` is the
-  list CI reads; keep this line matching it.
+  `web|portal|api|database|fhir|types|ui|lib|repo|ci|docs`. `crates/xtask/src/commit_message.rs` has
+  the list that both read; keep this line matching it.
 - **PR titles require a scope**: `type(scope): subject`. A scopeless title fails the "Validate PR
-  title" CI check even though commitlint accepts scopeless commits locally.
+  title" CI check even though the hook accepts scopeless commits.
 - **All PRs target `dev`**, never `main`. Releases are promotion PRs (see RELEASING.md).
 - **Close the issue by hand after merging, and keep writing the keyword.** `Fixes #N` /
   `Closes #N` does not fire on a merge into `dev`: GitHub honours it only when the commit
   reaches the default branch, `main`. It does fire later, at the next `dev` -> `main`
   promotion - 11 issues closed exactly that way between 2026-08-14 and 2026-08-17, each within
   three seconds of the promotion merge, at promotions of 7, 6 and 8 commits (`git rev-list
---count <merge>^1..<merge>^2`, which excludes the merge commit, the same basis as
+  --count <merge>^1..<merge>^2`, which excludes the merge commit, the same basis as
   `main..dev`). It has never had the chance to fire at a larger one: the 76-commit promotion
   (PR #230) named 11 issues and all 11 had been closed by hand seven days earlier. The absence
   of evidence above 8 commits is an absence of subjects, not an absence of firings - do not
@@ -175,25 +208,23 @@ Before declaring a task finished, run and pass, scoped to what you changed:
 
 ## Hard rules
 
-- **Never edit an applied Prisma migration** (anything already merged to `dev` or `main`). Create
-  a new migration instead.
+- **Never edit an applied migration** (anything already merged to `dev` or `main`), not even a comment
+  in it. Create a new migration instead.
 - **Never commit secrets or `.env` files.** Only `.env.example` with placeholder values belongs in
   git. If a secret leaks: rotate immediately and tell maintainers; history rewriting is not
   sufficient.
 - **Synthetic data only** in tests, fixtures, seeds, screenshots, and logs. Never real patient
   data (PHI/PII). Use Synthea output or obviously invented identities ("Testina Patientsson").
-- **Do not add `eslint-disable` comments to silence issues.** Fix the root cause; if a rule is
-  genuinely wrong for the repo, change the rule in the flat config with justification.
-- **The same rule applies to `stylelint-disable`.** If a stylelint rule is wrong for this codebase,
-  turn it off in `stylelint.config.mjs` with the reason and the condition that would bring it back,
-  the way every entry in that file already does. A scoped `stylelint-disable-next-line` is
-  acceptable only for a single genuine exception and only with a `--` reason attached.
+- **Do not add `#[allow]` to silence a lint.** Fix the root cause; if a lint is genuinely wrong for the
+  repo, change it in the root `Cargo.toml` or in `clippy.toml` with justification.
+- **The same rule applies to stylesheets.** If a rule of `cargo xtask css` is wrong for this codebase,
+  change it in `crates/xtask/src/css` and say why. A comment that lifts one for the next line,
+  `/* css-allow-next-line <rule> -- <reason> */`, is acceptable only for a single genuine exception.
 - **No colour literals in CSS.** Colour reaches a component through a design token, never as a hex
-  value or a named colour; stylelint enforces this for every property that is not a custom property
-  definition. If a value seems to need a new colour, propose a token in
-  `packages/ui/src/styles/tokens/colors.css` in the pull request rather than inlining it.
-- Keep files Prettier-formatted with the repo config (the pre-commit hook formats staged files;
-  do not fight or bypass it). CI checks this independently, so a `--no-verify` commit does not get
-  past it.
+  value, a named colour or one made of numbers, as with `rgb()`; `cargo xtask css` enforces this for
+  every property that is not a custom property definition. If a value seems to need a new colour, propose
+  a token in `crates/ui/styles/tokens/colors.css` in the pull request rather than inlining it.
+- Keep files formatted (the pre-commit hook formats staged files; do not fight or bypass it). CI checks
+  this independently, so a `--no-verify` commit does not get past it.
 - Workflows, Dependabot config, and CI files are governance-sensitive; do not modify them unless
   the task explicitly asks for it.

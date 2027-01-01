@@ -1,0 +1,18 @@
+[package]
+name = "openrunic-client-files"
+description = "The program for the browser, built, as the two files a server sends."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[build-dependencies]
+wasm-bindgen-cli-support = "0.2"
+
+[dev-dependencies]
+openrunic-browser-tests = { workspace = true, default-features = false }
+serde_json.workspace = true

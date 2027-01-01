@@ -1,0 +1,700 @@
+/* The patient portal: what stands around every page, signing in, and what the pages have in common.
+
+   The paper is bone, cards are cream, and only fields and facts are white. Terracotta is for what can be pressed, for
+   the focus and for the section somebody is in, and for nothing else. Red is for a value outside of its range. Every
+   value is a token of the design system. */
+
+/* ---------------------------------------------------------------- the frame */
+
+.portal {
+  position: relative;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+/* The first thing that the keyboard reaches. Until then it lies above the window, and a shadow would be seen from
+   there. */
+.or-skip-link {
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface-inverse);
+  color: var(--text-inverse);
+  font-weight: var(--wght-medium);
+  box-shadow: none;
+}
+
+.portal__masthead {
+  width: 100%;
+  max-width: var(--content-max);
+  margin-inline: auto;
+  padding: var(--space-4);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+
+  /* A name can be longer than a phone is wide. */
+  overflow-wrap: anywhere;
+}
+
+.portal__eyebrow {
+  color: var(--text-secondary);
+}
+
+.portal__identity {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+}
+
+.portal__identity-name {
+  font-weight: var(--wght-semibold);
+  color: var(--text-heading);
+}
+
+.portal__identity-mrn {
+  font-family: var(--font-mono);
+  font-size: calc(var(--text-caption) * 0.8);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+/* It is one navigation at every width: on a phone a bar at the bottom, where a thumb reaches it, up to 1023 pixels a
+   strip below the masthead, and from there on a rail on the left. */
+.portal__nav {
+  position: fixed;
+  inset-inline: 0;
+  bottom: 0;
+  z-index: 20;
+  background: var(--surface-card);
+  border-top: var(--hairline) solid var(--border-hairline);
+  padding-bottom: env(safe-area-inset-bottom, 0);
+}
+
+/* What the keyboard reaches must not come to a stop behind the bar, and what the page says for a moment must not lie on
+   it. Its highest names have two lines. */
+html {
+  --portal-bar: calc(88px + env(safe-area-inset-bottom, 0px));
+
+  scroll-padding-bottom: var(--portal-bar);
+}
+
+.or-messages {
+  bottom: calc(var(--portal-bar) + var(--space-5));
+}
+
+.portal__nav-list {
+  display: flex;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.portal__nav-item {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.portal__nav-link {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+
+  /* A name can take two lines, and a thumb needs 44 pixels in any case. */
+  min-height: 60px;
+  padding: var(--space-2) 0;
+  color: var(--text-ink);
+  text-decoration: none;
+  font-size: var(--text-caption);
+  line-height: 1.15;
+  letter-spacing: var(--track-tight);
+  text-align: center;
+  hyphens: auto;
+  transition: background var(--dur-fast) var(--ease-out);
+}
+
+.portal__nav-link:hover {
+  background: var(--surface-wash);
+  color: var(--text-link-hover);
+}
+
+/* The colour, the weight and the strip together, and never the colour by itself: not everybody sees it. The accent is
+   too pale for small letters on cream, so only the strip has it. */
+.portal__nav-link--current {
+  color: var(--text-link);
+  font-weight: var(--wght-semibold);
+}
+
+.portal__nav-link--current::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: var(--action-accent);
+}
+
+.portal__nav-icon {
+  flex: none;
+}
+
+.portal__nav-label {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+/* Nothing in a record makes the page wider than the screen. Every text in here may be broken anywhere, and what must
+   not be broken says so itself. `break-word` would break the text as well, but the column would keep the width of the
+   longest word, and only `anywhere` lets it become narrow. */
+.portal__main {
+  overflow-wrap: anywhere;
+  flex: 1 1 auto;
+  width: 100%;
+  max-width: var(--content-max);
+  margin-inline: auto;
+
+  /* The bar at the bottom must not lie on the last card. */
+  padding: var(--space-5) var(--space-4) calc(60px + var(--space-7));
+}
+
+.portal__footer {
+  width: 100%;
+  max-width: var(--content-max);
+  margin-inline: auto;
+  padding: var(--space-5) var(--space-4) calc(60px + var(--space-5));
+  border-top: var(--hairline) solid var(--border-hairline);
+  display: grid;
+  gap: var(--space-2);
+}
+
+.portal__footer-text {
+  color: var(--text-secondary);
+  max-width: 62ch;
+}
+
+@media (min-width: 768px) {
+  html {
+    --portal-bar: 0px;
+  }
+
+  .portal__nav {
+    position: static;
+    background: transparent;
+    border-top: 0;
+    border-bottom: var(--hairline) solid var(--border-hairline);
+    padding-bottom: 0;
+  }
+
+  .portal__nav-list {
+    max-width: var(--content-max);
+    margin-inline: auto;
+    padding-inline: var(--space-5);
+    gap: var(--space-1);
+    flex-wrap: wrap;
+  }
+
+  .portal__nav-item {
+    flex: 0 0 auto;
+  }
+
+  .portal__nav-link {
+    flex-direction: row;
+    min-height: 48px;
+    padding-inline: var(--space-3);
+    font-size: var(--text-small);
+    border-radius: var(--radius-md) var(--radius-md) 0 0;
+  }
+
+  .portal__nav-link--current::before {
+    top: auto;
+    bottom: 0;
+  }
+
+  .portal__main {
+    padding: var(--space-6) var(--space-5) var(--space-8);
+  }
+
+  .portal__footer {
+    padding: var(--space-6) var(--space-5) var(--space-7);
+  }
+}
+
+@media (min-width: 1024px) {
+  .portal {
+    display: grid;
+    grid-template-columns: 16rem minmax(0, 1fr);
+    grid-template-rows: auto 1fr auto;
+    grid-template-areas:
+      'nav masthead'
+      'nav main'
+      'nav footer';
+  }
+
+  .portal__masthead {
+    grid-area: masthead;
+    padding-inline: var(--space-6);
+  }
+
+  .portal__nav {
+    grid-area: nav;
+    position: sticky;
+    top: 0;
+    align-self: start;
+    height: 100dvh;
+    background: var(--surface-card);
+    border-bottom: 0;
+    border-inline-end: var(--hairline) solid var(--border-hairline);
+    padding: var(--space-6) var(--space-4);
+  }
+
+  .portal__nav-list {
+    flex-direction: column;
+    padding-inline: 0;
+    gap: var(--space-1);
+  }
+
+  .portal__nav-item {
+    flex: 0 0 auto;
+    width: 100%;
+  }
+
+  .portal__nav-link {
+    justify-content: flex-start;
+    gap: var(--space-3);
+    text-align: left;
+    border-radius: var(--radius-md);
+  }
+
+  .portal__nav-link--current::before {
+    inset: 0 auto 0 0;
+    width: 3px;
+    height: auto;
+    border-radius: var(--radius-pill);
+  }
+
+  .portal__main {
+    grid-area: main;
+    padding: var(--space-6) var(--space-6) var(--space-9);
+  }
+
+  .portal__footer {
+    grid-area: footer;
+    padding: var(--space-6) var(--space-6) var(--space-7);
+  }
+}
+
+/* An outside expert has a workspace, and none of the sections of a patient around it. */
+.expert-portal {
+  width: min(100% - 2 * var(--space-4), var(--content-max));
+  margin-inline: auto;
+  padding-block: var(--space-6) var(--space-8);
+}
+
+/* ---------------------------------------------------------------- signing in */
+
+.portal-sign-in {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: var(--space-5);
+}
+
+.portal-sign-in__panel {
+  width: min(100%, 32rem);
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-6);
+  background: var(--surface-card);
+  border: var(--hairline) solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+}
+
+.portal-sign-in__form,
+.portal-sign-in__development {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.portal-sign-in__notice,
+.portal-sign-in__error {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border: var(--hairline) solid var(--border-hairline);
+  border-radius: var(--radius-md);
+}
+
+.portal-sign-in__notice {
+  background: var(--status-neutral-wash);
+}
+
+.portal-sign-in__error {
+  background: var(--status-danger-wash);
+}
+
+/* The page starts with it so that it is read out. There is nothing to press, so it has no ring around it. */
+.portal-sign-in__error:focus {
+  outline: none;
+}
+
+.portal-sign-in__development {
+  padding-top: var(--space-4);
+  border-top: var(--hairline) solid var(--border-hairline);
+}
+
+/* The design system makes a control 44 pixels high on a phone and lower on a desk. A patient holds a tablet in a waiting
+   room, and nobody knows how steady a hand is, so here it is 44 pixels at every width. */
+.portal .or-btn,
+.portal-sign-in .or-btn,
+.portal .or-icon-btn,
+.portal .or-input__control,
+.portal-sign-in .or-input__control,
+.portal .or-select__control {
+  min-height: 44px;
+}
+
+/* At 320 pixels, which is also a page that somebody has magnified four times, some buttons have more words than there is
+   room for, in Spanish more than in English. They go on in a second line then, and nobody has to move the page sideways
+   to read them. */
+@media (max-width: 400px) {
+  .portal .or-btn,
+  .portal-sign-in .or-btn {
+    height: auto;
+    padding-block: var(--space-2);
+    line-height: 1.25;
+    white-space: normal;
+  }
+}
+
+/* ---------------------------------------------------------------- what the pages have in common */
+
+.portal-page-header {
+  display: grid;
+  gap: var(--space-2);
+  margin-bottom: var(--space-6);
+}
+
+.portal-page-header__overline {
+  color: var(--text-secondary);
+}
+
+.portal-page-header__lede {
+  color: var(--text-ink);
+  max-width: 62ch;
+}
+
+.portal-assistant-help {
+  margin: 0 0 var(--space-4);
+  font-size: var(--text-small);
+  color: var(--text-secondary);
+}
+
+.portal-stack {
+  display: grid;
+  gap: var(--space-5);
+}
+
+.portal-grid {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: 1fr;
+}
+
+@media (min-width: 768px) {
+  .portal-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.portal-section {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.portal-section__heading {
+  margin: 0;
+}
+
+.portal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+}
+
+.portal-async__error {
+  padding-block: var(--space-4);
+}
+
+.portal-inline-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-3);
+}
+
+.portal-record__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+}
+
+/* What stands beside a name stays together, also when it is more than one thing. */
+.portal-record__beside {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+
+.portal-record__meta {
+  margin: 0;
+  font-size: var(--text-small);
+  color: var(--text-secondary);
+}
+
+.portal-term__clinical {
+  font-weight: var(--wght-medium);
+  color: var(--text-heading);
+}
+
+/* Facts stand on white, as everything does that has been written down about somebody. */
+.portal-data-list {
+  margin: 0;
+  display: grid;
+  gap: var(--space-3);
+  background: var(--surface-data);
+  border: var(--hairline) solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  padding: var(--space-4);
+}
+
+.portal-data-list__row {
+  display: grid;
+  gap: var(--space-1);
+}
+
+@media (min-width: 768px) {
+  .portal-data-list__row {
+    grid-template-columns: minmax(0, 12rem) minmax(0, 1fr);
+    gap: var(--space-4);
+    align-items: start;
+  }
+}
+
+.portal-data-list__term {
+  margin: 0;
+  font-size: var(--text-small);
+  color: var(--text-secondary);
+}
+
+.portal-data-list__value {
+  margin: 0;
+}
+
+/* ---------------------------------------------------------------- amounts */
+
+/* An amount is one number. On two lines it would be read as another one, so it is not broken. */
+.portal-money {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.portal-money__figure {
+  font-family: var(--font-mono);
+  font-weight: var(--wght-medium);
+}
+
+.portal-money__credit {
+  font-size: var(--text-caption);
+  font-weight: var(--wght-semibold);
+  color: var(--status-success);
+}
+
+.portal-figure {
+  overflow-wrap: normal;
+  font-family: var(--font-mono);
+  font-size: var(--text-h2);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-heading);
+}
+
+.portal-table-note {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-small);
+  color: var(--text-secondary);
+}
+
+.portal-total-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  padding-top: var(--space-4);
+  border-top: var(--hairline) solid var(--border-hairline);
+  margin-top: var(--space-4);
+}
+
+.portal-total-row__label {
+  margin: 0;
+  font-weight: var(--wght-semibold);
+}
+
+/* ---------------------------------------------------------------- a word of caution */
+
+.portal-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  background: var(--status-neutral-wash);
+  color: var(--text-ink);
+  border: var(--hairline) solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  padding: var(--space-4);
+}
+
+.portal-notice__icon {
+  flex: none;
+  color: var(--text-ink);
+}
+
+.portal-notice__body {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.portal-notice__title {
+  margin: 0;
+  font-weight: var(--wght-semibold);
+}
+
+.portal-notice__text {
+  color: var(--text-ink);
+}
+
+/* ---------------------------------------------------------------- messages */
+
+.portal-threads {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+
+.portal-thread-button {
+  min-height: 44px;
+  display: grid;
+  gap: var(--space-1);
+  background: var(--surface-data);
+  border: var(--hairline) solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-4);
+  color: var(--text-ink);
+  text-decoration: none;
+  transition: background var(--dur-fast) var(--ease-out);
+}
+
+.portal-thread-button:hover {
+  background: var(--surface-wash);
+  color: var(--text-ink);
+}
+
+.portal-thread-button[aria-current] {
+  border-color: var(--action-accent);
+  box-shadow: inset 3px 0 0 var(--action-accent);
+}
+
+.portal-thread-button__subject {
+  font-weight: var(--wght-semibold);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.portal-thread-button__meta {
+  font-size: var(--text-small);
+  color: var(--text-secondary);
+}
+
+/* The conversations stand above the open one on a phone, and beside it where there is room. */
+.portal-messages {
+  display: grid;
+  gap: var(--space-5);
+}
+
+@media (min-width: 1024px) {
+  .portal-messages {
+    grid-template-columns: minmax(0, 20rem) minmax(0, 1fr);
+    align-items: start;
+  }
+}
+
+.portal-conversation {
+  list-style: none;
+  margin: 0 0 var(--space-5);
+  padding: 0;
+  display: grid;
+  gap: var(--space-3);
+}
+
+.portal-message {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  border: var(--hairline) solid var(--border-hairline);
+  background: var(--surface-data);
+}
+
+.portal-message--patient {
+  background: var(--surface-wash);
+  border-color: transparent;
+}
+
+.portal-message__who {
+  font-size: var(--text-caption);
+  font-weight: var(--wght-semibold);
+  color: var(--text-secondary);
+}
+
+/* On the wash only the darkest ink is dark enough. */
+.portal-message--patient .portal-message__who {
+  color: var(--text-ink);
+}
+
+/* Whoever writes a list in a message presses Enter after each of its lines. */
+.portal-message__body {
+  margin: 0;
+  white-space: pre-line;
+}
+
+.portal-compose {
+  display: grid;
+  gap: var(--space-3);
+}
+
+/* There is room for a few lines from the start. A small box asks for a short answer. */
+.portal-compose .or-textarea {
+  gap: var(--space-3);
+}
+
+.portal-compose .or-textarea__shell {
+  min-height: 120px;
+  padding: var(--space-3);
+}

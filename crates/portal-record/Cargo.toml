@@ -1,0 +1,31 @@
+[package]
+name = "openrunic-portal-record"
+description = "The health record of the patient portal, the forms a patient fills in, and the workspace for an expert"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+axum = { version = "0.8", default-features = false }
+maud = "0.28"
+openrunic-api-forms.workspace = true
+openrunic-api-portal.workspace = true
+openrunic-app-core.workspace = true
+openrunic-database.workspace = true
+openrunic-forms-engine.workspace = true
+openrunic-i18n.workspace = true
+openrunic-schema.workspace = true
+openrunic-ui.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+openrunic-api-core = { workspace = true, features = ["testing"] }
+openrunic-app-core = { workspace = true, features = ["testing"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

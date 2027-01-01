@@ -2,7 +2,10 @@
 
 ## Status
 
-Accepted
+Superseded by [ADR-0009](0009-rust.md) in its choice of tools: the repository is one Cargo workspace, and
+pnpm, Turborepo and Node are gone. What this record decided besides still stands: there is one
+repository for the API, the apps and everything they share, and a change goes through all of them at
+once.
 
 ## Date
 

@@ -24,9 +24,11 @@ body:
       description: Which part of openrunic is affected?
       options:
         - web
+        - portal
         - api
         - database
         - fhir
+        - install, backup, restore or upgrade
         - docs/other
     validations:
       required: true
@@ -66,11 +68,11 @@ body:
     id: environment
     attributes:
       label: Environment
-      description: OS, Node version, pnpm version, browser (if web), commit or branch.
+      description: >-
+        OS, browser (if web), and the release, commit or branch. If you built it yourself, what
+        `rustc --version` says as well.
       placeholder: |
         OS: macOS 15.5
-        Node: 22.x
-        pnpm: 10.x
         Browser: Firefox 141
         Commit/branch: dev @ abc1234
     validations:

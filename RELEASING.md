@@ -5,17 +5,18 @@ This document describes openrunic's branching and release model. The rationale i
 
 ## Branch model
 
-- **`main`** is the default and release branch. It only moves via promotion PRs from `dev` and via
-  hotfixes. What is on `main` is what we consider releasable.
+- **`main`** is the default and release branch. It only moves via promotion PRs from `dev`. What is
+  on `main` is what we consider releasable.
 - **`dev`** is the integration branch. **All feature and fix PRs target `dev`.**
 - Both branches are protected by rulesets; the "CI Required" aggregate check must pass before
   merge.
 - **Only `dev` may merge into `main`.** The "Promotion source" check refuses any pull request into
   `main` whose head is another branch, and the `main` ruleset requires that check. Rulesets cannot
-  express "only this branch may be the source", so the rule lives in
-  `.github/workflows/promotion-guard.yaml`.
-- **Dependency updates never reach `main` directly.** Dependabot targets `dev` and pools every
-  update into one pull request. Dependabot _security_ updates are disabled in repository settings
+  express "only this branch may be the source", so `.github/workflows/promotion-guard.yaml` asks, and
+  `crates/ci/src/promotion.rs` has the rule.
+- **Dependency updates never reach `main` directly.** Dependabot targets `dev`. It pools the small
+  updates of crates and of actions into one pull request each, their major versions into another, and all
+  updates of base images into one. Dependabot _security_ updates are disabled in repository settings
   and must stay that way: they ignore `target-branch` and open one pull request per advisory
   against the default branch. Alerts stay on, and the pooled pull request carries the fix.
 
@@ -53,9 +54,8 @@ merge to `main`, back-merge into `dev` - avoided that, at the price of a second 
 that skips integration. We chose the single route, and the guard enforces it.
 
 If a genuine emergency ever needs the other shape, it is a deliberate, reviewed change rather than
-a workaround: add the branch pattern to the allowed heads in
-`.github/workflows/promotion-guard.yaml`, and say in the PR why this fix cannot wait for a
-promotion. Do not disable the check.
+a workaround: let the branch through in `crates/ci/src/promotion.rs`, and say in the PR why this fix
+cannot wait for a promotion. Do not disable the check.
 
 ## Versioning and tags
 
@@ -70,30 +70,24 @@ anywhere near patients.
 - Components are tagged independently with component-scoped tags:
 
   ```text
-  web-vX.Y.Z    # apps/web
-  api-vX.Y.Z    # apps/api
+  web-vX.Y.Z    # crates/web
+  api-vX.Y.Z    # crates/api
   ```
 
-  Packages (`types`, `fhir`, `database` and the rest of `packages/`) version with the app releases
-  unless they are published independently later.
+  Every other crate has the same version and is not published by itself.
 
-- Every tag points at a commit on `main` that passed the full CI matrix.
+- Every tag points at a commit on `main` that passed CI.
 
-### Why `apps/portal` has no component tag
+### Why the patient portal has no component tag
 
-The patient portal ships in the source tree and its `package.json` version moves with the apps at
-every release, but it deliberately has **no `portal-vX.Y.Z` tag**.
+The patient portal ships in the source tree, and its version moves with every other crate at every
+release, but it deliberately has **no `portal-vX.Y.Z` tag**.
 
-A component tag exists to publish and attest one container image. The discovery job in
-`.github/workflows/release-attest.yml` finds images by looking for Dockerfiles, and the tree
-contains exactly two: `apps/api/Dockerfile` and `apps/web/Dockerfile`. The portal has none, so
-there is no image a portal tag could point at.
-
-Worse than nothing, in fact. That job recognises a component-scoped tag by matching `api-v*` or
-`web-v*`; an unrecognised tag is treated as unscoped and publishes **every** image it finds. A
-`portal-v0.1.0` tag would therefore republish the api and web images under a portal version number,
-which is the opposite of what the tag claims. The portal gets a component tag when it gets a
-Dockerfile and the discovery job learns to match it, and not before.
+A component tag exists to publish and attest one container image, and
+`.github/workflows/release-attest.yml` knows two: `api-v*` is `crates/api/Dockerfile`, and `web-v*` is
+`crates/web/Dockerfile`. The portal has no Dockerfile, so there is no image a portal tag could point
+at, and a release under one would publish nothing. The portal gets a component tag when it gets a
+Dockerfile and that workflow learns its name, and not before.
 
 ## Files that must stay identical on dev and main
 
@@ -112,10 +106,10 @@ edit, or otherwise behave badly when the two branches diverge. Keep these identi
 
 Three of those are configuration; `SECURITY.md`, the pull-request template and the issue forms are
 prose, which is the half that rots quietly, because nothing bumps a sentence at release time.
-`check:version-claims` holds those three to naming no version - see step 3.
+`cargo xtask version-claims` holds those three to naming no version - see step 3.
 
 The practical rule: change these files on `dev` like everything else, then promote. Never patch
-them on `main` alone, and if a hotfix touches them, back-merge immediately.
+them on `main` alone.
 
 ## Release checklist
 
@@ -125,41 +119,33 @@ promotion; doing them afterwards means patching `main` directly, which this mode
 1. `dev` is green and contains everything intended for the release.
 
 2. **Bump the version on `dev`, before the promotion PR is opened.** Nothing in this repository
-   derives a version from a tag: the version a released commit advertises is whatever is written in
-   its `package.json` files. The root package and the three apps currently sit at `0.0.0`, so a tag
-   pushed today would name `0.1.0` while the code inside it still says `0.0.0`, and every SBOM,
-   image label and `--version` output taken from that commit would repeat the wrong number. Set the
-   root `package.json` and every workspace under `apps/` and `packages/` to the release version in
-   one commit on `dev`, and check the result with `git grep -n '"version"' -- '**/package.json'`.
+   derives a version from a tag: the version a released commit advertises is whatever its manifests
+   say. A tag pushed without this step would name one version while the code inside it says another,
+   and every SBOM taken from that commit would repeat the wrong number. Set the version once, in
+   `[workspace.package]` in the root `Cargo.toml`, where every crate takes it from. Then bring
+   `Cargo.lock` along in the same commit and check the result. The second command names every crate that
+   has another version, and says nothing when there is none:
+
+   ```bash
+   cargo update --workspace
+   cargo ci release crates <version>
+   ```
 
    Two documents report a version in prose and are part of this step, because nothing else opens
    them: the **Project status** heading in `README.md`, which names the current release, and the
    worked image tags in `docs/verifying-releases.md`, which a reader pastes. `docs/roadmap.md`
-   also carries the number and is not in this step: it is generated, and `pnpm run roadmap:check`
+   also carries the number and is not in this step: it is generated, and `cargo xtask roadmap --check`
    fails if it is stale.
 
-3. **Retire the statements that say openrunic has no releases.** Several files assert it, and each
-   becomes false the moment the release is published. They are not all in this document, so find
-   them rather than trying to remember them:
+3. **There is nothing to do for the documents GitHub serves from the default branch**, and that is
+   the point of spending a gate on them. `SECURITY.md` once named `0.1.x` as the supported line and
+   went on naming it for three weeks after the next minor retired it. No search for a phrase finds
+   the next one of those, because the stale claim was not a phrase but a _number_.
 
-   ```bash
-   git grep -nEi "nothing (is )?(released|tagged)|no (versioned )?releases (yet|exist)"
-   ```
-
-   At the time of writing that finds `docs/verifying-releases.md`, the marketing site footer in
-   `apps/web`, and the header comment in `.github/workflows/release-attest.yml`. Correct what is
-   now untrue; do not delete the warnings that are still true.
-
-   That grep is not a gate and cannot become one: it matches a fixed phrase, and the stale claim
-   that reached a published page was not a phrase but a _number_ - `SECURITY.md` named `0.1.x` as
-   the supported line and went on naming it for three weeks after the next minor retired it. No
-   fixed pattern finds the next one of those.
-
-   So the documents GitHub serves from the **default branch** name no version at all. They state
-   the rule and link the Releases page, which has no release at which it becomes false, and
-   `pnpm run check:version-claims` (`scripts/ci/version-claims.mjs`, in `verify` and in CI) keeps
-   them that way. There is nothing to do in this step for those files, which is the point of
-   spending a gate on them. Everywhere else a version is named on purpose and step 2 owns it.
+   So these documents name no version at all. They state the rule and link the Releases page, which
+   has no release at which it becomes false, and `cargo xtask version-claims`
+   (`crates/xtask/src/version_claims.rs`, in `cargo xtask verify` and in CI) keeps them that way.
+   Everywhere else a version is named on purpose and step 2 owns it.
 
 4. **Write the release notes as a file on `dev`**, at `docs/releases/<version>.md`, drafted from
    the conventional commit history since the last tag. They are a file rather than text typed into a
@@ -180,7 +166,8 @@ promotion; doing them afterwards means patching `main` directly, which this mode
    `main` holds a change `dev` does not have. If the second one fails, bring that change into `dev`
    with a pull request first.
 
-7. Wait for "CI Required" to pass on the merge commit on `main`.
+7. Wait until "CI Required", "Detect secrets (Gitleaks)" and the Supply Chain workflow have passed on
+   the merge commit on `main`.
 
 8. **Run the Release workflow from `main`** with the version as its only input:
 
@@ -189,8 +176,8 @@ promotion; doing them afterwards means patching `main` directly, which this mode
    ```
 
    `.github/workflows/release.yml` is the whole of the release, done the same way every time. It
-   refuses to start unless every workspace reports that version, the notes file from steps 4 and 5
-   is in the tree, and CI passed on the commit. Then it creates `api-v<version>` and
+   refuses to start unless every crate has that version, the notes file from steps 4 and 5
+   is in the tree, and all that step 7 names passed on the commit. Then it creates `api-v<version>` and
    `web-v<version>` on that commit, publishes the two GitHub Releases, and for each tag starts
    `.github/workflows/release-attest.yml`, which builds, publishes and attests the container image
    and attaches its SBOMs, and `.github/workflows/supply-chain.yml`, which attaches the source
@@ -199,8 +186,37 @@ promotion; doing them afterwards means patching `main` directly, which this mode
    them before announcing.
 
    Each step checks before it acts, so a run that failed half way is simply started again. A run
-   for a version that is already fully published changes nothing, and a published image is never
-   built again over its tag: the image workflow refuses a tag that already exists in the registry.
+   for a version that is already fully published changes nothing. That goes for what it starts as
+   well: started again, it goes on in the runs that broke off and leaves alone those that have not
+   ended.
+
+   **When something was merged into `main` in between**, a new start is refused, because the tags are on
+   the commit that was released. Run the old run again. It stays on its commit, and GitHub allows that
+   for 30 days, also when the run itself has not failed:
+
+   ```bash
+   gh run list --workflow release.yml
+   gh run rerun <run>
+   ```
+
+   After those 30 days, start what is missing from the tag, and the same for `web`:
+
+   ```bash
+   gh workflow run release-attest.yml --ref api-v<version> -f tag=api-v<version>
+   gh workflow run supply-chain.yml --ref api-v<version> -f release_tag=api-v<version>
+   ```
+
+   A published image is never built again over its tag. The image workflow signs for an image before
+   it publishes it. When it breaks off before the registry has the image, nothing was published, and the
+   next run builds another. When it breaks off after that, whatever is run for the tag next finds the
+   image, verifies that this workflow built it from this tag and this commit, and signs and lists that
+   one. An image for which that cannot be verified is refused and stays as it is. When GitHub or the
+   registry did not answer, which the log says, run it again. Otherwise find out where the image came
+   from, and release the next version.
+
+   The workflow stops when there is a draft in the place of one of the two releases. Delete the draft
+   and run it again.
+
    Do not create the tags or the releases by hand: a release published by hand is one nobody can
    say was made the same way as the last.
 
@@ -216,7 +232,7 @@ that points anywhere else.
 
 **For maintainers:**
 
-1. Point people back at the last good release straight away, so nobody new installs the bad one:
+1. Mark it on the Releases page straight away, so that whoever looks there finds the last good one:
 
    ```bash
    gh release edit api-v<previous> --latest
@@ -226,23 +242,49 @@ that points anywhere else.
    and add one line at the top of the bad release's notes saying it is withdrawn and which version
    to use instead.
 
+   That takes it away from nobody. The guide installs and upgrades from `main`, and the bad release is
+   there until the revert is. So do the next two steps at once.
+
 2. Revert the change on `dev` with a pull request (`git revert -m 1 <merge commit>` for a merged
-   pull request), bump the patch version in the same pull request, and write its notes file.
+   pull request), bump the patch version in the same pull request, and write its notes file. A
+   migration of the bad release stays, and a new one takes back what it did. Whoever has installed that
+   release has it in the database.
 3. Promote and run the Release workflow as usual. The fix reaches operators as a new version, with
    its own images and provenance.
 
-**For operators.** `pnpm ops:upgrade` does not start without a verified backup behind it, and that
-backup is the way back:
+**For operators.** `cargo ops upgrade` asks for a verified backup before it starts, and that backup is
+the way back. Many releases do not need the second line, as it says below:
 
 ```bash
-docker compose stop web api
-git checkout api-v<previous>
-pnpm ops:restore -- --yes        # only if the upgrade applied database changes
-docker compose up -d
+docker compose stop web api &&
+  { cargo ops restore backups/openrunic-<before the upgrade>.manifest.json --yes || [ $? -eq 3 ]; } &&
+  git checkout api-v<previous> &&
+  docker compose up --detach --build --wait
 ```
 
+**Name the backup that was taken before the upgrade.** Without a name the newest one is restored, and
+since the upgrade there may be another. The upgrade named the one it went by, in the line
+`data at risk`, and every backup has the moment it was taken in its name, in universal time.
+
+The restore comes before the checkout. It gives the role that the API connects as its rights in the
+restored database and applies nothing to it, which an older release may not do. The images have the same
+names in every release, so without `--build` the bad one would start again.
+
+A restore ends with 3 when the data is back and the release that is checked out has migrations which it
+does not have. That is the release you are leaving, so the commands go on. It ends with 0 when the backup
+has them all. The commands go on then as well, and that is right when the release you are leaving has
+brought none. When it has brought one, that backup is from after the upgrade: check the same release out
+again, and run the commands with the name of the backup from before.
+
+With anything else, nothing after it is run. Unless it names a database that was replaced, none was, and
+`docker compose start api web` brings back the version that ran. When it names one, go by what it says
+after that.
+
+Afterwards sign in and open a patient. That the containers are healthy means that they answer, and not
+that somebody can work.
+
 Most releases only add to the database, and the previous version runs unchanged against the newer
-schema, so the restore is often unnecessary: check out the previous tag and start it. When a release
+schema, so the restore is often unnecessary: check out the previous tag, build it and start it. When a release
 removed or narrowed something, its notes say so, and going back means restoring the backup taken
 before the upgrade. Anything recorded after that backup is not in it; export or note it before
 restoring. [docs/self-hosting.md](docs/self-hosting.md) covers backup, verification and restore in
@@ -250,5 +292,7 @@ full.
 
 **What is tested.** CI restores a backup into an empty database on every change and fails if that
 takes longer than fifteen minutes, and it checks that the upgrade pre-flight refuses to start
-without a backup. The maintainer steps above are ordinary pull requests and the ordinary Release
-workflow, so they pass through the same gates as any release.
+without a backup. It also goes the way for operators above, back from a release that has taken
+something away, and it goes on with this release from what an earlier one has left. After each of them
+it signs in to the staff app and reads patients and payments. The maintainer steps above are ordinary
+pull requests and the ordinary Release workflow, so they pass through the same gates as any release.

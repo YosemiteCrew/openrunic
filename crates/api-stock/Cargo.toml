@@ -1,0 +1,26 @@
+[package]
+name = "openrunic-api-stock"
+description = "The stockroom: what is kept, which carton is on which shelf, and everything that comes in or leaves"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+jiff.workspace = true
+openrunic-api-core.workspace = true
+openrunic-database.workspace = true
+openrunic-inventory.workspace = true
+openrunic-schema.workspace = true
+schemars = { workspace = true, features = ["uuid1"] }
+serde.workspace = true
+serde_json.workspace = true
+uuid = { workspace = true, features = ["serde", "v7"] }
+
+[dev-dependencies]
+openrunic-api-core = { workspace = true, features = ["testing"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }

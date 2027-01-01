@@ -1,0 +1,678 @@
+/* The front desk: finding a patient, and registering one. */
+
+.or-fd-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-4);
+}
+
+/* Above the fields of a question, with what came of the search below it. */
+.or-fd-finder {
+  display: grid;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+}
+
+/* The list of patients ------------------------------------------------------ */
+
+.or-roster__views {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+.or-roster__view-note {
+  margin: var(--space-2) 0 0;
+  color: var(--text-secondary);
+}
+
+.or-roster__link {
+  color: var(--text-link);
+  font-weight: var(--wght-medium);
+}
+
+.or-roster__count {
+  margin-top: var(--space-3);
+  color: var(--text-secondary);
+}
+
+/* Registering --------------------------------------------------------------- */
+
+/* The groups of fields are as far apart as the parts of any other page. */
+.or-register {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+/* The place for what holds a registration is there all the time, and takes no room while it is empty. */
+.or-register > output:empty {
+  margin-top: calc(-1 * var(--space-5));
+}
+
+.or-register__blocked {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--status-danger-wash);
+  color: var(--text-ink);
+}
+
+.or-duplicates {
+  border: var(--hairline) solid var(--status-danger);
+}
+
+.or-duplicates__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: var(--space-4) 0;
+  padding: 0;
+  list-style: none;
+}
+
+.or-duplicates__item {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--bg-page);
+}
+
+.or-duplicates__identity p {
+  margin: 0 0 var(--space-1);
+}
+
+.or-duplicates__reasons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+}
+
+/* The day. */
+
+.or-day-pager {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+/* On a telephone two menus beside the buttons would be too narrow to read what is chosen in them. */
+@media (max-width: 767px) {
+  .or-day-pager {
+    flex-wrap: wrap;
+  }
+
+  .or-day-pager > .or-select {
+    flex: 1 1 9rem;
+  }
+}
+
+.or-sched {
+  /* Ten minutes. Short visits stand right below each other, so the shortest is already as high as a finger needs. */
+  --or-slot-h: 24px;
+}
+
+.or-sched__scroll {
+  overflow: auto;
+  max-height: 70vh;
+  border-radius: var(--radius-card);
+  background: var(--surface-data);
+}
+
+.or-sched__scroll:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* One column after the other, each with its head above it. The grid is as wide as all of them together, or the hours
+   would stay behind when somebody scrolls to the last one. */
+.or-sched__grid {
+  display: grid;
+  grid-template-rows: auto auto;
+  grid-template-columns: 72px;
+  grid-auto-columns: minmax(200px, 1fr);
+  grid-auto-flow: column;
+  width: fit-content;
+  min-width: 100%;
+}
+
+/* The rows are ten minutes high. Everything has a class for its row, so nothing is moved out of the way of anything
+   else, and what belongs to the same time lies on top of each other. */
+.or-sched__hours,
+.or-sched__column {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: var(--or-slot-h);
+}
+
+.or-sched__hours > *,
+.or-sched__column > * {
+  grid-column: 1;
+}
+
+/* The time on the line of this moment is a little wider than this column, so the column lies over the lines of the others. */
+.or-sched__hours {
+  position: sticky;
+  left: 0;
+  z-index: 4;
+  background: var(--surface-data);
+}
+
+.or-sched__corner,
+.or-sched__column-head {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: var(--hairline) solid var(--border-hairline);
+  background: var(--surface-card);
+}
+
+.or-sched__corner {
+  left: 0;
+  z-index: 5;
+}
+
+.or-sched__provider {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--text-body);
+  font-weight: var(--wght-semibold);
+  color: var(--text-heading);
+}
+
+.or-sched__provider-role {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.or-sched__hour {
+  padding: var(--space-1) var(--space-3);
+  border-top: var(--hairline) solid var(--border-hairline);
+}
+
+.or-sched__hour-label {
+  font-size: var(--text-caption);
+  color: var(--text-secondary);
+}
+
+.or-sched__rule {
+  z-index: 0;
+  border-top: var(--hairline) solid var(--border-hairline);
+  pointer-events: none;
+}
+
+.or-sched__block {
+  z-index: 1;
+  container-type: size;
+  display: flex;
+  justify-self: start;
+  width: calc(100% / var(--or-lanes));
+  margin-left: calc(var(--or-lane) * 100% / var(--or-lanes));
+  padding: 0;
+  overflow: hidden;
+  border: var(--hairline) solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  background: var(--surface-card);
+  color: var(--text-ink);
+  font-family: var(--font-text);
+  text-align: left;
+  cursor: pointer;
+  transition: box-shadow var(--dur-fast) var(--ease-out);
+}
+
+/* It gets darker under the pointer and never lighter. */
+@media (hover: hover) {
+  .or-sched__block:hover {
+    box-shadow: inset 0 0 0 999px var(--surface-wash);
+  }
+}
+
+.or-sched__block:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Terracotta is for what can be pressed, and for the one thing that is chosen. */
+.or-sched__block[data-selected] {
+  border-color: var(--action-accent);
+  box-shadow: inset 0 0 0 1px var(--action-accent);
+}
+
+.or-sched__block[data-double-booked] {
+  border-color: var(--status-danger);
+}
+
+.or-sched__block-edge {
+  flex: 0 0 4px;
+  background: var(--or-block-edge);
+}
+
+.or-sched__block-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-2);
+}
+
+.or-sched__block-time {
+  font-size: var(--text-caption);
+  color: var(--text-secondary);
+}
+
+.or-sched__block-name {
+  overflow: hidden;
+  font-weight: var(--wght-medium);
+  font-size: var(--text-small);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.or-sched__block[data-done] .or-sched__block-name {
+  color: var(--text-secondary);
+}
+
+.or-sched__block-type {
+  overflow: hidden;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.or-sched__block-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+/* A visit is as high as it is long, and most are twenty minutes. Whose it is has to be on every one of them, so the name
+   stands beside the time when there is no room below it, and what does not fit is left out and not cut in half. */
+@container (height < 108px) {
+  .or-sched__block-body {
+    flex: 1;
+    flex-flow: row wrap;
+    align-content: flex-start;
+    align-items: baseline;
+    column-gap: var(--space-2);
+  }
+
+  .or-sched__block-name {
+    flex: 1 1 0;
+  }
+
+  .or-sched__block-type,
+  .or-sched__block-status {
+    flex: 0 0 100%;
+  }
+}
+
+@container (height < 86px) {
+  .or-sched__block-type {
+    display: none;
+  }
+}
+
+@container (height < 64px) {
+  .or-sched__block-status {
+    flex: none;
+  }
+}
+
+@container (height < 64px) and (width < 230px) {
+  .or-sched__block-status {
+    display: none;
+  }
+}
+
+@container (height < 40px) {
+  .or-sched__block-body {
+    padding-block: 0;
+  }
+}
+
+.or-sched__now {
+  position: relative;
+  z-index: 3;
+  align-self: start;
+  height: 0;
+  border-top: 2px solid var(--border-strong);
+  transform: translateY(calc(var(--or-now-offset) * var(--or-slot-h)));
+  pointer-events: none;
+}
+
+.or-sched__now-label {
+  position: absolute;
+  top: -10px;
+  left: var(--space-2);
+  padding: 0 var(--space-1);
+  background: var(--bg-page);
+  color: var(--text-ink);
+  font-size: var(--text-caption);
+  white-space: nowrap;
+}
+
+.or-slots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.or-slots__item {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+/* The sentence and its button stand in one line while there is room for both. */
+.or-slot-request {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.or-slot-request__ask {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: flex-end;
+}
+
+.or-slot-request__ask > :first-child {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.or-dictation {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.or-dictation__live {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+}
+
+.or-dictation p,
+.or-dictation__status {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.or-dictation__status:empty {
+  display: none;
+}
+
+.or-dictation p.or-dictation__heard {
+  color: var(--text-ink);
+  font-style: italic;
+}
+
+.or-slot-request__day {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+}
+
+/* The rail beside the day. */
+
+.or-day-rail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.or-day-rail__counts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-4);
+}
+
+.or-day-rail__count {
+  display: flex;
+  gap: var(--space-3);
+  justify-content: space-between;
+  padding-bottom: var(--space-1);
+  border-bottom: var(--hairline) solid var(--border-hairline);
+}
+
+.or-day-rail__count dt,
+.or-day-rail__count dd {
+  margin: 0;
+}
+
+.or-day-rail__count-value {
+  font-variant-numeric: tabular-nums;
+}
+
+.or-day-rail__visit {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.or-day-rail__patient {
+  margin: 0;
+  font-weight: var(--wght-semibold);
+}
+
+.or-day-rail__meta {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.or-day-rail__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.or-day-rail__actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  align-items: flex-start;
+  margin-top: var(--space-2);
+}
+
+/* The flow board. */
+
+.or-flow-sync {
+  color: var(--text-secondary);
+}
+
+.or-flow-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--space-4);
+  align-items: end;
+}
+
+.or-flow-board {
+  display: grid;
+  grid-auto-columns: minmax(260px, 1fr);
+  grid-auto-flow: column;
+  gap: var(--space-4);
+  overflow-x: auto;
+  padding-bottom: var(--space-2);
+}
+
+.or-flow-column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: var(--hairline) solid var(--border-hairline);
+  border-radius: var(--radius-card);
+}
+
+.or-flow-column[data-done] {
+  border-style: dashed;
+}
+
+.or-flow-column__head {
+  display: flex;
+  gap: var(--space-3);
+  align-items: baseline;
+  justify-content: space-between;
+  padding-bottom: var(--space-2);
+  border-bottom: var(--hairline) solid var(--border-hairline);
+}
+
+.or-flow-column__title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--text-body);
+  font-weight: var(--wght-semibold);
+  color: var(--text-heading);
+}
+
+.or-flow-column__count {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.or-flow-column__empty {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.or-flow-column__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.or-flow-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: var(--hairline) solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
+}
+
+/* Somebody who has waited for too long has a wash and a badge that says for how long. Nothing here blinks or moves:
+   a board that does cannot be read from the other side of the room. */
+.or-flow-card[data-tier='caution'] {
+  border-color: var(--or-status-caution);
+  background: var(--or-status-caution-wash);
+  color: var(--text-ink);
+}
+
+.or-flow-card[data-tier='delayed'] {
+  border-color: var(--status-danger);
+  background: var(--status-danger-wash);
+  color: var(--text-ink);
+}
+
+.or-flow-card[data-done] .or-flow-card__meta,
+.or-flow-card[data-done] .or-flow-card__name {
+  color: var(--text-secondary);
+}
+
+.or-flow-card__head {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.or-flow-card__name {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--text-small);
+  font-weight: var(--wght-semibold);
+  color: var(--text-heading);
+}
+
+.or-flow-card__time {
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.or-flow-card__meta {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.or-flow-card__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.or-flow-card__timers {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.or-flow-card__timers dt,
+.or-flow-card__timers dd {
+  margin: 0;
+}
+
+.or-flow-card__timers dt {
+  color: var(--text-secondary);
+}
+
+/* What is written smaller is lighter on a card as well, which is too light on one with a colour behind it. */
+.or-flow-card:is([data-tier='caution'], [data-tier='delayed'])
+  :is(.or-flow-card__time, .or-flow-card__meta, dt) {
+  color: var(--text-ink);
+}
+
+.or-flow-card__timers dd {
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.or-flow-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: end;
+  justify-content: space-between;
+}
+
+/* The room and the button that assigns it, which is as high as the field. */
+.or-flow-card__room {
+  display: flex;
+  flex: 1 1 100%;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.or-flow-card__room > :first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.or-flow-card__done {
+  color: var(--text-secondary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .or-sched__block {
+    transition: none;
+  }
+}

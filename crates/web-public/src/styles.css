@@ -1,0 +1,382 @@
+/* The public pages.
+ *
+ * They are made of what the design system has: its cards, its buttons, its logo and its roles for text. What is here is
+ * how that is laid out, and the rhythm of the bands.
+ *
+ * Bands are bone and cream in turn, and a card is one paper lighter than the band it lies on. So the band says what the
+ * paper of its cards is, and no card has to know where it lies.
+ *
+ * Nothing moves here but what the design system moves by itself, and it stands still for whoever has asked for that.
+ */
+
+/* The masthead -------------------------------------------------------------- */
+
+.or-mk-header {
+  border-bottom: var(--hairline) solid var(--border-hairline);
+  background: var(--bg-page);
+}
+
+.or-mk-header__inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-5);
+  max-width: var(--content-max);
+  /* At least as high as the bar at the top of the app, and higher where the links take a second row. */
+  min-height: 72px;
+  margin: 0 auto;
+  padding: var(--space-3) var(--space-4);
+}
+
+@media (min-width: 768px) {
+  .or-mk-header__inner {
+    padding: var(--space-3) var(--space-6);
+  }
+}
+
+.or-mk-header__home {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+}
+
+/* The mark has the colour of the text around it, so none of the colours of a link may reach it. */
+.or-mk-header__home,
+.or-mk-header__home:hover,
+.or-mk-header__home:visited {
+  color: var(--text-heading);
+  text-decoration: none;
+}
+
+.or-mk-header__list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.or-mk-header__link {
+  display: inline-flex;
+  align-items: center;
+  /* On a phone a finger has to meet it. */
+  min-height: 44px;
+  border-bottom: 1.5px solid transparent;
+  font-size: var(--text-small);
+  font-weight: var(--wght-medium);
+  transition: color var(--dur-fast) var(--ease-out);
+}
+
+@media (min-width: 768px) {
+  .or-mk-header__link {
+    min-height: 0;
+    padding-bottom: var(--space-1);
+  }
+}
+
+/* Without a line and in the colour of text until somebody points at one. A masthead of underlined links reads like a
+   paragraph of them. */
+.or-mk-header__link,
+.or-mk-header__link:visited {
+  color: var(--text-ink);
+  text-decoration: none;
+}
+
+.or-mk-header__link:hover {
+  color: var(--action-primary);
+  text-decoration: none;
+}
+
+/* The page that somebody reads. `aria-current` says the same to whoever does not see the colour. */
+.or-mk-header__link--current,
+.or-mk-header__link--current:hover,
+.or-mk-header__link--current:visited {
+  border-bottom-color: var(--action-primary);
+  color: var(--action-primary);
+}
+
+/* The bands ----------------------------------------------------------------- */
+
+/* It gets the focus from the link past the masthead. Nobody can press it, so it has no ring. */
+.or-mk-main:focus {
+  outline: none;
+}
+
+.or-mk-hero,
+.or-mk-section {
+  padding: var(--space-8) var(--space-4);
+}
+
+@media (min-width: 768px) {
+  .or-mk-hero {
+    padding: var(--hero-y) var(--space-6);
+  }
+
+  .or-mk-section {
+    padding: var(--section-y) var(--space-6);
+  }
+}
+
+/* Cards are cream on bone, and white on cream. */
+.or-mk-hero,
+.or-mk-section--bone {
+  --or-mk-card-bg: var(--surface-card);
+
+  background: var(--bg-page);
+}
+
+.or-mk-section--cream {
+  --or-mk-card-bg: var(--surface-field);
+
+  background: var(--surface-card);
+}
+
+.or-mk-hero__inner,
+.or-mk-section__inner {
+  display: grid;
+  gap: var(--space-6);
+  max-width: var(--content-max);
+  margin: 0 auto;
+}
+
+.or-mk-hero__inner > *,
+.or-mk-section__inner > * {
+  min-width: 0;
+}
+
+.or-mk-hero__inner {
+  gap: var(--space-5);
+  justify-items: start;
+}
+
+.or-mk-hero__eyebrow {
+  color: var(--text-secondary);
+}
+
+.or-mk-hero__lead {
+  max-width: 60ch;
+}
+
+.or-mk-hero__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+/* One of the Spanish labels is wider than a telephone. It goes on in a second line there. */
+.or-mk-hero__actions .or-btn {
+  max-width: 100%;
+  white-space: normal;
+}
+
+.or-mk-section__head {
+  display: grid;
+  gap: var(--space-3);
+  max-width: 68ch;
+}
+
+.or-mk-section__lead,
+.or-mk-section__aside {
+  color: var(--text-secondary);
+}
+
+/* Where the project is today. It has the paper of every other card on purpose: the colour of a caution would make a
+   warning about the software of it, and it is none. */
+.or-mk-status {
+  gap: var(--space-2);
+  max-width: 62ch;
+  border-color: var(--border-hairline);
+  background: var(--or-mk-card-bg);
+}
+
+.or-mk-status__label {
+  color: var(--text-secondary);
+}
+
+/* With `min` a column gets narrower than its floor on a narrow screen, and does not reach beyond the edge. */
+.or-mk-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: var(--space-4);
+}
+
+/* The third row takes what is left, so the links stand on one line below texts of different lengths. */
+.or-mk-pillar {
+  grid-template-rows: auto auto 1fr auto;
+  border-color: var(--border-hairline);
+  background: var(--or-mk-card-bg);
+}
+
+.or-mk-pillar__points {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding-left: var(--space-4);
+  color: var(--text-secondary);
+}
+
+.or-mk-pillar__link {
+  font-size: var(--text-small);
+  font-weight: var(--wght-medium);
+}
+
+/* Two columns and never three. These are paragraphs, and four of them would stand as three and one. */
+.or-mk-points {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+  gap: var(--space-6);
+}
+
+.or-mk-point {
+  display: grid;
+  gap: var(--space-2);
+  align-content: start;
+  max-width: 62ch;
+}
+
+.or-mk-point p {
+  color: var(--text-secondary);
+}
+
+/* The closing band ---------------------------------------------------------- */
+
+/* It is espresso, so the names of the inks mean those for a dark paper in it, and nothing inside needs a rule of its
+   own for that. */
+.or-mk-footer {
+  --text-ink: var(--text-inverse);
+  --text-heading: var(--text-inverse);
+  --text-secondary: var(--text-inverse-secondary);
+  --text-decorative: var(--text-inverse-decorative);
+
+  padding: var(--space-7) var(--space-4);
+  background: var(--surface-inverse);
+  color: var(--text-inverse);
+}
+
+@media (min-width: 768px) {
+  .or-mk-footer {
+    padding: var(--space-8) var(--space-6);
+  }
+}
+
+.or-mk-footer__inner {
+  display: grid;
+  gap: var(--space-6);
+  max-width: var(--content-max);
+  margin: 0 auto;
+}
+
+.or-mk-footer__inner > * {
+  min-width: 0;
+}
+
+@media (min-width: 768px) {
+  .or-mk-footer__inner {
+    grid-template-columns: minmax(200px, 1fr) 2fr;
+    gap: var(--space-8);
+  }
+}
+
+.or-mk-footer__brand {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: var(--space-3);
+}
+
+.or-mk-footer__note {
+  max-width: 40ch;
+  color: var(--text-inverse-secondary);
+}
+
+.or-mk-footer__columns {
+  display: grid;
+  gap: var(--space-5);
+}
+
+@media (min-width: 768px) {
+  .or-mk-footer__columns {
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap: var(--space-6);
+  }
+}
+
+.or-mk-footer__column {
+  display: grid;
+  align-content: start;
+  gap: var(--space-3);
+}
+
+.or-mk-footer__column-title {
+  color: var(--text-decorative);
+}
+
+.or-mk-footer__links {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+@media (min-width: 768px) {
+  .or-mk-footer__links {
+    gap: var(--space-2);
+  }
+}
+
+.or-mk-footer__link {
+  display: inline-flex;
+  align-items: center;
+  /* On a phone a finger has to meet it. */
+  min-height: 44px;
+  font-size: var(--text-small);
+  transition: text-decoration-color var(--dur-fast) var(--ease-out);
+}
+
+/* None of the colours of a link can be read on espresso. The line is always there and cannot be seen until somebody
+   points at the link, so nothing moves then. */
+.or-mk-footer__link,
+.or-mk-footer__link:hover,
+.or-mk-footer__link:visited {
+  color: var(--text-inverse);
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 2px;
+}
+
+@media (min-width: 768px) {
+  .or-mk-footer__link {
+    min-height: 0;
+  }
+}
+
+@media (hover: hover) {
+  .or-mk-footer__link:hover {
+    text-decoration-color: currentcolor;
+  }
+}
+
+.or-mk-footer__bottom {
+  display: grid;
+  gap: var(--space-2);
+  max-width: var(--content-max);
+  margin: var(--space-6) auto 0;
+  padding-top: var(--space-5);
+  border-top: var(--hairline) solid var(--border-inverse);
+  color: var(--text-inverse-secondary);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}
+
+.or-mk-footer__bottom p {
+  margin: 0;
+}
+
+@media (min-width: 768px) {
+  .or-mk-footer__bottom {
+    margin-top: var(--space-7);
+  }
+}

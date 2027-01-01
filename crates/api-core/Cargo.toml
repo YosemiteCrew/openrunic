@@ -1,0 +1,39 @@
+[package]
+name = "openrunic-api-core"
+description = "What every group of routes of the API is built on: who asks, what they may see, and what is written down about it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# A server on a database of its own for the tests of this crate and of every group of routes.
+testing = ["dep:tower-service", "openrunic-database/testing"]
+
+[dependencies]
+aws-lc-rs = "1"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+base64 = "0.23"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["server-graceful", "service", "tokio"] }
+jiff = { workspace = true, features = ["tzdb-bundle-always"] }
+openrunic-clinical-safety.workspace = true
+openrunic-database.workspace = true
+openrunic-schema.workspace = true
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+schemars = { workspace = true, features = ["uuid1"] }
+serde.workspace = true
+serde_json.workspace = true
+tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
+tower-service = { version = "0.3", optional = true }
+url = "2"
+uuid = { workspace = true, features = ["serde", "v7"] }
+
+[dev-dependencies]
+futures-util = { version = "0.3", default-features = false }
+openrunic-api-core = { path = ".", features = ["testing"] }
+tokio = { version = "1", features = ["io-util", "rt-multi-thread", "test-util"] }

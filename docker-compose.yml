@@ -245,7 +245,7 @@ services:
       OPENRUNIC_AGENT_FALLBACK_API_KEY: ${OPENRUNIC_AGENT_FALLBACK_API_KEY:-}
       OPENRUNIC_AGENT_FALLBACK_PHI_EGRESS: ${OPENRUNIC_AGENT_FALLBACK_PHI_EGRESS:-}
     ports:
-      - '${API_PORT:-4000}:4000'
+      - '${BIND_ADDRESS:+${BIND_ADDRESS}:}${API_PORT:-4000}:4000'
     deploy:
       resources:
         limits:
@@ -314,7 +314,7 @@ services:
       # Optional. Blank falls back to `openid profile email`.
       OIDC_SCOPES: ${OIDC_SCOPES:-}
     ports:
-      - '${WEB_PORT:-3000}:3000'
+      - '${BIND_ADDRESS:+${BIND_ADDRESS}:}${WEB_PORT:-3000}:3000'
     deploy:
       resources:
         limits:

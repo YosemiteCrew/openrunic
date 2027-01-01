@@ -77,8 +77,9 @@ for animal health.
 | Billing          | Following every claim, payment and statement, and seeing what is still owed                                |
 | Practice manager | Looking after colleagues, sites, forms and reports, and seeing who opened which record                     |
 
-When you add a medicine, openrunic compares it with the patient's allergies and with the medicines already on
-their list. It advises, and you decide.
+When you add a medicine, openrunic compares it with the patient's allergies, and warns when the same medicine, or one
+like it, is already on the list. It does not know which medicines harm each other or which dose is too high, because that
+takes data with a licence. It advises, and you decide.
 
 ### For patients
 
@@ -143,9 +144,12 @@ docker compose up --build
 one of the six people. You are now in a practice with twenty invented patients, in the middle of a working day. Change
 what you like.
 
-Anybody who can open this page can sign in as anybody, so keep it on your own computer. To stop it, press Ctrl and C.
-To start again from the beginning, delete what you have changed with `docker compose down --volumes`. This is the staff
-app. The patient portal is a program of its own for now, and [its README](crates/portal/README.md) says how to start it.
+Only your own computer can open these pages, because `.env` says `BIND_ADDRESS=127.0.0.1`. Leave it like that: whoever
+can open them can sign in as anybody. And write nothing in there about a real patient.
+
+To stop it, press Ctrl and C. To start again from the beginning, run `docker compose down --volumes`. That deletes the
+whole database for good, so use it for this demo only. This is the staff app. The patient portal is a program of its own
+for now, and [its README](crates/portal/README.md) says how to start it.
 
 **Would you like to keep it running?** The [self-hosting guide](docs/self-hosting.md) is for whoever looks after the
 computers at a clinic, and not for programmers. It has an installation with one command, your own sign-in, backups and

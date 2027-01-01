@@ -725,6 +725,13 @@ That is not only advice. The browser keeps a session only when it came over
 in from another computer without it. `OIDC_REDIRECT_URI` is the address that people
 use, with `/auth/callback` behind it.
 
+Until then only the computer it runs on can reach openrunic, because `.env` says
+`BIND_ADDRESS=127.0.0.1`. That is right for a web server on the same computer. If
+yours is on another one, write the address that this computer has on your own
+network there, and run `docker compose up -d`. An installation that began with
+0.6.0 or an earlier release does not have this line, and everybody who can reach the
+computer can open both ports. Add the line there too.
+
 openrunic does not encrypt what is stored either. Encrypt the disk that Docker keeps
 its volumes on, and the place where the backups go.
 

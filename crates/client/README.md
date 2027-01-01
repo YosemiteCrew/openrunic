@@ -242,7 +242,8 @@ question is open nothing on the page goes on, so a screen that would go dark by 
 `data-unsaved` is what the page says meanwhile. `data-discard` on a link, or on what it stands in, gives up what is
 not saved as soon as somebody presses the link. **`data-keeps`** is for a page that has such a text in it and is the
 only one that has it. Nobody gets away from that page inside the app, except with the form that has the text, and the
-browser asks before it closes the tab.
+browser asks before it closes the tab. Only another page of the app takes its place. When the text is refused and
+stands in a form with `data-saves` again, that form holds it like any other that is not saved.
 
 ```html
 <form id="note" method="post" action="/notes/1042" data-live data-saves>

@@ -101,6 +101,8 @@ pub fn is_over() -> bool {
 
 /// Looks for the form that is sent when the time is over. A page without one waits for ever.
 pub fn settle() {
+    // Whoever has stayed on a page is asked for again on the next one.
+    IS_LEAVING.set(false);
     let form = first(&document(), "form[data-idle]").map(JsCast::unchecked_into);
     WATCH.with_borrow_mut(|watch| {
         let Some(form) = form else {
@@ -269,7 +271,9 @@ async fn answer(form: &HtmlFormElement, is_sign: bool) -> Result<Option<u16>, Js
 fn leave() {
     // Somebody who signs out is on their way already, and that must not be called off.
     let signs_out = is_over() || IS_SIGNING_OUT.get();
-    if !signs_out && !IS_LEAVING.replace(true) {
+    // The answer to a form that keeps its text says the same, and shows nothing of a record either.
+    let is_said = saving::is_coming_back() || WATCH.with_borrow(Option::is_none);
+    if !signs_out && !is_said && !IS_LEAVING.replace(true) {
         load_again();
     }
 }

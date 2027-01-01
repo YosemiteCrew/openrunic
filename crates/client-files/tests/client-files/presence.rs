@@ -412,20 +412,122 @@ fn a_server_that_says_nothing_to_somebody_who_comes_back_changes_nothing() {
     }
 }
 
+#[test]
+fn a_form_on_its_way_brings_its_text_back_when_the_session_has_ended_elsewhere() {
+    for way in WAYS_BACK {
+        let gate = Gate::default();
+        let held = gate.clone();
+        let answer = move |request: &Request| match (request.path(), request.method.as_str()) {
+            ("/session", _) => Answer::text("").with_status(401),
+            (_, "GET") => Answer::page(
+                "Testina Patientsson",
+                &format!(
+                    r#"{SIGNED_IN}<form id="order" method="post" action="/order">
+                       <input type="hidden" name="kept" value="true"><label for="text">Text</label>
+                       <input id="text" name="text"><button>Send</button></form>"#
+                ),
+            ),
+            _ => Answer::page("Kept", r#"<h1>It is kept</h1><input hidden data-keeps>"#)
+                .with_status(401)
+                .held_back(&held),
+        };
+        on_with(CLOCK, answer, |page, server| {
+            page.tolerates("401")?;
+            page.press(&field("Text"))?;
+            page.type_text("Rash")?;
+            page.press(&button("Send"))?;
+            page.wait_until("it is sent", |_| Ok(!server.asked("/order").is_empty()))?;
+            pass(page, 5)?;
+            way(page)?;
+            page.wait_until("the question", |_| Ok(!server.asked("/session").is_empty()))?;
+            wait(300);
+            gate.open();
+            page.sees(&heading("It is kept"))?;
+            assert_eq!(server.asked("/").len(), 1, "nothing is loaded again");
+            Ok(())
+        });
+    }
+}
+
+#[test]
+fn nobody_is_asked_to_leave_the_page_that_keeps_a_text() {
+    let gate = Gate::default();
+    let held = gate.clone();
+    let answer = move |request: &Request| match (request.path(), request.method.as_str()) {
+        ("/session", _) => Answer::text("").with_status(401).held_back(&held),
+        (_, "POST") => {
+            Answer::page("Kept", r#"<h1>It is kept</h1><input hidden data-keeps>"#).with_status(401)
+        }
+        _ => draft(request, ""),
+    };
+    let count = "window.asked = 0; addEventListener('beforeunload', () => asked++);";
+    on_with(&format!("{CLOCK}{count}"), answer, |page, server| {
+        page.tolerates("401")?;
+        pass(page, 5)?;
+        WAYS_BACK[1](page)?;
+        page.wait_until("the question", |_| Ok(!server.asked("/session").is_empty()))?;
+        page.press(&field("Text"))?;
+        page.type_text("Rash")?;
+        page.sees(&heading("It is kept"))?;
+        gate.open();
+        wait(300);
+        holds(page, "asked === 0")?;
+        page.sees(&heading("It is kept"))
+    });
+}
+
+#[test]
+fn whoever_has_stayed_for_a_text_is_asked_for_again_when_it_is_saved() {
+    let asked = AtomicBool::new(false);
+    let answer = move |request: &Request| match (request.path(), request.method.as_str()) {
+        ("/session", _) => {
+            asked.store(true, Ordering::Relaxed);
+            Answer::text("").with_status(401)
+        }
+        ("/health", _) => Answer::text("fine"),
+        (_, "POST") if asked.load(Ordering::Relaxed) => draft(request, "Saved."),
+        (_, "GET") if asked.load(Ordering::Relaxed) => signed_out(),
+        _ => refused(request),
+    };
+    on_with(CLOCK, answer, |page, server| {
+        page.tolerates("422")?;
+        page.tolerates("401")?;
+        page.press(&field("Text"))?;
+        page.type_text("Rash")?;
+        page.sees(&text("Refused."))?;
+        page.stays_when_asked(true);
+        pass(page, 5)?;
+        WAYS_BACK[1](page)?;
+        page.wait_until("the question", |_| Ok(!server.asked("/session").is_empty()))?;
+        page.type_text("es")?;
+        page.sees(&text("Saved."))?;
+        page.stays_when_asked(false);
+        pass(page, 5)?;
+        WAYS_BACK[1](page)?;
+        page.sees(&heading("Sign in"))?;
+        assert_eq!(server.asked("/session").len(), 2);
+        Ok(())
+    });
+}
+
 /// The page of somebody who writes a note that the server never keeps.
 fn refused(request: &Request) -> Answer {
-    let is_sent = request.method == "POST";
-    let said = if is_sent { "Refused." } else { "" };
+    match request.method.as_str() {
+        "POST" => draft(request, "Refused.").with_status(422),
+        _ => draft(request, ""),
+    }
+}
+
+fn draft(request: &Request, said: &str) -> Answer {
     let typed = request.value("text");
-    let page = Answer::page(
+    Answer::page(
         "Testina Patientsson",
         &format!(
             r#"{SIGNED_IN}{WAY_OUT}{MICROPHONE}<p role="status">{said}</p>
                <form id="draft" method="post" action="/draft" data-live data-saves>
                <label for="text">Text</label><textarea id="text" name="text">{typed}</textarea></form>"#
         ),
-    );
-    page.with_status(if is_sent { 422 } else { 200 })
+    )
 }
 
 #[test]

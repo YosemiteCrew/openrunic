@@ -1,6 +1,6 @@
 //! Forms that save themselves, and what keeps somebody from losing a text.
 
-use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Arc, Mutex};
 
 use openrunic_browser_tests::{Failure, Page, button, field, heading, selector, text};
@@ -16,7 +16,10 @@ const UNSAVED: &str = "This may not be saved yet.";
 
 /// A text that is saved while somebody writes, the ways to other pages, and an assistant beside it.
 fn note(request: &Request, said: &str) -> Answer {
-    let typed = request.value("text");
+    written(&request.value("text"), said)
+}
+
+fn written(typed: &str, said: &str) -> Answer {
     Answer::page(
         "Note",
         &format!(
@@ -61,9 +64,15 @@ fn notes(status: &Arc<AtomicU16>) -> impl Fn(&Request) -> Answer + Send + Sync +
 
 /// What the server says to a text when nobody is signed in any more. This page is the only one that has it then.
 fn after_the_session() -> Answer {
-    let kept = r#"<h1>Your session has ended</h1><form id="kept" method="post" action="/note">
-        <input type="hidden" name="kept" value="closed" data-keeps><button>Send it again</button></form>"#;
-    Answer::page("Your session has ended", kept).with_status(401)
+    keeps("closed")
+}
+
+fn keeps(text: &str) -> Answer {
+    let kept = format!(
+        r#"<h1>Your session has ended</h1><form id="kept" method="post" action="/note">
+        <input type="hidden" name="kept" value="{text}" data-keeps><button>Send it again</button></form>"#
+    );
+    Answer::page("Your session has ended", &kept).with_status(401)
 }
 
 /// Opens the note and types into it.
@@ -418,6 +427,60 @@ fn the_browser_asks_before_it_closes_the_page_that_keeps_a_text() {
 }
 
 #[test]
+fn what_is_no_page_of_ours_does_not_come_in_the_place_of_a_text() {
+    let sent_again = AtomicU16::new(0);
+    let answer = move |request: &Request| match (request.path(), request.method.as_str()) {
+        ("/health", _) => Answer::text("fine"),
+        ("/", _) => Answer::page("Home", r#"<a id="open" href="/note">Open</a>"#),
+        (_, "GET") => note(request, ""),
+        _ if request.value("kept").is_empty() => after_the_session(),
+        _ if sent_again.fetch_add(1, Ordering::Relaxed) < 2 => {
+            Answer::text("Not from here").with_status(403)
+        }
+        _ => Answer::page("Sent", "<h1>It is sent</h1>"),
+    };
+    on(answer, |page, server| {
+        page.tolerates("401")?;
+        page.tolerates("403")?;
+        write(page, "Rash")?;
+        page.sees(&heading("Your session has ended"))?;
+        for times in 2..=3 {
+            page.press(&button("Send it again"))?;
+            page.wait_until("it is sent", |_| Ok(sent(server).len() == times))?;
+            wait(300);
+            page.sees(&heading("Your session has ended"))?;
+        }
+        page.press(&button("Send it again"))?;
+        page.sees(&heading("It is sent"))
+    });
+}
+
+#[test]
+fn a_kept_note_that_is_refused_is_not_left_behind() {
+    let has_ended = AtomicBool::new(true);
+    let answer = move |request: &Request| match (request.path(), request.method.as_str()) {
+        ("/health", _) => Answer::text("fine"),
+        ("/", _) => Answer::page("Home", r#"<a id="open" href="/note">Open</a>"#),
+        (_, "GET") => note(request, ""),
+        _ if has_ended.swap(false, Ordering::Relaxed) => after_the_session(),
+        _ => written("Rash", "Refused.").with_status(422),
+    };
+    on(answer, |page, server| {
+        page.tolerates("401")?;
+        page.tolerates("422")?;
+        write(page, "Rash")?;
+        page.press(&button("Send it again"))?;
+        page.sees(&field("Text"))?;
+        asks_before_leaving(page, true)?;
+        page.press(&selector("#next"))?;
+        page.sees(&text(UNSAVED))?;
+        assert!(server.asked("/next").is_empty());
+        assert_eq!(sent(server).last().unwrap(), "Rash");
+        holds(page, "document.getElementById('text').value === 'Rash'")
+    });
+}
+
+#[test]
 fn a_link_does_not_lead_away_from_the_page_that_keeps_a_text() {
     for away in ["document.getElementById('next').click()", "history.back()"] {
         let status = Arc::new(AtomicU16::new(200));
@@ -641,6 +704,62 @@ fn a_page_in_the_place_of_the_form_has_the_last_letters_as_well() {
         page.type_text("sh")?;
         gate.open();
         page.sees(&heading("Signed out with Rash"))
+    });
+}
+
+#[test]
+fn a_page_that_keeps_a_text_has_what_was_written_while_the_text_was_on_its_way() {
+    let gate = Gate::default();
+    let held = gate.clone();
+    let answer = move |request: &Request| match (request.path(), request.method.as_str()) {
+        ("/", _) => Answer::page("Home", r#"<a id="open" href="/note">Open</a>"#),
+        (_, "GET") => note(request, ""),
+        _ if request.value("text") == "Rash" => keeps("Rash").held_back(&held),
+        _ => keeps(&request.value("text")),
+    };
+    on_with(LONG_PAUSE, answer, |page, server| {
+        page.tolerates("401")?;
+        write(page, "Rash")?;
+        page.evaluate("document.getElementById('save').click()")?;
+        page.wait_until("it is sent", |_| Ok(!sent(server).is_empty()))?;
+        page.type_text("es")?;
+        gate.open();
+        page.sees(&heading("Your session has ended"))?;
+        holds(
+            page,
+            "document.querySelector('[data-keeps]').value === 'Rashes'",
+        )
+    });
+}
+
+#[test]
+fn a_form_that_is_looked_over_keeps_the_last_letters_as_well() {
+    let gate = Gate::default();
+    let held = gate.clone();
+    let answer = move |request: &Request| match (request.path(), request.method.as_str()) {
+        ("/", _) => Answer::page("Home", r#"<a id="open" href="/person">Open</a>"#),
+        (_, "GET") => Answer::page(
+            "Person",
+            r#"<form id="person" method="post" action="/person" data-live="/check">
+               <input type="hidden" name="kept" value="true">
+               <label for="text">Text</label><input id="text" name="text"></form>"#,
+        ),
+        _ if request.value("text") == "Ra" => keeps("Ra").held_back(&held),
+        _ => keeps(&request.value("text")),
+    };
+    on(answer, |page, server| {
+        page.tolerates("401")?;
+        write(page, "Ra")?;
+        page.wait_until("it is looked over", |_| {
+            Ok(!server.asked("/check").is_empty())
+        })?;
+        page.type_text("sh")?;
+        gate.open();
+        page.sees(&heading("Your session has ended"))?;
+        holds(
+            page,
+            "document.querySelector('[data-keeps]').value === 'Rash'",
+        )
     });
 }
 

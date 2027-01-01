@@ -88,7 +88,7 @@ pub struct Arrived {
     address: String,
     is_redirected: bool,
     status: u16,
-    page: Document,
+    pub page: Document,
 }
 
 impl Arrived {
@@ -599,7 +599,8 @@ pub async fn read(visit: &Visit, answer: Result<Response, JsValue>) -> Answer {
 pub async fn take_in(visit: &Visit, answer: Answer) {
     let is_only_asked = visit.body.is_none();
     let sent_by_browser = || {
-        if let Some(form) = &visit.form {
+        // It would show what it gets in the place of the page that alone has a text.
+        if let Some(form) = visit.form.as_ref().filter(|form| !saving::has_kept(form)) {
             set(form, "data-plain", "");
         }
     };
@@ -744,6 +745,9 @@ pub fn show(visit: &Visit, arrived: &Arrived) {
         ..change
     };
     super::arrive(&arrival, page, &change);
+    if !is_kept && visit.form.as_ref().is_some_and(saving::has_kept) {
+        saving::hold();
+    }
     if visit.reason == Reason::History {
         scroll_back();
     } else if arrival.takes_focus {

@@ -8,6 +8,7 @@ use crate::{Failure, Situation};
 use serde_json::{Value, json};
 use std::env;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 /// Where an installed browser usually is.
@@ -124,7 +125,10 @@ impl Browser {
 }
 
 /// A name no other run on this computer uses at the moment.
-fn unique() -> String {
+pub(crate) fn unique() -> String {
+    // Two that start at once can read the same time from the clock.
+    static BEFORE: AtomicUsize = AtomicUsize::new(0);
+    let before = BEFORE.fetch_add(1, Ordering::Relaxed);
     let now = std::time::UNIX_EPOCH.elapsed().unwrap_or_default();
-    format!("{}-{}", std::process::id(), now.as_nanos())
+    format!("{}-{}-{before}", std::process::id(), now.as_nanos())
 }

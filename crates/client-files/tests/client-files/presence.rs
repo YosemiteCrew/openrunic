@@ -5,7 +5,7 @@ use openrunic_browser_tests::{Failure, Page, button, field, heading, link, selec
 use crate::dictation::DEVICE;
 use crate::reading_aloud::DEVICE as VOICE;
 use crate::support::{
-    Answer, Gate, Request, has_focus, holds, is_loaded_anew, look_away, on, on_with, wait,
+    Answer, Gate, Request, Server, has_focus, holds, is_loaded_anew, look_away, on, on_with, wait,
 };
 
 /// A clock on the wall that a test can put forward.
@@ -419,14 +419,7 @@ fn a_form_on_its_way_brings_its_text_back_when_the_session_has_ended_elsewhere()
         let held = gate.clone();
         let answer = move |request: &Request| match (request.path(), request.method.as_str()) {
             ("/session", _) => Answer::text("").with_status(401),
-            (_, "GET") => Answer::page(
-                "Testina Patientsson",
-                &format!(
-                    r#"{SIGNED_IN}<form id="order" method="post" action="/order">
-                       <input type="hidden" name="kept" value="true"><label for="text">Text</label>
-                       <input id="text" name="text"><button>Send</button></form>"#
-                ),
-            ),
+            (_, "GET") => order(""),
             _ => Answer::page("Kept", r#"<h1>It is kept</h1><input hidden data-keeps>"#)
                 .with_status(401)
                 .held_back(&held),
@@ -447,6 +440,84 @@ fn a_form_on_its_way_brings_its_text_back_when_the_session_has_ended_elsewhere()
             Ok(())
         });
     }
+}
+
+/// An order that is on its way while the session ends elsewhere. What comes back for it is no page that keeps its text.
+/// `says` is what the server answers from the second time on that it is asked about the session.
+fn order_on_its_way(
+    comes_back: fn() -> Answer,
+    says: fn() -> Answer,
+    then: fn(&mut Page<'_>, &Server) -> Result<(), Failure>,
+) {
+    for way in WAYS_BACK {
+        let (gate, has_ended) = (Gate::default(), AtomicBool::new(false));
+        let held = gate.clone();
+        let answer = move |request: &Request| match (request.path(), request.method.as_str()) {
+            ("/session", _) if has_ended.swap(true, Ordering::Relaxed) => says(),
+            ("/session", _) => Answer::text("").with_status(401),
+            ("/health", _) => Answer::text("fine"),
+            (_, "GET") if has_ended.load(Ordering::Relaxed) => signed_out(),
+            (_, "GET") => order(""),
+            _ => comes_back().held_back(&held),
+        };
+        on_with(CLOCK, answer, |page, server| {
+            page.tolerates("")?;
+            page.press(&field("Text"))?;
+            page.type_text("Rash")?;
+            page.press(&button("Send"))?;
+            page.wait_until("it is sent", |_| Ok(!server.asked("/order").is_empty()))?;
+            pass(page, 5)?;
+            way(page)?;
+            page.wait_until("the question", |_| Ok(!server.asked("/session").is_empty()))?;
+            wait(300);
+            page.sees(&heading("Testina Patientsson"))?;
+            gate.open();
+            then(page, server)
+        });
+    }
+}
+
+fn order(typed: &str) -> Answer {
+    Answer::page(
+        "Testina Patientsson",
+        &format!(
+            r#"{SIGNED_IN}<form id="order" method="post" action="/order">
+               <input type="hidden" name="kept" value="true"><label for="text">Text</label>
+               <input id="text" name="text" value="{typed}"><button>Send</button></form>"#
+        ),
+    )
+}
+
+#[test]
+fn a_record_goes_when_the_form_that_was_on_its_way_brings_no_text_back() {
+    let is_over = || Answer::text("").with_status(401);
+    let refused = || order("Rash").with_status(422);
+    for (comes_back, says) in [
+        (Answer::silence as fn() -> Answer, is_over as fn() -> Answer),
+        (Answer::silence, Answer::silence),
+        (refused, is_over),
+    ] {
+        order_on_its_way(comes_back, says, |page, _| {
+            page.sees(&heading("Sign in"))?;
+            page.does_not_see(&heading("Testina Patientsson"))
+        });
+    }
+}
+
+#[test]
+fn a_record_stays_for_whoever_has_signed_in_again_while_their_form_was_on_its_way() {
+    order_on_its_way(
+        Answer::silence,
+        || Answer::text(""),
+        |page, server| {
+            page.wait_until("the question", |_| Ok(server.asked("/session").len() == 2))?;
+            wait(300);
+            page.sees(&heading("Testina Patientsson"))?;
+            holds(page, "text.value === 'Rash'")?;
+            assert_eq!(server.asked("/order").len(), 1, "nothing is sent again");
+            Ok(())
+        },
+    );
 }
 
 #[test]

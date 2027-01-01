@@ -3,6 +3,7 @@
 use openrunic_api_clinical::path as clinical;
 use openrunic_api_medications::path as medications;
 use openrunic_app_core::testing::{Element, Role, Visitor};
+use openrunic_database::Filter;
 use openrunic_database::tables::clinical::{AllergyIntolerance, Condition, MedicationStatement};
 use serde_json::json;
 use uuid::Uuid;
@@ -293,6 +294,32 @@ async fn nothing_typed_is_lost_while_the_chart_cannot_be_read() {
     visitor.press("Send it again").await;
     visitor.sees("Allergy recorded");
     visitor.sees("Latex");
+}
+
+/// It is on the chart and nobody hears of it. The page does not say that it was recorded, and whoever looks finds it there
+/// once.
+#[tokio::test]
+async fn an_entry_whose_answer_got_lost_is_on_the_chart_once() {
+    let practice = practice().await;
+    let patient = practice.newcomer(json!({})).await;
+    let mut visitor = practice.clinician(&at(patient, "/problems/new")).await;
+    visitor.fill(Role::TextBox.named("Problem"), "Asthma");
+    visitor.fill(Role::TextBox.named("ICD-10 code"), "J45.909");
+    practice.api.loses_the_answer("POST", clinical::PROBLEMS);
+    visitor.press(Role::Button.named("Record")).await;
+    assert_eq!(visitor.status(), 422);
+    visitor.sees("It is not certain whether this was saved.");
+    visitor.sees("Check the record before you send it again.");
+    visitor.does_not_see("Problem recorded");
+    assert_eq!(
+        visitor.find(Role::TextBox.named("Problem")).value(),
+        "Asthma"
+    );
+    visitor.open(&at(patient, "?tab=problems")).await;
+    visitor.sees("J45.909");
+    let filter = Filter::default().is("patientId", patient);
+    let recorded = practice.demo.rows::<Condition>(&filter).await.unwrap();
+    assert_eq!(recorded.len(), 1);
 }
 
 #[tokio::test]

@@ -459,6 +459,7 @@ pub fn go_now(visit: Visit) {
         let come = STATE.with(|state| has_come(&mut state.awaited.borrow_mut(), &visit));
         if come.is_some() {
             drop(come);
+            presence::catch_up();
             if visit.body.is_none() && !saving::is_ready_for(&visit) {
                 // Somebody has gone on writing since, and that has to be saved first.
                 saving::leave_for(visit);
@@ -467,6 +468,7 @@ pub fn go_now(visit: Visit) {
             saving::hear(&visit, &answer);
             take_in(&visit, answer).await;
         } else if was_left(&visit) {
+            presence::catch_up();
             look_back(&visit, answer).await;
         } else {
             return;

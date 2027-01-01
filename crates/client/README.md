@@ -499,7 +499,9 @@ minute, unless something else was asked for in that minute. The time counts from
 heard of somebody, so the two never disagree. When somebody comes back to the page, because its tab comes into view
 or its window gets the focus, it is asked as well, with `X-Openrunic-Unasked`: they may have signed out in another tab.
 If it was asked less than three seconds before, that happens three seconds later. After 401, 409 or a way to another
-address the page is loaded again. Any other answer, or none, costs nobody what they have typed.
+address the page is loaded again. Any other answer, or none, costs nobody what they have typed. While a form is on its
+way whose text the server sends back, the page waits for that answer. When it brings no text back, the server is asked
+about the session once more, and the page goes unless it says that somebody is there.
 
 **`data-who="..."`** on it says who is signed in, in any words that are the same on every page of theirs. They go with
 the POST as `who`, so that the server can answer 409 when somebody else has signed in since. The tabs of one

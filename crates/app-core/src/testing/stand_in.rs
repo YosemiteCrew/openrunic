@@ -42,6 +42,8 @@ struct Told {
     address: String,
     /// `None` for no answer at all.
     answer: Option<(u16, &'static str, Vec<u8>)>,
+    /// Whether the server behind is asked all the same.
+    is_done: bool,
     /// Whether it counts for one question only.
     once: bool,
 }
@@ -144,11 +146,20 @@ impl StandIn {
         self.tell(method, address, None);
     }
 
+    /// Ends the connection without an answer the next time, after the server behind has done what it was asked for.
+    pub fn loses_the_answer(&self, method: &str, address: &str) {
+        self.tell(method, address, None);
+        if let Some(told) = self.said().answers.last_mut() {
+            (told.is_done, told.once) = (true, true);
+        }
+    }
+
     fn tell(&self, method: &str, address: &str, answer: Option<(u16, &'static str, Vec<u8>)>) {
         self.said().answers.push(Told {
             method: method.to_owned(),
             address: address.to_owned(),
             answer,
+            is_done: false,
             once: false,
         });
     }
@@ -230,12 +241,16 @@ async fn answer(State(stand_in): State<StandIn>, request: Request) -> Response {
         }
         (told, said.behind.clone())
     };
-    match (told, behind) {
-        (Some(told), _) => match told.answer {
-            Some((status, content_type, body)) => made(status, content_type, body.into()),
-            None => silence(),
-        },
-        (None, Some((client, behind))) => {
+    let is_lost = match told {
+        Some(Told {
+            answer: Some((status, content_type, body)),
+            ..
+        }) => return made(status, content_type, body.into()),
+        Some(told) if !told.is_done => silence(),
+        told => told.is_some(),
+    };
+    match behind {
+        Some((client, behind)) => {
             let content_type = parts.headers.get(CONTENT_TYPE).cloned();
             let mut request = client.request(parts.method, format!("{behind}{address}"));
             if let Some(token) = token {
@@ -245,7 +260,7 @@ async fn answer(State(stand_in): State<StandIn>, request: Request) -> Response {
                 request = request.header(CONTENT_TYPE, content_type).body(body);
             }
             match request.send().await {
-                Ok(answer) => {
+                Ok(answer) if !is_lost => {
                     let status = answer.status().as_u16();
                     made(
                         status,
@@ -253,10 +268,10 @@ async fn answer(State(stand_in): State<StandIn>, request: Request) -> Response {
                         answer.bytes().await.unwrap_or_default(),
                     )
                 }
-                Err(_) => silence(),
+                _ => silence(),
             }
         }
-        (None, None) => {
+        None => {
             let detail = format!("The test does not say what the answer to {method} {address} is.");
             let problem = serde_json::json!({ "detail": detail });
             made(500, "application/problem+json", problem.to_string().into())

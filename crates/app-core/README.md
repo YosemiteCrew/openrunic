@@ -308,6 +308,9 @@ again whenever that did not work, and before they leave the page. What arrives h
 can still change. `kept: true` is for every other form that nobody wants to fill in twice: when the session ends
 before it is sent, the answer is a page that still has everything, and sends it once they have signed in again. The
 same page comes when something that the form needs cannot be read for a moment, and it can be sent again at once.
+When the API was asked to save something before that and has not said no, it may be saved already. The page then says
+that nobody knows, and what is sent again saves nothing by itself: the form comes back as it was typed, and whoever
+typed it looks at the record before they press the button once more.
 Nobody else can read it there or send it. It keeps what somebody sends: after fifteen minutes without a key or a press
 the program in the browser empties the page, and a form that does not save itself is gone. A page that answers with
 less than all of it while somebody types asks `change.is_sent_again()`, because what comes from there needs the whole

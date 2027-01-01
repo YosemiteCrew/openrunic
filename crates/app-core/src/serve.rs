@@ -31,7 +31,7 @@ use crate::api::Api;
 use crate::cookie::{Cookie, Way};
 use crate::draw::{self, Keeps};
 use crate::failure::{Failure, FailureKind};
-use crate::kept::{READER, SentAgain, Typed};
+use crate::kept::{Fate, READER, Typed};
 use crate::log::Log;
 use crate::origin;
 use crate::page::{Drawn, Message, Page};
@@ -270,11 +270,11 @@ async fn answer(server: Arc<Server>, t: Language, request: Request, next: Next) 
 }
 
 async fn answer_to(asking: &Asking, request: Request, next: Next) -> Response {
-    let sent_again = asking.visit.as_ref().map(|visit| visit.sent_again.clone());
+    let fate = asking.visit.as_ref().map(|visit| visit.fate.clone());
     let typed = Typed::new(
         &asking.server,
         asking.kept.as_ref(),
-        sent_again.unwrap_or_default(),
+        fate.unwrap_or_default(),
     );
     let mut answer = match asking.refusal() {
         Some(drawn) => {
@@ -358,7 +358,7 @@ impl Asking {
             ends: session.started + LONGEST,
             token: session.token.clone(),
             takes_pieces: headers.contains_key(STREAM),
-            sent_again: SentAgain::default(),
+            fate: Fate::default(),
             server: State(Arc::clone(&server)),
         });
         Self {
@@ -526,8 +526,12 @@ impl Asking {
             Drawn::Failure(failure) => {
                 let why = if typed.is_by_somebody_else() {
                     Some(Keeps::ForSomebodyElse)
+                } else if !failure.may_pass() {
+                    None
+                } else if typed.may_be_saved() {
+                    Some(Keeps::Unsure(&failure))
                 } else {
-                    failure.may_pass().then_some(Keeps::Unsaved(&failure))
+                    Some(Keeps::Unsaved(&failure))
                 };
                 if let Some(page) = why.and_then(|why| self.kept(typed, &why)) {
                     return page;
@@ -562,7 +566,7 @@ impl Asking {
         let status = match why {
             Keeps::SignedOut => StatusCode::UNAUTHORIZED,
             Keeps::ForSomebodyElse => StatusCode::FORBIDDEN,
-            Keeps::Unsaved(failure) => failure.status(),
+            Keeps::Unsaved(failure) | Keeps::Unsure(failure) => failure.status(),
         };
         let mut answer = html_answer(status, html);
         let headers = answer.headers_mut();

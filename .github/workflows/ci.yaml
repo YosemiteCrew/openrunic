@@ -433,6 +433,9 @@ jobs:
       - name: Read a patient of the demo practice
         run: xtask drill first-patients
 
+      - name: No other computer can reach it
+        run: xtask drill only-this-computer
+
       - name: An upgrade is not cleared without a backup, and is only looked at
         run: xtask drill upgrade-without-backup
 

@@ -20,7 +20,7 @@ use std::{fs, io};
 type Drill = fn(&Path) -> Result<(), Failure>;
 
 /// Each of them with its name, in the order in which CI does them.
-const DRILLS: [(&str, Drill); 7] = [
+const DRILLS: [(&str, Drill); 8] = [
     ("first-patients", first_patients),
     ("upgrade-without-backup", upgrade_without_backup),
     ("upgrade-with-backup", upgrade_with_backup),
@@ -28,6 +28,7 @@ const DRILLS: [(&str, Drill); 7] = [
     ("sign-in", sign_in),
     ("later-release", later_release),
     ("earlier-release", earlier_release),
+    ("only-this-computer", only_this_computer),
 ];
 
 /// Where the staff app answers.
@@ -85,6 +86,22 @@ fn first_patients(_root: &Path) -> Result<(), Failure> {
     let is_there = status == 200 && patients.is_some_and(|patients| !patients.is_empty());
     let otherwise = format!("The API gave nobody of the demo practice. It answered {status}.");
     check(is_there, &otherwise)
+}
+
+/// A new installation answers the computer that it runs on and no other. Whoever can open its pages can be any of the
+/// people of the demo practice.
+fn only_this_computer(root: &Path) -> Result<(), Failure> {
+    for (container, port) in [("api", 4000), ("web", 3000)] {
+        let line = format!("docker compose port {container} {port}");
+        let answer = program::ask(&mut command(root, &line))?;
+        let place = answer.said.trim();
+        println!("{place}");
+        check(
+            answer.is_good && place == format!("127.0.0.1:{port}"),
+            &format!("The {container} of a new installation is open to others: {place}"),
+        )?;
+    }
+    Ok(())
 }
 
 /// An upgrade is not cleared as long as there is no backup.

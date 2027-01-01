@@ -1649,6 +1649,7 @@ version = "0.6.0"
 dependencies = [
  "jiff",
  "openrunic-api-core",
+ "openrunic-api-payments",
  "openrunic-database",
  "openrunic-forms-engine",
  "openrunic-schema",

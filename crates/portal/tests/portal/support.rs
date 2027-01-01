@@ -181,6 +181,7 @@ pub fn statement(number: u128, status: Owed, balance: i64) -> StatementAnswer {
         status,
         total: None,
         balance: money(balance, "USD"),
+        also_on_later: None,
         lines: Vec::new(),
         details_available: false,
         payment_available: false,

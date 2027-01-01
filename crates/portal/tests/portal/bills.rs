@@ -46,6 +46,28 @@ async fn a_statement_says_in_words_how_it_stands() {
     }
 }
 
+/// Whoever adds them up would pay twice for it.
+#[tokio::test]
+async fn what_a_later_statement_asks_for_as_well_is_said_to_count_once() {
+    let (visitor, _) = opened(&[
+        statement(1, Owed::Due, 3_800),
+        StatementAnswer {
+            also_on_later: Some(money(3_300, "USD")),
+            ..statement(2, Owed::Due, 4_500)
+        },
+    ])
+    .await;
+    let note = "of this is on a later bill as well. It counts once.";
+    let card = |reference: &str| {
+        let name = format!("{reference}, Issued August 1, 2026");
+        visitor.find(Role::Region.named(&name)).text()
+    };
+    let (later, before) = (card("Statement ST-1"), card("Statement ST-2"));
+    assert!(!later.contains(note), "{later}");
+    let says = format!("Still to pay $45.00 USD $33.00 USD {note}");
+    assert!(before.contains(&says), "{before}");
+}
+
 #[tokio::test]
 async fn nothing_is_left_to_pay_on_a_statement_that_was_paid() {
     // The API leaves on it what was to be paid.

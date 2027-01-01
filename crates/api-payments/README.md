@@ -25,6 +25,7 @@ How a group of routes is written, checked and tested is in the README of
 | `POST /bff/v0/statements/{id}/notice`    | Says that the next reminder was sent          | `payment.write` |
 | `POST /bff/v0/statements/{id}/hold`      | Agrees not to chase it for a while            | `payment.write` |
 | `POST /bff/v0/statements/{id}/write-off` | Gives the debt up                             | `payment.write` |
+| `GET /bff/v0/patients/{id}/balance`      | What a patient owes altogether                | `payment.read`  |
 | `GET /bff/v0/collections/worklist`       | What has to be done today about what is owed  | `payment.read`  |
 
 An app uses the types and the addresses, and nothing else:
@@ -169,12 +170,18 @@ let found: Page<StatementAnswer> = /* what the server answers to GET address */;
   patient pays for it once. When two balances of one patient do, each of their balances on the list says what it adds to
   those further up. What a balance asks for besides its visits is in no other. What was paid too much for a visit is there
   once as well.
-- **`addsCents` goes by how things are now,** like the lines, and comes to what the next payment would bring the balances to.
-  So it leaves out what was paid since without `settles`, and what has come off. A patient whose statements share no visit
-  has no `addsCents`. Their balances count as they stand, also when no payment has brought them up to date.
+- **`addsCents` goes by how things are now,** like the lines. So it leaves out what was paid since without `settles`, and what
+  has come off. It never comes to more than a balance says, such as after a payment that was given back without `settles`,
+  because nobody has told the patient about that. A patient whose statements share no visit has no `addsCents`. Their
+  balances count as they stand, also when no payment has brought them up to date.
 - **`addsCents` belongs to the list and not to the statement.** With another `action`, or without the closed accounts, other
   balances are on the list, and it is worked out for those. It counts the visits at every site, like the balance. Nobody
   reads there which claims, charges and payments it comes from, and the audit trail does not say that they were shown.
+- **What a patient owes altogether is worked out in the same way,** for every statement that has gone out to them and also when
+  there is only one. So `GET /bff/v0/patients/{id}/balance` can be less than the statements say, and never more. A statement
+  that was paid keeps what it came to and does not count, and one below zero is money that they are to get back. The staff read
+  it beside the chart, and the patient reads the same amount in the portal. The worklist is about everybody at once, and
+  nobody waits there until every account was read.
 
 ## Tests
 

@@ -7,8 +7,10 @@ use openrunic_api_core::{
 };
 use openrunic_database::tables::{
     Table,
-    clinical::{AllergyIntolerance, Condition, Immunization, MedicationStatement, Observation},
-    financial::Statement,
+    clinical::{
+        AllergyIntolerance, Condition, Encounter, Immunization, MedicationStatement, Observation,
+    },
+    financial::{ChargeItem, Payment, PaymentAllocation, Statement},
     forms::{FormDefinition, FormSubmission},
     inbox::{Message, MessageThread},
     practice::{Facility, User},
@@ -101,6 +103,53 @@ pub async fn said(demo: &Demo, thread: &MessageThread, read: bool) -> Message {
 pub async fn statement(demo: &Demo, patient: Uuid, status: &str, cents: i32) -> Statement {
     let row = json!({ "status": status, "balanceCents": cents, "currency": "EUR" });
     add(demo, patient, row).await
+}
+
+/// A visit of yesterday with one charge of so many cents, entered an hour ago.
+pub async fn charged(demo: &Demo, patient: Uuid, cents: i32) -> ChargeItem {
+    let facility = demo.id_of::<Facility>("code", "SPR").await.unwrap();
+    let provider = demo.id_of::<User>("email", "a.okafor@demo.invalid");
+    let provider = provider.await.unwrap();
+    let visit = json!({
+        "facilityId": facility,
+        "providerId": provider,
+        "class": "AMBULATORY",
+        "status": "COMPLETED",
+        "startedAt": moment(SignedDuration::from_hours(-24)),
+        "createdAt": moment(SignedDuration::from_hours(-1)),
+    });
+    let visit: Encounter = add(demo, patient, visit).await;
+    let charge = json!({
+        "facilityId": facility,
+        "encounterId": visit.id,
+        "code": "99213",
+        "display": "Office visit",
+        "unitPriceCents": cents,
+        "totalPriceCents": cents,
+        "renderingProviderId": provider,
+        "serviceDate": visit.started_at.day(),
+        "createdAt": visit.created_at,
+    });
+    add(demo, patient, charge).await
+}
+
+/// A payment for this charge that no statement has heard of.
+pub async fn paid_for(demo: &Demo, charge: &ChargeItem, cents: i32) {
+    let payment = json!({
+        "source": "PATIENT",
+        "method": "CASH",
+        "status": "POSTED",
+        "amountCents": cents,
+        "receivedAt": moment(SignedDuration::ZERO),
+        "postedAt": moment(SignedDuration::ZERO),
+    });
+    let payment: Payment = add(demo, charge.patient_id, payment).await;
+    let part = json!({
+        "paymentId": payment.id,
+        "chargeItemId": charge.id,
+        "amountCents": cents,
+    });
+    add::<PaymentAllocation>(demo, charge.patient_id, part).await;
 }
 
 /// A form, which somebody has begun to fill in.

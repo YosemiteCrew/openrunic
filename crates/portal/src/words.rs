@@ -76,8 +76,13 @@ pub(crate) fn amount(t: Language, money: &Money) -> Html {
 /// The same with the code of the currency, "$38.00 USD", where the amount stands by itself: a dollar is not the same
 /// everywhere.
 pub(crate) fn amount_with_code(t: Language, money: &Money) -> Html {
+    figure(t, money, amount_in_words(t, money))
+}
+
+/// The same for a sentence, which says itself whose money it is.
+pub(crate) fn amount_in_words(t: Language, money: &Money) -> String {
     let amount = t.money(money.amount_minor.unsigned_abs(), &money.currency);
-    figure(t, money, format!("{amount} {}", money.currency))
+    format!("{amount} {}", money.currency)
 }
 
 fn figure(t: Language, money: &Money, amount: String) -> Html {

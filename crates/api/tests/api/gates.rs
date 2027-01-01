@@ -118,9 +118,9 @@ const OPENS: &str = "
     patient.breakGlass POST /patients/{id}/break-glass
     patient.read GET /patients /patients/{id} /patients/{id}/ccd /portal/patient
     patient.write PATCH /patients/{id} POST /patients
-    payment.read GET /collections/worklist /payments /payments/{id} /payments/{id}/allocations
-        /portal/statements /remittances /remittances/{id} /remittances/{id}/lines /statements /statements/{id}
-        /statements/{id}/lines
+    payment.read GET /collections/worklist /patients/{id}/balance /payments /payments/{id}
+        /payments/{id}/allocations /portal/statements /remittances /remittances/{id} /remittances/{id}/lines
+        /statements /statements/{id} /statements/{id}/lines
     payment.write PATCH /payments/{id} /remittances/{id} /statements/{id} POST /payments /payments/{id}/post
         /payments/{id}/refund /payments/{id}/void /remittances /remittances/{id}/parse /remittances/{id}/post
         /statements /statements/{id}/generate /statements/{id}/hold /statements/{id}/notice

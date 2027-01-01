@@ -45,6 +45,15 @@ opt-level = 3
 [profile.dev.package.sha2]
 opt-level = 3
 
+# Whoever installs or upgrades openrunic builds it, and most of that time goes into our own crates. They write pages and ask
+# the database, so nobody notices how well they were optimized. Other people's packages are, because those do the computing.
+[profile.release]
+lto = "off"
+opt-level = 1
+
+[profile.release.package."*"]
+opt-level = 3
+
 [workspace.dependencies]
 jiff = { version = "1.1", default-features = false, features = ["std"] }
 openrunic-adapters = { path = "crates/adapters" }

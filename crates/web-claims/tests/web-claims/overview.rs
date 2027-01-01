@@ -156,6 +156,88 @@ async fn what_two_statements_ask_for_is_in_the_sums_once() {
     visitor.sees("50.00 US dollars is over 90 days old, on 1 account.");
 }
 
+/// A payment can be recorded without a word to the statement, which keeps its balance then, and its age goes on growing. The
+/// letters go by that, and these numbers by what is still owed.
+#[tokio::test]
+async fn only_whoever_still_owes_something_is_an_account_that_is_overdue() {
+    // Of one patient each: how old it is, and what it adds to what is owed, which the balance does not say.
+    type Account = &'static [(&'static str, i64)];
+    let cases: [(&[Account], &str, &str, &str); 7] = [
+        (
+            &[&[("90+", 0)]],
+            "$0.00",
+            "0 accounts",
+            "across 0 accounts.",
+        ),
+        (
+            &[&[("90+", 0), ("1-30", 1_250)]],
+            "$12.50",
+            "1 account",
+            "across 0 accounts.",
+        ),
+        // They have paid more than it was.
+        (
+            &[&[("90+", -500)]],
+            "($5.00)",
+            "0 accounts",
+            "across 0 accounts.",
+        ),
+        (
+            &[&[("90+", 5_000), ("1-30", -5_000)]],
+            "$0.00",
+            "0 accounts",
+            "across 0 accounts.",
+        ),
+        (
+            &[&[("90+", -500), ("1-30", 1_250)]],
+            "$7.50",
+            "1 account",
+            "across 0 accounts.",
+        ),
+        (
+            &[&[("90+", 5_000), ("1-30", -1_250)]],
+            "$37.50",
+            "Some of it is over 90 days",
+            "50.00 US dollars is over 90 days old, on 1 account.",
+        ),
+        (
+            &[&[("90+", 0), ("1-30", 1_250)], &[("90+", 4_000)]],
+            "$52.50",
+            "Some of it is over 90 days",
+            "40.00 US dollars is over 90 days old, on 1 account.",
+        ),
+    ];
+    for (accounts, sum, state, old) in cases {
+        let (api, mut visitor) = stand_in().await;
+        api.answers("GET", CLAIMS, &nothing());
+        api.answers("GET", REMITTANCES, &nothing());
+        let mut entries = Vec::new();
+        for account in accounts {
+            let whose = Uuid::now_v7();
+            for (bucket, adds) in *account {
+                let mut entry = entry(9_900, bucket, "write-off");
+                entry["patientId"] = json!(whose);
+                entry["addsCents"] = json!(adds);
+                entries.push(entry);
+            }
+        }
+        let worklist = openrunic_api_payments::path::WORKLIST;
+        api.answers("GET", worklist, &list(&entries));
+        visitor.open(BILLING).await;
+        let strip = visitor.find(Role::Region.named("Today's revenue cycle"));
+        strip.says(&format!("Patient AR{sum}{state}"));
+        visitor.sees(old);
+        let is_old = old.contains("on 1 account");
+        let badge = if is_old {
+            "Work these first"
+        } else {
+            "Nothing aged"
+        };
+        visitor.sees(badge);
+        visitor.sees("it counts once, without what was paid since.");
+    }
+}
+
 /// The API keeps a statement in its list when it is paid, and its age goes on growing.
 #[tokio::test]
 async fn what_is_paid_is_not_owed_however_old_it_is() {
@@ -179,6 +261,8 @@ async fn what_is_paid_is_not_owed_however_old_it_is() {
     visitor.sees("Some of it is over 90 days");
     visitor.sees("40.00 US dollars is over 90 days old, on 1 account.");
     visitor.sees("Work these first");
+    // Every sum is what the statements say.
+    visitor.does_not_see("it counts once");
 
     // A practice in Europe, where somebody has paid part of it in pounds.
     let mut others = [

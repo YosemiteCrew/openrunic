@@ -151,6 +151,13 @@ fn what_two_statements_ask_for_is_owed_once() {
     assert_eq!(debts.patients, expected);
     let tile = receivable(Language::En, &debts, 0);
     assert_eq!(tile.value, "€20.00 + $125.00");
+    // Whoever adds up what the statements say comes to more, and reads why.
+    let why = "When two statements of a patient ask for the same visit, it counts once";
+    for (statements, is_said) in [(&statements[..], true), (&statements[..2], false)] {
+        let debts = Debts::of(&[], statements, day("2026-08-12"));
+        let card = ageing(Language::En, &debts, 0).into_string();
+        assert_eq!(card.contains(why), is_said);
+    }
 }
 
 /// What somebody has paid is on the list as well. It is nothing, and nothing is in no currency.

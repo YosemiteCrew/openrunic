@@ -173,6 +173,12 @@ impl WorklistEntry {
     pub fn adds(&self) -> i64 {
         self.adds_cents.unwrap_or(self.balance_cents.into())
     }
+
+    /// Whether that is something else than the balance. Whoever adds up the balances then comes to another sum.
+    #[must_use]
+    pub fn is_worked_out(&self) -> bool {
+        self.adds() != i64::from(self.balance_cents)
+    }
 }
 
 pub(crate) fn route() -> Route {

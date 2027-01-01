@@ -1,6 +1,6 @@
 //! The first page of billing: where the money is today, and the workbench that moves it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use maud::{Html, html};
 use openrunic_api_claims::claims::{ClaimAnswer, ClaimQuery};
@@ -18,6 +18,7 @@ use openrunic_i18n::{Language, Message, counted, message, say};
 use openrunic_ui::{
     Badge, BadgeTone, Button, ButtonVariant, Card, Icon, Press, Size, StatusTone, VitalStat,
 };
+use uuid::Uuid;
 
 use crate::shared::{dollars, known, strip, sum};
 use crate::stage::TURNED_DOWN;
@@ -197,12 +198,7 @@ fn readouts(t: Language, today: &Today) -> Html {
         (label, t.number(count).to_string(), red_if(count > 0), words)
     });
     let owed = today.owed.as_ref().map(|owed| {
-        let (state, words) = if over_90(owed).next().is_some() {
-            (
-                StatusTone::Danger,
-                say!(t, "billing.home.someOver90").to_owned(),
-            )
-        } else {
+        let (state, words) = if over_90(owed).is_empty() {
             let words = counted!(
                 t,
                 "billing.home.accountCount.one",
@@ -210,6 +206,11 @@ fn readouts(t: Language, today: &Today) -> Html {
                 accounts(owed),
             );
             (StatusTone::Neutral, words)
+        } else {
+            (
+                StatusTone::Danger,
+                say!(t, "billing.home.someOver90").to_owned(),
+            )
         };
         let label = say!(t, "billing.home.patientAr");
         (label, beside(&come_to(t, owed)), state, words)
@@ -230,6 +231,9 @@ fn readouts(t: Language, today: &Today) -> Html {
         .collect();
     html! {
         @if !readouts.is_empty() { (strip(say!(t, "billing.home.strip"), &readouts)) }
+        @if today.owed.iter().flatten().any(WorklistEntry::is_worked_out) {
+            p class="or-caption" { (say!(t, "billing.statements.counted")) }
+        }
         (closed(t, Closed::Accounts, today.closed.ready + today.closed.denied + today.closed.owed))
     }
 }
@@ -248,16 +252,40 @@ fn come_to<'a>(t: Language, owed: impl IntoIterator<Item = &'a WorklistEntry>) -
     sums(t, owed.map(|entry| (&*entry.currency, entry.adds())))
 }
 
-fn over_90<'a>(
-    owed: impl IntoIterator<Item = &'a WorklistEntry>,
-) -> impl Iterator<Item = &'a WorklistEntry> {
-    let entries = owed.into_iter();
-    entries.filter(|entry| entry.bucket == AgeingBucket::Over90)
+/// Whoever owes something in these balances, in each currency. A statement keeps its balance and its age when it is paid without
+/// being brought up to date. That adds nothing, and what somebody has paid too much on one of them is there for the others.
+fn who_owes<'a>(owed: impl IntoIterator<Item = &'a WorklistEntry>) -> BTreeSet<(Uuid, String)> {
+    let mut accounts: BTreeMap<_, i64> = BTreeMap::new();
+    for entry in owed {
+        *accounts.entry(account(entry)).or_default() += entry.adds();
+    }
+    accounts.retain(|_, cents| *cents > 0);
+    accounts.into_keys().collect()
 }
 
-/// How many patients they are. One can owe for more than one statement.
+/// Another program may write the three letters small. It is the same money.
+fn account(entry: &WorklistEntry) -> (Uuid, String) {
+    (entry.patient_id, entry.currency.to_ascii_uppercase())
+}
+
+/// What is over 90 days old, of everybody who still owes something for that and altogether.
+fn over_90(owed: &[WorklistEntry]) -> Vec<&WorklistEntry> {
+    let old = || {
+        let entries = owed.iter();
+        entries.filter(|entry| entry.bucket == AgeingBucket::Over90)
+    };
+    let (altogether, for_that) = (who_owes(owed), who_owes(old()));
+    let owes = |entry: &&WorklistEntry| {
+        let account = account(entry);
+        altogether.contains(&account) && for_that.contains(&account)
+    };
+    old().filter(owes).collect()
+}
+
+/// How many patients owe something in these. One can owe for more than one statement.
 fn accounts<'a>(owed: impl IntoIterator<Item = &'a WorklistEntry>) -> usize {
-    let patients: BTreeSet<_> = owed.into_iter().map(|entry| entry.patient_id).collect();
+    let owes = who_owes(owed).into_iter();
+    let patients: BTreeSet<_> = owes.map(|(patient, _)| patient).collect();
     patients.len()
 }
 
@@ -296,7 +324,8 @@ fn areas(t: Language) -> Html {
 /// The money that has waited longest, because the chance to get it falls with every month. With `closed` balances that
 /// are not among these nobody can say that nothing is so old.
 fn aged(t: Language, owed: &[WorklistEntry], closed: u64) -> Html {
-    let accounts = accounts(over_90(owed));
+    let old = over_90(owed);
+    let accounts = accounts(old.iter().copied());
     let sentence = counted!(
         t,
         "billing.home.agedSentence.one",
@@ -314,7 +343,7 @@ fn aged(t: Language, owed: &[WorklistEntry], closed: u64) -> Html {
             title: say!(t, "billing.home.agedBalances"),
             body: html! {
                 p class="or-body" {
-                    @for amount in come_to(t, over_90(owed)) {
+                    @for amount in come_to(t, old) {
                         (Money { is_total: true, ..amount }) " "
                     }
                     (sentence) " "

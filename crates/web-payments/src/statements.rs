@@ -460,7 +460,7 @@ pub(crate) async fn page(visit: &Visit, balances: &Balances, mistakes: &Mistakes
         html! {
             (by_age(t, balances, &list))
             // Whoever adds up the rows comes to more.
-            @if list.every.iter().any(|entry| entry.adds() != i64::from(entry.balance_cents)) {
+            @if list.every.iter().any(WorklistEntry::is_worked_out) {
                 p class="or-caption" { (say!(t, "billing.statements.counted")) }
             }
             // The sums are without them as well.

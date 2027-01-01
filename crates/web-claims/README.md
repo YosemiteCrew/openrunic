@@ -21,6 +21,11 @@ line whose units make no sense counts with what is stored. The amounts above the
 was billed less what was paid. Claims that are over (paid, replaced or void) are in none of them, because nobody waits for
 those any more.
 
+**An account is overdue while something is still owed there.** A payment can be recorded without bringing the statement up to
+date, and the statement keeps its balance and its age then. So the first page counts a patient when something is left
+altogether, and as overdue when something of that is over 90 days old. The letters go by the statements, and the list of
+those has every one of them.
+
 **Every button of the fee sheet saves what was typed first,** also the two that lead to another visit. The sheet is one
 form, so somebody who changes the units and then links a diagnosis would otherwise lose the units. The day and the list of
 visits stand above it and belong to the same form. The line that is being removed is the exception. A code that was

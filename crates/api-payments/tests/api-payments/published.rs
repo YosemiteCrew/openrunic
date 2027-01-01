@@ -151,6 +151,12 @@ fn every_route_is_published_where_it_was() {
             "payment.read",
         ),
         (
+            "get",
+            path::balance(id),
+            "readPatientBalance",
+            "payment.read",
+        ),
+        (
             "post",
             path::generate_statement(id),
             "generateStatement",

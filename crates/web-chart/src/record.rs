@@ -13,8 +13,8 @@ use openrunic_api_medications::statements::MedicationStatementAnswer;
 use openrunic_api_patients::appointments::AppointmentAnswer;
 use openrunic_api_patients::path as patients;
 use openrunic_api_patients::patients::PatientAnswer;
+use openrunic_api_payments::balance::BalanceAnswer;
 use openrunic_api_payments::path as payments;
-use openrunic_api_payments::statements::StatementAnswer;
 use openrunic_api_platform::path as platform;
 use openrunic_api_platform::session::MeAnswer;
 use openrunic_api_platform::users::{UserAnswer, UserQuery};
@@ -45,8 +45,8 @@ pub(crate) struct Record {
     pub visits: Answer<Vec<Visited>>,
     /// At how many other visits a note was written.
     pub visits_elsewhere: usize,
-    /// The statements that say what they owe, or `None` for somebody who has nothing to do with money.
-    pub statements: Option<Answer<Vec<StatementAnswer>>>,
+    /// What they owe, or `None` for somebody who has nothing to do with money.
+    pub balance: Option<Answer<BalanceAnswer>>,
     /// Whether whoever looks at it may write in a chart. When nobody can say so, it can still be read.
     may_record: Answer<bool>,
 }
@@ -65,10 +65,10 @@ impl Record {
         let may = or_missing(me)?.map(|me| me.permissions);
         // Somebody who may not see money is not asked about it. The API writes down every refusal, and one with each
         // chart that is opened would hide the few that matter.
-        let statements = async {
+        let balance = async {
             match &may {
                 Ok(may) if !may.contains(&Permission::PaymentRead) => None,
-                Ok(_) => Some(rows(visit, payments::STATEMENTS, id).await),
+                Ok(_) => Some(visit.get(&payments::balance(id)).await),
                 Err(failure) => Some(Err(failure.clone())),
             }
         };
@@ -80,7 +80,7 @@ impl Record {
             appointments,
             encounters,
             notes,
-            statements,
+            balance,
         ) = tokio::join!(
             rows(visit, clinical::ALLERGIES, id),
             rows(visit, clinical::PROBLEMS, id),
@@ -89,7 +89,7 @@ impl Record {
             rows::<AppointmentAnswer>(visit, patients::APPOINTMENTS, id),
             rows::<EncounterAnswer>(visit, clinical::ENCOUNTERS, id),
             rows::<NoteAnswer>(visit, clinical::NOTES, id),
-            statements,
+            balance,
         );
         let visits = encounters.and_then(|encounters| Ok(visits::joined(encounters, notes?)));
         let (visits, visits_elsewhere) = match or_missing(visits)? {
@@ -117,7 +117,7 @@ impl Record {
             }),
             visits,
             visits_elsewhere,
-            statements: statements.map(or_missing).transpose()?,
+            balance: balance.map(or_missing).transpose()?,
             may_record: may.map(|may| may.contains(&Permission::EncounterWrite)),
         })
     }

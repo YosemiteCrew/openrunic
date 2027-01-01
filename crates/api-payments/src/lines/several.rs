@@ -6,7 +6,7 @@ use std::{
 };
 
 use openrunic_api_core::{Caller, Problem};
-use openrunic_database::tables::financial::Statement;
+use openrunic_database::tables::financial::{Statement, StatementStatus};
 use openrunic_schema::Day;
 use uuid::Uuid;
 
@@ -109,13 +109,50 @@ impl OpenVisit {
     }
 }
 
+/// What is left to pay by now on a statement.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Left {
+    /// How much. Below zero, they have paid too much.
+    pub cents: i64,
+    /// How much of that is left on a statement before it as well. They pay it once.
+    pub known: i64,
+}
+
+impl Left {
+    /// What it adds to those before it. All of them together come to what is owed.
+    #[must_use]
+    pub const fn adds(self) -> i64 {
+        self.cents - self.known
+    }
+}
+
+/// What is left on each of these statements, which are of one patient or of a few. One that has not gone out to them does not
+/// count. Neither does one that was paid and keeps what it came to, or that asks for nothing. They are not among the answers.
+///
+/// The account of each patient is read for this, and several times for a statement from before 0.6.0.
+///
+/// # Errors
+///
+/// 404 when whoever is asking may not open one of these accounts.
+pub async fn left_on(
+    caller: &mut Caller,
+    statements: &[Statement],
+) -> Result<BTreeMap<Uuid, Left>, Problem> {
+    let caller = &mut caller.unseen();
+    let counts = |statement: &&Statement| match statement.status {
+        StatementStatus::Sent => true,
+        StatementStatus::Paid => statement.balance_cents < 0,
+        _ => false,
+    };
+    let mut left = BTreeMap::new();
+    for theirs in by_account(statements.iter().filter(counts)) {
+        left.extend(left_of(caller, &theirs, false).await?);
+    }
+    Ok(left)
+}
+
 /// What each of these balances adds to those before it. It is there for everybody of whom two ask for the same visit, and the
 /// balances of anybody else are not on each other.
-///
-/// Two statements can ask for the same on a visit, for different things, or the one for more than the other. What they have paid
-/// too much for a visit is there once as well. What is in a balance besides the visits is in no other. All of it is worked out
-/// from how things are now, as it is when a payment brings a balance up to date. So what was paid without that is not owed any
-/// more, although the balance still says it.
 ///
 /// One account after the other is read for this. That takes little as long as there are hundreds of people with several open
 /// statements. For a practice with many thousands, this would be one question for all of them.
@@ -124,59 +161,89 @@ pub(crate) async fn together<'a>(
     statements: impl Iterator<Item = &'a Statement>,
 ) -> Result<BTreeMap<Uuid, i64>, Problem> {
     let caller = &mut caller.unseen();
+    let mut adds = BTreeMap::new();
+    for theirs in by_account(statements) {
+        let left = left_of(caller, &theirs, true).await?;
+        adds.extend(left.into_iter().map(|(id, left)| (id, left.adds())));
+    }
+    Ok(adds)
+}
+
+/// Those that ask for anything, for each patient and each currency.
+fn by_account<'a>(
+    statements: impl Iterator<Item = &'a Statement>,
+) -> impl Iterator<Item = Vec<&'a Statement>> {
     let mut everybody: BTreeMap<_, Vec<&Statement>> = BTreeMap::new();
     for statement in statements.filter(|statement| statement.balance_cents != 0) {
         let currency = statement.currency.to_ascii_uppercase();
         let whose = (statement.patient_id, currency);
         everybody.entry(whose).or_default().push(statement);
     }
-    let mut adds = BTreeMap::new();
-    for theirs in everybody.into_values() {
-        let [first, _, ..] = theirs.as_slice() else {
-            continue;
-        };
-        let mut scope = Scope::from(*first);
-        let mut asked = Vec::new();
-        for statement in &theirs {
-            let asks = asked_for(caller, statement).await?;
-            scope = scope.and(&asks);
-            asked.push((*statement, asks));
+    everybody.into_values()
+}
+
+/// The same for the statements of one patient in one currency. Whoever only adds up what they say does not have to know it
+/// unless two of them ask for the same visit, and nothing is answered then.
+///
+/// Two statements can ask for the same on a visit, for different things, or the one for more than the other. What they have paid
+/// too much for a visit is there once as well. What is in a balance besides the visits is in no other. All of it is worked out
+/// from how things are now, as it is when a payment brings a balance up to date. So what was paid without that is not owed any
+/// more, although the balance still says it. Nothing is left that no balance says, such as after a payment that was given
+/// back, because nobody has told them about that.
+async fn left_of(
+    caller: &mut Caller,
+    theirs: &[&Statement],
+    only_in_common: bool,
+) -> Result<Vec<(Uuid, Left)>, Problem> {
+    let [first, others @ ..] = theirs else {
+        return Ok(Vec::new());
+    };
+    if only_in_common && others.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut scope = Scope::from(*first);
+    let mut asked = Vec::new();
+    for statement in theirs {
+        let asks = asked_for(caller, statement).await?;
+        scope = scope.and(&asks);
+        asked.push((statement, asks));
+    }
+    // Nothing is asked for twice when every visit is on one of them, and then nothing more has to be read.
+    let on_each = asked.iter().map(|(_, asks)| asks.visits.len());
+    if only_in_common && on_each.sum::<usize>() == scope.asked_for.len() {
+        return Ok(Vec::new());
+    }
+    let ledger = Ledger::whole(caller, &scope).await?;
+    let mut visits: BTreeMap<Uuid, OpenVisit> = BTreeMap::new();
+    let mut too_much: BTreeMap<Uuid, i64> = BTreeMap::new();
+    let mut left = Vec::new();
+    for (statement, asks) in &asked {
+        let says = i64::from(statement.balance_cents);
+        let cents = ledger.left(asks).min(says.max(0));
+        let mut known = 0;
+        // A credit for one of the visits does not change what is open on another.
+        let mut open = cents;
+        for (visit, cents) in ledger.left_on(asks).filter(|(_, cents)| *cents < 0) {
+            open -= cents;
+            let before = too_much.entry(visit).or_default();
+            known += cents.max(*before);
+            *before = cents.min(*before);
         }
-        // Nothing is asked for twice when every visit is on one of them, and then nothing more has to be read.
-        let on_each = asked.iter().map(|(_, asks)| asks.visits.len());
-        if on_each.sum::<usize>() == scope.asked_for.len() {
-            continue;
-        }
-        let ledger = Ledger::whole(caller, &scope).await?;
-        let mut visits: BTreeMap<Uuid, OpenVisit> = BTreeMap::new();
-        let mut too_much: BTreeMap<Uuid, i64> = BTreeMap::new();
-        for (statement, asks) in &asked {
-            let left = ledger.left(asks);
-            let mut known = 0;
-            // A credit for one of the visits does not change what is open on another.
-            let mut open = left;
-            for (visit, cents) in ledger.left_on(asks).filter(|(_, cents)| *cents < 0) {
-                open -= cents;
-                let before = too_much.entry(visit).or_default();
-                known += cents.max(*before);
-                *before = cents.min(*before);
-            }
-            for line in ledger.lines(asks, open) {
-                let asks = line.asked_for_cents;
-                match visits.entry(line.encounter_id) {
-                    Entry::Vacant(new) => {
-                        new.insert(line.into());
-                    }
-                    Entry::Occupied(visit) => {
-                        let visit = visit.into_mut();
-                        let before = visit.asked_for();
-                        visit.is_also_on(line);
-                        known += (asks - (visit.asked_for() - before)).max(0);
-                    }
+        for line in ledger.lines(asks, open) {
+            let asks = line.asked_for_cents;
+            match visits.entry(line.encounter_id) {
+                Entry::Vacant(new) => {
+                    new.insert(line.into());
+                }
+                Entry::Occupied(visit) => {
+                    let visit = visit.into_mut();
+                    let before = visit.asked_for();
+                    visit.is_also_on(line);
+                    known += (asks - (visit.asked_for() - before)).max(0);
                 }
             }
-            adds.insert(statement.id, left - known);
         }
+        left.push((statement.id, Left { cents, known }));
     }
-    Ok(adds)
+    Ok(left)
 }

@@ -2,10 +2,10 @@
 
 use axum::routing::get;
 use maud::html;
-use openrunic_api_payments::path::STATEMENTS;
+use openrunic_api_payments::path::balance;
 use openrunic_app_core::testing::{self, Role, Server, Visitor};
 use openrunic_app_core::{Answer, Id, Page, Visit};
-use openrunic_database::tables::financial::Statement;
+use openrunic_database::tables::financial::{ChargeItem, Statement};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -346,6 +346,34 @@ async fn the_balance_is_what_was_sent_to_them_and_nobody_has_paid() {
     }
 }
 
+/// They pay for it once, whichever of the two they pay.
+#[tokio::test]
+async fn a_visit_on_two_statements_is_in_the_balance_once() {
+    let practice = practice().await;
+    let patient = practice.newcomer(json!({ "mrn": "OR-900002" })).await;
+    let day = "2026-06-15T09:00:00.000Z";
+    let (visit, _) = practice.visit(patient, day, None).await;
+    let charge = json!({
+        "facilityId": practice.facility,
+        "encounterId": visit,
+        "patientId": patient,
+        "code": "99213",
+        "display": "Office visit",
+        "unitPriceCents": 3_300,
+        "totalPriceCents": 3_300,
+        "renderingProviderId": practice.provider,
+        "serviceDate": "2026-06-15",
+        "createdAt": day,
+    });
+    practice.demo.insert::<ChargeItem>(&charge).await.unwrap();
+    for _ in 0..2 {
+        owes(&practice, patient, "SENT", 3_300).await;
+    }
+    let visitor = practice.signed_in("biller", &at(patient, "")).await;
+    let shown = region(&visitor, "Balance");
+    assert!(shown.contains("33.00 US dollars"), "{shown}");
+}
+
 /// Another program may write the three letters small. It is the same money.
 #[tokio::test]
 async fn a_currency_in_small_letters_is_the_same_money() {
@@ -379,7 +407,7 @@ async fn nobody_is_asked_about_money_for_somebody_who_may_not_see_it() {
     assert!(
         !asked
             .iter()
-            .any(|asked| asked.address.starts_with(STATEMENTS)),
+            .any(|asked| asked.address == balance(practice.tess)),
         "{asked:?}"
     );
 }

@@ -72,10 +72,11 @@ const NEEDS_A_REASON: [&str; 5] = [
 
 /// What is owed and paid. It stays open to whoever works where the patient has been, however long ago that was, because
 /// a bill can be paid after a year as well.
-const THE_ACCOUNT: [&str; 5] = [
+const THE_ACCOUNT: [&str; 6] = [
     "/charges",
     "/claims",
     "/coverage",
+    "/patients/{id}/balance",
     "/payments",
     "/statements",
 ];

@@ -8,9 +8,7 @@ use openrunic_api_claims::path::CLAIMS;
 use openrunic_api_claims::remittances::RemittanceAnswer;
 use openrunic_api_core::Flag;
 use openrunic_api_payments::path::WORKLIST;
-use openrunic_api_payments::worklist::{
-    AgeingBucket, NextAction, Worklist, WorklistEntry, WorklistQuery,
-};
+use openrunic_api_payments::worklist::{AgeingBucket, Worklist, WorklistEntry, WorklistQuery};
 use openrunic_app_core::format::{Money, beside, sums};
 use openrunic_app_core::{Answer, Closed, Page, Visit, closed};
 use openrunic_database::tables::financial::{ClaimStatus, RemittanceStatus};
@@ -68,7 +66,7 @@ struct Today {
     denied: Option<Vec<ClaimAnswer>>,
     /// The remittances that the page behind this number lists.
     remittances: Option<Vec<RemittanceAnswer>>,
-    /// What patients owe.
+    /// What patients owe, and what they have paid too much.
     owed: Option<Vec<WorklistEntry>>,
     /// How much there is of each in accounts that are closed to whoever is looking.
     closed: ClosedAccounts,
@@ -110,7 +108,7 @@ impl Today {
             ready,
             denied,
             remittances: listed.map(|(remittances, _)| remittances),
-            owed: worklist.map(|worklist| still_owed(worklist.items)),
+            owed: worklist.map(|worklist| worklist.items),
             closed: ClosedAccounts {
                 ready: not_ready.unwrap_or_default(),
                 denied: not_denied.unwrap_or_default(),
@@ -118,13 +116,6 @@ impl Today {
             },
         })
     }
-}
-
-/// Without the statements that are paid. They stay in the list of the API, and the older they are the more they look like
-/// something to chase.
-fn still_owed(mut entries: Vec<WorklistEntry>) -> Vec<WorklistEntry> {
-    entries.retain(|entry| entry.action != NextAction::Settled);
-    entries
 }
 
 pub(crate) async fn show(visit: Visit) -> Answer {
@@ -252,15 +243,18 @@ fn come_to<'a>(t: Language, owed: impl IntoIterator<Item = &'a WorklistEntry>) -
     sums(t, owed.map(|entry| (&*entry.currency, entry.adds())))
 }
 
-/// Whoever owes something in these balances, in each currency. A statement keeps its balance and its age when it is paid without
-/// being brought up to date. That adds nothing, and what somebody has paid too much on one of them is there for the others.
-fn who_owes<'a>(owed: impl IntoIterator<Item = &'a WorklistEntry>) -> BTreeSet<(Uuid, String)> {
+/// Whoever owes something in these balances, and how much in each currency. A statement keeps its balance and its age when
+/// it is paid without being brought up to date. That adds nothing, and what somebody has paid too much on one of them is
+/// there for the others.
+fn who_owes<'a>(
+    owed: impl IntoIterator<Item = &'a WorklistEntry>,
+) -> BTreeMap<(Uuid, String), i64> {
     let mut accounts: BTreeMap<_, i64> = BTreeMap::new();
     for entry in owed {
         *accounts.entry(account(entry)).or_default() += entry.adds();
     }
     accounts.retain(|_, cents| *cents > 0);
-    accounts.into_keys().collect()
+    accounts
 }
 
 /// Another program may write the three letters small. It is the same money.
@@ -277,14 +271,14 @@ fn over_90(owed: &[WorklistEntry]) -> Vec<&WorklistEntry> {
     let (altogether, for_that) = (who_owes(owed), who_owes(old()));
     let owes = |entry: &&WorklistEntry| {
         let account = account(entry);
-        altogether.contains(&account) && for_that.contains(&account)
+        altogether.contains_key(&account) && for_that.contains_key(&account)
     };
     old().filter(owes).collect()
 }
 
 /// How many patients owe something in these. One can owe for more than one statement.
 fn accounts<'a>(owed: impl IntoIterator<Item = &'a WorklistEntry>) -> usize {
-    let owes = who_owes(owed).into_iter();
+    let owes = who_owes(owed).into_keys();
     let patients: BTreeSet<_> = owes.map(|(patient, _)| patient).collect();
     patients.len()
 }
@@ -332,6 +326,16 @@ fn aged(t: Language, owed: &[WorklistEntry], closed: u64) -> Html {
         "billing.home.agedSentence.other",
         accounts,
     );
+    // What somebody has paid too much on a newer statement is there for the old ones.
+    let altogether = who_owes(owed);
+    let for_that = who_owes(old.iter().copied()).into_iter();
+    let to_collect: Vec<_> = for_that
+        .filter_map(|(account, cents)| {
+            let left = cents.min(*altogether.get(&account)?);
+            Some((account.1, left, left < cents))
+        })
+        .collect();
+    let has_credit = to_collect.iter().any(|(.., is_less)| *is_less);
     let (label, tone) = if accounts > 0 {
         (say!(t, "billing.home.workTheseFirst"), BadgeTone::Danger)
     } else {
@@ -348,6 +352,14 @@ fn aged(t: Language, owed: &[WorklistEntry], closed: u64) -> Html {
                     }
                     (sentence) " "
                     @if accounts > 0 || closed == 0 { (Badge { label, tone, ..Badge::default() }) }
+                }
+                @if has_credit {
+                    p class="or-body" {
+                        @for amount in sums(t, to_collect.iter().map(|(currency, left, _)| (&**currency, *left))) {
+                            (Money { is_total: true, ..amount }) " "
+                        }
+                        (say!(t, "billing.home.leftToCollect"))
+                    }
                 }
                 (Button {
                     label: say!(t, "billing.home.openStatements"),

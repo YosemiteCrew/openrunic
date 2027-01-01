@@ -26,6 +26,11 @@ date, and the statement keeps its balance and its age then. So the first page co
 altogether, and as overdue when something of that is over 90 days old. The letters go by the statements, and the list of
 those has every one of them.
 
+**What somebody has paid too much on one statement comes off what patients owe,** on the first page as in the report. Old
+balances are added up by age, and a newer credit does not make them smaller. In the report it is in the sum of its own age.
+The first page has only the oldest ones, so it also says how much of that is left to collect when the same patient has such a
+credit in the same currency.
+
 **Every button of the fee sheet saves what was typed first,** also the two that lead to another visit. The sheet is one
 form, so somebody who changes the units and then links a diagnosis would otherwise lose the units. The day and the list of
 visits stand above it and belong to the same form. The line that is being removed is the exception. A code that was

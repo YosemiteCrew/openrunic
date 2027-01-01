@@ -239,6 +239,61 @@ async fn only_whoever_still_owes_something_is_an_account_that_is_overdue() {
 }
 
 /// The API keeps a statement in its list when it is paid, and its age goes on growing.
+/// The sum goes by age, and somebody who calls a patient has to know what there is to collect.
+#[tokio::test]
+async fn a_credit_on_a_newer_statement_is_said_beside_what_is_old() {
+    // Whose balance it is, in which currency, how old it is, and how much. Less than nothing is a credit.
+    type Balance = (u128, &'static str, &'static str, i64);
+    let old = (1, "USD", "90+", 5_000);
+    let credit = (1, "USD", "1-30", -1_250);
+    let on_one = "50.00 US dollars is over 90 days old, on 1 account.";
+    let cases: [(&[Balance], &str, Option<&str>); 6] = [
+        (&[old], on_one, None),
+        (&[old, credit], on_one, Some("37.50 US dollars")),
+        // They owe more than the old balance all the same.
+        (&[old, credit, (1, "USD", "31-60", 2_000)], on_one, None),
+        // Nobody pays for somebody else, or in another currency.
+        (&[old, (2, "USD", "1-30", -1_250)], on_one, None),
+        (&[old, (1, "EUR", "1-30", -1_250)], on_one, None),
+        (
+            &[
+                old,
+                credit,
+                (1, "EUR", "90+", 3_000),
+                (2, "USD", "90+", 1_000),
+                // Another program wrote it, and it is the same money.
+                (2, "usd", "1-30", -200),
+                // Nothing newer is among what is left of the old ones.
+                (3, "USD", "90+", 500),
+                (3, "USD", "1-30", 700),
+            ],
+            "30.00 euros 65.00 US dollars is over 90 days old across 3 accounts.",
+            Some("30.00 euros 50.50 US dollars"),
+        ),
+    ];
+    for (balances, old, to_collect) in cases {
+        let (api, mut visitor) = stand_in().await;
+        api.answers("GET", CLAIMS, &nothing());
+        api.answers("GET", REMITTANCES, &nothing());
+        let entries = balances.iter().map(|(whose, currency, bucket, balance)| {
+            let action = if *balance > 0 { "notice" } else { "settled" };
+            let mut entry = entry(*balance, bucket, action);
+            entry["patientId"] = json!(Uuid::from_u128(*whose));
+            entry["currency"] = json!(currency);
+            entry
+        });
+        let worklist = openrunic_api_payments::path::WORKLIST;
+        let entries: Vec<_> = entries.collect();
+        api.answers("GET", worklist, &list(&entries));
+        visitor.open(BILLING).await;
+        visitor.sees(old);
+        match to_collect {
+            Some(amounts) => visitor.sees(&format!("{amounts} of that is left to collect.")),
+            None => visitor.does_not_see("left to collect"),
+        }
+    }
+}
+
 #[tokio::test]
 async fn what_is_paid_is_not_owed_however_old_it_is() {
     let (api, mut visitor) = stand_in().await;

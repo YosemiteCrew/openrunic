@@ -5,11 +5,14 @@ other agent runtimes; keep the two files in sync when editing either.
 
 ## What this repo is
 
-openrunic: open-source operating system for human health (AGPL-3.0-only). First product is a
-lightweight EMR. What we write is Rust in one Cargo workspace: the API, both apps, the program in the
-browser, the commands for operators, and the checks that CI runs. ADR-0009 lists what is not, and why. Tests
-are `cargo test`, lint is Clippy, and formatting is rustfmt for Rust and `cargo xtask format` for Markdown,
-YAML, JSON and CSS.
+openrunic: open-source operating system for human health (AGPL-3.0-only). It has four pillars: practices and
+hospitals (the staff app), patients (the portal), developers (the API and its open standards), and pharma (a
+workspace of its own, which is planned and not built). Name all four when you say what openrunic is: it is more
+than software for a practice.
+
+What we write is Rust in one Cargo workspace: the API, both apps, the program in the browser, the commands for
+operators, and the checks that CI runs. ADR-0009 lists what is not, and why. Tests are `cargo test`, lint is
+Clippy, and formatting is rustfmt for Rust and `cargo xtask format` for Markdown, YAML, JSON and CSS.
 
 ## Layout
 

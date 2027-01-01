@@ -10,7 +10,7 @@
 <h1 align="center">Open-Source Operating System for Human Health</h1>
 
 <p align="center">
-  <b>A free, self-hostable agent first electronic medical record</b><br />
+  <b>A free, self-hostable, agent-first electronic medical record</b><br />
   and the open platform that grows around it.
 </p>
 
@@ -43,7 +43,211 @@
 
 </div>
 
-<br>
+<p align="center">
+  <a href="#what-you-can-do-with-it">What it does</a> ·
+  <a href="#try-it-on-your-computer">Try it</a> ·
+  <a href="#project-status">Project status</a> ·
+  <a href="#get-help-and-take-part">Get help</a> ·
+  <a href="#for-developers">For developers</a>
+</p>
+
+## What is openrunic?
+
+openrunic is free software for running a medical practice. It books appointments, keeps patient records, follows
+tests and their results, and looks after the billing. Patients get a portal of their own.
+
+You install it on a computer you control, so your records stay with you. The code is open: anybody can read it,
+use it and make it better.
+
+It is made by [Yosemite Crew](https://github.com/YosemiteCrew), the team behind the open-source operating system
+for animal health.
+
+> [!IMPORTANT]
+> openrunic is not ready for real patients yet. Try it with the invented practice that comes with it, and keep
+> real patient data out. [Project status](#project-status) says what is still missing.
+
+## What you can do with it
+
+### In a hospital or a practice
+
+| Your job         | What openrunic helps you with                                                                              |
+| ---------------- | ---------------------------------------------------------------------------------------------------------- |
+| Front desk       | Registering patients, finding and booking a free time, checking people in, seeing who is waiting and where |
+| Doctor or nurse  | Reading and updating the chart, writing and signing notes, ordering tests, signing the results             |
+| Billing          | Following every claim, payment and statement, and seeing what is still owed                                |
+| Practice manager | Looking after colleagues, sites, forms and reports, and seeing who opened which record                     |
+
+When you add a medicine, openrunic compares it with the patient's allergies and with the medicines already on
+their list. It advises, and you decide.
+
+### For patients
+
+The patient portal shows people their own record: conditions, medicines, allergies, vaccinations, appointments and
+statements. They can answer a message from the practice, and fill in its forms at home.
+
+### For developers and other systems
+
+openrunic speaks the open standards that other health software already knows: an API in
+[FHIR R4](https://hl7.org/fhir/R4/), sign-in for SMART on FHIR apps, bulk export, and CDS Hooks for clinical advice.
+[For developers](#for-developers) has the rest.
+
+### For pharma, planned
+
+A workspace for the teams who develop, test, make and supply medicines is planned.
+[#675](https://github.com/YosemiteCrew/openrunic/issues/675) says what it will do, and in which order.
+
+### Good to know
+
+- **Everything on one page.** The [feature map](docs/feature-map.md) draws every feature that is there and every one
+  that is planned, and shows whom it is for.
+- **Languages.** You can use both apps in English or Spanish. The clinical screens are in English only, because a
+  wrong medical word can do harm, and a few others still wait for a translation.
+- **Assistant.** There is one, and it is off until you switch it on. It looks things up and prepares work, and a
+  person decides what happens.
+- **Not on a page yet.** Some things work only through the API so far, such as starting a visit or moving an
+  appointment. The [capability map](docs/emr-capabilities.md) says which.
+
+## Try it on your computer
+
+You need [Docker](https://docs.docker.com/get-docker/), 4 GB of memory and 20 GB of free disk. Everything
+else comes along, so there is no database to install. The commands are for a terminal on Linux or a Mac.
+
+**1. Get the code, and make your settings file from the example.**
+
+```bash
+git clone https://github.com/YosemiteCrew/openrunic.git
+cd openrunic
+cp .env.example .env
+chmod 600 .env
+```
+
+**2. Open `.env` in a text editor and change four lines.**
+
+- `POSTGRES_PASSWORD`, `OPENRUNIC_DB_APP_PASSWORD` and `SESSION_COOKIE_SECRET` say `generate-me`. Put a secret of its
+  own in each of them. This command makes a new one every time you run it:
+
+  ```bash
+  openssl rand -hex 32
+  ```
+
+- Write `true` after `OPENRUNIC_DEMO_MODE=`, so that you can sign in as somebody of the invented practice.
+
+**3. Start it.** The first time takes about a quarter of an hour, because everything is built from the source. After
+that it takes half a minute.
+
+```bash
+docker compose up --build
+```
+
+**4. Look around.** When you read `openrunic-api listening on port 4000`, open http://localhost:3000/sign-in and pick
+one of the six people. You are now in a practice with twenty invented patients, in the middle of a working day. Change
+what you like.
+
+Anybody who can open this page can sign in as anybody, so keep it on your own computer. To stop it, press Ctrl and C.
+To start again from the beginning, delete what you have changed with `docker compose down --volumes`. This is the staff
+app. The patient portal is a program of its own for now, and [its README](crates/portal/README.md) says how to start it.
+
+**Would you like to keep it running?** The [self-hosting guide](docs/self-hosting.md) is for whoever looks after the
+computers at a clinic, and not for programmers. It has an installation with one command, your own sign-in, backups and
+upgrades. If you want to show openrunic to others, read [how to run a demonstration](docs/demo.md).
+
+## Project status
+
+**0.6.0 is the newest release.** Of the 53 capabilities on our list, 44 are done and have tests behind them. The
+[capability map](docs/emr-capabilities.md) goes through all of them and says how far each one goes.
+
+The other nine wait for something:
+
+| Not there yet                                                                                                      | What it waits for                                                         |
+| ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
+| Video visits                                                                                                       | A connection to a video service, and a page that starts the visit         |
+| Drug interactions, dose checks, formulary and benefit checks, CPT and ICD-10 codes                                 | Content that needs a licence, and so cannot be part of an open repository |
+| Sending prescriptions to a pharmacy, prescribing controlled substances, Direct secure messaging, ONC certification | Approval by a body outside of this project                                |
+
+Three things to know before you rely on it:
+
+- **Keep real patients out.** Do not run it in production, and do not put real patient data into it.
+- **You have to set up the sign-in.** openrunic signs people in with the identity provider of your practice, over
+  OpenID Connect, and keeps no passwords. Until you have set that up, the API accepts a few demo tokens that everybody
+  can read in this repository, and says so whenever it starts. That is fine on your own computer and nowhere else.
+- **It still changes.** APIs, the database and the crates can change with every release, without notice.
+
+## Get help and take part
+
+- **You have a question or an idea?** Start a [discussion](https://github.com/YosemiteCrew/openrunic/discussions).
+- **Something does not work?** Open an [issue](https://github.com/YosemiteCrew/openrunic/issues/new/choose). The form
+  asks what we need to know.
+- **You found a security problem?** Please do not open an issue. [SECURITY.md](SECURITY.md) says how to tell us in
+  private.
+- **You would like to help?** [CONTRIBUTING.md](CONTRIBUTING.md) goes through it step by step, and the
+  [Code of Conduct](CODE_OF_CONDUCT.md) says how we treat each other.
+
+Three rules for every change:
+
+- It goes to the `dev` branch.
+- The title of the pull request says what kind of change it is and where, as in `feat(api): ...`.
+- It never contains real patient data. That goes for issues, code, tests, screenshots and logs as well.
+
+## For developers
+
+openrunic is written in Rust, from the database to the program in the browser.
+
+### Run the tests
+
+You need [rustup](https://rustup.rs), a C compiler, and Docker for the database. rustup installs the right version of
+Rust by itself. The C compiler comes with `build-essential` on Debian and Ubuntu, and with `xcode-select --install` on
+a Mac.
+
+```bash
+# A database for the tests. It forgets everything when it stops.
+export PGPASSWORD="$(openssl rand -hex 16)"
+docker run --rm --detach --name openrunic-tests --publish 127.0.0.1:5432:5432 \
+  --env POSTGRES_PASSWORD="$PGPASSWORD" postgres:17-alpine
+export DATABASE_URL="postgresql://postgres:$PGPASSWORD@127.0.0.1:5432/postgres"
+
+cargo test -p openrunic-api-patients   # the tests of one crate
+cargo xtask verify                     # every check that needs no scanner, browser or internet
+cargo xtask                            # a list of the other checks and chores
+```
+
+Some tests start other programs, such as `openssl` and `jq`, and
+[docs/quality-gates.md](docs/quality-gates.md#on-your-own-computer) lists them.
+[CONTRIBUTING.md](CONTRIBUTING.md#run-it-from-the-sources) says how to start the API and both apps from the sources.
+
+### Tech stack
+
+| Part            | What we use                                                                                 |
+| --------------- | ------------------------------------------------------------------------------------------- |
+| Language        | Rust, in one Cargo workspace. [ADR-0009](docs/adr/0009-rust.md) says what is not, and why   |
+| Web apps        | axum and maud. The server draws every page of the staff app and the patient portal          |
+| In the browser  | A small WebAssembly program for what a page cannot do itself. Generated JavaScript loads it |
+| API             | axum, with FHIR R4 for everybody outside                                                    |
+| Database        | PostgreSQL, where row-level security keeps practices apart                                  |
+| Standards       | Our own code for FHIR R4, C-CDA, HL7 v2, X12 and CDS Hooks                                  |
+| Design system   | `crates/ui`, with a [gallery](https://yosemitecrew.github.io/openrunic/) of every component |
+| Tests           | `cargo test`, and both apps used in a real browser                                          |
+| Lint and format | Clippy and rustfmt, and `cargo xtask` for stylesheets, documents and everything else        |
+
+### Where to find things
+
+```text
+openrunic/
+├── crates/        # Everything that runs. Each crate has a README
+├── docs/          # Guides, maps of the features, decisions, and the checks
+├── ops/           # What the database container runs when it is made
+└── .github/       # The pipelines
+```
+
+| In `crates/`          | Where                                                                                                                                |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| The programs          | `api`, `web` (staff app and public pages), `portal` (patients), `client` (in the browser), `ops` (install, backup, restore, upgrade) |
+| Their areas           | `api-...`, `web-...` and `portal-...`, one crate each. What they share is in `api-core` and `app-core`                               |
+| The foundations       | `schema` (what a value has to look like), `database` (tables and migrations), `ui` (design system), `i18n` (texts and languages)     |
+| The standards         | `fhir`, `ccda`, `hl7v2`, `x12`, `cds-hooks`, and `terminology`, to which you bring your own code systems                             |
+| Clinical work         | `clinical-safety` (allergies, double therapy), `growth` (percentiles), `forms-engine`, `inventory`, `quality` and `mips` (measures)  |
+| Money and partners    | `pricing` (fees and discounts), `collections` (unpaid balances), `adapters` (prescriptions, payments, video, clearinghouses)         |
+| The assistant         | `agent` (how it works and what stops it), `agent-tools` (what it may use), `assistant-panel` (the conversation)                      |
+| The development tools | `xtask` (checks and chores), `ci` (what the workflows do besides), `browser-tests`                                                   |
 
 ## Project activity
 
@@ -61,20 +265,16 @@
 
 </div>
 
-GitHub keeps only the last 14 days of traffic and discards the rest, so its own graphs cannot answer
-"how many clones since launch". A scheduled job snapshots that window daily and folds it into a
-running total on the `traffic-data` branch, keeping one record per date so an overlapping window
-cannot double-count. Those totals are deliberately not badged here: the history begins at the first
-snapshot the job managed to record rather than at the first commit, and a badge on this page would
-be read as a count since launch. [`docs/traffic.md`](docs/traffic.md) explains how the history is
-collected and how to read it.
-
-<br>
+GitHub forgets its traffic figures after 14 days. A daily job keeps them on the `traffic-data` branch, and
+[docs/traffic.md](docs/traffic.md) explains how to read them.
 
 ## Code quality
 
-The analysis is kept in three projects: Web and Portal are the crates of the two apps, and API is everything
-else.
+CodeQL, Gitleaks, a review of the dependencies and a scan of everything that goes into a build look at each pull request.
+SonarQube Cloud does too, but not at those from forks and from Dependabot, because they have no access to it. A change is
+merged when nothing is left to fix, and not before.
+
+The figures below are live. **Web** is the staff app, **Portal** is the patient portal, and **API** is everything else.
 
 <div align="center">
 
@@ -97,198 +297,7 @@ else.
 | Lines of code     | [![Lines of code](https://sonarcloud.io/api/project_badges/measure?project=yosemitecrew_openrunic_Web&metric=ncloc)](https://sonarcloud.io/component_measures?id=yosemitecrew_openrunic_Web&metric=ncloc)                                     | [![Lines of code](https://sonarcloud.io/api/project_badges/measure?project=yosemitecrew_openrunic_Api&metric=ncloc)](https://sonarcloud.io/component_measures?id=yosemitecrew_openrunic_Api&metric=ncloc)                                     | [![Lines of code](https://sonarcloud.io/api/project_badges/measure?project=yosemitecrew_openrunic_Portal&metric=ncloc)](https://sonarcloud.io/component_measures?id=yosemitecrew_openrunic_Portal&metric=ncloc)                                     |
 | Security hotspots | [reviewed](https://sonarcloud.io/project/security_hotspots?id=yosemitecrew_openrunic_Web)                                                                                                                                                     | [reviewed](https://sonarcloud.io/project/security_hotspots?id=yosemitecrew_openrunic_Api)                                                                                                                                                     | [reviewed](https://sonarcloud.io/project/security_hotspots?id=yosemitecrew_openrunic_Portal)                                                                                                                                                        |
 
-Security hotspots are the one row without a badge, and that is a limit of SonarCloud rather than an
-omission: its badge endpoint answers HTTP 400 for both `security_hotspots` and
-`security_hotspots_reviewed`, so any badge claiming to show them renders as a broken image. The
-linked pages carry the real figure.
-
-Every pull request is analysed by CodeQL, Gitleaks, dependency review and an SBOM supply-chain scan, and
-by SonarQube Cloud unless it comes from a fork or from Dependabot, which get no access to it. Nothing
-merges on a green tick alone: the bar is a clean board.
-
-openrunic is a modern, open platform for healthcare software. It is built by
-[Yosemite Crew](https://github.com/YosemiteCrew), the team behind the open-source operating system
-for animal health, and applies the same philosophy to human healthcare: open standards, a fast and
-pleasant developer experience, and software that clinics of any size can run themselves.
-
-The project is organized around three pillars, mirroring Yosemite Crew:
-
-- **Hospitals** - practice management, scheduling, encounters, and clinical workflows for care
-  teams.
-- **Patients** - patient-facing access to appointments, records, and communication.
-- **Developers** - a clean FHIR R4 API surface and typed crates so others can build on top.
-
-A fourth is planned: **Pharma**, a workspace of its own for the teams who develop, test, make and supply
-medicines. [#675](https://github.com/YosemiteCrew/openrunic/issues/675) says what it will do, and in which order.
-
-[`docs/feature-map.md`](docs/feature-map.md) draws every feature that is there and every one that is
-planned, and shows which of the pillars each is for.
-
-## What we're building first
-
-A modern, fast, lightweight EMR:
-
-- Patient demographics and registration
-- Scheduling and appointment management
-- Clinical encounters and documentation
-- A FHIR R4 API at the service boundary, so integrations speak an open standard from day one
-- Audit logging as a first-class feature, not an afterthought
-
-## Project status
-
-**0.6.0.** Substantial EMR functionality has shipped and has tests behind it.
-[`docs/emr-capabilities.md`](docs/emr-capabilities.md) is the capability map: it records 44 of 53
-capabilities as Done. Read it before assuming this project is either further along or further behind
-than it is. Some of the 44 have no page yet and can only be used through the API, and their rows say so.
-
-The nine that are not Done are worth reading as a group, because only one of them is waiting on
-engineering: a video visit needs an adapter for a video service, and a page that starts it. Four need
-licensed content that cannot be committed to an AGPL repository: drug-drug interactions, dose range
-and renal dosing, formulary and benefit check, and the CPT and ICD-10 code sets. Four need an external
-body: Direct secure messaging needs an accredited health information service provider, transmission to
-pharmacy needs certification with a national prescription routing network, controlled substances need
-DEA identity proofing, and ONC certification needs a testing body rather than a sprint. For the licensed
-content and for the pharmacies, the place it plugs into is in the code.
-
-Two things follow from a version that still starts with a zero, and they matter more than the
-feature list:
-
-> **Authentication is OIDC, and it is off until you configure it.** Point `OIDC_ISSUER`,
-> `OIDC_AUDIENCE` and `OIDC_JWKS_URI` at your provider and the API verifies every bearer token
-> against its published keys; add `OIDC_CLIENT_ID` and `OIDC_REDIRECT_URI` and the staff
-> application signs people in with the authorization code flow and PKCE. openrunic issues no
-> credentials of its own and stores no passwords.
->
-> For whoever configures none of that, `docker-compose.yml` sets `OPENRUNIC_AUTH_MODE=demo-tokens`. It
-> maps a short list of tokens published in this repository onto demo users, and the API prints a banner
-> saying so on every boot. That path is for a laptop, not for a network anyone else can reach. With
-> neither of the two, the API starts in development only.
->
-> **APIs, schemas, and crate boundaries will change without notice. Do not run this in
-> production, and do not put real patient data into it.**
-
-[`docs/self-hosting.md`](docs/self-hosting.md) covers what openrunic is ready for today: an
-evaluation on a machine you control, on a network nobody else is on.
-
-[`docs/demo.md`](docs/demo.md) covers the other way to look at it: a public demonstration, which is the
-same installation with one setting. Every record in it is invented, everybody who visits can sign in as
-somebody of the demo practice, and what they change is kept for everybody to see until its database is
-emptied.
-
-## Tech stack
-
-| Layer           | Choice                                                                                       |
-| --------------- | -------------------------------------------------------------------------------------------- |
-| Language        | Rust, in one Cargo workspace. [ADR-0009](docs/adr/0009-rust.md) says what is not, and why    |
-| Web apps        | axum and maud: the staff EMR and the patient portal, with every page drawn on the server     |
-| In the browser  | A small WebAssembly program for what a page cannot do itself. Generated JavaScript loads it. |
-| API             | axum, serving FHIR R4 at the API boundary                                                    |
-| Database        | PostgreSQL, the relational source of truth, with row-level security                          |
-| Interop         | Codecs of our own for FHIR R4, C-CDA, HL7 v2 and X12, and CDS Hooks                          |
-| Components      | `crates/ui`, the design system, with a gallery that shows every component                    |
-| Tests           | `cargo test`, and both apps used in a real browser                                           |
-| Lint and format | Clippy and rustfmt, and `cargo xtask` for stylesheets, documents and everything else         |
-
-## Repository layout
-
-```text
-openrunic/
-├── crates/        # Everything that runs, grouped below. Each crate has a README
-├── docs/          # ADRs, the feature and capability maps, self-hosting, the demo, and the gates
-├── ops/           # What the database container runs when it is made
-└── .github/       # The pipelines
-```
-
-**Programs** - `api` (the FHIR R4 API boundary, and what both apps ask), `web` (the staff EMR and the
-public pages), `portal` (the patient portal), `client` (the part of both that runs in the browser),
-`ops` (install, backup, restore, upgrade).
-
-**Areas** - an area of the API is a crate that begins with `api-`, an area of the staff app begins with
-`web-`, and one of the portal with `portal-`. What all of them share is in `api-core` and in `app-core`.
-
-**Foundations** - `schema` (what a value has to look like), `database` (every table, the migrations and
-row-level security), `ui` (design tokens, components and their gallery), `i18n` (the texts of both apps,
-and their languages).
-
-**Interoperability** - `fhir` (the records as R4 resources, and a patient read from one), `ccda`
-(C-CDA R2.1 generate and import), `hl7v2` (ADT, ORU, ORM, VXU and acknowledgements), `x12`
-(270/271, 837P, 835, 277, 999, 278), `cds-hooks` (CDS Hooks 2.0 discovery, validation and cards),
-`terminology` (bring your own; nothing licence-restricted is committed).
-
-**Clinical and revenue** - `clinical-safety` (allergy and duplicate-therapy screening at
-prescribing), `growth` (CDC LMS percentiles), `forms-engine` (form definitions, validation and
-answers), `inventory` (stock, lots and dispensing), `quality` and `mips` (clinical quality measures
-and their scores), `pricing` (fee schedules and sliding-scale discounts), `collections` (unpaid
-balances), `adapters` (partner seams for eRx, payments, video and clearinghouses).
-
-**Assistant** - `agent` (the loop, approval gating, tenant scoping and budget caps; ADR-0005),
-`agent-tools` (the tool catalogue and the compartment rules the loop may reach), `assistant-panel`
-(the conversation, the same in both apps).
-
-**Development** - `xtask` (the checks and chores of this repository), `ci` (what the workflows do besides
-that), `browser-tests` (both apps and the gallery, used as a person does).
-
-## Getting started
-
-Prerequisites: [rustup](https://rustup.rs), a C compiler, and Docker, which runs PostgreSQL. rustup reads
-`rust-toolchain.toml` and installs the right Rust the first time cargo runs. Rust links every program with
-the C compiler, which `build-essential` brings on Debian and Ubuntu and `xcode-select --install` on a Mac.
-
-```bash
-export PGPASSWORD="$(openssl rand -hex 16)"
-docker run --rm --detach --name openrunic-tests --publish 127.0.0.1:5432:5432 \
-  --env POSTGRES_PASSWORD="$PGPASSWORD" postgres:17-alpine
-export DATABASE_URL="postgresql://postgres:$PGPASSWORD@127.0.0.1:5432/postgres"
-
-cargo test -p openrunic-api-patients   # the tests of one crate
-cargo xtask verify                     # every gate that needs no scanner, browser or internet
-cargo xtask                            # lists the other checks and chores
-```
-
-Some of the tests start other programs, such as `openssl` and `jq`.
-[docs/quality-gates.md](docs/quality-gates.md#on-your-own-computer) has the list.
-
-[CONTRIBUTING.md](CONTRIBUTING.md#run-it-from-the-sources) says how to start the API and both apps from
-the sources, on a database with the demo practice in it.
-
-### Or run the whole thing in Docker
-
-To see openrunic running rather than to work on it, Docker is the shorter path: it needs no Rust and no
-PostgreSQL on the host.
-
-```bash
-cp .env.example .env
-chmod 600 .env
-# Replace every `generate-me` in .env with a fresh value:
-openssl rand -hex 32
-docker compose up --build
-```
-
-That brings up Postgres, the API and the staff app, applies every migration, and adds a demo practice.
-The public pages are open to everybody. To sign in as somebody of the demo practice, set
-`OPENRUNIC_DEMO_MODE=true` in `.env` first. Without that and without an identity provider, nobody can.
-
-Three keys in `.env.example` say `generate-me`: `POSTGRES_PASSWORD`, `OPENRUNIC_DB_APP_PASSWORD` and
-`SESSION_COOKIE_SECRET`. Replace all three. The staff app does not start with the last one as it is, but
-the database would, and everybody reading this repository knows that word. On a machine that has Rust and
-a C compiler, `cargo ops setup` does the same job and makes them for you.
-
-[`docs/self-hosting.md`](docs/self-hosting.md) is the full guide, written for whoever looks after
-the computers at a clinic rather than for a developer: what to run, how to back it up and restore
-it, how to upgrade, and what has to be true before it can hold a real record.
-
-## Contributing
-
-We welcome contributions. Please read [CONTRIBUTING.md](CONTRIBUTING.md) for the development
-workflow, commit conventions, and quality gates, and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for
-community expectations. Security issues should follow [SECURITY.md](SECURITY.md), not the public
-issue tracker.
-
-Key rules worth knowing up front:
-
-- All pull requests target the `dev` branch.
-- PR titles must follow Conventional Commits with a required scope, e.g. `feat(api): ...`.
-- Never include real patient data anywhere: issues, code, tests, fixtures, screenshots, or logs.
+Security hotspots have no badge, because SonarQube Cloud does not make one. The links lead to the real figures.
 
 ## Compliance disclaimer
 

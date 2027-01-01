@@ -105,8 +105,8 @@ pub async fn statement(demo: &Demo, patient: Uuid, status: &str, cents: i32) -> 
     add(demo, patient, row).await
 }
 
-/// A visit of yesterday with one charge of so many cents, entered an hour ago.
-pub async fn charged(demo: &Demo, patient: Uuid, cents: i32) -> ChargeItem {
+/// A visit of so many days ago with one charge of so many cents, entered an hour ago.
+pub async fn charged(demo: &Demo, patient: Uuid, days_ago: i64, cents: i32) -> ChargeItem {
     let facility = demo.id_of::<Facility>("code", "SPR").await.unwrap();
     let provider = demo.id_of::<User>("email", "a.okafor@demo.invalid");
     let provider = provider.await.unwrap();
@@ -115,7 +115,7 @@ pub async fn charged(demo: &Demo, patient: Uuid, cents: i32) -> ChargeItem {
         "providerId": provider,
         "class": "AMBULATORY",
         "status": "COMPLETED",
-        "startedAt": moment(SignedDuration::from_hours(-24)),
+        "startedAt": moment(SignedDuration::from_hours(-24 * days_ago)),
         "createdAt": moment(SignedDuration::from_hours(-1)),
     });
     let visit: Encounter = add(demo, patient, visit).await;

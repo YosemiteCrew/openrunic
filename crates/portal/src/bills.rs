@@ -98,7 +98,13 @@ fn short(t: Language, statement: &StatementAnswer) -> Html {
             ]))
             @if let Some(also) = &statement.also_on_later {
                 @let amount = words::amount_in_words(t, also);
-                p class="or-body" { (say!(t, "portal.bills.statement.alsoOnLater", amount = amount)) }
+                p class="or-body" {
+                    @if also.amount_minor < 0 {
+                        (say!(t, "portal.bills.statement.creditOnLater", amount = amount))
+                    } @else {
+                        (say!(t, "portal.bills.statement.alsoOnLater", amount = amount))
+                    }
+                }
             }
             @if details(statement).is_some() {
                 div class="portal-actions" {

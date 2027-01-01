@@ -57,7 +57,8 @@ An app uses the types and the addresses, and nothing else: what the server answe
   still says what was on it.
 - **A statement says what is left to pay on it by now.** The practice can record a payment without bringing the
   balance of a statement up to date, and the patient has paid it all the same. When a later statement asks for the same
-  visit, `alsoOnLater` says how much of the amount that is, and the first page counts it once.
+  visit, `alsoOnLater` says how much of the amount that is, and the first page counts it once. That can be a credit, also
+  on a statement that comes to nothing because of it.
 - **A reply holds its conversation.** Nobody can close it between the question whether it is open and the
   answer. Of two replies that arrive together, the later one says when somebody wrote last, whichever is
   written down first.

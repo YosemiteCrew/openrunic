@@ -31,7 +31,8 @@ pub struct StatementAnswer {
     pub total: Option<Money>,
     /// What is left to pay by now, or what it came to when it was paid. Below zero, the practice owes it to the patient.
     pub balance: Money,
-    /// How much of that is left on a later statement as well, when it is. The patient pays it once.
+    /// How much of that is left on a later statement as well, when it is. The patient pays it once. Below zero, it is a
+    /// credit, and the balance can come to nothing with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub also_on_later: Option<Money>,
     /// What it is for. Nothing is shown of that yet.
@@ -113,7 +114,8 @@ pub(crate) async fn theirs(caller: &mut Caller) -> Result<Vec<StatementAnswer>, 
 /// What a patient owes altogether, or none when that cannot be said in one number: when nothing was sent,
 /// and when there are several currencies, because nobody here knows what one of them is worth in another.
 ///
-/// A statement that was paid keeps the amount that was on it, so it does not count. What is on two of them counts once.
+/// A statement that was paid keeps the amount that was on it, so it does not count. What is on two of them counts once, also
+/// when it is a credit and the rest of one of them is as much, so that it comes to nothing.
 pub(crate) fn outstanding(statements: &[StatementAnswer]) -> Option<Money> {
     let (first, others) = statements.split_first()?;
     let currency = &first.balance.currency;
@@ -122,10 +124,11 @@ pub(crate) fn outstanding(statements: &[StatementAnswer]) -> Option<Money> {
     if !others.iter().all(is_same) {
         return None;
     }
-    let owed = statements.iter().filter(|one| one.status != Owed::Paid);
-    let adds = owed.map(|one| {
+    let adds = statements.iter().map(|one| {
+        let is_paid = one.status == Owed::Paid;
+        let left = if is_paid { 0 } else { one.balance.amount_minor };
         let also = one.also_on_later.as_ref();
-        one.balance.amount_minor - also.map_or(0, |also| also.amount_minor)
+        left - also.map_or(0, |also| also.amount_minor)
     });
     Some(Money {
         amount_minor: adds.sum(),

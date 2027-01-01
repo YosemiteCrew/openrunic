@@ -55,17 +55,30 @@ async fn what_a_later_statement_asks_for_as_well_is_said_to_count_once() {
             also_on_later: Some(money(3_300, "USD")),
             ..statement(2, Owed::Due, 4_500)
         },
+        // What they have paid too much for one visit is as much as they owe for another.
+        StatementAnswer {
+            also_on_later: Some(money(-1_000, "USD")),
+            ..statement(3, Owed::Paid, 0)
+        },
     ])
     .await;
-    let note = "of this is on a later bill as well. It counts once.";
+    let note = "is on a later bill as well. It counts once.";
     let card = |reference: &str| {
         let name = format!("{reference}, Issued August 1, 2026");
         visitor.find(Role::Region.named(&name)).text()
     };
-    let (later, before) = (card("Statement ST-1"), card("Statement ST-2"));
+    let later = card("Statement ST-1");
     assert!(!later.contains(note), "{later}");
-    let says = format!("Still to pay $45.00 USD $33.00 USD {note}");
-    assert!(before.contains(&says), "{before}");
+    for (reference, says) in [
+        ("Statement ST-2", "Still to pay $45.00 USD $33.00 USD"),
+        (
+            "Statement ST-3",
+            "Still to pay $0.00 USD A credit of $10.00 USD",
+        ),
+    ] {
+        let before = card(reference);
+        assert!(before.contains(&format!("{says} {note}")), "{before}");
+    }
 }
 
 #[tokio::test]

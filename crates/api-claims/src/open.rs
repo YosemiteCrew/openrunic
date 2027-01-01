@@ -1,141 +1,157 @@
 //! What is still open on a claim.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    iter::successors,
+};
 
 use openrunic_api_core::{Caller, Problem};
 use openrunic_database::{
-    Filter, Order,
+    Filter,
     tables::financial::{Claim, ClaimLine, ClaimStatus},
 };
 use uuid::Uuid;
 
-/// A claim, and the charges it asks for.
-struct Asked {
-    claim: Claim,
-    charges: BTreeSet<Uuid>,
-}
-
-/// All the claims about the visits of those that can come after another. What is open on one of these depends on the others.
-pub(crate) struct Others(BTreeMap<Uuid, Vec<Asked>>);
+/// What the payer of each claim is asked for. That depends on the other claims about the same visit.
+///
+/// A claim that is not in here asks for nothing any more: it is void, or another one has its place.
+pub(crate) struct Others(BTreeMap<Uuid, i64>);
 
 impl Others {
+    /// What the claims about the same visits say about these.
     pub(crate) async fn of(caller: &mut Caller, claims: &[Claim]) -> Result<Self, Problem> {
-        // A corrected claim to a second payer may say what it replaces, and not that it goes to the second one.
-        let after = |claim: &&Claim| claim.secondary_of_id.or(claim.prior_claim_id).is_some();
-        let visits: BTreeSet<Uuid> = claims
-            .iter()
-            .filter(after)
-            .map(|claim| claim.encounter_id)
-            .collect();
-        let mut others = BTreeMap::new();
+        let waiting = || claims.iter().filter(|claim| !is_over(claim));
+        let visits: BTreeSet<Uuid> = waiting().map(|claim| claim.encounter_id).collect();
         if visits.is_empty() {
-            return Ok(Self(others));
+            return Ok(Self(BTreeMap::new()));
         }
-        let about = Filter::default().is_one_of("encounterId", visits);
+        // The visits alone would be enough, but the index is by patient.
+        let patients: BTreeSet<Uuid> = waiting().map(|claim| claim.patient_id).collect();
+        let about = Filter::default()
+            .is_one_of("patientId", patients)
+            .is_one_of("encounterId", visits);
         let caller = &mut caller.unseen();
-        let claims: Vec<Claim> = caller.all(&about, &[Order::Rising("id")]).await?;
+        let claims: Vec<Claim> = caller.all(&about, &[]).await?;
         let lines: Vec<ClaimLine> = caller.parts(&claims, &[]).await?;
-        let mut charges: BTreeMap<Uuid, BTreeSet<Uuid>> = BTreeMap::new();
-        for line in lines {
-            let on_claim = charges.entry(line.claim_id).or_default();
-            on_claim.insert(line.charge_item_id);
-        }
-        for claim in claims {
-            let charges = charges.remove(&claim.id).unwrap_or_default();
-            let visit: &mut Vec<_> = others.entry(claim.encounter_id).or_default();
-            visit.push(Asked { claim, charges });
-        }
-        Ok(Self(others))
+        Ok(Self(asked(&claims, &lines)))
     }
 
     /// How much the payer of this claim has still to pay or to decide about.
     pub(crate) fn open(&self, claim: &Claim) -> i64 {
-        let paid = i64::from(claim.total_paid_cents);
-        let adjusted = i64::from(claim.total_adjusted_cents);
-        let for_patient = i64::from(claim.patient_responsibility_cents);
-        let settled = match claim.status {
-            ClaimStatus::Paid | ClaimStatus::Rebilled | ClaimStatus::Void => return 0,
-            // The payer has taken off what it does not want to pay. That settles nothing while the claim stands.
-            ClaimStatus::Denied => paid + for_patient,
-            _ => paid + adjusted + for_patient,
-        };
-        let visit = self.0.get(&claim.encounter_id);
-        rest(claim, settled, visit.map_or(&[], Vec::as_slice))
+        let mut settled = vec![claim.total_paid_cents, claim.patient_responsibility_cents];
+        // What a payer takes off because it does not want to pay settles nothing while the claim stands.
+        if claim.status != ClaimStatus::Denied {
+            settled.push(claim.total_adjusted_cents);
+        }
+        let asked = self.0.get(&claim.id).filter(|_| !is_over(claim));
+        asked.map_or(0, |asked| rest(claim, *asked, &settled))
     }
 }
 
-/// What is left of a claim once this much of it is settled. One that comes after another asks for no more than that has left.
-fn rest(claim: &Claim, settled: i64, visit: &[Asked]) -> i64 {
-    let whole = i64::from(claim.total_charged_cents) - settled;
-    let Some(before) = before(claim, visit) else {
-        return whole;
+/// Whether nobody waits for the payer of this claim any more.
+const fn is_over(claim: &Claim) -> bool {
+    matches!(
+        claim.status,
+        ClaimStatus::Paid | ClaimStatus::Rebilled | ClaimStatus::Void
+    )
+}
+
+/// What each of these claims asks its payer for.
+///
+/// A charge that no claim before asks for is asked for in full. For the other charges there is what the last claim before has
+/// left. The claims after that one get it, each up to what it asks for of those charges, until nothing is left. A payer
+/// decides about a whole claim, so nobody can say which of its charges something is left of.
+///
+/// The charges say which claim comes before another, and not `secondaryOfId`. That can name a claim that is void by now, or
+/// one about another visit.
+fn asked(claims: &[Claim], lines: &[ClaimLine]) -> BTreeMap<Uuid, i64> {
+    let valid = || {
+        let claims = claims.iter();
+        claims.filter(|claim| claim.status != ClaimStatus::Void)
     };
-    let left = match before.status {
+    let replaced: BTreeSet<Uuid> = valid()
+        .filter_map(|claim| replaced_by(claim, claims))
+        .map(|claim| claim.id)
+        .collect();
+    let mut in_order: Vec<_> = valid()
+        .filter(|claim| !replaced.contains(&claim.id))
+        .map(|claim| (place(claim, claims), claim))
+        .collect();
+    in_order.sort_unstable_by_key(|(place, _)| *place);
+
+    let mut asked = BTreeMap::new();
+    // Which claim has asked for a charge last, and what each has left.
+    let mut last = BTreeMap::new();
+    let mut left = BTreeMap::new();
+    for ((is_second, ..), claim) in in_order {
+        let own = || {
+            let own = lines.iter().filter(|line| line.claim_id == claim.id);
+            own.map(|line| ((claim.encounter_id, line.charge_item_id), line))
+        };
+        let mut shared: BTreeMap<Uuid, i64> = BTreeMap::new();
+        for (charge, line) in own().filter(|_| is_second) {
+            if let Some(before) = last.get(&charge) {
+                *shared.entry(*before).or_default() += i64::from(line.charged_cents);
+            }
+        }
+        let alone = i64::from(claim.total_charged_cents) - shared.values().sum::<i64>();
+        let mut asks = alone.max(0);
+        for (before, most) in shared {
+            let left: &mut i64 = left.entry(before).or_default();
+            let gets = most.min(*left);
+            *left -= gets;
+            asks += gets;
+        }
+        asked.insert(claim.id, asks);
+        left.insert(claim.id, leaves(claim, asks));
+        last.extend(own().map(|(charge, _)| (charge, claim.id)));
+    }
+    asked
+}
+
+/// What the payer of this claim has left for the claims after it. Nobody knows that before it has decided.
+fn leaves(claim: &Claim, asked: i64) -> i64 {
+    match claim.status {
         ClaimStatus::Paid => {
-            let settled = [before.total_paid_cents, before.total_adjusted_cents];
-            rest(before, settled.into_iter().map(i64::from).sum(), visit)
+            let settled = [claim.total_paid_cents, claim.total_adjusted_cents];
+            rest(claim, asked, &settled).max(0)
         }
         // What the patient does not have to pay is still open there.
         ClaimStatus::Partial | ClaimStatus::Denied | ClaimStatus::Rebilled => {
-            before.patient_responsibility_cents.into()
+            claim.patient_responsibility_cents.into()
         }
         _ => 0,
-    };
+    }
+}
+
+/// What is left of what a payer is asked for, once this much of the claim is settled.
+fn rest(claim: &Claim, asked: i64, settled: &[i32]) -> i64 {
+    let settled: i64 = settled.iter().copied().map(i64::from).sum();
+    let whole = i64::from(claim.total_charged_cents) - settled;
     // A second payer can say once more what the first one has paid and taken off, and then it is settled here as well.
-    if whole <= left {
+    if whole <= asked {
         whole
     } else {
-        (left - settled).max(0)
+        (asked - settled).max(0)
     }
 }
 
-/// The claim that is asked for one of the same charges right before this one, when there is any.
-///
-/// The charges say which one it is, and not `secondaryOfId`. That can name a claim that is void by now, one about another
-/// visit, or one that is named twice, and then the same charge would be open on two claims.
-fn before<'a>(claim: &Claim, visit: &'a [Asked]) -> Option<&'a Claim> {
-    let own = visit.iter().find(|asked| asked.claim.id == claim.id)?;
-    let place = place(claim, visit);
-    let is_first = !place.0;
-    if is_first {
-        return None;
-    }
-    let same = visit
-        .iter()
-        .filter(|asked| !asked.charges.is_disjoint(&own.charges) && stands(&asked.claim, visit));
-    let places = same.map(|asked| (self::place(&asked.claim, visit), &asked.claim));
-    let earlier = places.filter(|(other, _)| *other < place);
-    earlier
-        .max_by_key(|(other, _)| *other)
-        .map(|(_, claim)| claim)
-}
-
-/// In which order claims are asked: those to a first payer, and then the others, each as they were recorded. One that replaces
-/// another has the place of that one, also when it does not say that it goes to a second payer.
-fn place(claim: &Claim, visit: &[Asked]) -> (bool, Uuid, Uuid) {
-    let mut first = claim;
-    let mut is_second = first.secondary_of_id.is_some();
-    while let Some(replaced) = visit
-        .iter()
-        .map(|asked| &asked.claim)
-        .find(|other| replaces(first, other))
-    {
-        first = replaced;
-        is_second |= first.secondary_of_id.is_some();
-    }
+/// In which order payers are asked: the first ones, and then the others, each as their claims were recorded. A claim that
+/// replaces another has the place of that one, also when it does not say that it goes to a second payer.
+fn place(claim: &Claim, claims: &[Claim]) -> (bool, Uuid, Uuid) {
+    let replaced = successors(Some(claim), |claim| replaced_by(claim, claims));
+    let (is_second, first) = replaced.fold((false, claim), |(is_second, _), claim| {
+        (is_second || claim.secondary_of_id.is_some(), claim)
+    });
     // An identifier begins with the moment at which it was made.
     (is_second, first.id, claim.id)
 }
 
-/// Whether a payer is still asked for this claim, or was until it has decided: it is not void, and there is none in its place.
-fn stands(claim: &Claim, visit: &[Asked]) -> bool {
-    let is_void = |claim: &Claim| claim.status == ClaimStatus::Void;
-    let mut others = visit.iter().map(|asked| &asked.claim);
-    !is_void(claim) && !others.any(|other| replaces(other, claim) && !is_void(other))
-}
-
-/// Whether the one claim was made in the place of the other. It has to be recorded after that one, so that this comes to an end also
-/// when two wrongly name each other.
-fn replaces(claim: &Claim, other: &Claim) -> bool {
-    claim.prior_claim_id == Some(other.id) && other.id < claim.id
+/// The claim that this one was made in the place of. That one was recorded before, so there is an end also when two wrongly
+/// name each other.
+fn replaced_by<'a>(claim: &Claim, claims: &'a [Claim]) -> Option<&'a Claim> {
+    let mut before = claims.iter().filter(|other| other.id < claim.id);
+    before.find(|other| {
+        claim.prior_claim_id == Some(other.id) && claim.encounter_id == other.encounter_id
+    })
 }

@@ -1123,9 +1123,151 @@ async fn two_claims_about_different_charges_do_not_wait_for_each_other() {
     assert_eq!(open_on(&office, second).await, 2_000);
     assert_eq!(open_on(&office, others[0]).await, 9_000);
     assert_eq!(open_on(&office, others[1]).await, 1_000);
-    // One charge in common is enough, and the last one before it counts.
+    // The last one before it counts, charge by charge: one has left 10 dollars, and the other has not decided yet.
     asks_for(&office, others[1], office.charge).await;
-    assert_eq!(open_on(&office, others[1]).await, 0);
+    assert_eq!(open_on(&office, others[1]).await, 1_000);
+    assert_eq!(open_on(&office, second).await, 2_000);
+}
+
+/// A claim with this state that asks for these charges.
+async fn about(
+    office: &Office,
+    (status, [paid, adjusted, for_patient]): Decided,
+    charges: &[(Uuid, i32)],
+    except: Value,
+) -> Uuid {
+    let asks: i32 = charges.iter().map(|(_, cents)| cents).sum();
+    let amounts = json!({
+        "status": status,
+        "totalChargedCents": asks,
+        "totalPaidCents": paid,
+        "totalAdjustedCents": adjusted,
+        "patientResponsibilityCents": for_patient,
+    });
+    let mut claim = with(with(office.new_claim(), amounts), except);
+    claim.as_object_mut().unwrap().remove("lines");
+    let claim: Claim = office.demo.insert(&claim).await.unwrap();
+    for (sequence, (charge, cents)) in (1..).zip(charges) {
+        let asks = json!({ "claimId": claim.id, "chargeItemId": charge });
+        let line = with(office.new_line(sequence, *cents), asks);
+        office.demo.insert::<ClaimLine>(&line).await.unwrap();
+    }
+    claim.id
+}
+
+/// An office where nobody has billed the visit, and two charges of it: one over 100 dollars and one over 50.
+async fn two_charges() -> (Office, [(Uuid, i32); 2]) {
+    let office = unbilled().await;
+    let another: ChargeItem = office.demo.insert(&office.new_charge()).await.unwrap();
+    let charges = [(office.charge, 10_000), (another.id, 5_000)];
+    (office, charges)
+}
+
+#[tokio::test]
+async fn what_only_the_second_payer_is_asked_for_is_open_there() {
+    use ClaimStatus::{Paid, Partial, Submitted};
+    const NOTHING: Settled = [0, 0, 0];
+    let (office, both) = two_charges().await;
+    let first = about(&office, (Submitted, NOTHING), &both[..1], json!({})).await;
+    let after = json!({ "secondaryOfId": first });
+    let second = about(&office, (Submitted, NOTHING), &both, after).await;
+    let after = json!({ "secondaryOfId": second });
+    let third = about(&office, (Submitted, NOTHING), &both[1..], after).await;
+    let open = async || {
+        [
+            open_on(&office, first).await,
+            open_on(&office, second).await,
+            open_on(&office, third).await,
+        ]
+    };
+    let decides = async |claim, status, [paid, adjusted, for_patient]: Settled| {
+        let decided = json!({
+            "status": status,
+            "totalPaidCents": paid,
+            "totalAdjustedCents": adjusted,
+            "patientResponsibilityCents": for_patient,
+        });
+        office.becomes(claim, decided).await;
+    };
+    assert_eq!(open().await, [10_000, 5_000, 0]);
+    // What the first one has paid too much pays for nothing that it was not asked for.
+    decides(first, Paid, [9_000, 2_000, 0]).await;
+    assert_eq!(open().await, [0, 5_000, 0]);
+    decides(first, Paid, [6_000, 2_000, 2_000]).await;
+    assert_eq!(open().await, [0, 7_000, 0]);
+    decides(second, Partial, [5_000, 0, 500]).await;
+    assert_eq!(open().await, [0, 1_500, 500]);
+    // The same when the second one says once more what the first one has paid and taken off.
+    decides(second, Partial, [5_000, 8_000, 500]).await;
+    assert_eq!(open().await, [0, 1_500, 500]);
+    decides(second, Paid, [6_000, 8_300, 700]).await;
+    assert_eq!(open().await, [0, 0, 700]);
+}
+
+#[tokio::test]
+async fn a_second_payer_has_open_what_each_claim_before_has_left() {
+    use ClaimStatus::{Paid, Submitted};
+    let (office, both) = two_charges().await;
+    let one = (Paid, [6_000, 2_000, 2_000]);
+    let one = about(&office, one, &both[..1], json!({})).await;
+    let other = (Submitted, [0, 0, 0]);
+    let other = about(&office, other, &both[1..], json!({})).await;
+    let after = json!({ "secondaryOfId": one });
+    let second = about(&office, (Submitted, [0, 0, 0]), &both, after).await;
+    let open = [
+        open_on(&office, other).await,
+        open_on(&office, second).await,
+    ];
+    assert_eq!(open, [5_000, 2_000]);
+    let decided = json!({
+        "status": Paid,
+        "totalPaidCents": 4_000,
+        "patientResponsibilityCents": 1_000,
+    });
+    office.becomes(other, decided).await;
+    let open = [
+        open_on(&office, other).await,
+        open_on(&office, second).await,
+    ];
+    assert_eq!(open, [0, 3_000]);
+}
+
+/// The first one has left 130 dollars of both charges. Nobody is asked for more than the charge, or for the same twice.
+#[tokio::test]
+async fn what_a_claim_has_left_is_open_once_when_two_come_after_it() {
+    use ClaimStatus::{Paid, Submitted};
+    let (office, both) = two_charges().await;
+    let first = (Paid, [1_000, 1_000, 13_000]);
+    let first = about(&office, first, &both, json!({})).await;
+    let waits = (Submitted, [0, 0, 0]);
+    let after = || json!({ "secondaryOfId": first });
+    let one = about(&office, waits, &both[..1], after()).await;
+    let other = about(&office, waits, &both[1..], after()).await;
+    let open = [open_on(&office, one).await, open_on(&office, other).await];
+    assert_eq!(open, [10_000, 3_000]);
+}
+
+/// The pages mark a claim before they write another one in its place. A program may not have done so.
+#[tokio::test]
+async fn a_claim_that_another_one_replaces_has_nothing_open() {
+    use ClaimStatus::{Denied, Submitted, Void};
+    let office = unbilled().await;
+    let claim = |status, settled, except| over_100_dollars(&office, status, settled, except);
+    let denied = claim(Denied, [0, 10_000, 0], json!({})).await.id;
+    assert_eq!(open_on(&office, denied).await, 10_000);
+    let again = json!({ "priorClaimId": denied });
+    let again = claim(Submitted, [0, 0, 0], again).await.id;
+    let open = [
+        open_on(&office, denied).await,
+        open_on(&office, again).await,
+    ];
+    assert_eq!(open, [0, 10_000]);
+    office.becomes(again, json!({ "status": Void })).await;
+    let open = [
+        open_on(&office, denied).await,
+        open_on(&office, again).await,
+    ];
+    assert_eq!(open, [10_000, 0]);
 }
 
 /// An API of the version before does not say what is open.

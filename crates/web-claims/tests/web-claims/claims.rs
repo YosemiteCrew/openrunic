@@ -92,7 +92,11 @@ async fn a_claim_to_a_second_payer_counts_with_what_the_first_one_has_left() {
         "patientResponsibilityCents": 1_500,
     });
     office.changes(first, leaves_15).await;
-    let goes_on = json!({ "encounterId": first.encounter_id, "secondaryOfId": first.id });
+    let goes_on = json!({
+        "patientId": first.patient_id,
+        "encounterId": first.encounter_id,
+        "secondaryOfId": first.id,
+    });
     office.changes(second, goes_on).await;
     // Both ask for the same charges.
     let lines = office.every::<ClaimLine>().await;

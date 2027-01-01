@@ -417,10 +417,10 @@ pub struct ClaimTotals {
     /// How much the payer has still to pay or to decide about. What it has denied is among that until the claim is void or is
     /// billed again.
     ///
-    /// What one payer after the other is asked for is open once. A claim to a second payer comes after the last one before it
-    /// that stands and asks for one of the same charges, whichever `secondaryOfId` names. It has no more open than that one
-    /// has left, and nothing until that one is decided on. When there is none, because the first claim is void for example,
-    /// nobody else is asked for these charges, and all of it is open.
+    /// What one payer after the other is asked for is open once. Of a charge that an earlier claim asks for as well, a claim to
+    /// a second payer has no more open than that one has left, and nothing until that one is decided on. A charge that no
+    /// earlier claim asks for is open in full, whichever claim `secondaryOfId` names. A claim that another one has replaced
+    /// has nothing open.
     ///
     /// Whoever records a claim for somebody whose account they may not open does not get to know this.
     #[serde(skip_serializing_if = "Option::is_none")]

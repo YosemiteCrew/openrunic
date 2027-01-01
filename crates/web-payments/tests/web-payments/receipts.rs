@@ -256,6 +256,41 @@ async fn a_reason_is_still_there_when_the_receipt_did_not_come() {
     assert_eq!(note.as_deref(), Some("Check 2041. Returned by the bank"));
 }
 
+/// An API that is older than the page does not know the reason by this name, and refuses it.
+#[tokio::test]
+async fn a_reason_that_is_not_taken_is_still_there_and_nothing_is_recorded() {
+    let unknown = json!({
+        "type": "about:blank", "title": "Unprocessable Content", "status": 422,
+        "detail": "The request is not valid.",
+        "errors": [{ "path": "", "message": "Unrecognized key: \"reason\"" }],
+    });
+    for (undo, why) in [
+        ("Void payment", "Why it is void"),
+        ("Refund payment", "Why it is refunded"),
+    ] {
+        let office = office().await;
+        let payment = office.receipt("RCP-70399").await;
+        let step = match undo {
+            "Void payment" => path::void_payment(payment.id),
+            _ => path::refund_payment(payment.id),
+        };
+        office.api.says("POST", &step, 422, &unknown);
+        let mut visitor = reading(&office, "RCP-70399").await;
+        visitor.press(undo).await;
+        visitor.fill(why, "Returned by the bank");
+        visitor.press(undo).await;
+        assert_eq!(visitor.status(), 422);
+        assert_eq!(visitor.find(why).value(), "Returned by the bank");
+        // The note is not sent along, so an API that takes both cannot put the one in the place of the other.
+        let sent = office.api.took("POST", &step).json();
+        assert_eq!(sent["reason"], "Returned by the bank");
+        assert_eq!(sent.get("note"), None);
+        let now = office.receipt("RCP-70399").await;
+        assert_eq!(now.status, PaymentStatus::Posted);
+        assert_eq!(now.note.as_deref(), Some("Check 2041"));
+    }
+}
+
 #[tokio::test]
 async fn a_note_that_ends_with_a_full_stop_gets_no_second_one() {
     let office = office().await;

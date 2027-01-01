@@ -352,7 +352,8 @@ fn cents_after(text: &str, word: &str) -> i64 {
     digits.parse().unwrap()
 }
 
-/// The second payer is asked for what the first one has left, and for all of it once the first claim is void.
+/// The second payer is asked for what the first one has left, for what nobody else is asked for, and for all of it once the
+/// first claim is void.
 #[tokio::test]
 async fn a_charge_that_two_payers_are_asked_for_is_owed_once() {
     let practice = practice().await;
@@ -377,7 +378,11 @@ async fn a_charge_that_two_payers_are_asked_for_is_owed_once() {
         "totalAdjustedCents": 0,
         "patientResponsibilityCents": 1_500,
     });
-    let goes_on = json!({ "encounterId": first.encounter_id, "secondaryOfId": first.id });
+    let goes_on = json!({
+        "patientId": first.patient_id,
+        "encounterId": first.encounter_id,
+        "secondaryOfId": first.id,
+    });
     let same = json!({ "chargeItemId": of_first.charge_item_id });
     let is = |column, id| Filter::default().is(column, id);
     let demo = practice.demo.open().await.unwrap();
@@ -394,13 +399,31 @@ async fn a_charge_that_two_payers_are_asked_for_is_owed_once() {
     let less = i64::from(charged) - 1_500;
     assert_eq!(owed().await, before.map(|cents| cents - less));
 
+    // Another charge over 50 dollars that the first one was not asked for.
+    let mut another = lines
+        .iter()
+        .find(|line| line.claim_id == second.id)
+        .unwrap()
+        .clone();
+    another.id = Uuid::now_v7();
+    another.sequence += 1;
+    another.charged_cents = 5_000;
+    let more = json!({ "totalChargedCents": charged + 5_000 });
+    let demo = practice.demo.open().await.unwrap();
+    demo.insert::<ClaimLine>(&another).await.unwrap();
+    demo.update::<Claim>(&is("id", second.id), &more)
+        .await
+        .unwrap();
+    demo.commit().await.unwrap();
+    assert_eq!(owed().await, before.map(|cents| cents - less + 5_000));
+
     let void = json!({ "status": ClaimStatus::Void });
     let demo = practice.demo.open().await.unwrap();
     demo.update::<Claim>(&is("id", first.id), &void)
         .await
         .unwrap();
     demo.commit().await.unwrap();
-    assert_eq!(owed().await, before);
+    assert_eq!(owed().await, before.map(|cents| cents + 5_000));
 }
 
 /// A statement of $1,000.00 and one of 500.00 euros are not $1,500.00.

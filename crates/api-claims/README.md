@@ -64,12 +64,17 @@ Payments that patients make, statements and collections are in
   not one for each row. A claim can come to the same state twice, and then the entry that was written last counts.
 - **A rejected claim was not decided on.** The payer could not read it. That is why it has no `adjudicatedAt`.
 - **What one payer after the other is asked for is open once.** `openCents` is what the payer of a claim has still to pay or
-  to decide about, and every page that adds up claims takes that. A claim to a second payer has no more open than the claim
-  before it has left, and nothing until that one is decided on. The charges say which one comes before: the last that stands
-  and asks for one of the same. Claims to a first payer come first, the others follow as they were recorded, and one that
-  replaces another has the place of that one. `secondaryOfId` only says that a claim goes to a second payer, because the one
-  it names can be void by now, or be about another visit. When no other claim asks for its charges, all of it is open. Two
-  claims to a first payer do not wait for each other, and both count.
+  to decide about, and every page that adds up claims takes that. It goes charge by charge. A charge that no claim before
+  asks for is open in full. Of one that a claim before asks for as well, a second payer has open what that claim has left,
+  and nothing until it is decided on.
+- **The charges say which claim comes before, and not `secondaryOfId`.** That only says that a claim goes to a second payer.
+  The one it names can be void by now, be about another visit, or be one of several. Claims to a first payer come first, the
+  others follow as they were recorded, and one that replaces another has the place of that one. What is void or was replaced
+  has nothing open. Two claims to a first payer do not wait for each other, and both count.
+- **A payer decides about a whole claim.** Its amounts are those of the claim, and nobody can say of which charge something is
+  left. When several claims come after it, for some of its charges each, what it has left goes to the one that was recorded
+  first, up to what that asks for of these charges, and the rest to the next. So it may stand on another claim than it
+  should, and the sum of all is right.
 - **Whoever records a claim and may not open the account is not told what is open on it.** That would say what another payer
   has left. The answer has no `openCents` then.
 - **A denial belongs to the time of the decision.** With `window=adjudicatedAt` a period is about when the payer decided,

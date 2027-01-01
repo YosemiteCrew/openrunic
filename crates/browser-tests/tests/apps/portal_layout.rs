@@ -8,7 +8,7 @@
 
 use crate::patient_record::{self, record};
 use crate::portal::capabilities_with_dictation;
-use crate::support::{open, tests};
+use crate::support::{IS_BROKEN, expect, open, tests};
 use openrunic_browser_tests::{Answer, Failure, Page, StandIn, Test, matching, selector, text};
 use serde_json::{Value, json};
 
@@ -46,20 +46,6 @@ const SCREENS: [(&str, &str); 7] = [
     ("health record", "/health-record"),
     ("assistant", "/assistant"),
 ];
-
-/// The names in the navigation that go on in the next line where no word of them may be broken: after a letter, and
-/// without a hyphen.
-const BROKEN_NAMES: &str = "[...document.querySelectorAll('.portal__nav-label')].filter(label=>{\
-     const text=label.firstChild, range=document.createRange(); let above=null, last='';\
-     return [...text.data].some((letter,at)=>{\
-       range.setStart(text,at); range.setEnd(text,at+1);\
-       const box=[...range.getClientRects()].filter(box=>box.width>0).pop();\
-       const may=' \\u00ad'.includes(last); last=letter;\
-       if(!box||letter==='\\u00ad') return false;\
-       const is_below=above!==null&&box.top-above>2; above=box.top;\
-       return is_below&&!may;\
-     });\
-   }).map(label=>label.textContent)";
 
 /// Every screen at the size of the page they are given, and the bar that leads to them.
 pub fn screens(api: &StandIn) -> Vec<Test<'_>> {
@@ -197,7 +183,10 @@ fn the_bar_breaks_a_name_only_where_the_language_does(
             ),
         )?;
     }
-    let broken = page.evaluate(BROKEN_NAMES)?;
+    let broken = page.evaluate(&format!(
+        "[...document.querySelectorAll('.portal__nav-label')].map(label=>label.firstChild)\
+           .filter({IS_BROKEN}).map(text=>text.data)"
+    ))?;
     expect(
         broken == json!([]),
         &format!("these are broken in the middle of a syllable: {broken}"),
@@ -232,13 +221,6 @@ fn height(page: &mut Page<'_>, markup: &str, what: &str) -> Result<u64, Failure>
 fn lines(page: &mut Page<'_>, markup: &str, what: &str) -> Result<usize, Failure> {
     put(page, markup)?;
     Ok(page.boxes_of(&selector(what))?.len())
-}
-
-fn expect(holds: bool, otherwise: &str) -> Result<(), Failure> {
-    match holds {
-        true => Ok(()),
-        false => Err(Failure::Found(otherwise.to_owned())),
-    }
 }
 
 fn open_with_record(page: &mut Page<'_>, api: &StandIn) -> Result<(), Failure> {

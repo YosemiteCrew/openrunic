@@ -2,7 +2,7 @@
 
 use crate::Stage;
 use crate::practice::IN_A_LIST;
-use crate::support::{open, tests};
+use crate::support::{IS_BROKEN, expect, open, tests};
 use openrunic_browser_tests::{Failure, Page, Test, any, role, selector};
 use serde_json::json;
 
@@ -18,13 +18,36 @@ pub fn tests<'a>(stage: &'a Stage<'a>) -> Vec<Test<'a>> {
     ]
 }
 
-/// The cells in the first column of a narrow table that take more than half of it, or that something runs out of.
-const CROWDING: &str = "[...document.querySelectorAll('.or-table__scroll')]\
-     .filter(table=>table.clientWidth<480)\
-     .flatMap(table=>[...table.querySelectorAll('tr>:first-child')]\
-       .filter(cell=>cell.offsetWidth>table.clientWidth/2+1\
-         ||[...cell.querySelectorAll('.or-table__name')].some(name=>name.scrollWidth>name.clientWidth+1))\
-       .map(cell=>`${cell.textContent.trim()}: ${cell.offsetWidth} of ${table.clientWidth}`))";
+/// For somebody who reads Spanish. The others look for the names of their lists in English.
+pub fn tests_in_spanish<'a>(stage: &'a Stage<'a>) -> Vec<Test<'a>> {
+    tests![stage; a_long_name_leaves_room_for_the_rest_of_its_row]
+}
+
+/// What stands in the first column of the narrow tables of a page: how many of these tables there are, how many names go on
+/// in a second line, and what is wrong. The column takes at most half of its table, unless the longest word of a name needs
+/// more, and a heading never does. Nothing runs out of its box, and no word and no number is broken.
+const FIRST_COLUMN: &str = "(is_broken=>{\
+     const range=document.createRange();\
+     const size=(text,from,to)=>{range.setStart(text,from); range.setEnd(text,to); return range.getBoundingClientRect()};\
+     const texts=cell=>{const walk=document.createTreeWalker(cell,NodeFilter.SHOW_TEXT), found=[];\
+       while(walk.nextNode()) found.push(walk.currentNode); return found};\
+     const words=text=>[...text.data.matchAll(/[^\\s-]+-?/g)]\
+       .map(word=>size(text,word.index,word.index+word[0].length).width);\
+     const tables=[...document.querySelectorAll('.or-table__scroll')].filter(table=>table.clientWidth<480);\
+     const found=tables.flatMap(table=>{\
+       const cells=[...table.querySelectorAll('td:first-child')];\
+       const sides=Math.max(0,...cells.map(cell=>parseFloat(getComputedStyle(cell).paddingLeft)*2));\
+       const longest=Math.max(0,...cells.flatMap(texts).flatMap(words))+sides;\
+       return [...table.querySelectorAll('th:first-child'),...cells].map(cell=>{\
+         const name=cell.querySelector('.or-table__name'), all=texts(name);\
+         const is_wrong=cell.offsetWidth>Math.max(table.clientWidth/2,longest)+1\
+           ||name.scrollWidth>name.clientWidth+1||cell.matches('td')&&all.some(is_broken);\
+         return {is_long:all.some(text=>size(text,0,text.length).height>30),\
+           wrong:is_wrong&&`${cell.textContent.trim()}: ${cell.offsetWidth} of ${table.clientWidth}`};\
+       });\
+     });\
+     return [tables.length,found.filter(cell=>cell.is_long).length,found.map(cell=>cell.wrong).filter(Boolean)];\
+   })";
 
 /// What a sentence needs, in pixels. It is the least the layout of a row asks for, and is written here
 /// again so that this fails when the layout no longer keeps to it.
@@ -172,19 +195,35 @@ fn a_long_name_leaves_room_for_the_rest_of_its_row(
     open(page, "/patients")?;
     let patient = role("link", IN_A_LIST).first();
     let chart = page.attribute_of(&patient, "href")?.unwrap_or_default();
+    let is_a_phone = page.evaluate("innerWidth<480")? == json!(true);
+    let mut long = 0;
     for path in [
         "/patients".to_owned(),
         "/orders".to_owned(),
+        // Codes and dates stand first here, and in Spanish a heading that is longer than half of a small phone.
+        "/billing/charges".to_owned(),
+        "/reports".to_owned(),
         format!("{chart}?tab=results"),
         format!("{chart}?tab=medications"),
     ] {
         open(page, &path)?;
         page.sees(&selector(".or-table__name").first())?;
-        let crowding = page.evaluate(CROWDING)?;
-        if crowding != json!([]) {
-            let why = format!("on {path} these take too much of their table: {crowding}");
-            return Err(Failure::Found(why));
-        }
+        let found = page.evaluate(&format!("{FIRST_COLUMN}({IS_BROKEN})"))?;
+        let found = serde_json::from_value(found);
+        let (tables, more, wrong): (usize, usize, Vec<String>) =
+            found.map_err(|why| Failure::CouldNotRun(why.to_string()))?;
+        expect(
+            wrong.is_empty(),
+            &format!("wrong in the first column on {path}: {wrong:?}"),
+        )?;
+        expect(
+            !is_a_phone || tables > 0,
+            &format!("there is no narrow table on {path}"),
+        )?;
+        long += more;
     }
-    Ok(())
+    expect(
+        !is_a_phone || long > 0,
+        "no name is so long that it needs a second line, so this has shown nothing",
+    )
 }

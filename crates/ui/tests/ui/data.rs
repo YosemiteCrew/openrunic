@@ -197,10 +197,12 @@ fn numbers_stand_on_the_right_and_codes_in_mono() {
 fn the_first_cell_of_a_row_has_a_box_for_the_name() {
     let table = shown(readings(""));
     let rows = table.all("tbody tr").len();
-    let names = table.all("tbody td:first-child > .or-table__name");
+    let names = table.all("tbody td:first-child > .or-table__name > div");
     let names: Vec<String> = names.iter().map(|name| name.text().collect()).collect();
     assert_eq!(names, ["8867-4", "8480-6"]);
-    assert_eq!(table.all(".or-table__name").len(), rows);
+    // The heading keeps to the same half, and the other columns have no such box.
+    assert_eq!(table.all("th:first-child > .or-table__name > div").len(), 1);
+    assert_eq!(table.all(".or-table__name").len(), rows + 1);
 }
 
 #[test]

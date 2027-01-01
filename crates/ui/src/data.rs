@@ -3,7 +3,7 @@
 use crate::actions::{Control, Pressable};
 use crate::icon::Icon;
 use crate::markup::{given, words};
-use maud::{Html, Output, ToHtml, html_lazy};
+use maud::{Html, Output, ToHtml, html, html_lazy};
 
 words! {
     /// What a [`Badge`] says about something.
@@ -229,9 +229,9 @@ impl<T> ToHtml for Table<'_, T> {
                         }
                         thead {
                             tr {
-                                @for column in self.columns {
+                                @for (number, column) in self.columns.iter().enumerate() {
                                     th scope="col" class={ "or-table__th" (column.side()) } {
-                                        (column.header)
+                                        (boxed(number, column.header))
                                     }
                                 }
                             }
@@ -245,11 +245,7 @@ impl<T> ToHtml for Table<'_, T> {
                                             @if column.mono { " or-table__cell--mono" }
                                             @if column.numeric { " or-table__cell--numeric" }
                                         } {
-                                            @if number == 0 {
-                                                div class="or-table__name" { ((column.cell)(row)) }
-                                            } @else {
-                                                ((column.cell)(row))
-                                            }
+                                            (boxed(number, (column.cell)(row)))
                                         }
                                     }
                                 }
@@ -259,6 +255,13 @@ impl<T> ToHtml for Table<'_, T> {
                 }
             }
         });
+    }
+}
+
+/// What stands in the first column has a box, which leaves room beside it in a narrow table.
+fn boxed(number: usize, what: impl ToHtml) -> Html {
+    html! {
+        @if number == 0 { div class="or-table__name" { div { (what) } } } @else { (what) }
     }
 }
 

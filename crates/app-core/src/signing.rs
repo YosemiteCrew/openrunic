@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::address::{Reason, SIGN_IN, safe, sign_in};
 use crate::failure::Failure;
-use crate::oidc::{Flow, SignInServer};
+use crate::oidc::{Failed, Flow, SignInServer};
 use crate::origin;
 use crate::page::{Answer, Drawn, Reply};
 use crate::session::Person;
@@ -231,21 +231,29 @@ struct Start {
 
 /// Sends the browser to the sign-in server, with a cookie by which we know it again.
 async fn start(guest: Guest, Asked(asked): Asked<Start>) -> Response {
-    let begun = async {
-        let server = &guest.server;
-        let there = configured(&guest)?;
-        let endpoints = there.discover(&server.http).await?;
-        // Whether that is a place to go is decided when somebody has signed in.
-        let begun = there.begin(&endpoints, asked.next, guest.now);
-        let (flow, address) = begun.ok_or("there are no random numbers")?;
-        let mut answer = Drawn::Go(StatusCode::SEE_OTHER, address).into_response();
-        let cookie = &server.cookies.flow;
+    let begun = begin(&guest, asked.next.clone()).await;
+    begun.unwrap_or_else(|failed| back(&guest, asked.next.as_deref(), &failed))
+}
+
+async fn begin(guest: &Guest, next: Option<String>) -> Result<Response, Failed> {
+    let server = &guest.server;
+    let there = configured(guest)?;
+    let endpoints = there.discover(&server.http).await?;
+    // Whether that is a place to go is decided when somebody has signed in.
+    let begun = there.begin(&endpoints, next, guest.now);
+    let (mut flow, address) = begun.ok_or("there are no random numbers")?;
+    let mut answer = Drawn::Go(StatusCode::SEE_OTHER, address).into_response();
+    let cookie = &server.cookies.flow;
+    if cookie
+        .write(answer.headers_mut(), guest.way, &flow)
+        .is_none()
+    {
+        // An address that long has no room in a cookie. Signing in matters more than where it leads.
+        flow.next = None;
         let written = cookie.write(answer.headers_mut(), guest.way, &flow);
         written.ok_or("the cookie for it is too long")?;
-        Ok(answer)
-    };
-    let begun: Result<Response, String> = begun.await;
-    begun.unwrap_or_else(|why| back(&guest, &why))
+    }
+    Ok(answer)
 }
 
 #[derive(Default, Deserialize)]
@@ -258,40 +266,41 @@ struct Callback {
 
 /// The browser comes back from the sign-in server.
 ///
-/// Whatever is wrong, the answer is the page for signing in, and the log says why. The cookie is gone
-/// in every case: a sign-in is tried once.
+/// Whatever is wrong, the answer is the page for signing in, which says so and still knows where somebody wanted to go.
+/// The log says what it was. The cookie is gone in every case: a sign-in is tried once.
 async fn callback(guest: Guest, headers: HeaderMap, Asked(asked): Asked<Callback>) -> Response {
-    let mut answer = match finish(&guest, &headers, &asked).await {
-        Ok(drawn) => drawn.into_response(),
-        Err(why) => back(&guest, &why),
-    };
     let cookie = &guest.server.cookies.flow;
+    let flow: Option<Flow> = cookie.read(&headers, guest.way);
+    let mut answer = match finish(&guest, flow.as_ref(), &asked).await {
+        Ok(drawn) => drawn.into_response(),
+        Err(failed) => {
+            let next = flow.as_ref().and_then(|flow| flow.next.as_deref());
+            back(&guest, next, &failed)
+        }
+    };
     cookie.clear(&headers, answer.headers_mut(), guest.way);
     answer
 }
 
 /// The order matters. Nothing is asked of the sign-in server before it is certain that this browser has
 /// begun this sign-in, so nobody can have us spend a code that belongs to somebody else.
-async fn finish(guest: &Guest, headers: &HeaderMap, asked: &Callback) -> Result<Drawn, String> {
+async fn finish(guest: &Guest, flow: Option<&Flow>, asked: &Callback) -> Result<Drawn, Failed> {
     let there = configured(guest)?;
-    let flow: Option<Flow> = guest.server.cookies.flow.read(headers, guest.way);
     let flow = flow.ok_or("this browser has not begun one, or its cookie was changed")?;
     if flow.is_over(guest.now) {
-        return Err("it took longer than ten minutes".to_owned());
+        return Err("it took longer than ten minutes".into());
     }
     if !asked.error.is_empty() {
-        return Err(format!(
-            "the sign-in server answered {}",
-            code(&asked.error)
-        ));
+        let said = code(&asked.error);
+        return Err(format!("the sign-in server answered {said}").into());
     }
     if asked.code.is_empty() || asked.state != flow.state {
-        return Err("the answer belongs to another sign-in".to_owned());
+        return Err("the answer belongs to another sign-in".into());
     }
-    let done = there.finish(&guest.server.http, &flow, &asked.code, guest.now);
+    let done = there.finish(&guest.server.http, flow, &asked.code, guest.now);
     let (token, person) = done.await?;
     let begun: Answer<Drawn> = guest.enter(token, person, flow.next.as_deref());
-    begun.map_err(|_: Failure| "the access token is longer than a browser keeps".to_owned())
+    begun.map_err(|_: Failure| "the access token is longer than a browser keeps".into())
 }
 
 /// The codes of the standard are words like `access_denied`. Anything else came from whoever wrote the
@@ -306,10 +315,16 @@ fn configured(guest: &Guest) -> Result<&SignInServer, &'static str> {
     there.ok_or("no sign-in server is set up")
 }
 
-fn back(guest: &Guest, why: &str) -> Response {
+/// Back to the page for signing in, from where the next attempt leads to `next` as well.
+fn back(guest: &Guest, next: Option<&str>, failed: &Failed) -> Response {
+    let why = &failed.why;
     guest
         .server
         .log
         .write(&format!("signing in with the sign-in server: {why}"));
-    Drawn::Go(StatusCode::SEE_OTHER, SIGN_IN.to_owned()).into_response()
+    let reason = match failed.no_answer {
+        true => Reason::Unreachable,
+        false => Reason::Failed,
+    };
+    Drawn::Go(StatusCode::SEE_OTHER, sign_in(next, Some(reason))).into_response()
 }

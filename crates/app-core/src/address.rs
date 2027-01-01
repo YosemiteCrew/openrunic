@@ -131,6 +131,10 @@ pub enum Reason {
     Idle,
     /// The session is over, or there never was one.
     Expired,
+    /// They broke off at the sign-in server, or what came back from there did not let them in.
+    Failed,
+    /// The sign-in server did not answer.
+    Unreachable,
 }
 
 /// The address for signing in, and for coming back to `next` afterwards.

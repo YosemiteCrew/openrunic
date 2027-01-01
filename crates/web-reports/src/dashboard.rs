@@ -545,8 +545,8 @@ impl<'a> Debts<'a> {
             }
         }
         // One that is paid is on the list as well, and nobody owes anything in its currency. What two of them ask for is owed
-        // once, for as long as the older one asks for it.
-        let open = |statement: &&WorklistEntry| statement.adds_cents() != 0;
+        // once, for as long as the older one says.
+        let open = |statement: &&WorklistEntry| statement.adds() != 0;
         for statement in statements.iter().filter(open) {
             let [to_30, to_60, to_90, over_90] = &mut debts.patients;
             let balances = match statement.bucket {
@@ -555,7 +555,7 @@ impl<'a> Debts<'a> {
                 AgeingBucket::To90 => to_90,
                 AgeingBucket::Over90 => over_90,
             };
-            balances.push((&statement.currency, statement.adds_cents()));
+            balances.push((&statement.currency, statement.adds()));
         }
         debts
     }

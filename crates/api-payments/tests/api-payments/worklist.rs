@@ -125,7 +125,7 @@ async fn every_balance_says_what_is_to_be_done_about_it_and_when() {
             patient_id: patient,
             status: row.status,
             balance_cents: row.balance_cents,
-            also_asked_for_cents: 0,
+            adds_cents: None,
             currency: row.currency.clone(),
             days_overdue: *days,
             bucket: list.items[0].bucket,

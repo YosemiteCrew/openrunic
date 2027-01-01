@@ -144,9 +144,9 @@ async fn what_two_statements_ask_for_is_in_the_sums_once() {
     let old = entry(5_000, "90+", "write-off");
     let mut same = entry(5_000, "90+", "write-off");
     let mut new = entry(6_250, "1-30", "wait");
-    for also in [&mut same, &mut new] {
+    for (also, adds) in [(&mut same, 0), (&mut new, 1_250)] {
         also["patientId"] = old["patientId"].clone();
-        also["alsoAskedForCents"] = json!(5_000);
+        also["addsCents"] = json!(adds);
     }
     let worklist = openrunic_api_payments::path::WORKLIST;
     api.answers("GET", worklist, &list(&[old, same, new]));

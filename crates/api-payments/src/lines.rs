@@ -38,7 +38,7 @@ pub(crate) use balance::{Owed, told, told_again};
 use claims::Claims;
 use past::Past;
 pub use several::OpenVisit;
-pub(crate) use several::asked_twice;
+pub(crate) use several::together;
 
 /// What a patient owes for one visit.
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]

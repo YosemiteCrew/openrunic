@@ -65,8 +65,11 @@ async fn what_two_statements_ask_for_is_in_the_ageing_once() {
     let office = office_today().await;
     let first = office.statement(3_300).await;
     office.charges_more_since(&first).await;
+    let why = "The sums by age count it once, without what was paid after the statement.";
+    office.at(STATEMENTS).await.does_not_see(why);
     another(&office, &first, 4_800).await;
     let visitor = office.at(STATEMENTS).await;
+    visitor.sees(why);
     let strip = visitor.find(Role::Region.named("Accounts receivable by age"));
     strip.says("0 to 30 days$377.00On track");
     strip.says("31 to 60 days$192.50Ageing");

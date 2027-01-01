@@ -131,15 +131,15 @@ fn what_patients_owe_stands_where_the_collections_have_it() {
 /// Two statements ask for the same visit. It is owed for as long as the older one says, and the newer one adds only the rest.
 #[test]
 fn what_two_statements_ask_for_is_owed_once() {
-    let also = |bucket: &str, currency: &str, cents: i32, also: i64| WorklistEntry {
-        also_asked_for_cents: also,
+    let also = |bucket: &str, currency: &str, cents: i32, adds: i64| WorklistEntry {
+        adds_cents: Some(adds),
         ..statement_in(currency, bucket, cents)
     };
     let statements = [
         statement("90+", 10_000),
         statement_in("EUR", "61-90", 2_000),
-        also("31-60", "USD", 12_500, 10_000),
-        also("1-30", "EUR", 2_000, 2_000),
+        also("31-60", "USD", 12_500, 2_500),
+        also("1-30", "EUR", 2_000, 0),
     ];
     let debts = Debts::of(&[], &statements, day("2026-08-12"));
     let expected = [

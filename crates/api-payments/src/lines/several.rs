@@ -109,25 +109,28 @@ impl OpenVisit {
     }
 }
 
-/// How much of each of these balances one of those before it asks for as well. One of which that is nothing is not there.
+/// What each of these balances adds to those before it. It is there for everybody of whom two ask for the same visit, and the
+/// balances of anybody else are not on each other.
 ///
-/// Two statements can ask for the same on a visit, for different things, or the one for more than the other. What is in a balance
-/// besides the visits is in no other, and neither is a credit.
+/// Two statements can ask for the same on a visit, for different things, or the one for more than the other. What they have paid
+/// too much for a visit is there once as well. What is in a balance besides the visits is in no other. All of it is worked out
+/// from how things are now, as it is when a payment brings a balance up to date. So what was paid without that is not owed any
+/// more, although the balance still says it.
 ///
 /// One account after the other is read for this. That takes little as long as there are hundreds of people with several open
 /// statements. For a practice with many thousands, this would be one question for all of them.
-pub(crate) async fn asked_twice<'a>(
+pub(crate) async fn together<'a>(
     caller: &mut Caller,
     statements: impl Iterator<Item = &'a Statement>,
 ) -> Result<BTreeMap<Uuid, i64>, Problem> {
     let caller = &mut caller.unseen();
     let mut everybody: BTreeMap<_, Vec<&Statement>> = BTreeMap::new();
-    for statement in statements.filter(|statement| statement.balance_cents > 0) {
+    for statement in statements.filter(|statement| statement.balance_cents != 0) {
         let currency = statement.currency.to_ascii_uppercase();
         let whose = (statement.patient_id, currency);
         everybody.entry(whose).or_default().push(statement);
     }
-    let mut twice = BTreeMap::new();
+    let mut adds = BTreeMap::new();
     for theirs in everybody.into_values() {
         let [first, _, ..] = theirs.as_slice() else {
             continue;
@@ -146,26 +149,34 @@ pub(crate) async fn asked_twice<'a>(
         }
         let ledger = Ledger::whole(caller, &scope).await?;
         let mut visits: BTreeMap<Uuid, OpenVisit> = BTreeMap::new();
+        let mut too_much: BTreeMap<Uuid, i64> = BTreeMap::new();
         for (statement, asks) in &asked {
-            let mut cents = 0;
-            for line in ledger.lines(asks, statement.balance_cents.into()) {
+            let left = ledger.left(asks);
+            let mut known = 0;
+            // A credit for one of the visits does not change what is open on another.
+            let mut open = left;
+            for (visit, cents) in ledger.left_on(asks).filter(|(_, cents)| *cents < 0) {
+                open -= cents;
+                let before = too_much.entry(visit).or_default();
+                known += cents.max(*before);
+                *before = cents.min(*before);
+            }
+            for line in ledger.lines(asks, open) {
                 let asks = line.asked_for_cents;
                 match visits.entry(line.encounter_id) {
                     Entry::Vacant(new) => {
                         new.insert(line.into());
                     }
-                    Entry::Occupied(known) => {
-                        let known = known.into_mut();
-                        let before = known.asked_for();
-                        known.is_also_on(line);
-                        cents += (asks - (known.asked_for() - before)).max(0);
+                    Entry::Occupied(visit) => {
+                        let visit = visit.into_mut();
+                        let before = visit.asked_for();
+                        visit.is_also_on(line);
+                        known += (asks - (visit.asked_for() - before)).max(0);
                     }
                 }
             }
-            if cents > 0 {
-                twice.insert(statement.id, cents);
-            }
+            adds.insert(statement.id, left - known);
         }
     }
-    Ok(twice)
+    Ok(adds)
 }

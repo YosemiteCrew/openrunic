@@ -45,7 +45,7 @@ pub(crate) struct Account {
 impl Account {
     /// What they owe for all of it. A visit that is on two of the statements is in it once.
     pub(crate) fn balance(&self) -> i64 {
-        self.statements.iter().map(WorklistEntry::adds_cents).sum()
+        self.statements.iter().map(WorklistEntry::adds).sum()
     }
 
     pub(crate) fn currency(&self) -> &str {

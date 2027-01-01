@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    lines::asked_twice,
+    lines::together,
     path,
     statements::{SCHEDULED, balance, policy},
 };
@@ -97,10 +97,13 @@ pub struct WorklistEntry {
     pub status: StatementStatus,
     /// How much is owed, as the statement says.
     pub balance_cents: i32,
-    /// How much of that a balance further up on the list asks for as well, because both statements are about the same visit.
-    /// Several balances come to their sum without this.
-    #[serde(default)]
-    pub also_asked_for_cents: i64,
+    /// What is owed with this balance besides those further up on this list. It is there when two of the patient's balances on
+    /// it ask for the same visit, and goes by what was charged, decided and paid until now. So it is less than the balance
+    /// when one of the others asks for the same, and when something was paid since and the balance still says it. Without this
+    /// the whole balance counts. It is about this list and not about the statement: on a list with other balances it can be
+    /// something else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adds_cents: Option<i64>,
     /// In which currency, in three letters.
     pub currency: String,
     /// For how many days the patient has had the bill.
@@ -145,7 +148,7 @@ impl WorklistEntry {
             patient_id: statement.patient_id,
             status: statement.status,
             balance_cents: statement.balance_cents,
-            also_asked_for_cents: 0,
+            adds_cents: None,
             currency: statement.currency.clone(),
             days_overdue: aged.days_overdue,
             bucket: match aged.bucket {
@@ -165,10 +168,10 @@ impl WorklistEntry {
         }
     }
 
-    /// How much more is owed with this balance than with those further up on the list.
+    /// What this balance adds to those further up on the list. All of them together come to what is owed.
     #[must_use]
-    pub fn adds_cents(&self) -> i64 {
-        i64::from(self.balance_cents) - self.also_asked_for_cents
+    pub fn adds(&self) -> i64 {
+        self.adds_cents.unwrap_or(self.balance_cents.into())
     }
 }
 
@@ -220,11 +223,10 @@ async fn worklist(
     let mut listed: Vec<_> = entries.filter(|(_, entry)| wanted(entry)).collect();
     // Whoever works down the list gets to what is hardest to collect before what has only just come due.
     listed.sort_by_key(|(_, entry)| Reverse(entry.days_overdue));
-    let twice = asked_twice(caller, listed.iter().map(|(statement, _)| *statement)).await?;
-    let items = listed.into_iter().map(|(_, mut entry)| {
-        let cents = twice.get(&entry.statement_id);
-        entry.also_asked_for_cents = cents.copied().unwrap_or_default();
-        entry
+    let adds = together(caller, listed.iter().map(|(statement, _)| *statement)).await?;
+    let items = listed.into_iter().map(|(_, entry)| WorklistEntry {
+        adds_cents: adds.get(&entry.statement_id).copied(),
+        ..entry
     });
     let items: Vec<_> = items.collect();
     let total = items.len();

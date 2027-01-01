@@ -544,8 +544,9 @@ impl<'a> Debts<'a> {
                 *sum += i64::from(totals.charged_cents) - settled;
             }
         }
-        // One that is paid is on the list as well, and nobody owes anything in its currency.
-        let open = |statement: &&WorklistEntry| statement.balance_cents != 0;
+        // One that is paid is on the list as well, and nobody owes anything in its currency. What two of them ask for is owed
+        // once, for as long as the older one asks for it.
+        let open = |statement: &&WorklistEntry| statement.adds_cents() != 0;
         for statement in statements.iter().filter(open) {
             let [to_30, to_60, to_90, over_90] = &mut debts.patients;
             let balances = match statement.bucket {
@@ -554,7 +555,7 @@ impl<'a> Debts<'a> {
                 AgeingBucket::To90 => to_90,
                 AgeingBucket::Over90 => over_90,
             };
-            balances.push((&statement.currency, statement.balance_cents.into()));
+            balances.push((&statement.currency, statement.adds_cents()));
         }
         debts
     }

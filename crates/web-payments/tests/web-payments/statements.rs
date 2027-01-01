@@ -6,6 +6,7 @@ use openrunic_app_core::testing::{Role, Visitor};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::payments::another;
 use crate::support::{NOT_DONE, Office, markup, office, office_today, page, stand_in};
 
 const STATEMENTS: &str = "/billing/statements";
@@ -55,6 +56,25 @@ async fn the_ageing_stands_above_the_balances_it_explains() {
             ("91 days and over $310.00".to_owned(), false),
         ]
     );
+}
+
+/// The newer of two statements asks for what the older one does, and for two services that came in since. Each row says what its
+/// statement asks for. Together they come to what is owed.
+#[tokio::test]
+async fn what_two_statements_ask_for_is_in_the_ageing_once() {
+    let office = office_today().await;
+    let first = office.statement(3_300).await;
+    office.charges_more_since(&first).await;
+    another(&office, &first, 4_800).await;
+    let visitor = office.at(STATEMENTS).await;
+    let strip = visitor.find(Role::Region.named("Accounts receivable by age"));
+    strip.says("0 to 30 days$377.00On track");
+    strip.says("31 to 60 days$192.50Ageing");
+    visitor.find("0 to 30 days $377.00");
+    let rows = visitor.find(BALANCES.named("Patient balances")).rows();
+    for balance in ["48.00 US dollars", "33.00 US dollars"] {
+        assert!(rows.iter().any(|row| row[2].contains(balance)), "{balance}");
+    }
 }
 
 #[tokio::test]

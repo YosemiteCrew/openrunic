@@ -644,7 +644,7 @@ impl Place {
 impl Ledger {
     /// The ledger with what was charged at every site. Somebody at another one can take a payment for it, and the patient
     /// owes that much less then.
-    async fn whole(caller: &mut Caller, scope: &Scope) -> Result<Self, Problem> {
+    pub(super) async fn whole(caller: &mut Caller, scope: &Scope) -> Result<Self, Problem> {
         let charges = caller.across_sites(&scope.charges(None), &BY_DAY).await?;
         Self::of(caller, scope, charges, None).await
     }

@@ -122,20 +122,46 @@ async fn a_day_with_nothing_open_says_so() {
     }
 }
 
+/// A balance as the API lists it.
+fn entry(balance: i64, bucket: &str, action: &str) -> Value {
+    json!({
+        "statementId": Uuid::now_v7(), "patientId": Uuid::now_v7(), "status": "SENT",
+        "balanceCents": balance, "currency": "USD", "daysOverdue": 400, "bucket": bucket, "noticesSent": 1,
+        "lastNoticeAt": null, "action": action, "actionableAt": null, "lastPaymentAt": null, "lastPaymentCents": null,
+    })
+}
+
+fn list(entries: &[Value]) -> Value {
+    json!({ "items": entries, "total": entries.len() })
+}
+
+/// Two statements are about the same visit, and the newer one also about another.
+#[tokio::test]
+async fn what_two_statements_ask_for_is_in_the_sums_once() {
+    let (api, mut visitor) = stand_in().await;
+    api.answers("GET", CLAIMS, &nothing());
+    api.answers("GET", REMITTANCES, &nothing());
+    let old = entry(5_000, "90+", "write-off");
+    let mut same = entry(5_000, "90+", "write-off");
+    let mut new = entry(6_250, "1-30", "wait");
+    for also in [&mut same, &mut new] {
+        also["patientId"] = old["patientId"].clone();
+        also["alsoAskedForCents"] = json!(5_000);
+    }
+    let worklist = openrunic_api_payments::path::WORKLIST;
+    api.answers("GET", worklist, &list(&[old, same, new]));
+    visitor.open(BILLING).await;
+    let strip = visitor.find(Role::Region.named("Today's revenue cycle"));
+    strip.says("Patient AR$62.50");
+    visitor.sees("50.00 US dollars is over 90 days old, on 1 account.");
+}
+
 /// The API keeps a statement in its list when it is paid, and its age goes on growing.
 #[tokio::test]
 async fn what_is_paid_is_not_owed_however_old_it_is() {
     let (api, mut visitor) = stand_in().await;
     api.answers("GET", CLAIMS, &nothing());
     api.answers("GET", REMITTANCES, &nothing());
-    let entry = |balance: i64, bucket: &str, action: &str| {
-        json!({
-            "statementId": Uuid::now_v7(), "patientId": Uuid::now_v7(), "status": "SENT",
-            "balanceCents": balance, "currency": "USD", "daysOverdue": 400, "bucket": bucket, "noticesSent": 1,
-            "lastNoticeAt": null, "action": action, "actionableAt": null, "lastPaymentAt": null, "lastPaymentCents": null,
-        })
-    };
-    let list = |entries: &[Value]| json!({ "items": entries, "total": entries.len() });
     let paid = entry(0, "90+", "settled");
     let worklist = openrunic_api_payments::path::WORKLIST;
     api.answers("GET", worklist, &list(std::slice::from_ref(&paid)));

@@ -21,6 +21,8 @@ mod published;
 #[cfg(test)]
 mod restored;
 #[cfg(test)]
+mod several;
+#[cfg(test)]
 mod since;
 #[cfg(test)]
 mod statements;

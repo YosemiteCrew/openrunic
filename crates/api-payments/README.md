@@ -165,6 +165,10 @@ let found: Page<StatementAnswer> = /* what the server answers to GET address */;
   `leaveOutClosed=true` it goes on without the closed ones, and `leftOut` says on how many of them something is owed,
   whatever is to be done about them. The parts of a payment can be read in the same way, because a payer pays for patients of every site
   at once.
+- **Several balances on the worklist come to their sum without `alsoAskedForCents`.** Two statements can ask for the same
+  visit, and the patient pays for it once. So the one that comes later on the list says how much of its balance one
+  before it asks for as well. What a balance asks for besides its visits is in no other, and neither is a credit. Each
+  balance is taken as it stands, also when no payment has brought it up to date.
 
 ## Tests
 

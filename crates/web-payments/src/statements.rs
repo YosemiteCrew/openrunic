@@ -345,6 +345,7 @@ impl List {
         rows.filter(|entry| balances.has_ticked(entry))
     }
 
+    /// What is owed in this bucket. What two statements ask for is owed once, for as long as the older one asks for it.
     fn come_to(&self, t: Language, bucket: Bucket) -> String {
         let inside = self
             .every
@@ -352,7 +353,7 @@ impl List {
             .filter(|entry| Bucket::of(entry) == bucket);
         beside(&sums(
             t,
-            inside.map(|entry| (&*entry.currency, entry.balance_cents)),
+            inside.map(|entry| (&*entry.currency, entry.adds_cents())),
         ))
     }
 }

@@ -136,7 +136,7 @@ pub async fn has_copay(demo: &Demo, claim: Uuid, cents: i32) {
 }
 
 /// Another plan for a claim than for the others, with this copay.
-async fn has_plan_with(demo: &Demo, claim: Uuid, cents: i32) {
+pub async fn has_plan_with(demo: &Demo, claim: Uuid, cents: i32) {
     let theirs: Coverage = row(demo, row::<Claim>(demo, claim).await.coverage_id).await;
     let own = json!({ "id": Uuid::now_v7(), "copayCents": cents, "rank": "TERTIARY" });
     let plan: Coverage = demo.insert(&with(json!(theirs), &own)).await.unwrap();

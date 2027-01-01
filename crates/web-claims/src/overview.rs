@@ -242,10 +242,10 @@ const fn red_if(is_bad: bool) -> StatusTone {
     }
 }
 
-/// What these balances come to, with one amount for each currency.
+/// What these balances come to, with one amount for each currency. What two of them ask for is in it once.
 fn come_to<'a>(t: Language, owed: impl IntoIterator<Item = &'a WorklistEntry>) -> Vec<Money<'a>> {
     let owed = owed.into_iter();
-    sums(t, owed.map(|entry| (&*entry.currency, entry.balance_cents)))
+    sums(t, owed.map(|entry| (&*entry.currency, entry.adds_cents())))
 }
 
 fn over_90<'a>(

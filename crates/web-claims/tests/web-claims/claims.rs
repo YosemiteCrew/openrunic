@@ -4,8 +4,9 @@ use axum::body::Body;
 use axum::http::Request;
 use openrunic_api_claims::path;
 use openrunic_app_core::testing::{Element, Role, StandIn, Visitor};
-use openrunic_database::tables::financial::{
-    Claim, ClaimFrequency, ClaimLine, ClaimStatus, ClaimStatusHistory,
+use openrunic_database::{
+    Filter,
+    tables::financial::{Claim, ClaimFrequency, ClaimLine, ClaimStatus, ClaimStatusHistory},
 };
 use serde_json::json;
 
@@ -93,7 +94,23 @@ async fn a_claim_to_a_second_payer_counts_with_what_the_first_one_has_left() {
     office.changes(first, leaves_15).await;
     let goes_on = json!({ "encounterId": first.encounter_id, "secondaryOfId": first.id });
     office.changes(second, goes_on).await;
+    // Both ask for the same charges.
+    let lines = office.every::<ClaimLine>().await;
+    let of_first = lines.iter().find(|line| line.claim_id == first.id).unwrap();
+    let practice = office.demo.open().await.unwrap();
+    let of_second = Filter::default().is("claimId", second.id);
+    let same = json!({ "chargeItemId": of_first.charge_item_id });
+    practice
+        .update::<ClaimLine>(&of_second, &same)
+        .await
+        .unwrap();
+    practice.commit().await.unwrap();
     assert_eq!(open().await, before - i64::from(charged) + 1_500);
+    // Nobody else is asked for them when the first claim is void.
+    office
+        .changes(first, json!({ "status": ClaimStatus::Void }))
+        .await;
+    assert_eq!(open().await, before);
 }
 
 #[tokio::test]

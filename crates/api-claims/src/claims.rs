@@ -415,9 +415,31 @@ pub struct ClaimTotals {
     /// How much is left for the patient to pay.
     pub patient_responsibility_cents: i32,
     /// How much the payer has still to pay or to decide about. What it has denied is among that until the claim is void or is
-    /// billed again. A claim to a second payer has no more open than the first one has left, and nothing until that one
-    /// has decided.
-    pub open_cents: i64,
+    /// billed again.
+    ///
+    /// What one payer after the other is asked for is open once. A claim to a second payer comes after the last one before it
+    /// that stands and asks for one of the same charges, whichever `secondaryOfId` names. It has no more open than that one
+    /// has left, and nothing until that one is decided on. When there is none, because the first claim is void for example,
+    /// nobody else is asked for these charges, and all of it is open.
+    ///
+    /// Whoever records a claim for somebody whose account they may not open does not get to know this.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub open_cents: Option<i64>,
+}
+
+impl ClaimTotals {
+    /// What is open on a claim in a list. An API of the version before does not say that, and then a claim counts by itself.
+    #[must_use]
+    pub fn open(&self) -> i64 {
+        let settled = [
+            self.paid_cents,
+            self.adjusted_cents,
+            self.patient_responsibility_cents,
+        ];
+        let settled: i64 = settled.into_iter().map(i64::from).sum();
+        self.open_cents
+            .unwrap_or(i64::from(self.charged_cents) - settled)
+    }
 }
 
 impl ClaimAnswer {
@@ -427,7 +449,7 @@ impl ClaimAnswer {
         row: Claim,
         lines: &[ClaimLine],
         entries: &[ClaimStatusHistory],
-        others: &Others,
+        others: Option<&Others>,
     ) -> Self {
         let days = lines.iter().filter(|line| line.claim_id == row.id);
         // A claim can come to the same state more than once. What was recorded last counts, whatever moment it is about,
@@ -436,7 +458,7 @@ impl ClaimAnswer {
             .iter()
             .filter(|entry| entry.claim_id == row.id && entry.status == row.status)
             .max_by_key(|entry| entry.created_at);
-        let open_cents = others.open(&row);
+        let open_cents = others.map(|others| others.open(&row));
         Self {
             status_since: entered.map_or(row.created_at, |entry| entry.occurred_at),
             service_date: days.map(|line| line.service_date_from).min(),
@@ -723,7 +745,7 @@ async fn list(
     let entries = caller.parts(&page.data, &[]).await?;
     let others = Others::of(caller, &page.data).await?;
     Ok(Json(page.map(|claim| {
-        ClaimAnswer::new(claim, &lines, &entries, &others)
+        ClaimAnswer::new(claim, &lines, &entries, Some(&others))
     })))
 }
 
@@ -732,7 +754,12 @@ async fn answer(caller: &mut Caller, claim: Claim) -> Result<Json<ClaimAnswer>, 
     let lines = caller.parts([&claim], &[]).await?;
     let entries = caller.parts([&claim], &[]).await?;
     let others = Others::of(caller, slice::from_ref(&claim)).await?;
-    Ok(Json(ClaimAnswer::new(claim, &lines, &entries, &others)))
+    Ok(Json(ClaimAnswer::new(
+        claim,
+        &lines,
+        &entries,
+        Some(&others),
+    )))
 }
 
 async fn read(caller: &mut Caller, Id(id): Id) -> Result<Json<ClaimAnswer>, Problem> {
@@ -748,10 +775,15 @@ async fn record(
     claim.total_charged_cents = claim.total_charged_cents.or_else(|| charged(&lines));
     let claim: Claim = caller.insert(&claim).await?;
     let lines = caller.insert_parts(&claim, lines).await?;
-    let others = Others::of(caller, slice::from_ref(&claim)).await?;
+    // What is open can say what another payer has left. That is for those who may open the account, and recording takes less.
+    let others = if caller.may_open_account(claim.patient_id).await? {
+        Some(Others::of(caller, slice::from_ref(&claim)).await?)
+    } else {
+        None
+    };
     Ok(Created::at(
         path::claim(claim.id),
-        ClaimAnswer::new(claim, &lines, &[], &others),
+        ClaimAnswer::new(claim, &lines, &[], others.as_ref()),
     ))
 }
 

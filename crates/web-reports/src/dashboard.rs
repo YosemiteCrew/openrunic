@@ -534,7 +534,7 @@ impl<'a> Debts<'a> {
             let age = AGES.iter().filter(|(_, older)| days >= *older).count();
             // The part of the patient is not in it, because that is in their statement.
             if let Some(sum) = debts.payers.get_mut(age) {
-                *sum += claim.totals.open_cents;
+                *sum += claim.totals.open();
             }
         }
         // One that is paid is on the list as well, and nobody owes anything in its currency.

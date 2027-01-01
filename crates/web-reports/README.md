@@ -34,7 +34,8 @@ found, says "Not shown" while there are any, and not that nothing was charged.
 **The dashboard and the report fail each for itself.** The filters stay where they are, and one can be read without the
 other.
 
-**A payer owes what nobody has paid, taken off or left to the patient.** What patients owe comes from the open statements
+**A payer owes what nobody has paid, taken off or left to the patient,** and a second payer no more than the first one has
+left. The API says that about each claim, as `openCents`. What patients owe comes from the open statements
 and not from the claims, because a balance is owed once it was sent to somebody. Both together are what is owed to the
 practice, and no amount is in both. A claim is as old as its service, and a statement stands where the collections have
 it.

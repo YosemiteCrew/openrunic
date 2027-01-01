@@ -8,8 +8,11 @@ use openrunic_api_core::Principal;
 use openrunic_api_orders::path::RESULTS;
 use openrunic_api_payments::path::WORKLIST;
 use openrunic_app_core::testing::{Element, Role, Visitor};
+use openrunic_database::Filter;
 use openrunic_database::tables::clinical::{ClinicalNote, NoteState};
-use openrunic_database::tables::financial::{Claim, ClaimStatus, Statement, StatementStatus};
+use openrunic_database::tables::financial::{
+    Claim, ClaimLine, ClaimStatus, Statement, StatementStatus,
+};
 use openrunic_database::tables::orders::{AbnormalFlag, DiagnosticReport};
 use openrunic_database::tables::practice::{Facility, User};
 use openrunic_database::tables::scheduling::{Appointment, AppointmentStatus};
@@ -339,6 +342,65 @@ async fn what_is_owed_is_the_open_part_of_the_claims_and_the_open_statements() {
     for (age, (label, payer)) in ages.iter().zip(payers) {
         assert!(age.starts_with(label) && age.contains(payer), "{age}");
     }
+}
+
+/// The cents of the amount behind this word.
+fn cents_after(text: &str, word: &str) -> i64 {
+    let (_, amount) = text.split_once(&format!("{word} $")).unwrap();
+    let amount = amount.split_whitespace().next().unwrap();
+    let digits: String = amount.chars().filter(char::is_ascii_digit).collect();
+    digits.parse().unwrap()
+}
+
+/// The second payer is asked for what the first one has left, and for all of it once the first claim is void.
+#[tokio::test]
+async fn a_charge_that_two_payers_are_asked_for_is_owed_once() {
+    let practice = practice().await;
+    let owed = async || {
+        let visitor = practice.at("biller", "/reports").await;
+        let ages = visitor.find(Role::List.named("Accounts receivable by age"));
+        let ages = entries(&ages);
+        let by_age = ages.iter().map(|age| cents_after(age, "Payer")).sum();
+        let all = readout(&visitor, "Accounts receivable");
+        [cents_after(&all, "receivable"), by_age]
+    };
+    let before = owed().await;
+    let claims = practice.rows::<Claim>().await;
+    let one = |status| claims.iter().find(|claim| claim.status == status).unwrap();
+    let (first, second) = (one(ClaimStatus::Paid), one(ClaimStatus::Submitted));
+    let charged = second.total_charged_cents;
+    let lines = practice.rows::<ClaimLine>().await;
+    let of_first = lines.iter().find(|line| line.claim_id == first.id).unwrap();
+    let leaves_15 = json!({
+        "totalChargedCents": charged,
+        "totalPaidCents": charged - 1_500,
+        "totalAdjustedCents": 0,
+        "patientResponsibilityCents": 1_500,
+    });
+    let goes_on = json!({ "encounterId": first.encounter_id, "secondaryOfId": first.id });
+    let same = json!({ "chargeItemId": of_first.charge_item_id });
+    let is = |column, id| Filter::default().is(column, id);
+    let demo = practice.demo.open().await.unwrap();
+    demo.update::<Claim>(&is("id", first.id), &leaves_15)
+        .await
+        .unwrap();
+    demo.update::<Claim>(&is("id", second.id), &goes_on)
+        .await
+        .unwrap();
+    demo.update::<ClaimLine>(&is("claimId", second.id), &same)
+        .await
+        .unwrap();
+    demo.commit().await.unwrap();
+    let less = i64::from(charged) - 1_500;
+    assert_eq!(owed().await, before.map(|cents| cents - less));
+
+    let void = json!({ "status": ClaimStatus::Void });
+    let demo = practice.demo.open().await.unwrap();
+    demo.update::<Claim>(&is("id", first.id), &void)
+        .await
+        .unwrap();
+    demo.commit().await.unwrap();
+    assert_eq!(owed().await, before);
 }
 
 /// A statement of $1,000.00 and one of 500.00 euros are not $1,500.00.

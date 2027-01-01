@@ -343,7 +343,23 @@ async fn whoever_did_not_get_in_is_told_so_and_goes_where_they_wanted_to_the_nex
 async fn an_address_too_long_to_be_kept_keeps_nobody_out() {
     let mut practice = Practice::new().await;
     let next = format!("/people?q={}", "x".repeat(20_000));
-    practice.begins(&format!("/auth/start?next={next}")).await;
+    let start = format!("/auth/start?next={next}");
+    practice.begins(&start).await;
+    let claims = practice.claims();
+    assert_eq!(practice.comes_back_as(&claims).await, "/people");
+
+    // While nobody answers there, the page for signing in has it in its own address, and the next attempt goes on.
+    practice.there.is_silent("GET", DESCRIPTION);
+    practice.visitor = practice.server.visitor();
+    practice.visitor.open(&start).await;
+    let page = practice.visitor.address();
+    assert!(page.starts_with("/sign-in?next=%2Fpeople%3Fq%3Dxxx"));
+    assert!(page.ends_with("xxx&reason=unreachable"));
+    practice
+        .there
+        .answers("GET", DESCRIPTION, &description(&practice.there));
+    practice.visitor.press("Sign in elsewhere").await;
+    practice.is_sent_there();
     let claims = practice.claims();
     assert_eq!(practice.comes_back_as(&claims).await, "/people");
 }

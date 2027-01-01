@@ -37,6 +37,24 @@ pub(crate) struct SignInServer {
     secret: Option<String>,
 }
 
+/// Why a sign-in came to nothing.
+pub(crate) struct Failed {
+    /// Whether the sign-in server did not answer. Whoever wanted to sign in can only wait then.
+    pub no_answer: bool,
+    /// What the log says.
+    pub why: String,
+}
+
+/// It answered, and nobody got in.
+impl<T: Into<String>> From<T> for Failed {
+    fn from(why: T) -> Self {
+        Self {
+            no_answer: false,
+            why: why.into(),
+        }
+    }
+}
+
 /// The two addresses this needs, as the sign-in server publishes them.
 pub(crate) struct Endpoints {
     authorization: String,
@@ -102,7 +120,7 @@ impl SignInServer {
     ///
     /// They are asked for at every sign-in, which is rare, because a copy would go on being used after
     /// the server has moved.
-    pub async fn discover(&self, http: &Client) -> Result<Endpoints, String> {
+    pub async fn discover(&self, http: &Client) -> Result<Endpoints, Failed> {
         #[derive(Deserialize)]
         struct Published {
             issuer: String,
@@ -114,18 +132,18 @@ impl SignInServer {
         let request = http.get(address).header(ACCEPT, "application/json");
         let published: Published = read(request, "description").await?;
         if without_slashes(&published.issuer) != self.issuer {
-            return Err("the description is one of another issuer".to_owned());
+            return Err("the description is one of another issuer".into());
         }
         let addresses = [&published.authorization_endpoint, &published.token_endpoint];
         if !addresses.iter().all(|address| is_https_or_here(address)) {
-            return Err("its description has an address without https".to_owned());
+            return Err("its description has an address without https".into());
         }
         // The other method sends the verifier itself instead of its hash, which is what PKCE is there
         // to prevent. Falling back to it would look like protection and be none.
         if let Some(methods) = published.code_challenge_methods_supported
             && !methods.iter().any(|method| method == "S256")
         {
-            return Err("it does not support the code challenge method S256".to_owned());
+            return Err("it does not support the code challenge method S256".into());
         }
         Ok(Endpoints {
             authorization: published.authorization_endpoint,
@@ -182,7 +200,7 @@ impl SignInServer {
         flow: &Flow,
         code: &str,
         now: Timestamp,
-    ) -> Result<(String, Person), String> {
+    ) -> Result<(String, Person), Failed> {
         #[derive(Serialize)]
         struct Exchange<'a> {
             grant_type: &'a str,
@@ -216,7 +234,7 @@ impl SignInServer {
         self.check(&claims, flow, now)?;
         let person = person(&claims).ok_or("the id token does not say who it is about")?;
         if tokens.access_token.is_empty() {
-            return Err("there is no access token".to_owned());
+            return Err("there is no access token".into());
         }
         Ok((tokens.access_token, person))
     }
@@ -289,17 +307,25 @@ fn without_slashes(issuer: &str) -> &str {
 async fn read<T: serde::de::DeserializeOwned>(
     request: reqwest::RequestBuilder,
     what: &str,
-) -> Result<T, String> {
-    let silent = |error| format!("it did not send its {what}: {}", why(&error));
+) -> Result<T, Failed> {
+    let silent = |error| Failed {
+        no_answer: true,
+        why: format!("it did not send its {what}: {}", why(&error)),
+    };
     let answer = request.send().await.map_err(silent)?;
-    if !answer.status().is_success() {
-        return Err(format!(
-            "it sent the status {} instead of its {what}",
-            answer.status().as_u16()
-        ));
+    let status = answer.status();
+    if !status.is_success() {
+        return Err(Failed {
+            // That comes from a server that is down, or from whatever stands in front of it.
+            no_answer: status.is_server_error(),
+            why: format!(
+                "it sent the status {} instead of its {what}",
+                status.as_u16()
+            ),
+        });
     }
     let body = answer.bytes().await.map_err(silent)?;
-    serde_json::from_slice(&body).map_err(|_| format!("its {what} cannot be read"))
+    serde_json::from_slice(&body).map_err(|_| format!("its {what} cannot be read").into())
 }
 
 /// 32 random bytes, written so that they need no escaping in an address or a cookie.

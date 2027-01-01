@@ -108,7 +108,8 @@ fn navigation(t: Language, here: Option<&Section>, has_assistant: bool) -> Html 
                     @let is_here = here.is_some_and(|here| here.address == section.address);
                     li class="portal__nav-item" {
                         a class={ "portal__nav-link" @if is_here { " portal__nav-link--current" } }
-                            href=(section.address) aria-current=[is_here.then_some("page")] {
+                            href=(section.address) aria-label=(section.name(t))
+                            aria-current=[is_here.then_some("page")] {
                             (Symbol {
                                 size: 22,
                                 class: "portal__nav-icon",
@@ -212,6 +213,6 @@ fn failed(t: Language, here: Option<&Section>, failure: &Failure, again: Option<
     let lede = if may_pass { t.text(here.lede) } else { "" };
     Page {
         description: lede.into(),
-        ..Page::new(t.text(here.label), body)
+        ..Page::new(here.name(t), body)
     }
 }

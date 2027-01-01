@@ -29,9 +29,9 @@ use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Pr
 use crate::address::{Reason, SIGN_IN, for_header, sign_in, tidied};
 use crate::api::Api;
 use crate::cookie::{Cookie, Way};
-use crate::draw;
+use crate::draw::{self, Keeps};
 use crate::failure::{Failure, FailureKind};
-use crate::kept::{READER, SentAgain, Typed};
+use crate::kept::{Fate, READER, Typed};
 use crate::log::Log;
 use crate::origin;
 use crate::page::{Drawn, Message, Page};
@@ -270,11 +270,11 @@ async fn answer(server: Arc<Server>, t: Language, request: Request, next: Next) 
 }
 
 async fn answer_to(asking: &Asking, request: Request, next: Next) -> Response {
-    let sent_again = asking.visit.as_ref().map(|visit| visit.sent_again.clone());
+    let fate = asking.visit.as_ref().map(|visit| visit.fate.clone());
     let typed = Typed::new(
         &asking.server,
         asking.kept.as_ref(),
-        sent_again.unwrap_or_default(),
+        fate.unwrap_or_default(),
     );
     let mut answer = match asking.refusal() {
         Some(drawn) => {
@@ -358,7 +358,7 @@ impl Asking {
             ends: session.started + LONGEST,
             token: session.token.clone(),
             takes_pieces: headers.contains_key(STREAM),
-            sent_again: SentAgain::default(),
+            fate: Fate::default(),
             server: State(Arc::clone(&server)),
         });
         Self {
@@ -512,7 +512,7 @@ impl Asking {
                 go(StatusCode::SEE_OTHER, &address)
             }
             Drawn::Failure(failure) if failure.kind == FailureKind::SignedOut => {
-                if let Some(page) = self.kept(typed, true) {
+                if let Some(page) = self.kept(typed, &Keeps::SignedOut) {
                     return page;
                 }
                 let (status, next) = if self.reads() {
@@ -524,9 +524,16 @@ impl Asking {
                 go(status, &sign_in(next, Some(Reason::Expired)))
             }
             Drawn::Failure(failure) => {
-                if typed.is_by_somebody_else()
-                    && let Some(page) = self.kept(typed, false)
-                {
+                let why = if typed.is_by_somebody_else() {
+                    Some(Keeps::ForSomebodyElse)
+                } else if !failure.may_pass() {
+                    None
+                } else if typed.may_be_saved() {
+                    Some(Keeps::Unsure(&failure))
+                } else {
+                    Some(Keeps::Unsaved(&failure))
+                };
+                if let Some(page) = why.and_then(|why| self.kept(typed, &why)) {
                     return page;
                 }
                 self.failed(failure.status(), &failure, message).await
@@ -550,16 +557,16 @@ impl Asking {
         }
     }
 
-    /// The page that keeps what somebody has typed, if there is something to keep: their session is over, or somebody
-    /// else has signed in since. Nothing is drawn around it, because it belongs to nobody who is signed in.
-    fn kept(&self, typed: &Typed, is_over: bool) -> Option<Response> {
-        let page = draw::kept(self.t, &self.address, &typed.closed()?, is_over);
+    /// The page that keeps what somebody has typed, if there is something to keep. Nothing is drawn around it, because
+    /// it shows nothing of whoever is signed in.
+    fn kept(&self, typed: &Typed, why: &Keeps<'_>) -> Option<Response> {
+        let page = draw::kept(self.t, &self.address, &typed.closed()?, why);
         let page = draw::alone(self.server.app.main, page);
         let html = draw::document(&self.server, self.t, &page, None, None);
-        let status = if is_over {
-            StatusCode::UNAUTHORIZED
-        } else {
-            StatusCode::FORBIDDEN
+        let status = match why {
+            Keeps::SignedOut => StatusCode::UNAUTHORIZED,
+            Keeps::ForSomebodyElse => StatusCode::FORBIDDEN,
+            Keeps::Unsaved(failure) | Keeps::Unsure(failure) => failure.status(),
         };
         let mut answer = html_answer(status, html);
         let headers = answer.headers_mut();

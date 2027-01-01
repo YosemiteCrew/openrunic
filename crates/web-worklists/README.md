@@ -68,9 +68,8 @@ question carries when the report was changed last, and when it has changed since
 several reads each of them again and leaves out what has changed since the question, also when it is still in range. The
 signature carries that moment too, as `unchangedSince`, because a report can change between the last look at it and the signature.
 
-**A note goes below what the laboratory wrote.** The API keeps a note where the report has its text, and in its
-place. The page sends both, with "Note for the record:" between them, so that nobody takes the note for the words of
-the laboratory. It is in the record, so it is in English whatever language the page is in.
+**A note stands beside what the laboratory wrote, and is not a part of it.** A correction by the laboratory leaves it
+where it is. A report that was signed with release 0.6.0 or before has the note at the end of its text.
 
 **After an answer that did not come nobody knows.** The report is read again, and after a refusal as well. The page
 says that somebody has signed it, that it has changed, or that it is not known. The note is still there each time, and

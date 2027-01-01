@@ -307,7 +307,7 @@
 }
 
 .or-chart-cell__text {
-  min-width: 11rem;
+  min-width: min(11rem, 50cqi - 2 * var(--space-4));
   text-align: start;
 }
 

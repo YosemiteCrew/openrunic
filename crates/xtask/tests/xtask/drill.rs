@@ -70,12 +70,13 @@ docker compose up --detach --build --wait
 "#;
 
 const EARLIER_RELEASE: &str = r#"docker compose exec -T postgres psql -U openrunic -d openrunic -v ON_ERROR_STOP=1
+ALTER TABLE "DiagnosticReport" DROP COLUMN "reviewNote";
 ALTER TABLE "Statement" DROP COLUMN "asked";
 ALTER TABLE "PaymentAllocation" DROP COLUMN "reversesAllocationId";
 DROP INDEX "PaymentAllocation_tenantId_paymentId_patientId_id_key";
 DELETE FROM "_prisma_migrations"
  WHERE "migration_name" IN ('20261227120000_fill_in_old_rows', '20261229220000_statement_asked',
-                            '20261230140000_allocation_reversals');
+                            '20261230140000_allocation_reversals', '20270101100000_review_note');
 cargo ops backup
 cargo ops verify-backup
 docker compose exec -T postgres psql -U openrunic -d postgres -v ON_ERROR_STOP=1 -c 'DROP DATABASE openrunic WITH (FORCE);'
@@ -211,12 +212,13 @@ fn the_log_names_each_command_before_what_it_says() {
     let ends_with = ("RESTORE_ENDS_WITH", "exit status: 3");
     let ran = installation.drill(&["earlier-release"], &[ends_with]);
     let log = r#"$ docker compose exec -T postgres psql -U openrunic -d openrunic -v ON_ERROR_STOP=1
+ALTER TABLE "DiagnosticReport" DROP COLUMN "reviewNote";
 ALTER TABLE "Statement" DROP COLUMN "asked";
 ALTER TABLE "PaymentAllocation" DROP COLUMN "reversesAllocationId";
 DROP INDEX "PaymentAllocation_tenantId_paymentId_patientId_id_key";
 DELETE FROM "_prisma_migrations"
  WHERE "migration_name" IN ('20261227120000_fill_in_old_rows', '20261229220000_statement_asked',
-                            '20261230140000_allocation_reversals');
+                            '20261230140000_allocation_reversals', '20270101100000_review_note');
 done by docker
 $ cargo ops backup
 done by cargo

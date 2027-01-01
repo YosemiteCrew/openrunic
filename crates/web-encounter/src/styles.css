@@ -506,5 +506,5 @@ button.or-slash__option:focus-visible {
 .or-table__td .or-order__typed {
   display: block;
   width: max-content;
-  max-width: min(20rem, 45cqi);
+  max-width: min(20rem, 50cqi - 2 * var(--space-4));
 }

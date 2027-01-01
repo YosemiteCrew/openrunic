@@ -1,6 +1,8 @@
 //! Whose records somebody gets at, on every route that leads to any.
 
-use openrunic_api_claims::{charges::ChargeAnswer, path, remittances::RemittanceLineAnswer};
+use openrunic_api_claims::{
+    charges::ChargeAnswer, claims::ClaimAnswer, path, remittances::RemittanceLineAnswer,
+};
 use openrunic_api_core::{
     Page,
     testing::{Answered, Person},
@@ -430,6 +432,23 @@ async fn somebody_new_can_be_billed_before_anybody_has_seen_them() {
     ] {
         let answer = stranger.post(address, &new).await;
         assert_eq!(answer.status, 201, "{address}: {answer}");
+    }
+}
+
+/// What is open on a claim to a second payer says what the first one has left, and that is in an account.
+#[tokio::test]
+async fn whoever_may_not_open_the_account_is_not_told_what_is_open_on_a_new_claim() {
+    let office = Office::open().await;
+    let first = office.claim_in(ClaimStatus::Paid).await.id;
+    for names in [json!({}), json!({ "secondaryOfId": first })] {
+        let new = with(office.new_claim(), names);
+        let answer = office.stranger_to_her().post(path::CLAIMS, &new).await;
+        let recorded: ClaimAnswer = told(&answer, 201);
+        assert_eq!(recorded.totals.charged_cents, 15_700);
+        assert_eq!(recorded.totals.open_cents, None);
+        let answer = office.biller().get(&path::claim(recorded.id)).await;
+        let read: ClaimAnswer = told(&answer, 200);
+        assert!(read.totals.open_cents.is_some());
     }
 }
 

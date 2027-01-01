@@ -644,7 +644,7 @@ impl Place {
 impl Ledger {
     /// The ledger with what was charged at every site. Somebody at another one can take a payment for it, and the patient
     /// owes that much less then.
-    async fn whole(caller: &mut Caller, scope: &Scope) -> Result<Self, Problem> {
+    pub(super) async fn whole(caller: &mut Caller, scope: &Scope) -> Result<Self, Problem> {
         let charges = caller.across_sites(&scope.charges(None), &BY_DAY).await?;
         Self::of(caller, scope, charges, None).await
     }
@@ -959,9 +959,9 @@ impl Ledger {
         }
     }
 
-    /// What is left by now of what a statement asked for.
-    fn left(&self, asked: &Asked) -> i64 {
-        let visits = self.visits.iter().filter_map(|((day, id), charges)| {
+    /// What is left by now of what a statement asked for on each visit. It is less than nothing when they have paid too much.
+    pub(super) fn left_on(&self, asked: &Asked) -> impl Iterator<Item = (Uuid, i64)> {
+        self.visits.iter().filter_map(|((day, id), charges)| {
             let then = asked.visits.get(id)?;
             let (_, shares) = self.line(*day, *id, charges);
             let visit = Visit {
@@ -969,9 +969,13 @@ impl Ledger {
                 then,
                 shares: &shares,
             };
-            Some(self.left_of(visit, asked.takes_off_credits))
-        });
-        let visits: i64 = visits.sum();
+            Some((*id, self.left_of(visit, asked.takes_off_credits)))
+        })
+    }
+
+    /// What is left by now of what a statement asked for.
+    pub(super) fn left(&self, asked: &Asked) -> i64 {
+        let visits: i64 = self.left_on(asked).map(|(_, cents)| cents).sum();
         // What has come off since is what they were let off already, as far as it goes. Whoever pays all of it nevertheless has
         // paid nothing too much.
         let let_off = asked.let_off_cents - self.came_off(asked);

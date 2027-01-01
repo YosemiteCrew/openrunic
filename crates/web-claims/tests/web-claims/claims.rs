@@ -4,8 +4,9 @@ use axum::body::Body;
 use axum::http::Request;
 use openrunic_api_claims::path;
 use openrunic_app_core::testing::{Element, Role, StandIn, Visitor};
-use openrunic_database::tables::financial::{
-    Claim, ClaimFrequency, ClaimLine, ClaimStatus, ClaimStatusHistory,
+use openrunic_database::{
+    Filter,
+    tables::financial::{Claim, ClaimFrequency, ClaimLine, ClaimStatus, ClaimStatusHistory},
 };
 use serde_json::json;
 
@@ -68,6 +69,116 @@ async fn the_ages_add_up_to_what_is_billed_and_not_paid() {
         count.parse::<usize>().ok()
     });
     assert_eq!(counts.sum::<usize>(), waiting.count());
+}
+
+#[tokio::test]
+async fn a_claim_to_a_second_payer_counts_with_what_the_first_one_has_left() {
+    let office = office().await;
+    let open = async || {
+        let visitor = office.biller(CLAIMS).await;
+        let bands = visitor.find(Role::Region.named("Claims by age in state"));
+        amounts(&bands.text()).iter().sum::<i64>()
+    };
+    let before = open().await;
+    let claims = office.every::<Claim>().await;
+    let one = |status| claims.iter().find(|claim| claim.status == status);
+    let first = one(ClaimStatus::Paid).unwrap();
+    let second = one(ClaimStatus::Submitted).unwrap();
+    let charged = second.total_charged_cents;
+    let leaves_15 = json!({
+        "totalChargedCents": charged,
+        "totalPaidCents": charged - 1_500,
+        "totalAdjustedCents": 0,
+        "patientResponsibilityCents": 1_500,
+    });
+    office.changes(first, leaves_15).await;
+    let goes_on = json!({
+        "patientId": first.patient_id,
+        "encounterId": first.encounter_id,
+        "secondaryOfId": first.id,
+    });
+    office.changes(second, goes_on).await;
+    // Both ask for the same charges.
+    let lines = office.every::<ClaimLine>().await;
+    let of_first = lines.iter().find(|line| line.claim_id == first.id).unwrap();
+    let practice = office.demo.open().await.unwrap();
+    let of_second = Filter::default().is("claimId", second.id);
+    let same = json!({ "chargeItemId": of_first.charge_item_id });
+    practice
+        .update::<ClaimLine>(&of_second, &same)
+        .await
+        .unwrap();
+    practice.commit().await.unwrap();
+    assert_eq!(open().await, before - i64::from(charged) + 1_500);
+    let confirmed = "The second payer has not confirmed it.";
+    office.biller(CLAIMS).await.sees(confirmed);
+    // Nobody else is asked for them when the first claim is void.
+    office
+        .changes(first, json!({ "status": ClaimStatus::Void }))
+        .await;
+    assert_eq!(open().await, before);
+    // It has decided about all of it, so nothing is left to work out.
+    office
+        .changes(second, json!({ "status": ClaimStatus::Paid }))
+        .await;
+    office.biller(CLAIMS).await.does_not_see(confirmed);
+}
+
+/// The fee sheet writes it: it says which claim it replaces, and only that one says that it goes to a second payer.
+#[tokio::test]
+async fn a_corrected_claim_to_a_second_payer_is_said_to_be_worked_out_as_well() {
+    let office = office().await;
+    let confirmed = "The second payer has not confirmed it.";
+    office.biller(CLAIMS).await.does_not_see(confirmed);
+    let claims = office.every::<Claim>().await;
+    let one = |status| claims.iter().find(|claim| claim.status == status).unwrap();
+    let first = one(ClaimStatus::Paid);
+    let (submitted, denied) = (one(ClaimStatus::Submitted), one(ClaimStatus::Denied));
+    // The one that replaces another was recorded after it.
+    let (second, corrected) = if submitted.id < denied.id {
+        (submitted, denied)
+    } else {
+        (denied, submitted)
+    };
+    let lines = office.every::<ClaimLine>().await;
+    let charge = lines.iter().find(|line| line.claim_id == first.id);
+    let charge = charge.unwrap().charge_item_id;
+    for (claim, status, settled, names) in [
+        (first, ClaimStatus::Paid, 8_500, json!({})),
+        (
+            second,
+            ClaimStatus::Rebilled,
+            0,
+            json!({ "secondaryOfId": first.id }),
+        ),
+        (
+            corrected,
+            ClaimStatus::Submitted,
+            0,
+            json!({ "priorClaimId": second.id }),
+        ),
+    ] {
+        let mut says = json!({
+            "patientId": first.patient_id,
+            "encounterId": first.encounter_id,
+            "secondaryOfId": null,
+            "priorClaimId": null,
+            "status": status,
+            "totalChargedCents": 10_000,
+            "totalPaidCents": settled,
+            "totalAdjustedCents": 0,
+            "patientResponsibilityCents": 0,
+        });
+        let names = names.as_object().unwrap().clone();
+        says.as_object_mut().unwrap().extend(names);
+        office.changes(claim, says).await;
+        let practice = office.demo.open().await.unwrap();
+        let of_it = Filter::default().is("claimId", claim.id);
+        let same = json!({ "chargeItemId": charge, "chargedCents": 10_000 });
+        practice.update::<ClaimLine>(&of_it, &same).await.unwrap();
+        practice.commit().await.unwrap();
+    }
+    office.biller(CLAIMS).await.sees(confirmed);
 }
 
 #[tokio::test]

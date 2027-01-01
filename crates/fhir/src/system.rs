@@ -126,6 +126,8 @@ pub(crate) mod extension {
     pub(crate) const PORTAL_PROXY: &str =
         "https://openrunic.org/fhir/StructureDefinition/related-person-portal-proxy";
     pub(crate) const RACE: &str = "http://hl7.org/fhir/us/core/StructureDefinition/us-core-race";
+    pub(crate) const REVIEW_NOTE: &str =
+        "https://openrunic.org/fhir/StructureDefinition/review-note";
     pub(crate) const SPECIMEN_TYPE: &str =
         "https://openrunic.org/fhir/StructureDefinition/specimen-type";
 }

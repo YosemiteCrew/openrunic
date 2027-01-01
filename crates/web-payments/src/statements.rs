@@ -345,6 +345,7 @@ impl List {
         rows.filter(|entry| balances.has_ticked(entry))
     }
 
+    /// What is owed in this bucket. What two statements ask for is owed once, for as long as the older one says.
     fn come_to(&self, t: Language, bucket: Bucket) -> String {
         let inside = self
             .every
@@ -352,7 +353,7 @@ impl List {
             .filter(|entry| Bucket::of(entry) == bucket);
         beside(&sums(
             t,
-            inside.map(|entry| (&*entry.currency, entry.balance_cents)),
+            inside.map(|entry| (&*entry.currency, entry.adds())),
         ))
     }
 }
@@ -458,6 +459,10 @@ pub(crate) async fn page(visit: &Visit, balances: &Balances, mistakes: &Mistakes
     let draw = |list: List| {
         html! {
             (by_age(t, balances, &list))
+            // Whoever adds up the rows comes to more.
+            @if list.every.iter().any(WorklistEntry::is_worked_out) {
+                p class="or-caption" { (say!(t, "billing.statements.counted")) }
+            }
             // The sums are without them as well.
             (closed(t, Closed::Accounts, list.closed))
             @if list.rows.is_empty() {

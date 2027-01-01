@@ -273,7 +273,7 @@ with a question, or another page with a message.
 - **What the API has against it comes back as `Mistakes` too.** What names a field stands at that field,
   and the rest above the form.
 - **Everything typed is still there,** whatever the API has answered, except a password. When the session is
-  over it is gone, unless the form has `kept: true` (see below).
+  over, or a `?` ends it before the form is drawn again, it is gone, unless the form has `kept: true` (see below).
 - **Nothing says that it is done before the API has said so.** What cannot be done yet has no button, and
   the page says that too.
 - **No answer is not a refusal.** The page says that it is not certain whether it was saved. Never
@@ -306,7 +306,11 @@ function at that address changes nothing and draws the same page.
 A text that somebody works on for long has `saves: true`. The program in the browser then sends it while they type,
 again whenever that did not work, and before they leave the page. What arrives has to be kept as a draft that they
 can still change. `kept: true` is for every other form that nobody wants to fill in twice: when the session ends
-before it is sent, the answer is a page that still has everything, and sends it once they have signed in again.
+before it is sent, the answer is a page that still has everything, and sends it once they have signed in again. The
+same page comes when something that the form needs cannot be read for a moment, and it can be sent again at once.
+When the API was asked to save something before that and has not said no, it may be saved already. The page then says
+that nobody knows, and what is sent again saves nothing by itself: the form comes back as it was typed, and whoever
+typed it looks at the record before they press the button once more.
 Nobody else can read it there or send it. It keeps what somebody sends: after fifteen minutes without a key or a press
 the program in the browser empties the page, and a form that does not save itself is gone. A page that answers with
 less than all of it while somebody types asks `change.is_sent_again()`, because what comes from there needs the whole
@@ -516,6 +520,8 @@ A test that has never failed proves nothing. Break the page once and look whethe
 This crate does it for every page, and there is no switch for it:
 
 - Who has not signed in, or not for a quarter of an hour, is sent to sign in, and comes back to the page.
+- Who did not get in at the sign-in server is told whether it did not work or did not answer, and the next attempt
+  still leads to the page they wanted.
 - A form that did not come from a page of this server changes nothing.
 - A change goes out under the name on the page. When somebody else has signed in since, nothing is changed and the
   answer says so, and a form with `kept` or `saves` waits for whoever has typed it.

@@ -131,6 +131,32 @@ async fn a_form_with_a_mistake_says_which_field_has_it_and_leads_there() {
 }
 
 #[tokio::test]
+async fn a_form_that_asks_nothing_cannot_be_published() {
+    let practice = practice().await;
+    let mut visitor = practice.at("clinician", "/admin/forms/new").await;
+    visitor.fill("Name", "Sleep diary");
+    visitor.choose("Where it is filled in", "Portal intake");
+    visitor.press("Create the draft").await;
+    let why = "The form asks nothing yet. Add a question to it.";
+    visitor.does_not_see(why);
+    visitor.press(Role::Link.named("Publish version 1")).await;
+
+    let question = question(&visitor);
+    assert!(question.contains("Version 1 cannot be published yet"));
+    assert!(question.contains(why), "{question}");
+    visitor.finds_no(Role::Button.named("Publish version 1"));
+    let draft = practice.versions("sleep-diary").await;
+
+    // Whoever sends it all the same gets the same answer.
+    let address = "/admin/forms/publish?form=sleep-diary";
+    let seen = format!("seen={}", draft[0].updated_at);
+    let (status, page) = send(&mut visitor, address, &seen).await;
+    assert_eq!(status, 422);
+    assert!(page.contains(why));
+    assert_eq!(practice.versions("sleep-diary").await, draft);
+}
+
+#[tokio::test]
 async fn nobody_publishes_what_they_have_not_seen() {
     let practice = practice().await;
     let mut visitor = asked(&practice).await;

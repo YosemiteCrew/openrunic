@@ -53,6 +53,8 @@ thread_local! {
     /// Whether the page was to be loaded again because the session is over. It is still there when somebody has stayed
     /// for a text that is not saved, and then the server is only asked again when they go on working.
     static IS_LEAVING: Cell<bool> = const { Cell::new(false) };
+    /// Whether the server has said that the session is over while a form was on its way that brings its text back.
+    static IS_WAITING: Cell<bool> = const { Cell::new(false) };
     /// Whether the browser has asked somebody if they give a text up to sign out. It tells nobody what they answer, but
     /// whoever does something on the page after that has stayed.
     static IS_SIGNING_OUT: Cell<bool> = const { Cell::new(false) };
@@ -101,6 +103,8 @@ pub fn is_over() -> bool {
 
 /// Looks for the form that is sent when the time is over. A page without one waits for ever.
 pub fn settle() {
+    // Whoever has stayed on a page is asked for again on the next one.
+    IS_LEAVING.set(false);
     let form = first(&document(), "form[data-idle]").map(JsCast::unchecked_into);
     WATCH.with_borrow_mut(|watch| {
         let Some(form) = form else {
@@ -268,10 +272,28 @@ async fn answer(form: &HtmlFormElement, is_sign: bool) -> Result<Option<u16>, Js
 /// The session is over, or somebody else has one now. The server knows what to show them.
 fn leave() {
     // Somebody who signs out is on their way already, and that must not be called off.
-    let signs_out = is_over() || IS_SIGNING_OUT.get();
-    if !signs_out && !IS_LEAVING.replace(true) {
+    if is_over() || IS_SIGNING_OUT.get() || WATCH.with_borrow(Option::is_none) {
+        return;
+    }
+    // The answer to a form that keeps its text says the same, and shows nothing of a record either.
+    IS_WAITING.set(saving::is_coming_back());
+    if !IS_WAITING.get() && !IS_LEAVING.replace(true) {
         load_again();
     }
+}
+
+/// A form is no longer on its way. If the session was over by then and the answer has nothing to say about it, or there is
+/// none, the record goes now. It only stays for somebody who has signed in again since.
+pub fn catch_up() {
+    let form = WATCH.with_borrow(|watch| watch.as_ref().map(|watch| watch.form.clone()));
+    let Some(form) = form.filter(|_| IS_WAITING.take()) else {
+        return;
+    };
+    begin(async move {
+        if !matches!(answer(&form, false).await, Ok(Some(200..=299))) {
+            leave();
+        }
+    });
 }
 
 /// The browser is about to send this form. If it is the one that signs out, the microphone, the

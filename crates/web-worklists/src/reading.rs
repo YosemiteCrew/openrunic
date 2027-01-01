@@ -104,20 +104,22 @@ pub(crate) fn draw(
                 @if let Some(narrative) = &report.narrative {
                     p class="or-body or-reading__narrative" { (narrative) }
                 }
+                @if let Some(note) = &report.review_note {
+                    div class="or-reading__note" {
+                        strong { (say!(t, "results.note.label")) }
+                        p class="or-body or-reading__narrative" { (note) }
+                        @if let Some(at) = report.reviewed_at {
+                            p class="or-small" { (signed(visit, reading, at)) }
+                        }
+                    }
+                }
                 (values(visit, reading, shown))
             },
             footer: Some(html! {
                 div class="or-cluster" {
                     @if let Some(at) = report.reviewed_at {
                         (signed_badge(t))
-                        span class="or-small" {
-                            (say!(
-                                t,
-                                "results.reading.signedAtBy",
-                                at = format::recent_moment(t, *at, visit.now),
-                                clinician = reading.signed_by,
-                            ))
-                        }
+                        span class="or-small" { (signed(visit, reading, at)) }
                         @if let Some(at) = reading.changed_since() {
                             strong class="or-small" {
                                 (say!(
@@ -137,6 +139,16 @@ pub(crate) fn draw(
             ..Card::default()
         })
     }
+}
+
+/// Who has signed it off, and when.
+fn signed(visit: &Visit, reading: &Reading, at: Instant) -> String {
+    say!(
+        visit.t,
+        "results.reading.signedAtBy",
+        at = format::recent_moment(visit.t, *at, visit.now),
+        clinician = reading.signed_by,
+    )
 }
 
 /// Whose report it is, when it was taken and came back, and who asked for it.

@@ -15,6 +15,20 @@ macro_rules! tests {
 }
 pub(crate) use tests;
 
+/// A function for a page. It says whether a text goes on in the next line within a word or a number: between two letters or
+/// digits, and without a hyphen that is seen there.
+pub const IS_BROKEN: &str = "text=>{\
+     const range=document.createRange(), is_part=/[\\p{L}\\p{N}]/u; let above=null, last='';\
+     return [...text.data].some((letter,at)=>{\
+       range.setStart(text,at); range.setEnd(text,at+1);\
+       const box=[...range.getClientRects()].filter(box=>box.width>0).pop();\
+       const is_within=is_part.test(last)&&is_part.test(letter); last=letter;\
+       if(!box||letter==='\\u00ad') return false;\
+       const is_below=above!==null&&box.top-above>2; above=box.top;\
+       return is_below&&is_within;\
+     });\
+   }";
+
 /// Opens a page of an app and waits until it shows what it is, and until the program in the browser has begun.
 pub fn open(page: &mut Page<'_>, path: &str) -> Result<(), Failure> {
     // Neither app has a picture for the tab, and a browser asks for one unprompted.
@@ -79,6 +93,14 @@ pub fn act(
     Err(Failure::Found(format!(
         "THE DAY BROKE AT: {name}\n\n  screen   {address}\n  heading  {heading}\n\n{why}"
     )))
+}
+
+/// Fails with these words when it does not hold.
+pub fn expect(holds: bool, otherwise: &str) -> Result<(), Failure> {
+    match holds {
+        true => Ok(()),
+        false => Err(Failure::Found(otherwise.to_owned())),
+    }
 }
 
 #[cfg(test)]

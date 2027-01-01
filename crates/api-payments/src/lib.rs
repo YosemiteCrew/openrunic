@@ -1,8 +1,9 @@
 //! Payments, statements, and which unpaid balances have to be chased.
 //!
-//! What is sent and answered is in [`payments`], [`statements`], [`lines`] and [`worklist`], next to the
+//! What is sent and answered is in [`payments`], [`statements`], [`lines`], [`balance`] and [`worklist`], next to the
 //! functions that serve it, and every address is in [`path`]. An app needs nothing else.
 
+pub mod balance;
 pub mod lines;
 pub mod path;
 pub mod payments;
@@ -17,6 +18,7 @@ pub fn routes() -> Vec<Route> {
     let mut routes = payments::routes();
     routes.extend(statements::routes());
     routes.push(lines::route());
+    routes.push(balance::route());
     routes.push(worklist::route());
     routes
 }

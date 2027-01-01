@@ -3,10 +3,12 @@
 use openrunic_api_portal::appointments::{AppointmentAnswer, AppointmentsAnswer, VisitMode};
 use openrunic_api_portal::path;
 use openrunic_app_core::testing::{Element, Role, Visitor};
+use serde::Serialize;
+use serde_json::json;
 
 use crate::support::{appointments, id, offers, signed_in, video_call, visit};
 
-async fn opened(all: &AppointmentsAnswer) -> Visitor {
+async fn opened(all: &impl Serialize) -> Visitor {
     let (mut visitor, api) = signed_in().await;
     api.answers("GET", path::APPOINTMENTS, all);
     visitor.open("/appointments").await;
@@ -18,6 +20,7 @@ fn cancelled() -> AppointmentAnswer {
     AppointmentAnswer {
         id: id(3),
         reason: "Skin check".to_owned(),
+        cancelled: true,
         cancelled_reason: Some("The clinician is away.".to_owned()),
         ..visit()
     }
@@ -243,6 +246,41 @@ async fn a_cancelled_appointment_says_why_and_is_not_joined() {
     visitor
         .find(Role::Region.named("Upcoming appointments"))
         .says("You have nothing booked.");
+}
+
+#[tokio::test]
+async fn an_appointment_that_was_cancelled_without_a_reason_says_so_and_no_other_does() {
+    let gone = AppointmentAnswer {
+        cancelled_reason: None,
+        ..cancelled()
+    };
+    let visitor = opened(&appointments(vec![], vec![visit(), gone])).await;
+    let card = |reason: &str| {
+        let name = format!("{reason}, Thursday, September 3, 2026 at 09:30");
+        visitor.find(Role::Region.named(&name)).text()
+    };
+    assert!(card("Skin check").ends_with("Cancelled"));
+    assert!(!card("Annual review").contains("Cancelled"));
+}
+
+/// The portal can be a release ahead of the API, for as long as it takes to start the other one.
+#[tokio::test]
+async fn an_api_that_knows_only_reasons_is_understood_as_far_as_they_go() {
+    let mut told = json!(appointments(vec![video_call()], vec![visit(), cancelled()]));
+    for list in ["upcoming", "past"] {
+        for one in told[list].as_array_mut().unwrap() {
+            let said = one.as_object_mut().unwrap().remove("cancelled");
+            assert!(said.is_some());
+        }
+    }
+    let visitor = opened(&told).await;
+    let card = |reason: &str| {
+        let name = format!("{reason}, Thursday, September 3, 2026 at 09:30");
+        visitor.find(Role::Region.named(&name)).text()
+    };
+    assert!(card("Skin check").ends_with("Cancelled The clinician is away."));
+    assert!(!card("Annual review").contains("Cancelled"));
+    assert!(!card("Blood pressure review").contains("Cancelled"));
 }
 
 #[tokio::test]

@@ -31,22 +31,48 @@ tokio::task_local! {
     pub(crate) static READER: Option<String>;
 }
 
-/// Whether a form comes from the page that had kept it. The visit is there before anybody has read the form, so this is
-/// written down later.
+/// What has become of a form. The visit is there before anybody has read the form, so this is written down later.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct SentAgain(Arc<AtomicBool>);
+pub(crate) struct Fate(Arc<Known>);
 
-impl SentAgain {
-    pub fn is_so(&self) -> bool {
-        self.0.load(Ordering::Relaxed)
+#[derive(Debug, Default)]
+struct Known {
+    /// It comes from the page that had kept it.
+    is_sent_again: AtomicBool,
+    /// It was sent before, and nobody knows whether it was saved then.
+    is_unsure: AtomicBool,
+    /// The API was asked to save something of it now, and has not said no.
+    may_be_saved: AtomicBool,
+}
+
+impl Fate {
+    pub fn is_sent_again(&self) -> bool {
+        self.0.is_sent_again.load(Ordering::Relaxed)
+    }
+
+    /// Whether saving this would perhaps save it a second time.
+    pub fn is_unsure(&self) -> bool {
+        self.0.is_unsure.load(Ordering::Relaxed)
+    }
+
+    /// Writes down what the API has said when it was asked to save something.
+    pub fn hear<T>(&self, answer: &Answer<T>) {
+        let is_no =
+            |failure: &Failure| failure.kind.is_a_no() || failure.kind == FailureKind::SignedOut;
+        if !answer.as_ref().is_err_and(is_no) {
+            self.0.may_be_saved.store(true, Ordering::Relaxed);
+        }
     }
 }
 
 /// What a form has sent, and who has typed it.
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 struct Kept {
     subject: String,
     sent: String,
+    /// Whether the API may have saved it already, or a part of it.
+    #[serde(default)]
+    may_be_saved: bool,
 }
 
 /// The form that a request brings with it, set aside until it is known whether whoever sent it may still do so. A copy
@@ -58,16 +84,16 @@ pub(crate) struct Typed {
     /// also one to another tab. Then only the form says who has typed something.
     subject: Option<String>,
     kept: Arc<OnceLock<Kept>>,
-    sent_again: SentAgain,
+    fate: Fate,
 }
 
 impl Typed {
-    pub fn new(server: &Arc<Server>, session: Option<&Session>, sent_again: SentAgain) -> Self {
+    pub fn new(server: &Arc<Server>, session: Option<&Session>, fate: Fate) -> Self {
         Self {
             server: Arc::clone(server),
             subject: session.map(|session| session.person.subject.clone()),
             kept: Arc::default(),
-            sent_again,
+            fate,
         }
     }
 
@@ -81,6 +107,7 @@ impl Typed {
                 subject.map(|subject| Kept {
                     subject,
                     sent: String::from_utf8_lossy(sent).into_owned(),
+                    may_be_saved: false,
                 })
             }
             Some(closed) => self.server.cookies.kept.open(closed),
@@ -102,7 +129,9 @@ impl Typed {
         }
         let kept = self.kept.get().filter(|_| !self.is_by_somebody_else());
         let kept = kept.ok_or_else(|| Failure::new(FailureKind::Refused))?;
-        self.sent_again.0.store(true, Ordering::Relaxed);
+        let known = &self.fate.0;
+        known.is_sent_again.store(true, Ordering::Relaxed);
+        known.is_unsure.store(kept.may_be_saved, Ordering::Relaxed);
         Ok(Bytes::from(kept.sent.clone()))
     }
 
@@ -112,9 +141,19 @@ impl Typed {
         kept.is_some_and(|kept| self.subject.as_ref() != Some(&kept.subject))
     }
 
+    /// Whether the API may have saved this or a part of it, now or when it was sent before.
+    pub fn may_be_saved(&self) -> bool {
+        let before = self.kept.get().is_some_and(|kept| kept.may_be_saved);
+        before || self.fate.0.may_be_saved.load(Ordering::Relaxed)
+    }
+
     /// All of it for the page that keeps it, if there is something to keep.
     pub fn closed(&self) -> Option<String> {
-        self.server.cookies.kept.close(self.kept.get()?)
+        let kept = Kept {
+            may_be_saved: self.may_be_saved(),
+            ..self.kept.get()?.clone()
+        };
+        self.server.cookies.kept.close(&kept)
     }
 }
 

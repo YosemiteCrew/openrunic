@@ -68,7 +68,7 @@ pub(crate) const CATALOGUE: [Entry; 16] = catalogue! {
     Lab "LAB-CREAT" "Creatinine" "Blood, serum" false
         ["N18.30" "E11.22"] "kidney, renal, egfr"
     Lab "LAB-FERRITIN" "Ferritin" "Blood, serum" false
-        ["D50.9"] "iron, anaemia"
+        ["D50.9"] "iron"
     Lab "LAB-URINE" "Urinalysis" "Urine, random" false
         ["E11.9" "N18.30"] "urine, dipstick, protein"
     Lab "LAB-INR" "INR" "Blood, citrate" false
@@ -84,7 +84,7 @@ pub(crate) const CATALOGUE: [Entry; 16] = catalogue! {
     Procedure "PRC-ECG" "ECG, 12-lead" "" true
         ["I10"] "ecg, ekg, heart tracing"
     Procedure "PRC-SPIRO" "Spirometry" "" false
-        ["J45.20"] "lung function, asthma, peak flow"
+        ["J45.20"] "lung function, peak flow"
 };
 
 impl Entry {
@@ -104,7 +104,7 @@ impl Entry {
         closeness(self.name, &self.other_words(), Letters::Together, typed)
     }
 
-    /// Whether what somebody has typed stands in its name or its other words.
+    /// Whether a word of its name, or one of its other words, begins with what somebody has typed.
     pub fn is_meant(&self, typed: &str) -> bool {
         self.closeness(typed).is_some()
     }

@@ -30,7 +30,8 @@ async fn paid_up() -> Demo {
     demo
 }
 
-async fn worklist(person: &Person<'_>, query: &str) -> Worklist {
+/// The list as this person gets it for this question.
+pub async fn worklist(person: &Person<'_>, query: &str) -> Worklist {
     let answer = person.get(&format!("{}?{query}", path::WORKLIST)).await;
     assert_eq!(answer.status, 200, "{answer}");
     answer.json().unwrap()
@@ -124,6 +125,7 @@ async fn every_balance_says_what_is_to_be_done_about_it_and_when() {
             patient_id: patient,
             status: row.status,
             balance_cents: row.balance_cents,
+            adds_cents: None,
             currency: row.currency.clone(),
             days_overdue: *days,
             bucket: list.items[0].bucket,

@@ -88,7 +88,7 @@ pub struct Arrived {
     address: String,
     is_redirected: bool,
     status: u16,
-    page: Document,
+    pub page: Document,
 }
 
 impl Arrived {
@@ -459,6 +459,7 @@ pub fn go_now(visit: Visit) {
         let come = STATE.with(|state| has_come(&mut state.awaited.borrow_mut(), &visit));
         if come.is_some() {
             drop(come);
+            presence::catch_up();
             if visit.body.is_none() && !saving::is_ready_for(&visit) {
                 // Somebody has gone on writing since, and that has to be saved first.
                 saving::leave_for(visit);
@@ -467,6 +468,7 @@ pub fn go_now(visit: Visit) {
             saving::hear(&visit, &answer);
             take_in(&visit, answer).await;
         } else if was_left(&visit) {
+            presence::catch_up();
             look_back(&visit, answer).await;
         } else {
             return;
@@ -599,7 +601,8 @@ pub async fn read(visit: &Visit, answer: Result<Response, JsValue>) -> Answer {
 pub async fn take_in(visit: &Visit, answer: Answer) {
     let is_only_asked = visit.body.is_none();
     let sent_by_browser = || {
-        if let Some(form) = &visit.form {
+        // It would show what it gets in the place of the page that alone has a text.
+        if let Some(form) = visit.form.as_ref().filter(|form| !saving::has_kept(form)) {
             set(form, "data-plain", "");
         }
     };
@@ -744,6 +747,9 @@ pub fn show(visit: &Visit, arrived: &Arrived) {
         ..change
     };
     super::arrive(&arrival, page, &change);
+    if !is_kept && visit.form.as_ref().is_some_and(saving::has_kept) {
+        saving::hold();
+    }
     if visit.reason == Reason::History {
         scroll_back();
     } else if arrival.takes_focus {

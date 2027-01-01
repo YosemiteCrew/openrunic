@@ -239,7 +239,13 @@ pub fn report(number: u128, panel: &str, different: Value) -> Value {
         "createdAt": "2026-08-12T09:40:00.000Z",
         "updatedAt": "2026-08-12T09:40:00.000Z",
     });
-    with(report, different)
+    let mut report = with(report, different);
+    // The API says of a report that nobody has marked what it says of its furthest value.
+    let furthest = report.pointer("/mostAbnormal/abnormalFlag").cloned();
+    if report["abnormalFlag"] == "NORMAL" {
+        report["abnormalFlag"] = furthest.unwrap_or("NORMAL".into());
+    }
+    report
 }
 
 /// A potassium of 4.2 in a report, with everything in `different` in place of what it would have.

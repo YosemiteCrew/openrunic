@@ -394,10 +394,8 @@ async fn an_endpoint_may_say_in_seconds_when_to_come_back() {
 
 #[tokio::test(start_paused = true)]
 async fn an_endpoint_nobody_answers_at_cannot_be_reached() {
-    let address = {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        listener.local_addr().unwrap()
-    };
+    // No test that runs beside this one is ever given this port.
+    let address = "127.0.0.1:1";
     for provider in PROVIDERS {
         let client = client(provider, &format!("http://{address}/v1"), &[]);
         let error = ask(&*client, &question("The patient is Testina."))
@@ -411,7 +409,7 @@ async fn an_endpoint_nobody_answers_at_cannot_be_reached() {
             "{said}"
         );
         // The address can be somebody's own network, and the question is nobody's business.
-        assert!(!said.contains(&address.to_string()), "{said}");
+        assert!(!said.contains(address), "{said}");
         assert!(!said.contains("Testina"), "{said}");
     }
 }

@@ -279,6 +279,42 @@ async fn an_addendum_that_is_sent_twice_is_there_once() {
     assert_eq!(practice.added(note).await.len(), 2);
 }
 
+/// The addendum is there, nobody hears of it, and the session is over by then. Whoever signs in again and sends it once
+/// more is told that it is signed, and the record says it once.
+#[tokio::test]
+async fn an_addendum_whose_answer_got_lost_with_the_session_is_there_once() {
+    let practice = practice().await;
+    let note = practice.signed_note(json!({})).await;
+    let mut visitor = practice
+        .clinician(&format!("{}/addenda", note_at(note)))
+        .await;
+    visitor.fill("Addendum text", "The dose is 20 mg.");
+    visitor.press(button("Sign addendum")).await;
+    let added = format!("/bff/v0/notes/{note}/addenda");
+    practice.api.loses_the_answer("POST", &added);
+    // Before it is saved there is nothing. When the page looks again the session is over.
+    let over = json!({ "title": "Nobody is signed in" });
+    practice.api.says_once("GET", &added, 401, &over);
+    let nothing =
+        json!({ "data": [], "page": { "page": 1, "pageSize": 100, "total": 0, "totalPages": 0 } });
+    practice.api.answers_once("GET", &added, &nothing);
+    visitor
+        .press(button("Sign addendum").within(Role::AlertDialog, "Sign this addendum?"))
+        .await;
+    assert_eq!(visitor.status(), 401);
+    visitor.sees("What you typed is still here and is not shown.");
+    visitor.does_not_see("20 mg");
+    visitor.does_not_see("Addendum signed");
+    assert_eq!(practice.added(note).await.len(), 1);
+    for (name, value) in practice.server.signed_in("clinician").cookies() {
+        visitor.plant(&name, &value);
+    }
+    visitor.press("Send it again").await;
+    visitor.sees("Addendum signed");
+    visitor.sees("The dose is 20 mg.");
+    assert_eq!(practice.added(note).await.len(), 1);
+}
+
 #[tokio::test]
 async fn whoever_may_not_write_can_add_nothing() {
     let practice = practice().await;

@@ -63,6 +63,36 @@ Payments that patients make, statements and collections are in
   (`statusSince`, `serviceDate`). Both are in every answer about a claim, so a list of claims is one question and
   not one for each row. A claim can come to the same state twice, and then the entry that was written last counts.
 - **A rejected claim was not decided on.** The payer could not read it. That is why it has no `adjudicatedAt`.
+- **What one payer after the other is asked for is open once.** `openCents` is what the payer of a claim has still to pay or
+  to decide about, and every page that adds up claims takes that. It goes charge by charge. A charge that no claim before
+  asks for is open in full. Of one that claims before ask for as well, a second payer has open what those have left, and
+  nothing until they are decided on.
+- **The charges say which claim comes before, and not `secondaryOfId`.** That only says that a claim goes to a second payer.
+  The one it names can be void by now, be about another visit, or be one of several. Claims to a first payer come first, the
+  others follow as they were recorded, and one that replaces another has the place of that one. What is void or was replaced
+  has nothing open. Two claims to a first payer do not wait for each other, and both count.
+- **A payer decides about a whole claim.** Its amounts are those of the claim, and nobody can say of which charge something is
+  left. When several claims come after it, for some of its charges each, what it has left goes to the one that was recorded
+  first, up to what can be about these charges, and the rest to the next. So it may stand on another claim than it should,
+  and the sum of all is right.
+- **How much can be about a charge is kept for each claim.** It is never more than that claim asked for the charge, and what was
+  settled for sure is taken off. For three claims about a visit that is exact. With four and more, each about several
+  charges, not every way to share the amounts out is tried, and one of them can get more or less than it should. All of
+  them together never get more than was left.
+- **A claim leaves no more than it was asked for.** A second payer can go by the whole charge, and then what it says that the
+  patient has to pay has in it what the first one has settled. A third payer is asked for what the second one was asked for,
+  without what that has paid and what is still open there. So what one payer after the other has paid and what is open on
+  their claims never comes to more than the charge.
+- **A claim takes no more of what is left than it asks for.** Its total can be less than its lines come to, and the rest is
+  there for the next one, also when that is about the same charge. What a claim does ask for and nobody was asked for
+  before comes first.
+- **The amounts of a second payer are its own** as long as they come to no more than it was asked for. When they come to
+  more, they have in them once more what the payers before have settled.
+- **What is open on a claim to a second payer is worked out** from what the ones before have left. Its own payer has not said
+  so, and a page that adds up claims says that beside the sum. It goes by `openIsWorkedOut`, which comes from the same
+  calculation as the amount. A corrected claim has it as well, although only the one it replaces names the first payer's.
+- **Whoever records a claim and may not open the account is not told what is open on it.** That would say what another payer
+  has left. The answer has no `openCents` then.
 - **A denial belongs to the time of the decision.** With `window=adjudicatedAt` a period is about when the payer decided,
   and the claim itself can be months older. For one that was decided on before it was recorded here nobody has said when that
   was, so the moment of recording counts.

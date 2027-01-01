@@ -109,6 +109,7 @@ fn the_apps_can_read_what_the_portal_may_show_one_day() {
             "location": "Room 4",
             "joinUrl": null,
             "directionsUrl": "https://maps.example.org/testville",
+            "cancelled": false,
             "cancelledReason": null,
             "cancellationSupported": true,
             "rescheduleSupported": true,

@@ -67,12 +67,9 @@ async fn an_api_that_cannot_answer_is_told_apart_from_one_that_is_gone() {
         health(api.address()).await,
         (502, r#"{"status":"unreachable"}"#.to_owned())
     );
-    let nobody = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap();
-    let address = format!("http://{nobody}");
-    let server = Server::with(app(), &[("OPENRUNIC_API_INTERNAL_URL", &address)]);
+    // No test that runs beside this one is ever given this port.
+    let nobody = ("OPENRUNIC_API_INTERNAL_URL", "http://127.0.0.1:1");
+    let server = Server::with(app(), &[nobody]);
     assert_eq!(
         said_by(&server).await,
         (502, r#"{"status":"unreachable"}"#.to_owned())

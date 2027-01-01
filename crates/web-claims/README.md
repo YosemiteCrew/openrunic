@@ -17,9 +17,21 @@ name to the identifier of a patient or a payer.
 ## What somebody would otherwise undo
 
 **A total is added up from the rows that are on the page.** It is in whole cents until it is written down, and a
-line whose units make no sense counts with what is stored. The amounts above the queue are what is still open, which is what
-was billed less what was paid. Claims that are over (paid, replaced or void) are in none of them, because nobody waits for
-those any more.
+line whose units make no sense counts with what is stored. The amounts above the queue are what is still open. The API says
+that about each claim (`openCents`), and the report counts with the same: what was paid, taken off or left to the patient
+is not open any more, and a claim to a second payer has open what the first one has left. That is worked out and not
+confirmed by the second payer, so the page says it under the amounts when one of them has some of it. Claims that are over
+(paid, replaced or void) are in none of these amounts, because nobody waits for those any more.
+
+**An account is overdue while something is still owed there.** A payment can be recorded without bringing the statement up to
+date, and the statement keeps its balance and its age then. So the first page counts a patient when something is left
+altogether, and as overdue when something of that is over 90 days old. The letters go by the statements, and the list of
+those has every one of them.
+
+**What somebody has paid too much on one statement comes off what patients owe,** on the first page as in the report. Old
+balances are added up by age, and a newer credit does not make them smaller. In the report it is in the sum of its own age.
+The first page has only the oldest ones, so it also says how much of that is left to collect when the same patient has such a
+credit in the same currency.
 
 **Every button of the fee sheet saves what was typed first,** also the two that lead to another visit. The sheet is one
 form, so somebody who changes the units and then links a diagnosis would otherwise lose the units. The day and the list of

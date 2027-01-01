@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 openrunic-api-core.workspace = true
+openrunic-api-payments.workspace = true
 openrunic-database.workspace = true
 openrunic-forms-engine.workspace = true
 openrunic-schema.workspace = true

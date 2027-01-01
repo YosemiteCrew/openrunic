@@ -1202,7 +1202,7 @@ dependencies = [
  "aho-corasick",
  "itertools",
  "memchr",
- "raffia",
+ "raffia 0.13.0",
  "tiny_pretty 0.4.5",
 ]
 
@@ -1701,7 +1701,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tower",
- "tower-http",
+ "tower-http 0.7.1",
  "uuid",
 ]
 
@@ -2308,7 +2308,7 @@ dependencies = [
  "openrunic-ci",
  "pretty_yaml",
  "pulldown-cmark",
- "raffia",
+ "raffia 0.15.0",
  "regex",
  "saphyr-parser",
  "serde",
@@ -2621,8 +2621,17 @@ version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0a83eb5987650fcfc3f2e912d3a718f19b8e87c0d980e12e36edf79fa0221d93"
 dependencies = [
- "raffia_macro",
+ "raffia_macro 0.2.1",
  "smallvec",
+]
+
+[[package]]
+name = "raffia"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "156d7bfccec0b0f9465f83873039965a2f122586030992b7adc2a60fa614dcaf"
+dependencies = [
+ "raffia_macro 0.3.0",
 ]
 
 [[package]]
@@ -2632,6 +2641,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "83651362d0845909f271fc5f7962f2cb8a3946521581170ee98e2f361a8c42ce"
 dependencies = [
  "heck",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "raffia_macro"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b8fdf4d34db12deecdba024787d581a5893c09a376053f322a8b60859af7ac30"
+dependencies = [
  "quote",
  "syn 3.0.10",
 ]
@@ -2767,7 +2786,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tower",
- "tower-http",
+ "tower-http 0.6.11",
  "tower-service",
  "url",
  "wasm-bindgen",
@@ -2927,9 +2946,9 @@ checksum = "1f232fd0249f55adbe7f15bee58bbbd3d40708000b84e6482066d2ba599e08a9"
 
 [[package]]
 name = "saphyr-parser"
-version = "0.4.1"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8af5472a0fd13242ab1e30a2ae6290d5b875a095dd17b21c26d01d556cf766bd"
+checksum = "27fbff2b37a9ac0b496eff9046f702203a77d64c5364f7ada7191ed0d02d9b07"
 dependencies = [
  "arraydeque",
  "thiserror",
@@ -3445,20 +3464,36 @@ version = "0.6.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4cfcf7e2740e6fc6d4d688b4ef00650406bb94adf4731e43c096c3a19fe40840"
 dependencies = [
- "async-compression",
  "bitflags",
  "bytes",
- "futures-core",
  "futures-util",
  "http",
  "http-body",
  "pin-project-lite",
- "tokio",
- "tokio-util",
  "tower",
  "tower-layer",
  "tower-service",
  "url",
+]
+
+[[package]]
+name = "tower-http"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "08a05a66a4fdd61cbbe0a1d755ffe0ca6aba159dd4820936a0ff8a8278245b9c"
+dependencies = [
+ "async-compression",
+ "bitflags",
+ "bytes",
+ "futures-core",
+ "http",
+ "http-body",
+ "percent-encoding",
+ "pin-project-lite",
+ "tokio",
+ "tokio-util",
+ "tower-layer",
+ "tower-service",
 ]
 
 [[package]]

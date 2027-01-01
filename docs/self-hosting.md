@@ -471,6 +471,8 @@ cannot be read just then, and `cargo ops backup` names the file: look at that di
 **From 0.5.0?** Follow
 [Before you upgrade from 0.5.0](releases/0.6.0.md#before-you-upgrade-from-050) first.
 That version does not have the commands below yet.
+[Before you upgrade from 0.6.0](releases/0.7.0.md#before-you-upgrade-from-060) is for
+everybody.
 
 ```bash
 cargo ops backup && cargo ops verify-backup &&

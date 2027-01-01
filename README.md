@@ -157,7 +157,7 @@ upgrades. If you want to show openrunic to others, read [how to run a demonstrat
 
 ## Project status
 
-**0.6.0 is the newest release.** Of the 53 capabilities on our list, 44 are done and have tests behind them. The
+**0.7.0 is the newest release.** Of the 53 capabilities on our list, 44 are done and have tests behind them. The
 [capability map](docs/emr-capabilities.md) goes through all of them and says how far each one goes.
 
 The other nine wait for something:

@@ -196,10 +196,15 @@
   color: var(--text-secondary);
 }
 
-/* With `min` a column gets narrower than its floor on a narrow screen, and does not reach beyond the edge. */
+/* With `min` a column gets narrower than its floor on a narrow screen, and does not reach beyond the edge. With `max` it
+   takes half of a wide one: there are two columns and never three, because four cards would stand as three and one. */
 .or-mk-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  grid-template-columns:
+    repeat(
+      auto-fit,
+      minmax(min(100%, max(260px, 50% - var(--space-4))), 1fr)
+    );
   gap: var(--space-4);
 }
 
@@ -210,8 +215,17 @@
   background: var(--or-mk-card-bg);
 }
 
+/* The name, and beside it whether that is only planned. */
+.or-mk-pillar__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
 .or-mk-pillar__points {
   display: grid;
+  align-content: start;
   gap: var(--space-2);
   margin: 0;
   padding-left: var(--space-4);

@@ -107,7 +107,7 @@ pub(crate) struct Band {
 pub(crate) enum Content {
     /// Paragraphs with a heading each, and where more about them is.
     Points(&'static [Point], Option<Link>),
-    /// A card for each audience, but for the one whose page this is.
+    /// A card for each audience, but for the one whose page this is. The one for pharma is on the first page only.
     Audiences,
     /// What somebody can do now.
     Actions([Link; 2]),

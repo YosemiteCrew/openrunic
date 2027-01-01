@@ -35,10 +35,11 @@ host says the wrong thing on every other.
 to it, and the test is here because only here it makes a difference.
 
 **What is written here is a promise.** The sentences are in `languages/*/marketing.properties` of
-`crates/i18n`, and three rules hold for them. Nothing that is only planned is on these pages. What openrunic
-is not is said as `docs/compliance.md` says it, and never softer. And how far the project is stands beside the
-first claim of a page, because it is what makes the rest worth believing. A change that makes one of these
-sentences wrong is not finished before the sentence is right again.
+`crates/i18n`, and three rules hold for them. What is only planned is on no page but the first: its card says
+"Planned" beside the name and leads to the plan, and nobody has to click to learn that it is not there yet.
+What openrunic is not is said as `docs/compliance.md` says it, and never softer. And how far the project is
+stands beside the first claim of a page, because it is what makes the rest worth believing. A change that
+makes one of these sentences wrong is not finished before the sentence is right again.
 
 **The assistant is on the page for developers and on no other.** It is off until somebody turns it on. A first
 page that began with it would describe openrunic the wrong way round.

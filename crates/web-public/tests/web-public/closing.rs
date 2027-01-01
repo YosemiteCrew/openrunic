@@ -1,5 +1,6 @@
 //! The band at the end of every page.
 
+use std::fs;
 use std::path::Path;
 
 use openrunic_app_core::testing::Role;
@@ -93,6 +94,19 @@ async fn it_has_three_groups_of_links_with_a_name_each() {
     assert_eq!(groups, expected);
 }
 
+/// The headings of a file as GitHub writes them in an address: small letters, no punctuation, a hyphen for a space.
+fn headings(file: &Path) -> Vec<String> {
+    let text = fs::read_to_string(file).unwrap();
+    let headings = text.lines().filter(|line| line.starts_with('#'));
+    headings
+        .map(|line| {
+            let heading = line.trim_start_matches('#').trim().to_lowercase();
+            let is_left_out = |sign: char| !sign.is_alphanumeric() && !" -".contains(sign);
+            heading.replace(is_left_out, "").replace(' ', "-")
+        })
+        .collect()
+}
+
 #[tokio::test]
 async fn whatever_leads_away_leads_to_the_project_and_to_files_that_it_has() {
     let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -108,7 +122,12 @@ async fn whatever_leads_away_leads_to_the_project_and_to_files_that_it_has() {
             let path = path.unwrap_or_else(|| panic!("{address}: {href}"));
             let file = path.strip_prefix("/blob/dev/");
             if let Some(file) = file.or(path.strip_prefix("/tree/dev/")) {
-                assert!(repository.join(file).exists(), "{address}: {file}");
+                let (file, heading) = file.split_once('#').unwrap_or((file, ""));
+                let file = repository.join(file);
+                assert!(file.exists(), "{address}: {href}");
+                // Under another name the link would open the file at its top.
+                let is_there = heading.is_empty() || headings(&file).iter().any(|it| it == heading);
+                assert!(is_there, "{address}: {href}");
             }
         }
     }

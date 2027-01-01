@@ -26,4 +26,6 @@ pub(crate) const CONTRIBUTING: &str =
     "https://github.com/YosemiteCrew/openrunic/blob/dev/CONTRIBUTING.md";
 pub(crate) const DECISIONS: &str = "https://github.com/YosemiteCrew/openrunic/tree/dev/docs/adr";
 pub(crate) const LICENCE: &str = "https://github.com/YosemiteCrew/openrunic/blob/dev/LICENSE";
+pub(crate) const PHARMA: &str =
+    "https://github.com/YosemiteCrew/openrunic/blob/dev/README.md#for-pharma-planned";
 pub(crate) const SECURITY: &str = "https://github.com/YosemiteCrew/openrunic/blob/dev/SECURITY.md";

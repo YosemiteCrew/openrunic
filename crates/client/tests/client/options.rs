@@ -33,13 +33,19 @@ fn the_closest_entry_comes_first() {
 
 /// Enter chooses the first entry that answers, so a test that is not in a catalogue must not become another one.
 #[test]
-fn what_is_typed_has_to_stand_in_an_entry_as_it_is() {
+fn what_is_typed_has_to_be_the_beginning_of_a_word_in_an_entry() {
     let panel = "Basic metabolic panel";
     let words = "LAB-BMP, lab, bmp, electrolytes, sodium, potassium";
     for (typed, together, apart) in [
         ("basic", Some(0), Some(0)),
         ("PANEL", Some(1), Some(1)),
         ("bmp", Some(2), Some(2)),
+        ("lab-b", Some(2), Some(2)),
+        ("metabolic pan", Some(1), Some(1)),
+        ("lab, bmp", Some(2), Some(2)),
+        // These letters are in "panel" and in "electrolytes", and no word begins with them.
+        ("nel", None, Some(2)),
+        ("lyte", None, Some(2)),
         ("PSA", None, Some(3)),
         ("CRP", None, Some(3)),
         ("calcium", None, Some(3)),
@@ -66,8 +72,31 @@ fn letters_may_stand_apart_where_the_entry_says_so() {
 
 #[test]
 fn an_entry_is_found_by_its_other_words() {
-    let found = closeness("Fee sheet", "charge superbill", Together, "bill");
+    let found = closeness("Fee sheet", "charge superbill", Together, "super");
     assert_eq!(found, Some(2));
+}
+
+/// A short name is in the middle of many words. What begins with it is meant, also behind a hyphen or a comma.
+#[test]
+fn a_short_name_does_not_find_a_word_that_only_has_it_inside() {
+    let scan = |typed| {
+        let words = "IMG-CT-ABDO, imaging, ct, abdomen, contrast";
+        closeness("CT abdomen with contrast", words, Together, typed)
+    };
+    assert_eq!(scan("AST"), None);
+    assert_eq!(scan("contr"), Some(1));
+    assert_eq!(scan("abdo"), Some(1));
+    assert_eq!(scan("img"), Some(2));
+    let found = ["lead", "2-lead"].map(|typed| closeness("ECG, 12-lead", "", Together, typed));
+    assert_eq!(found, [Some(1), None]);
+    // The first time it is inside of a word, and the second time it is one.
+    let found = closeness("Bathroom beside room 4", "", Together, "room");
+    assert_eq!(found, Some(1));
+    assert_eq!(
+        closeness("Übung", "große Übung", Together, "übung"),
+        Some(0)
+    );
+    assert_eq!(closeness("Große Übung", "", Together, "bung"), None);
 }
 
 #[test]

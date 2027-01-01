@@ -371,7 +371,7 @@ was typed before, Enter does nothing until the new ones are there, unless somebo
 
 **`data-filter`** on the field has the program itself look through the options that are there. It compares what
 is typed with `data-label` or, without one, with the words of the option, and with more words in
-`data-words`. What is typed has to stand there as it is, because Enter chooses the first option. With
+`data-words`. A word there has to begin with what is typed, because Enter chooses the first option. With
 `data-filter="apart"` its letters may also stand apart, so that "fesh" finds "Fee sheet". That is only for options
 that lead to a page: the wrong one is soon left again, whereas what a button does is done, and a link with `download`
 leaves a file on the device.

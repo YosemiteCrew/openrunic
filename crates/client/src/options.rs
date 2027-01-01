@@ -3,13 +3,16 @@
 //! A server uses the same ranking, so a list looks the same whether the browser narrowed it or a
 //! page did.
 
-use crate::text::{is_space, trimmed};
+use std::mem::replace;
+
+use crate::text::trimmed;
 
 /// How what somebody types has to stand in an entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Letters {
-    /// As it was typed. This is the ordinary case, because Enter chooses the closest entry, and that
-    /// one has to say what somebody typed.
+    /// As it was typed, from the beginning of a word on. This is the ordinary case, because Enter
+    /// chooses the closest entry, and that one has to say what somebody typed. A short name stands
+    /// in the middle of many words: "AST" is in "contrast".
     Together,
     /// In the same order, also with others between them, so that "fesh" finds "Fee sheet". Only for
     /// an entry that opens a page: the wrong page is soon left again.
@@ -31,15 +34,27 @@ pub fn closeness(label: &str, words: &str, letters: Letters, typed: &str) -> Opt
         Some(1)
     } else if label.starts_with(&typed) {
         Some(0)
-    } else if label.split(is_space).any(|word| word.starts_with(&typed)) {
+    } else if has_words_from(&label, &typed) {
         Some(1)
-    } else if everything.contains(&typed) {
+    } else if has_words_from(&everything, &typed)
+        || letters == Letters::Apart && everything.contains(&typed)
+    {
         Some(2)
     } else if letters == Letters::Apart && appear_in_order(&typed, &everything) {
         Some(3)
     } else {
         None
     }
+}
+
+/// Whether this is in the text from the beginning of a word on. A word begins behind everything that is
+/// neither a letter nor a digit, so "lead" is in "12-lead".
+fn has_words_from(text: &str, typed: &str) -> bool {
+    let mut before = ' ';
+    text.char_indices().any(|(place, letter)| {
+        let begins = !replace(&mut before, letter).is_alphanumeric();
+        begins && text[place..].starts_with(typed)
+    })
 }
 
 fn appear_in_order(letters: &str, text: &str) -> bool {

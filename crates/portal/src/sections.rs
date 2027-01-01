@@ -1,6 +1,6 @@
 //! The sections of the portal: where they are, what they are called, and what is the same on all pages of one.
 
-use openrunic_i18n::{Message, message};
+use openrunic_i18n::{Language, Message, message};
 use openrunic_ui::Icon;
 
 /// Where somebody starts who has just signed in.
@@ -11,12 +11,15 @@ pub(crate) const FORMS: &str = "/forms";
 pub(crate) const BILLS: &str = "/bills";
 const ASSISTANT: &str = "/assistant";
 
+/// Where a word can be broken. It is seen only there, and some screen readers say a word with one in pieces.
+const SOFT_HYPHEN: char = '\u{ad}';
+
 /// A section.
 pub(crate) struct Section {
     pub address: &'static str,
     pub shown: Shown,
     pub icon: Icon,
-    /// Its name in the navigation, and the heading of a page of it that did not load.
+    /// Its name in the navigation. It says where a narrow bar can break it, and [`Section::name`] is without that.
     pub label: Message,
     /// The words above the heading of its pages.
     pub overline: Message,
@@ -26,6 +29,13 @@ pub(crate) struct Section {
     pub failed: Message,
     /// What the assistant can be asked about here.
     pub help: Option<Help>,
+}
+
+impl Section {
+    /// Its name in one piece, as somebody hears it, and the heading of a page of it that did not load.
+    pub fn name(&self, t: Language) -> String {
+        t.text(self.label).replace(SOFT_HYPHEN, "")
+    }
 }
 
 /// Whether a section stands in the navigation.

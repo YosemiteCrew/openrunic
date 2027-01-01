@@ -33,7 +33,8 @@ shell.signedInAs = Signed in as {name}
 
 Everything after the equals sign is the text, without quotes. `{name}` is a place that is filled in,
 and it stands wherever the sentence of the language wants it. A character that cannot be seen is
-written as an escape: `\u00a0` is a space where no line may break.
+written as an escape: `\u00a0` is a space where no line may break, and `\u00ad` a place where a long
+word may, with a hyphen that is seen only there.
 
 What arrives with a name of its own is not a text in here: the title of a diagnosis, a laboratory
 test, an insurer. A translation would be a second name for the same thing, and two screens could

@@ -8,9 +8,9 @@
 
 use crate::patient_record::{self, record};
 use crate::portal::capabilities_with_dictation;
-use crate::support::{open, tests};
+use crate::support::{IS_BROKEN, expect, open, tests};
 use openrunic_browser_tests::{Answer, Failure, Page, StandIn, Test, matching, selector, text};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// The letters a reason for an appointment may have, without a place where a line could end.
 const LONGEST: usize = 256;
@@ -47,7 +47,7 @@ const SCREENS: [(&str, &str); 7] = [
     ("assistant", "/assistant"),
 ];
 
-/// Every screen at the size of the page they are given.
+/// Every screen at the size of the page they are given, and the bar that leads to them.
 pub fn screens(api: &StandIn) -> Vec<Test<'_>> {
     let screens = SCREENS.iter().map(|&(name, path)| {
         Test::new(
@@ -55,7 +55,11 @@ pub fn screens(api: &StandIn) -> Vec<Test<'_>> {
             move |page| a_screen_stays_within_the_window_whatever_the_record_holds(page, api, path),
         )
     });
-    screens.collect()
+    let bar = Test::new(
+        "the bar breaks a name only where the language does",
+        |page| the_bar_breaks_a_name_only_where_the_language_does(page, api),
+    );
+    screens.chain([bar]).collect()
 }
 
 /// What is the same at every size.
@@ -151,6 +155,44 @@ fn a_screen_stays_within_the_window_whatever_the_record_holds(
     )
 }
 
+/// On a phone the bar at the bottom is too narrow for some of the names. They go on in the next line after a syllable, with a
+/// hyphen, and every entry is large enough for a thumb.
+fn the_bar_breaks_a_name_only_where_the_language_does(
+    page: &mut Page<'_>,
+    api: &StandIn,
+) -> Result<(), Failure> {
+    let record = everything();
+    api.answers(move |request| match request.address.as_str() {
+        "/bff/v0/agent/tools" => Answer::json(200, record.get("assistant").unwrap_or(&Value::Null)),
+        _ => patient_record::answer(&record, request),
+    });
+    open(page, "/")?;
+    let entries = selector(".portal__nav-link");
+    let sections = page.count(&entries)?;
+    expect(
+        sections == SCREENS.len(),
+        &format!("the bar has {sections} entries, and it is narrowest with all of them"),
+    )?;
+    for number in 0..sections {
+        let entry = page.area_of(&entries.clone().at(number))?;
+        expect(
+            entry.width.min(entry.height) >= 44.0,
+            &format!(
+                "entry {number} is {} by {} pixels large",
+                entry.width, entry.height
+            ),
+        )?;
+    }
+    let broken = page.evaluate(&format!(
+        "[...document.querySelectorAll('.portal__nav-label')].map(label=>label.firstChild)\
+           .filter({IS_BROKEN}).map(text=>text.data)"
+    ))?;
+    expect(
+        broken == json!([]),
+        &format!("these are broken in the middle of a syllable: {broken}"),
+    )
+}
+
 /// A length of an element in pixels. What is not laid out has none, or one of 0, and two of those are
 /// equal whatever the stylesheet says.
 fn length(page: &mut Page<'_>, what: &str, name: &str) -> Result<u64, Failure> {
@@ -179,13 +221,6 @@ fn height(page: &mut Page<'_>, markup: &str, what: &str) -> Result<u64, Failure>
 fn lines(page: &mut Page<'_>, markup: &str, what: &str) -> Result<usize, Failure> {
     put(page, markup)?;
     Ok(page.boxes_of(&selector(what))?.len())
-}
-
-fn expect(holds: bool, otherwise: &str) -> Result<(), Failure> {
-    match holds {
-        true => Ok(()),
-        false => Err(Failure::Found(otherwise.to_owned())),
-    }
 }
 
 fn open_with_record(page: &mut Page<'_>, api: &StandIn) -> Result<(), Failure> {

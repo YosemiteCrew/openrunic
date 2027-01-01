@@ -153,6 +153,31 @@
   background: var(--surface-data);
 }
 
+/* On a phone it takes half of the table at most, and a longer name goes on in the next line, so that there is room beside
+   it for what the row says. No word and no number is broken for that: one that needs more than half gets it, up to 9rem.
+   The box is as wide as its words up to there. If only the cell were allowed to wrap, a table that scrolls would make it as
+   narrow as its longest word. */
+@container (width < 480px) {
+  .or-table__name {
+    display: grid;
+    grid-template-columns: fit-content(calc(50cqw - 2 * var(--space-4)));
+    width: max-content;
+    white-space: normal;
+  }
+
+  .or-table__name > div {
+    max-width: max(9rem, 50cqw - 2 * var(--space-4));
+    overflow-wrap: break-word;
+  }
+
+  /* A heading is a word of the language of the page, so it may have a hyphen. In a name or a code it would be taken for a
+     part of it. */
+  .or-table__th > .or-table__name > div {
+    hyphens: auto;
+    overflow-wrap: anywhere;
+  }
+}
+
 /* On paper --------------------------------------------------------------- */
 
 /* Nobody can scroll a sheet of paper. The words of a row wrap there, because otherwise the last column is cut off, and

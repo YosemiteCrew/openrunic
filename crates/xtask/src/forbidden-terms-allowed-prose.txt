@@ -14,8 +14,8 @@
 # A line that is matched here is a mistake in the pattern and not in the prose. Fix the pattern.
 
 # README.md
-and the open platform that grows around it.
-openrunic is free software for running a medical practice. It books appointments, keeps patient records, follows
+openrunic puts all four on one open foundation. Each is a pillar with an app or a workspace of its own:
+openrunic is an open-source operating system for human health. Giving care, receiving it, building software for it and
 openrunic speaks the open standards that other health software already knows: an API in
 openssl rand -hex 32
 

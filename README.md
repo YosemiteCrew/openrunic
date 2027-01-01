@@ -10,13 +10,13 @@
 <h1 align="center">Open-Source Operating System for Human Health</h1>
 
 <p align="center">
-  <b>A free, self-hostable, agent-first electronic medical record</b><br />
-  and the open platform that grows around it.
+  <b>One free, self-hostable, agent-first platform</b><br />
+  for practices, for patients, for developers and for pharma.
 </p>
 
 <p align="center">
-  Built for the practices that carry primary care, the people who depend on them,<br />
-  and the developers extending both.
+  From the first molecule of a new medicine to the person who takes it,<br />
+  and for everybody who looks after people's health on the way.
 </p>
 
 <div align="center">
@@ -51,13 +51,57 @@
   <a href="#for-developers">For developers</a>
 </p>
 
+## openrunic in 20 seconds
+
+https://github.com/user-attachments/assets/cffe6bef-a7e6-465f-b339-c8fc9bd6743e
+
+The launch film of version 0.7.0. It has sound, which GitHub leaves off until you press the loudspeaker. Its screens show
+three things that are new for practices: what you type stays when it could not be saved, a critical result is marked as
+critical, and every visit counts once in what a patient owes.
+
+<details>
+<summary>The film in words</summary>
+
+Nobody speaks in it. It starts with the logo and falls into the point of light at its centre, which is an atom of iron.
+These words appear on the way:
+
+1. **There is iron in your blood.** Around the atom grows heme, the part of the blood that holds on to oxygen.
+2. **It carries every breath you take.** Red blood cells stream past. Then they stand still and turn to rust.
+3. **Now Rust carries the record.** The words rise out of the rust in large letters. Rust is also the name of the
+   language that openrunic is written in.
+4. **What you type stays.** A note could not be sent. The app says so, and the note is still there.
+5. **Critical is marked critical.** A potassium value of 6.2 has the label "Critical value".
+6. **Every visit counts once.** The billing page shows what patients owe.
+
+The page turns into cloth, and the cloth winds itself into the logo. Below the logo stand the tagline, the four pillars
+and the version, and the advice to try openrunic with sample data and not with real patients yet.
+
+You hear a heartbeat at first. The music starts with "Now Rust carries the record" and ends with a long chord.
+Everybody on the screens is invented, and the sound was made for this film.
+
+</details>
+
 ## What is openrunic?
 
-openrunic is free software for running a medical practice. It books appointments, keeps patient records, follows
-tests and their results, and looks after the billing. Patients get a portal of their own.
+openrunic is an open-source operating system for human health. Giving care, receiving it, building software for it and
+developing new medicines belong together, but today each of them runs on systems that hardly know of the others.
+openrunic puts all four on one open foundation. Each is a pillar with an app or a workspace of its own:
 
-You install it on a computer you control, so your records stay with you. The code is open: anybody can read it,
-use it and make it better.
+| Pillar                      | Who it is for                                                | What it is for                                                                                            | Today                            |
+| --------------------------- | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------- | -------------------------------- |
+| **Practices and hospitals** | The front desk, doctors, nurses and the billing team         | The whole working day: appointments, medical records, orders and results, prescriptions and billing       | Ready to try                     |
+| **Patients**                | Patients, and those who look after them                      | Their own record, appointments, forms, messages and statements                                            | Ready to try                     |
+| **Developers**              | Everybody who builds software for health                     | Open standards such as FHIR R4 and SMART on FHIR, and every line of the source code                       | Ready to try, and still changing |
+| **Pharma**                  | Everybody who discovers, tests, makes and supplies medicines | Drug discovery, clinical trials, drug safety, approvals and supply, with less idle time between the steps | Planned                          |
+
+**Why together?** Because each pillar has something that another one needs. Once pharma is there, doctors will be able to
+tell their patients about a study that suits them. If a patient agrees, the study will take what it needs from the
+medical record, and nobody has to type it a second time. Without that agreement it will not even learn who the patient
+is. And whoever develops a medicine will see what the next step is waiting for. Pharma calls the idle time between two
+steps white space. For patients it is a longer wait for a medicine that they need.
+
+You install openrunic on a computer you control, so the records stay with you. The code is open: anybody can read it, use
+it and make it better.
 
 It is made by [Yosemite Crew](https://github.com/YosemiteCrew), the team behind the open-source operating system
 for animal health.
@@ -68,7 +112,7 @@ for animal health.
 
 ## What you can do with it
 
-### In a hospital or a practice
+### For practices and hospitals
 
 | Your job         | What openrunic helps you with                                                                              |
 | ---------------- | ---------------------------------------------------------------------------------------------------------- |
@@ -94,8 +138,20 @@ openrunic speaks the open standards that other health software already knows: an
 
 ### For pharma, planned
 
-A workspace for the teams who develop, test, make and supply medicines is planned.
-[#675](https://github.com/YosemiteCrew/openrunic/issues/675) says what it will do, and in which order.
+A workspace with its own sign-in, for the teams who take a medicine from the first molecule to the patient. None of it is
+there yet. This is what it will do:
+
+| Your job              | What openrunic will help you with                                                                                                          |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Drug discovery        | Keeping every molecule with its safety studies, and seeing what has to be finished before the next step can begin                          |
+| Clinical trials       | Planning and running studies, inviting participants through their own doctors, and taking data from the medical records of those who agree |
+| Drug safety           | Receiving every report of harm, and telling each authority in time                                                                         |
+| Regulatory affairs    | Approvals, submissions and labels, each with its deadline                                                                                  |
+| Production and supply | Batches, releases, shipments and recalls, down to the practice that has the pack on its shelf                                              |
+
+[The plan](https://github.com/YosemiteCrew/openrunic/issues/675) lists every part, and in which order they come. Do you
+work in pharma? Tell us in the [discussions](https://github.com/YosemiteCrew/openrunic/discussions) what costs you the most
+time.
 
 ### Good to know
 
@@ -157,8 +213,9 @@ upgrades. If you want to show openrunic to others, read [how to run a demonstrat
 
 ## Project status
 
-**0.7.0 is the newest release.** Of the 53 capabilities on our list, 44 are done and have tests behind them. The
-[capability map](docs/emr-capabilities.md) goes through all of them and says how far each one goes.
+**0.7.0 is the newest release.** Of the 53 capabilities on our list for practices, patients and developers, 44 are done and
+have tests behind them. The [capability map](docs/emr-capabilities.md) goes through all of them and says how far each one
+goes. Pharma is planned, and the [feature map](docs/feature-map.md) shows what it will have.
 
 The other nine wait for something:
 

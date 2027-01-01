@@ -1,6 +1,6 @@
 # Verifying a release before you install it
 
-openrunic is a self-hosted EMR. The images you pull run on your hardware and hold your patients'
+You run openrunic yourself. The images you pull run on your hardware and hold your patients'
 records, so before you install one you should be able to answer a simple question: **was this image
 built from the openrunic source, by openrunic's CI, or by somebody who pushed a tag to a registry?**
 

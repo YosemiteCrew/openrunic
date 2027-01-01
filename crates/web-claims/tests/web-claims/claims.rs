@@ -71,6 +71,32 @@ async fn the_ages_add_up_to_what_is_billed_and_not_paid() {
 }
 
 #[tokio::test]
+async fn a_claim_to_a_second_payer_counts_with_what_the_first_one_has_left() {
+    let office = office().await;
+    let open = async || {
+        let visitor = office.biller(CLAIMS).await;
+        let bands = visitor.find(Role::Region.named("Claims by age in state"));
+        amounts(&bands.text()).iter().sum::<i64>()
+    };
+    let before = open().await;
+    let claims = office.every::<Claim>().await;
+    let one = |status| claims.iter().find(|claim| claim.status == status);
+    let first = one(ClaimStatus::Paid).unwrap();
+    let second = one(ClaimStatus::Submitted).unwrap();
+    let charged = second.total_charged_cents;
+    let leaves_15 = json!({
+        "totalChargedCents": charged,
+        "totalPaidCents": charged - 1_500,
+        "totalAdjustedCents": 0,
+        "patientResponsibilityCents": 1_500,
+    });
+    office.changes(first, leaves_15).await;
+    let goes_on = json!({ "encounterId": first.encounter_id, "secondaryOfId": first.id });
+    office.changes(second, goes_on).await;
+    assert_eq!(open().await, before - i64::from(charged) + 1_500);
+}
+
+#[tokio::test]
 async fn what_still_waits_comes_before_what_is_over() {
     let office = office().await;
     let visitor = office.biller(CLAIMS).await;

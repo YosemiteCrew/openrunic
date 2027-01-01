@@ -164,6 +164,14 @@ impl Office {
         self.rows("id", id).await.remove(0)
     }
 
+    /// Changes a claim behind the back of the API.
+    pub async fn becomes(&self, claim: Uuid, change: Value) {
+        let practice = self.demo.open().await.unwrap();
+        let claim = Filter::default().is("id", claim);
+        practice.update::<Claim>(&claim, &change).await.unwrap();
+        practice.commit().await.unwrap();
+    }
+
     /// The rows with this in this column, in the order they were made.
     pub async fn rows<T: Table>(&self, column: &'static str, id: Uuid) -> Vec<T> {
         let filter = Filter::default().is(column, id);

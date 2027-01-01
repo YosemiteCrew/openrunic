@@ -5,7 +5,10 @@ use openrunic_api_claims::{
     path,
 };
 use openrunic_api_core::{Actor, Page, Principal};
-use openrunic_database::tables::financial::{Claim, ClaimFrequency, ClaimLine, ClaimStatus};
+use openrunic_database::tables::{
+    clinical::Encounter,
+    financial::{Claim, ClaimFrequency, ClaimLine, ClaimStatus},
+};
 use openrunic_schema::Instant;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -60,6 +63,7 @@ async fn a_claim_is_a_draft_that_asks_for_what_its_lines_add_up_to() {
             paid_cents: 0,
             adjusted_cents: 0,
             patient_responsibility_cents: 0,
+            open_cents: 15_700,
         },
         secondary_of_id: None,
         prior_claim_id: None,
@@ -144,6 +148,8 @@ async fn everything_that_is_said_about_a_claim_is_kept() {
     // What was said about the total counts, and not what the lines add up to.
     let totals = json!({
         "chargedCents": 9_000, "paidCents": 0, "adjustedCents": 0, "patientResponsibilityCents": 0,
+        // The first payer has said no, and has left nothing to the second one.
+        "openCents": 0,
     });
     let rest = json!({
         "status": "SCRUBBED", "totals": totals, "secondaryOfId": prior, "priorClaimId": prior,
@@ -171,6 +177,7 @@ async fn everything_that_is_said_about_a_claim_is_kept() {
         "paidCents": 1_000,
         "adjustedCents": -500,
         "patientResponsibilityCents": 250,
+        "openCents": 15_250,
     });
     let reason = "Rebuilt after a coding correction.";
     says(
@@ -768,4 +775,191 @@ async fn the_lines_of_a_claim_come_in_their_order() {
     let lines = lines_of(&office, claim.id).await;
     let places: Vec<_> = lines.data.iter().map(|line| line.sequence).collect();
     assert_eq!(places, [1, 2, 3]);
+}
+
+/// What was paid, what was taken off, and what is for the patient.
+type Settled = [i32; 3];
+
+/// What a payer has decided about a claim, and the amounts of that.
+type Decided = (ClaimStatus, Settled);
+
+/// A claim over 100 dollars in this state, and what has become of them.
+async fn over_100_dollars(
+    office: &Office,
+    status: ClaimStatus,
+    [paid, adjusted, for_patient]: Settled,
+    except: Value,
+) -> Claim {
+    let mut claim = with(
+        office.new_claim(),
+        json!({
+            "status": status,
+            "totalChargedCents": 10_000,
+            "totalPaidCents": paid,
+            "totalAdjustedCents": adjusted,
+            "patientResponsibilityCents": for_patient,
+        }),
+    );
+    claim.as_object_mut().unwrap().remove("lines");
+    office.demo.insert(&with(claim, except)).await.unwrap()
+}
+
+/// What is open on a claim, as it says itself and as the list of claims does.
+async fn open_on(office: &Office, claim: Uuid) -> i64 {
+    let biller = office.biller();
+    let alone: ClaimAnswer = told(&biller.get(&path::claim(claim)).await, 200);
+    let all = format!("{}?encounterId={}", path::CLAIMS, office.visit);
+    let all: Page<ClaimAnswer> = told(&biller.get(&all).await, 200);
+    let in_list = all.data.iter().find(|one| one.id == claim).unwrap();
+    assert_eq!(in_list.totals, alone.totals);
+    alone.totals.open_cents
+}
+
+#[tokio::test]
+async fn a_claim_says_what_its_payer_has_still_to_pay() {
+    use ClaimStatus::{
+        Acknowledged, Denied, Draft, Paid, Partial, Rebilled, Rejected, Scrubbed, Submitted, Void,
+    };
+    let office = Office::open().await;
+    for (status, open) in [
+        (Draft, 500),
+        (Scrubbed, 500),
+        (Submitted, 500),
+        (Acknowledged, 500),
+        (Rejected, 500),
+        (Partial, 500),
+        // What a payer does not want to pay is still to be paid while the claim stands.
+        (Denied, 2_000),
+        (Paid, 0),
+        (Rebilled, 0),
+        (Void, 0),
+    ] {
+        let claim = over_100_dollars(&office, status, [6_000, 1_500, 2_000], json!({})).await;
+        assert_eq!(open_on(&office, claim.id).await, open, "{status:?}");
+    }
+    // A payer can also add to what is owed, and that is an adjustment below nothing.
+    let more = over_100_dollars(&office, Submitted, [0, -250, 0], json!({})).await;
+    assert_eq!(open_on(&office, more.id).await, 10_250);
+}
+
+#[tokio::test]
+async fn a_second_payer_has_open_what_the_first_one_has_left() {
+    use ClaimStatus::{Denied, Paid, Partial, Rebilled, Submitted, Void};
+    const NOTHING: Settled = [0, 0, 0];
+    const LEAVES_20: Settled = [6_000, 2_000, 2_000];
+    let cases: [(Decided, Decided, i64); 12] = [
+        // Nobody knows what is left before the first one has decided.
+        ((Submitted, NOTHING), (Submitted, NOTHING), 0),
+        ((Paid, LEAVES_20), (Submitted, NOTHING), 2_000),
+        // Nobody has said whose the rest is.
+        ((Paid, [6_000, 2_000, 0]), (Submitted, NOTHING), 2_000),
+        // The other 30 dollars are still open on the first claim.
+        (
+            (Partial, [4_000, 1_000, 2_000]),
+            (Submitted, NOTHING),
+            2_000,
+        ),
+        ((Denied, [0, 7_000, 3_000]), (Submitted, NOTHING), 3_000),
+        ((Rebilled, LEAVES_20), (Submitted, NOTHING), 2_000),
+        // A void claim has left nothing to anybody.
+        ((Void, LEAVES_20), (Submitted, NOTHING), 10_000),
+        ((Paid, LEAVES_20), (Partial, [1_000, 200, 0]), 800),
+        // The second one has taken off once more what the first one had paid and taken off.
+        ((Paid, LEAVES_20), (Partial, [1_000, 8_000, 0]), 1_000),
+        ((Paid, LEAVES_20), (Denied, [0, 10_000, 0]), 2_000),
+        // More than there was to pay.
+        ((Paid, LEAVES_20), (Partial, [2_500, 0, 0]), 0),
+        ((Paid, LEAVES_20), (Paid, [1_500, 0, 500]), 0),
+    ];
+    for (first, second, open) in cases {
+        let office = Office::open().await;
+        let one = over_100_dollars(&office, first.0, first.1, json!({})).await;
+        let after = json!({ "secondaryOfId": one.id });
+        let other = over_100_dollars(&office, second.0, second.1, after).await;
+        let is_open = open_on(&office, other.id).await;
+        assert_eq!(is_open, open, "{second:?} after {first:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_third_payer_has_open_what_the_second_one_has_left() {
+    use ClaimStatus::{Paid, Submitted};
+    // Whether the second one says what the first one had paid and taken off or not.
+    for second in [[1_500, 200, 300], [1_500, 8_200, 300]] {
+        let office = Office::open().await;
+        let nobody = json!({});
+        let first = over_100_dollars(&office, Paid, [6_000, 2_000, 2_000], nobody).await;
+        let after = json!({ "secondaryOfId": first.id });
+        let second = over_100_dollars(&office, Paid, second, after).await;
+        let after = json!({ "secondaryOfId": second.id });
+        let third = over_100_dollars(&office, Submitted, [0, 0, 0], after).await;
+        assert_eq!(open_on(&office, third.id).await, 300);
+    }
+}
+
+#[tokio::test]
+async fn the_claim_that_replaces_the_first_one_says_what_is_left() {
+    use ClaimStatus::{Paid, Rebilled, Submitted, Void};
+    let office = Office::open().await;
+    let claim = |status, settled, except| over_100_dollars(&office, status, settled, except);
+    let first = claim(Rebilled, [6_000, 2_000, 2_000], json!({})).await.id;
+    let second = claim(Submitted, [0, 0, 0], json!({ "secondaryOfId": first })).await;
+    // A void claim replaces nothing.
+    claim(Void, [0, 0, 9_000], json!({ "priorClaimId": first })).await;
+    assert_eq!(open_on(&office, second.id).await, 2_000);
+    let corrected = json!({ "priorClaimId": first });
+    let corrected = claim(Paid, [7_000, 2_000, 1_000], corrected).await;
+    assert_eq!(open_on(&office, second.id).await, 1_000);
+    let again = json!({ "priorClaimId": corrected.id });
+    claim(Paid, [7_500, 2_000, 500], again).await;
+    assert_eq!(open_on(&office, second.id).await, 500);
+}
+
+/// Nobody means that, and the list of claims is there all the same.
+#[tokio::test]
+async fn claims_that_name_each_other_have_an_end() {
+    use ClaimStatus::{Paid, Submitted};
+    let office = Office::open().await;
+    let claim = |status, settled, except| over_100_dollars(&office, status, settled, except);
+    let settled = [6_000, 2_000, 2_000];
+    for name in ["secondaryOfId", "priorClaimId"] {
+        let one = claim(Paid, settled, json!({})).await.id;
+        let other = claim(Paid, settled, json!({ name: one })).await.id;
+        office.becomes(one, json!({ name: other })).await;
+        let after = json!({ "secondaryOfId": one });
+        let after = claim(Submitted, [0, 0, 0], after).await.id;
+        assert_eq!(open_on(&office, after).await, 2_000, "{name}");
+    }
+}
+
+#[tokio::test]
+async fn a_second_claim_that_was_just_recorded_says_what_is_open() {
+    let office = Office::open().await;
+    let settled = [6_000, 2_000, 2_000];
+    let first = over_100_dollars(&office, ClaimStatus::Paid, settled, json!({})).await;
+    let second = with(office.new_claim(), json!({ "secondaryOfId": first.id }));
+    let answer = office.biller().post(path::CLAIMS, &second).await;
+    let recorded: ClaimAnswer = told(&answer, 201);
+    assert_eq!(recorded.totals.charged_cents, 15_700);
+    assert_eq!(recorded.totals.open_cents, 2_000);
+}
+
+/// Somebody has named the claim of another visit. It counts the same in a list that has both visits on it as by itself.
+#[tokio::test]
+async fn a_claim_about_another_visit_has_left_nothing_to_this_one() {
+    use ClaimStatus::{Paid, Submitted};
+    let office = Office::open().await;
+    let claim = |status, settled, except| over_100_dollars(&office, status, settled, except);
+    let first = claim(Paid, [6_000, 2_000, 2_000], json!({})).await.id;
+    claim(Submitted, [0, 0, 0], json!({ "secondaryOfId": first })).await;
+    let visits = office.every::<Encounter>().await;
+    let another = visits.iter().find(|visit| visit.id != office.visit);
+    let another = json!({ "secondaryOfId": first, "encounterId": another.unwrap().id });
+    let another = claim(Submitted, [0, 0, 0], another).await.id;
+    let biller = office.biller();
+    let alone: ClaimAnswer = told(&biller.get(&path::claim(another)).await, 200);
+    let both: Page<ClaimAnswer> = told(&biller.get(path::CLAIMS).await, 200);
+    let both = both.data.into_iter().find(|claim| claim.id == another);
+    assert_eq!(both.as_ref(), Some(&alone));
+    assert_eq!(alone.totals.open_cents, 10_000);
 }

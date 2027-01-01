@@ -1,6 +1,6 @@
 //! Claims: asking a payer for the money, and everything that becomes of it.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, slice};
 
 use openrunic_api_core::{
     About, Body, Caller, Change, Created, Direction, Id, Ids, Json, MaybeBody, Method, Page,
@@ -19,6 +19,7 @@ use uuid::Uuid;
 use crate::{
     WRONG_STATE,
     charges::{UNITS, can_be_kept},
+    open::Others,
     path, total,
 };
 
@@ -413,12 +414,21 @@ pub struct ClaimTotals {
     pub adjusted_cents: i32,
     /// How much is left for the patient to pay.
     pub patient_responsibility_cents: i32,
+    /// How much the payer has still to pay or to decide about. What it has denied is among that until the claim is void or is
+    /// billed again. A claim to a second payer has no more open than the first one has left, and nothing until that one
+    /// has decided.
+    pub open_cents: i64,
 }
 
 impl ClaimAnswer {
-    /// The claim with what is in its lines and in its history. There may be some of other claims among both, because
-    /// a list asks for all of them at once.
-    fn new(row: Claim, lines: &[ClaimLine], entries: &[ClaimStatusHistory]) -> Self {
+    /// The claim with what is in its lines and in its history, and with what the others say about it. There may be some of
+    /// other claims among all of them, because a list asks for them at once.
+    fn new(
+        row: Claim,
+        lines: &[ClaimLine],
+        entries: &[ClaimStatusHistory],
+        others: &Others,
+    ) -> Self {
         let days = lines.iter().filter(|line| line.claim_id == row.id);
         // A claim can come to the same state more than once. What was recorded last counts, whatever moment it is about,
         // because a payer says itself when it decided.
@@ -426,6 +436,7 @@ impl ClaimAnswer {
             .iter()
             .filter(|entry| entry.claim_id == row.id && entry.status == row.status)
             .max_by_key(|entry| entry.created_at);
+        let open_cents = others.open(&row);
         Self {
             status_since: entered.map_or(row.created_at, |entry| entry.occurred_at),
             service_date: days.map(|line| line.service_date_from).min(),
@@ -442,6 +453,7 @@ impl ClaimAnswer {
                 paid_cents: row.total_paid_cents,
                 adjusted_cents: row.total_adjusted_cents,
                 patient_responsibility_cents: row.patient_responsibility_cents,
+                open_cents,
             },
             secondary_of_id: row.secondary_of_id,
             prior_claim_id: row.prior_claim_id,
@@ -709,16 +721,18 @@ async fn list(
         .await?;
     let lines = caller.parts(&page.data, &[]).await?;
     let entries = caller.parts(&page.data, &[]).await?;
-    Ok(Json(
-        page.map(|claim| ClaimAnswer::new(claim, &lines, &entries)),
-    ))
+    let others = Others::of(caller, &page.data).await?;
+    Ok(Json(page.map(|claim| {
+        ClaimAnswer::new(claim, &lines, &entries, &others)
+    })))
 }
 
 /// The answer about one claim.
 async fn answer(caller: &mut Caller, claim: Claim) -> Result<Json<ClaimAnswer>, Problem> {
     let lines = caller.parts([&claim], &[]).await?;
     let entries = caller.parts([&claim], &[]).await?;
-    Ok(Json(ClaimAnswer::new(claim, &lines, &entries)))
+    let others = Others::of(caller, slice::from_ref(&claim)).await?;
+    Ok(Json(ClaimAnswer::new(claim, &lines, &entries, &others)))
 }
 
 async fn read(caller: &mut Caller, Id(id): Id) -> Result<Json<ClaimAnswer>, Problem> {
@@ -734,9 +748,10 @@ async fn record(
     claim.total_charged_cents = claim.total_charged_cents.or_else(|| charged(&lines));
     let claim: Claim = caller.insert(&claim).await?;
     let lines = caller.insert_parts(&claim, lines).await?;
+    let others = Others::of(caller, slice::from_ref(&claim)).await?;
     Ok(Created::at(
         path::claim(claim.id),
-        ClaimAnswer::new(claim, &lines, &[]),
+        ClaimAnswer::new(claim, &lines, &[], &others),
     ))
 }
 

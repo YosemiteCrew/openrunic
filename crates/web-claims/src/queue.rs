@@ -384,9 +384,7 @@ fn by_age(claims: &[ClaimAnswer], now: Timestamp) -> Vec<(usize, i64)> {
         let old = claims
             .iter()
             .filter(|claim| !is_over(claim.status) && age(days_in_state(claim, now)) == place);
-        let open = old.clone().map(|claim| {
-            i64::from(claim.totals.charged_cents) - i64::from(claim.totals.paid_cents)
-        });
+        let open = old.clone().map(|claim| claim.totals.open_cents);
         (old.count(), open.sum())
     };
     (0..AGES.len()).map(of).collect()

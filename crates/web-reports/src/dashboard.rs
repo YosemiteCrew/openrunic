@@ -532,16 +532,9 @@ impl<'a> Debts<'a> {
                 .since(*since)
                 .map_or(0, |days| i64::from(days.get_days()));
             let age = AGES.iter().filter(|(_, older)| days >= *older).count();
-            let totals = &claim.totals;
-            // The part of the patient is in their statement, and it would count twice here.
-            let settled = [
-                totals.paid_cents,
-                totals.adjusted_cents,
-                totals.patient_responsibility_cents,
-            ];
-            let settled: i64 = settled.into_iter().map(i64::from).sum();
+            // The part of the patient is not in it, because that is in their statement.
             if let Some(sum) = debts.payers.get_mut(age) {
-                *sum += i64::from(totals.charged_cents) - settled;
+                *sum += claim.totals.open_cents;
             }
         }
         // One that is paid is on the list as well, and nobody owes anything in its currency.

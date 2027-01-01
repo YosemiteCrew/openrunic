@@ -300,9 +300,12 @@ async fn what_is_owed_is_the_open_part_of_the_claims_and_the_open_statements() {
     let claims = practice.rows::<Claim>().await;
     let claims = claims.iter().filter(|claim| sent.contains(&claim.status));
     let payers = claims.map(|claim| {
+        // What a payer has denied is still to be paid, although it has taken all of it off.
+        let is_settled = claim.status != ClaimStatus::Denied;
+        let adjusted = is_settled.then_some(claim.total_adjusted_cents);
         i64::from(claim.total_charged_cents)
             - i64::from(claim.total_paid_cents)
-            - i64::from(claim.total_adjusted_cents)
+            - i64::from(adjusted.unwrap_or_default())
             - i64::from(claim.patient_responsibility_cents)
     });
     let payers: i64 = payers.sum();
@@ -328,7 +331,7 @@ async fn what_is_owed_is_the_open_part_of_the_claims_and_the_open_statements() {
     // Counted by hand in the rows of the demo practice. How old a statement is, the API says by its own clock.
     let payers = [
         ("0 to 30 days", "Payer $1,057.00,"),
-        ("31 to 60 days", "Payer $41.00,"),
+        ("31 to 60 days", "Payer $277.00,"),
         ("61 to 90 days", "Payer $0.00,"),
         ("Over 90 days", "Payer $145.00,"),
     ];

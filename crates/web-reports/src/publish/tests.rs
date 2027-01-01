@@ -24,8 +24,8 @@ fn said(fields: &Value) -> Vec<String> {
     let wrong = wrong(&version).into_iter();
     wrong
         .map(|(key, reason)| {
-            let field = called(all, &key);
-            format!("{field}: {}", in_words(Language::En, all, &reason))
+            let field = key.map(|key| format!("{}: ", called(all, &key)));
+            field.unwrap_or_default() + &in_words(Language::En, all, &reason)
         })
         .collect()
 }
@@ -33,7 +33,15 @@ fn said(fields: &Value) -> Vec<String> {
 #[test]
 fn a_form_without_a_mistake_can_be_published() {
     assert!(said(&json!([{ "key": "hours", "type": "number", "label": "Hours" }])).is_empty());
-    assert!(said(&json!([])).is_empty());
+}
+
+#[test]
+fn a_form_that_asks_nothing_says_so_of_the_whole() {
+    let nothing = "The form asks nothing yet. Add a question to it.";
+    assert_eq!(said(&json!([])), [nothing]);
+    let text =
+        json!({ "key": "hello", "type": "staticText", "label": "Hello", "text": "Welcome." });
+    assert_eq!(said(&json!([text])), [nothing]);
 }
 
 #[test]

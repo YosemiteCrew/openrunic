@@ -606,6 +606,35 @@ async fn a_form_that_does_not_compile_is_not_recorded_as_a_published_one() {
     assert_eq!(form.status, FormStatus::Published);
 }
 
+/// Whoever opens it would have nothing to do there. A draft can be like that, because nobody begins with everything.
+#[tokio::test]
+async fn a_form_that_asks_nothing_stays_a_draft() {
+    let demo = practice().await;
+    let clinician = demo.signed_in_as("clinician");
+    let why = "definition.fields: A form needs at least one question that somebody can answer.";
+    let text =
+        json!({ "key": "hello", "type": "staticText", "label": "Hello", "text": "Welcome." });
+    for (version, fields) in [(1, json!([])), (2, json!([text]))] {
+        let new = json!({ "version": version, "definition": { "fields": fields } });
+        let new = with(new_form(), new);
+        let before = everything(&demo).await;
+        let published = with(new.clone(), json!({ "status": "PUBLISHED" }));
+        let answer = clinician.post(path::DEFINITIONS, &published).await;
+        assert_eq!(refused(&answer, 422), "The form asks nothing.");
+        assert_eq!(wrong(&answer), [why]);
+        assert!(everything(&demo).await == before);
+
+        let draft: DefinitionAnswer = told(&clinician.post(path::DEFINITIONS, &new).await, 201);
+        let before = everything(&demo).await;
+        let answer = clinician
+            .post(&path::publish_definition(draft.id), &publication(draft.id))
+            .await;
+        assert_eq!(refused(&answer, 422), "The form asks nothing.");
+        assert_eq!(wrong(&answer), [why]);
+        assert!(everything(&demo).await == before);
+    }
+}
+
 #[tokio::test]
 async fn a_version_is_drawn_up_then_published_then_retired_and_never_goes_back() {
     let demo = practice().await;

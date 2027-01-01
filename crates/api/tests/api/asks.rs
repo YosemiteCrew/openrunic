@@ -111,11 +111,19 @@ fn besides(ask: &str) -> Value {
         "POST /ccd/import" => {
             json!({ "document": r#"<ClinicalDocument xmlns="urn:hl7-org:v3"></ClinicalDocument>"# })
         }
-        "POST /forms/definitions" => json!({ "status": "PUBLISHED" }),
+        "POST /forms/definitions" => {
+            json!({ "definition": one_question(), "status": "PUBLISHED" })
+        }
+        "PATCH /forms/definitions/{id}" => json!({ "definition": one_question() }),
         "POST /observations" => json!({ "valueText": "Never smoked" }),
         "POST /inventory/items" => json!({ "packSize": 10 }),
         _ => json!({}),
     }
+}
+
+/// A form is only published when it asks something.
+fn one_question() -> Value {
+    json!({ "fields": [{ "key": "hours", "type": "number", "label": "Hours of sleep" }] })
 }
 
 /// So long ago that no visit is a reason to open a chart any more.

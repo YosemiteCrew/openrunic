@@ -107,6 +107,7 @@ pub fn video_call() -> AppointmentAnswer {
         location: Some("Room 4".to_owned()),
         join_url: Some("https://video.example.org/visit".to_owned()),
         directions_url: None,
+        cancelled: false,
         cancelled_reason: None,
         cancellation_supported: false,
         reschedule_supported: false,

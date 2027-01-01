@@ -222,7 +222,13 @@ fn enter_orders_nothing_that_does_not_say_what_was_typed(
         page.press_key("Enter")?;
         page.sees(&text("Nothing drafted yet"))?;
         page.sees(&nothing)?;
-        holds(page, &catalogue, "PSA")
+        holds(page, &catalogue, "PSA")?;
+        // These letters are in "contrast", and no word of any order begins with them.
+        page.fill(&catalogue, "AST")?;
+        page.sees(&text(r#"Nothing in the catalogue matches "AST"."#))?;
+        page.press_key("Enter")?;
+        page.sees(&text("Nothing drafted yet"))?;
+        holds(page, &catalogue, "AST")
     })?;
     practice.act(page, "Order one by its short name", |page| {
         page.fill(&catalogue, "bmp")?;

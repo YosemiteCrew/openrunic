@@ -54,6 +54,7 @@ async fn every_appointment_is_there_and_nothing_about_it_is_a_guess() {
             location: Some(location),
             join_url: None,
             directions_url: None,
+            cancelled: false,
             cancelled_reason: None,
             cancellation_supported: false,
             reschedule_supported: false,
@@ -71,19 +72,33 @@ async fn what_is_over_or_cancelled_is_past_and_what_was_a_mistake_is_nowhere() {
     let over = book(&demo, id, hours(-2), json!({ "facilityId": bare.id })).await;
     let cancelled = json!({ "status": "CANCELLED", "cancelReason": "The clinic is closed" });
     let cancelled = book(&demo, id, hours(2), cancelled).await;
+    let without_a_word = book(&demo, id, hours(3), json!({ "status": "CANCELLED" })).await;
     book(&demo, id, hours(3), json!({ "status": "ENTERED_IN_ERROR" })).await;
     let next = book(&demo, id, hours(4), json!({})).await;
 
     let answer: AppointmentsAnswer = own.get(path::APPOINTMENTS).await.json().unwrap();
     let ids = |rows: &[AppointmentAnswer]| -> Vec<Uuid> { rows.iter().map(|row| row.id).collect() };
     assert_eq!(ids(&answer.upcoming), [next.id]);
-    assert_eq!(ids(&answer.past), [over.id, cancelled.id]);
+    assert_eq!(
+        ids(&answer.past),
+        [over.id, cancelled.id, without_a_word.id]
+    );
     // Nothing was said about why they came, or where the site is.
     let past = &answer.past[0];
     assert_eq!((&*past.reason, &past.location), ("Check-up", &None));
     assert_eq!(past.department.as_deref(), Some("New clinic"));
-    let reason = answer.past[1].cancelled_reason.as_deref();
-    assert_eq!(reason, Some("The clinic is closed"));
+    let became = answer.past.iter();
+    let became: Vec<_> = became
+        .map(|row| (row.cancelled, row.cancelled_reason.as_deref()))
+        .collect();
+    assert_eq!(
+        became,
+        [
+            (false, None),
+            (true, Some("The clinic is closed")),
+            (true, None),
+        ]
+    );
 }
 
 /// Opens the room of a video visit, which nobody gets into any more from this moment on.

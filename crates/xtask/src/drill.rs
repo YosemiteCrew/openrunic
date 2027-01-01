@@ -47,14 +47,15 @@ const LOSE: &str = "DROP DATABASE openrunic WITH (FORCE);";
 /// The migration of a later release. A page reads what it takes away.
 const LATER: &str = "ALTER TABLE \"Patient\" RENAME COLUMN \"familyName\" TO \"later\";\n";
 
-/// Without these three migrations the database is what 0.5.0 leaves. Nothing builds on them, so they can be taken out
+/// Without these four migrations the database is what 0.5.0 leaves. Nothing builds on them, so they can be taken out
 /// by themselves, also when there are later ones.
-const EARLIER: &str = r#"ALTER TABLE "Statement" DROP COLUMN "asked";
+const EARLIER: &str = r#"ALTER TABLE "DiagnosticReport" DROP COLUMN "reviewNote";
+ALTER TABLE "Statement" DROP COLUMN "asked";
 ALTER TABLE "PaymentAllocation" DROP COLUMN "reversesAllocationId";
 DROP INDEX "PaymentAllocation_tenantId_paymentId_patientId_id_key";
 DELETE FROM "_prisma_migrations"
  WHERE "migration_name" IN ('20261227120000_fill_in_old_rows', '20261229220000_statement_asked',
-                            '20261230140000_allocation_reversals');
+                            '20261230140000_allocation_reversals', '20270101100000_review_note');
 "#;
 
 /// Does the drill that is named.

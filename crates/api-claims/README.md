@@ -73,8 +73,12 @@ Payments that patients make, statements and collections are in
   has nothing open. Two claims to a first payer do not wait for each other, and both count.
 - **A payer decides about a whole claim.** Its amounts are those of the claim, and nobody can say of which charge something is
   left. When several claims come after it, for some of its charges each, what it has left goes to the one that was recorded
-  first, up to what that asks for of these charges, and the rest to the next. So it may stand on another claim than it
-  should, and the sum of all is right.
+  first, up to what can be about these charges, and the rest to the next. So it may stand on another claim than it should,
+  and the sum of all is right.
+- **How much can be about a charge is kept for each claim.** It is never more than that claim asked for the charge, and what was
+  settled for sure is taken off. For three claims about a visit that is exact. With four and more, each about several
+  charges, not every way to share the amounts out is tried, and one of them can get more or less than it should. All of
+  them together never get more than was left.
 - **A claim leaves no more than it was asked for.** A second payer can go by the whole charge, and then what it says that the
   patient has to pay has in it what the first one has settled. A third payer is asked for what the second one was asked for,
   without what that has paid and what is still open there. So what one payer after the other has paid and what is open on

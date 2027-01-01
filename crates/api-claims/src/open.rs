@@ -86,15 +86,24 @@ const fn is_over(claim: &Claim) -> bool {
 /// A charge of a visit.
 type Charge = (Uuid, Uuid);
 
-/// How much is asked for each charge.
+/// An amount for each charge.
 type Charges = BTreeMap<Charge, i64>;
+
+/// What a claim has left for the ones after it.
+struct Left {
+    cents: i64,
+    /// How much of that can be about each charge. Nobody has said how much it is.
+    about: Charges,
+}
 
 /// What each of these claims asks its payer for.
 ///
 /// A charge that no claim before asks for is asked for in full. For the other charges there is what the claims before have
-/// left. The claims after them get it, each up to what it asks for of those charges, until nothing is left. A payer decides
-/// about a whole claim, so nobody can say which of its charges something is left of. It is never more than the charge. A claim
-/// can ask for less than its lines come to. It takes no more than that, and the rest is there for the next one.
+/// left. The claims after them get it, each up to what it asks for of those charges, until nothing is left. A claim can ask for
+/// less than its lines come to. It takes no more than that, and the rest is there for the next one.
+///
+/// A payer decides about a whole claim, so nobody can say which of its charges something is left of. A claim gets what can be
+/// about its charges. What is about another one for sure is not asked for with them.
 ///
 /// The charges say which claim comes before another, and not `secondaryOfId`. That can name a claim that is void by now, or
 /// one about another visit.
@@ -114,48 +123,85 @@ fn asked(claims: &[Claim], lines: &[ClaimLine]) -> BTreeMap<Uuid, Asked> {
     in_order.sort_unstable_by_key(|(place, _)| *place);
 
     let mut asked = BTreeMap::new();
-    // What each claim has left, and how much of that can be about a charge.
-    let mut left: BTreeMap<Uuid, i64> = BTreeMap::new();
-    let mut about: BTreeMap<(Uuid, Charge), i64> = BTreeMap::new();
-    let mut known: BTreeSet<Charge> = BTreeSet::new();
+    let mut before: Vec<Left> = Vec::new();
+    // How much of each charge nobody has settled for sure.
+    let mut known = Charges::new();
     for ((is_second, ..), claim) in in_order {
-        let mut own = Charges::new();
-        for line in lines.iter().filter(|line| line.claim_id == claim.id) {
-            let charge = (claim.encounter_id, line.charge_item_id);
-            *own.entry(charge).or_default() += i64::from(line.charged_cents);
-        }
-        // Another claim to a first payer begins anew. What the one before it has left is not asked for as well.
-        about.retain(|(_, charge), _| is_second || !own.contains_key(charge));
-        let (mut shared, new): (Charges, Charges) = own
-            .iter()
-            .partition(|(charge, _)| is_second && known.contains(charge));
-        let is_worked_out = !shared.is_empty();
         let total = i64::from(claim.total_charged_cents);
-        let of_new = new.values().sum::<i64>().min(total);
-        let mut cents = of_new.max(total - shared.values().sum::<i64>());
-        for ((before, charge), most) in &mut about {
-            if let Some(wants) = shared.get_mut(charge) {
-                let left = left.entry(*before).or_default();
-                let gets = (*wants).min(*most).min(*left).min(total - cents);
-                cents += gets;
-                for amount in [wants, most, left] {
-                    *amount -= gets;
-                }
+        let own = charges(claim, lines);
+        let (mut wants, new): (Charges, Charges) = own
+            .into_iter()
+            .partition(|(charge, _)| is_second && known.contains_key(charge));
+        let is_worked_out = !wants.is_empty();
+        let mut cents = new.values().sum::<i64>().min(total);
+        let mut about = new;
+        for (charge, most) in &mut about {
+            *most = (*most).min(cents);
+            known.insert(*charge, *most);
+            // Another claim to a first payer begins anew. What the one before it has left is not asked for as well.
+            for one in &mut before {
+                one.about.remove(charge);
             }
         }
-        left.insert(claim.id, leaves(claim, cents));
+        for (charge, wants) in &mut wants {
+            *wants = (*wants).min(known.get(charge).copied().unwrap_or_default());
+        }
+        for one in &mut before {
+            let most = |(charge, wants): (&Charge, &i64)| {
+                let most = one.about.get(charge)?;
+                Some((*charge, *most.min(wants)))
+            };
+            let can: Charges = wants.iter().filter_map(most).collect();
+            let gets = can.values().sum::<i64>().min(one.cents).min(total - cents);
+            let sure = surely(gets, &can);
+            less(&mut one.about, &sure);
+            less(&mut wants, &sure);
+            one.cents -= gets;
+            cents += gets;
+            for (charge, can) in can {
+                *about.entry(charge).or_default() += can.min(gets);
+            }
+        }
+        let left = leaves(claim, cents);
+        less(&mut known, &surely(cents - left, &about));
+        before.push(Left { cents: left, about });
         let asks = Asked {
             cents,
             is_worked_out,
         };
         asked.insert(claim.id, asks);
-        known.extend(own.keys());
-        about.extend(
-            own.into_iter()
-                .map(|(charge, cents)| ((claim.id, charge), cents)),
-        );
     }
     asked
+}
+
+/// What this claim asks for by its lines. What its total is more than that is about none of the charges that others know.
+fn charges(claim: &Claim, lines: &[ClaimLine]) -> Charges {
+    let mut charges = Charges::new();
+    for line in lines.iter().filter(|line| line.claim_id == claim.id) {
+        let charge = (claim.encounter_id, line.charge_item_id);
+        *charges.entry(charge).or_default() += i64::from(line.charged_cents);
+    }
+    let more = i64::from(claim.total_charged_cents) - charges.values().sum::<i64>();
+    if more > 0 {
+        charges.insert((claim.encounter_id, claim.id), more);
+    }
+    charges
+}
+
+/// How much of these cents is about each charge for sure, when this much of them can be: what all the others do not come to.
+fn surely(cents: i64, can: &Charges) -> Charges {
+    let all: i64 = can.values().sum();
+    let sure = |(charge, can): (&Charge, &i64)| (*charge, (cents - (all - can)).max(0));
+    can.iter().map(sure).collect()
+}
+
+/// Takes these amounts off.
+fn less(charges: &mut Charges, amounts: &Charges) {
+    for (charge, cents) in amounts {
+        if let Some(amount) = charges.get_mut(charge) {
+            *amount -= cents;
+        }
+    }
 }
 
 /// What the payer of this claim has left for the claims after it. Nobody knows that before it has decided.

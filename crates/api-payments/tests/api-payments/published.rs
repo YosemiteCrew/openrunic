@@ -44,7 +44,10 @@ fn what_an_app_writes_is_what_the_server_reads() {
         "note": "By post",
     }))
     .unwrap();
-    there_and_back::<PaymentMove>(&json!({ "note": "Paid twice", "settles": true })).unwrap();
+    there_and_back::<PaymentMove>(&json!({
+        "note": "By post", "reason": "Paid twice", "settles": true,
+    }))
+    .unwrap();
     there_and_back::<NewStatement>(&json!({
         "patientId": id, "status": "SENT", "balanceCents": 14_500, "currency": "USD",
         "dunningCycle": 1, "lastNoticeAt": at, "holdUntil": at, "holdReason": "Disputed.",
@@ -148,6 +151,12 @@ fn every_route_is_published_where_it_was() {
             "get",
             path::statement_lines(id),
             "listStatementLines",
+            "payment.read",
+        ),
+        (
+            "get",
+            path::balance(id),
+            "readPatientBalance",
             "payment.read",
         ),
         (

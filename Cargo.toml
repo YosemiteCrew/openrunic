@@ -5,7 +5,7 @@ members = ["crates/*"]
 # Every crate inherits these, so the release version is written once for Rust
 # and the release workflow has one Cargo manifest to check.
 [workspace.package]
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 license = "AGPL-3.0-only"
 repository = "https://github.com/YosemiteCrew/openrunic"
@@ -43,6 +43,15 @@ opt-level = 1
 opt-level = 3
 
 [profile.dev.package.sha2]
+opt-level = 3
+
+# Whoever installs or upgrades openrunic builds it, and most of that time goes into our own crates. They write pages and ask
+# the database, so nobody notices how well they were optimized. Other people's packages are, because those do the computing.
+[profile.release]
+lto = "off"
+opt-level = 1
+
+[profile.release.package."*"]
 opt-level = 3
 
 [workspace.dependencies]

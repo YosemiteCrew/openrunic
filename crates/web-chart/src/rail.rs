@@ -5,10 +5,9 @@ use openrunic_api_clinical::allergies::AllergyAnswer;
 use openrunic_api_clinical::problems::ProblemAnswer;
 use openrunic_api_patients::appointments::AppointmentAnswer;
 use openrunic_api_patients::patients::PatientAnswer;
-use openrunic_api_payments::statements::StatementAnswer;
+use openrunic_api_payments::balance::{BalanceAnswer, Owed};
 use openrunic_app_core::format::{self, Money};
 use openrunic_app_core::{Answer, Visit};
-use openrunic_database::tables::financial::StatementStatus;
 use openrunic_database::tables::registration::SensitivityClass;
 use openrunic_database::tables::scheduling::AppointmentStatus;
 use openrunic_i18n::{Language, counted, say};
@@ -73,9 +72,9 @@ pub(crate) fn beside(visit: &Visit, record: &Record) -> Html {
             section(Tab::Visits, say!(t, "chart.section.documentation"), body)
         }))
         (section(Tab::Visits, say!(t, "chart.section.appointments"), appointments(visit, record)))
-        @if let Some(statements) = &record.statements {
-            (section(Tab::Summary, say!(t, "chart.section.balance"), match statements {
-                Ok(statements) => balance(t, statements),
+        @if let Some(owed) = &record.balance {
+            (section(Tab::Summary, say!(t, "chart.section.balance"), match owed {
+                Ok(owed) => balance(t, owed),
                 Err(failure) => missing(t, failure, say!(t, "chart.subject.balance")),
             }))
         }
@@ -306,15 +305,14 @@ fn appointments(visit: &Visit, record: &Record) -> Html {
     }
 }
 
-/// What they owe, one amount for each currency.
-fn balance(t: Language, statements: &[StatementAnswer]) -> Html {
-    let owed = owed(statements);
+/// What they owe, one amount for each currency. The patient portal says the same amount.
+fn balance(t: Language, balance: &BalanceAnswer) -> Html {
     html! {
-        @if owed.is_empty() {
+        @if balance.owed.is_empty() {
             p class="or-small or-rail__line" { (say!(t, "chart.rail.balance.none")) }
         }
-        @for (currency, cents) in owed {
-            @let amount = Money::new(t, cents, currency);
+        @for Owed { currency, cents } in &balance.owed {
+            @let (cents, amount) = (*cents, Money::new(t, *cents, currency));
             p class={ "or-rail__balance" @if cents > 0 { " or-rail__balance--due" } } {
                 span class="or-mono or-rail__amount" { (amount) }
                 span class="or-caption or-rail__meta" {
@@ -329,27 +327,4 @@ fn balance(t: Language, statements: &[StatementAnswer]) -> Html {
             }
         }
     }
-}
-
-/// What the statements add up to that have gone out to them, by currency. It is the rule of the patient portal, so the
-/// desk and the patient see the same amount: a statement that was paid keeps its amount and does not count, one that
-/// nobody has sent is not owed yet, and one below zero is money that they are to get back.
-fn owed(statements: &[StatementAnswer]) -> Vec<(&str, i64)> {
-    let mut owed: Vec<(&str, i64)> = Vec::new();
-    for statement in statements {
-        let cents = i64::from(statement.balance_cents);
-        let counts = match statement.status {
-            StatementStatus::Sent => cents,
-            StatementStatus::Paid => cents.min(0),
-            _ => continue,
-        };
-        // Another program may write the three letters small. It is the same money.
-        let same =
-            |(currency, _): &&mut (&str, i64)| currency.eq_ignore_ascii_case(&statement.currency);
-        match owed.iter_mut().find(same) {
-            Some((_, sum)) => *sum += counts,
-            None => owed.push((&statement.currency, counts)),
-        }
-    }
-    owed
 }

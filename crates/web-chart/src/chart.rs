@@ -228,7 +228,10 @@ async fn is_blank(visit: &Visit, chart: &Chart) -> Answer<bool> {
         .filter(|one| !matches!(one.tab, Tab::Summary | Tab::CareTeam | Tab::Vitals));
     let has_nothing = lists.all(|one| count(chart, one.tab) == Some(0))
         && record.visits_elsewhere == 0
-        && record.statements.as_ref().is_none_or(is_empty)
+        && record.balance.as_ref().is_none_or(|balance| {
+            let balance = balance.as_ref();
+            balance.is_ok_and(|balance| balance.statement_count == 0)
+        })
         && record.appointments.as_ref().is_ok_and(is_nobody_expected);
     // The vital signs are only read here when they alone could say otherwise.
     Ok(has_nothing

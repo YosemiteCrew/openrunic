@@ -153,6 +153,29 @@ fn a_field_is_found_by_its_key_with_the_group_it_is_in() {
 }
 
 #[test]
+fn a_form_asks_something_when_a_field_or_one_in_a_group_takes_an_answer() {
+    let asks = |fields: &Value| {
+        let mut form = intake_form().definition().clone();
+        form.fields = serde_json::from_value(fields.clone()).unwrap();
+        form.has_question()
+    };
+    let heading = json!({ "key": "about", "type": "sectionHeader", "label": "About you" });
+    let text =
+        json!({ "key": "why", "type": "staticText", "label": "Why", "text": "We ask everybody." });
+    let hours = json!({ "key": "hours", "type": "number", "label": "Hours of sleep" });
+    let group = |fields: Value| json!({ "key": "nights", "type": "repeatingGroup", "label": "Nights", "fields": fields });
+    for (fields, expected) in [
+        (json!([]), false),
+        (json!([heading, text]), false),
+        (json!([group(json!([text]))]), false),
+        (json!([heading, hours]), true),
+        (json!([group(json!([text, hours]))]), true),
+    ] {
+        assert_eq!(asks(&fields), expected, "{fields}");
+    }
+}
+
+#[test]
 fn a_heading_a_text_and_a_group_take_no_answer() {
     let form = intake_form();
     let kinds = form.fields().map(|placed| &placed.field.kind);

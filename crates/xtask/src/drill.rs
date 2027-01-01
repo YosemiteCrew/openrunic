@@ -20,7 +20,7 @@ use std::{fs, io};
 type Drill = fn(&Path) -> Result<(), Failure>;
 
 /// Each of them with its name, in the order in which CI does them.
-const DRILLS: [(&str, Drill); 7] = [
+const DRILLS: [(&str, Drill); 8] = [
     ("first-patients", first_patients),
     ("upgrade-without-backup", upgrade_without_backup),
     ("upgrade-with-backup", upgrade_with_backup),
@@ -28,6 +28,7 @@ const DRILLS: [(&str, Drill); 7] = [
     ("sign-in", sign_in),
     ("later-release", later_release),
     ("earlier-release", earlier_release),
+    ("only-this-computer", only_this_computer),
 ];
 
 /// Where the staff app answers.
@@ -47,14 +48,15 @@ const LOSE: &str = "DROP DATABASE openrunic WITH (FORCE);";
 /// The migration of a later release. A page reads what it takes away.
 const LATER: &str = "ALTER TABLE \"Patient\" RENAME COLUMN \"familyName\" TO \"later\";\n";
 
-/// Without these three migrations the database is what 0.5.0 leaves. Nothing builds on them, so they can be taken out
+/// Without these four migrations the database is what 0.5.0 leaves. Nothing builds on them, so they can be taken out
 /// by themselves, also when there are later ones.
-const EARLIER: &str = r#"ALTER TABLE "Statement" DROP COLUMN "asked";
+const EARLIER: &str = r#"ALTER TABLE "DiagnosticReport" DROP COLUMN "reviewNote";
+ALTER TABLE "Statement" DROP COLUMN "asked";
 ALTER TABLE "PaymentAllocation" DROP COLUMN "reversesAllocationId";
 DROP INDEX "PaymentAllocation_tenantId_paymentId_patientId_id_key";
 DELETE FROM "_prisma_migrations"
  WHERE "migration_name" IN ('20261227120000_fill_in_old_rows', '20261229220000_statement_asked',
-                            '20261230140000_allocation_reversals');
+                            '20261230140000_allocation_reversals', '20270101100000_review_note');
 "#;
 
 /// Does the drill that is named.
@@ -84,6 +86,22 @@ fn first_patients(_root: &Path) -> Result<(), Failure> {
     let is_there = status == 200 && patients.is_some_and(|patients| !patients.is_empty());
     let otherwise = format!("The API gave nobody of the demo practice. It answered {status}.");
     check(is_there, &otherwise)
+}
+
+/// A new installation answers the computer that it runs on and no other. Whoever can open its pages can be any of the
+/// people of the demo practice.
+fn only_this_computer(root: &Path) -> Result<(), Failure> {
+    for (container, port) in [("api", 4000), ("web", 3000)] {
+        let line = format!("docker compose port {container} {port}");
+        let answer = program::ask(&mut command(root, &line))?;
+        let place = answer.said.trim();
+        println!("{place}");
+        check(
+            answer.is_good && place == format!("127.0.0.1:{port}"),
+            &format!("The {container} of a new installation is open to others: {place}"),
+        )?;
+    }
+    Ok(())
 }
 
 /// An upgrade is not cleared as long as there is no backup.

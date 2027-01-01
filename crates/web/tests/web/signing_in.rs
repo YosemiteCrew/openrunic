@@ -244,6 +244,18 @@ async fn a_form_says_why_somebody_is_here_again() {
         .open("/sign-in?next=%2Fpatients&reason=expired")
         .await;
     visitor.sees("Your session has ended.");
+    visitor
+        .open("/sign-in?next=%2Fpatients&reason=failed")
+        .await;
+    let notice = visitor.find(Role::Status);
+    notice.says("Caution");
+    notice.says("Signing in with your organisation did not work.");
+    notice.says("Try again.");
+    visitor.open("/sign-in?reason=unreachable").await;
+    let notice = visitor.find(Role::Alert);
+    notice.says("Error");
+    notice.says("The sign-in service of your organisation did not answer.");
+    notice.says("Wait a moment, then try again.");
     // Of several the first counts, and what is no reason is none.
     visitor.open("/sign-in?reason=idle&reason=expired").await;
     visitor.sees("You were signed out after 15 minutes without activity.");
@@ -251,6 +263,7 @@ async fn a_form_says_why_somebody_is_here_again() {
         visitor.open(address).await;
         visitor.does_not_see("You were signed out");
         visitor.does_not_see("Your session has ended.");
+        visitor.does_not_see("your organisation did not");
     }
 }
 

@@ -24,6 +24,7 @@ pub fn record() -> Value {
         "location": null,
         "joinUrl": "https://example.invalid/video/appt-2041",
         "directionsUrl": null,
+        "cancelled": false,
         "cancelledReason": null,
     });
     json!({
@@ -74,6 +75,7 @@ pub fn record() -> Value {
                     "location": "Elmfield Practice, Room 4",
                     "joinUrl": null,
                     "directionsUrl": "https://example.invalid/directions/elmfield",
+                    "cancelled": false,
                     "cancelledReason": null,
                 },
             ],
@@ -91,6 +93,7 @@ pub fn record() -> Value {
                     "location": "Elmfield Practice, Room 2",
                     "joinUrl": null,
                     "directionsUrl": null,
+                    "cancelled": false,
                     "cancelledReason": null,
                 },
                 {
@@ -106,6 +109,7 @@ pub fn record() -> Value {
                     "location": "Elmfield Practice, Room 1",
                     "joinUrl": null,
                     "directionsUrl": null,
+                    "cancelled": false,
                     "cancelledReason": null,
                 },
             ],

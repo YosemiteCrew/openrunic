@@ -19,6 +19,11 @@ all of them share, are in `crates/web-claims`. How a page is made is in the READ
 whoever stands at the desk pays what they owe and not one sheet of paper. The list of statements has a row for
 each, because each is sent, put on hold and given up by itself.
 
+**What two statements ask for is owed once.** A newer statement can ask again for a visit that is not paid yet. Each row
+says what its statement asks for. The balance of somebody and the sums by age have the visit once, with the older
+statement, and without what was paid since. So they can come to less than the rows, and the page says why. A run of
+reminders adds up what its letters say, because it can have the newer one alone.
+
 **A payment brings its statement along.** The API keeps the balance of a statement as the patient was told. Asked with
 `settles`, it brings that balance up to date in the same step as the payment, so there is never one without the other. This
 app does not work the balance out itself: a visit at a site that the reader has no access to is not on its lines, and a
@@ -70,8 +75,8 @@ numbers out. A payment that came along with a number keeps it, because the patie
 took back has a line of its own. When the payment is voided or refunded, the API writes an opposite of each part. Those are not
 what it paid, so the receipt leaves them out.
 
-**A reason is added to the note.** The API has one note for a payment, and replaces it when the payment is voided
-or refunded.
+**A reason is added to the note.** The page sends only why a payment is voided or refunded. The API puts that behind what
+the payment says already, and nothing of it is lost.
 
 **What was recorded closes what lies open.** Nobody can reach the page behind a dialog, and the message about what was just
 done is there. Only a payment that was just taken opens its receipt, because that says all of it.

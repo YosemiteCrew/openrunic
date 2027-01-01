@@ -290,6 +290,9 @@ async fn a_chart_with_one_entry_is_not_called_empty_whatever_that_entry_is() {
     report(&practice, with_a_mistake, "Haemoglobin", mistake).await;
     let with_a_bill = newcomer("OR-900006").await;
     owes(&practice, with_a_bill, "SENT", 8450).await;
+    // Nobody owes that yet, and somebody has worked on it.
+    let with_a_draft = newcomer("OR-900007").await;
+    owes(&practice, with_a_draft, "DRAFT", 8450).await;
     for (patient, entry) in [
         (vaccinated, "a vaccine"),
         (with_a_letter, "a document"),
@@ -297,6 +300,7 @@ async fn a_chart_with_one_entry_is_not_called_empty_whatever_that_entry_is() {
         (prescribed, "a prescription"),
         (with_a_mistake, "a report"),
         (with_a_bill, "a bill"),
+        (with_a_draft, "a draft of a bill"),
     ] {
         // A clinician does not see the bill, and this role may read everything.
         let visitor = practice.signed_in("read-only", &at(patient, "")).await;
@@ -325,17 +329,18 @@ async fn a_chart_is_only_called_empty_when_every_list_of_it_came() {
         // None of these has a number at any time.
         (clinical::OBSERVATIONS, "Vital signs"),
         (openrunic_api_patients::path::APPOINTMENTS, "Summary"),
-        (openrunic_api_payments::path::STATEMENTS, "Summary"),
+        ("/bff/v0/patients/{patient}/balance", "Summary"),
     ] {
         let practice = practice().await;
         let patient = practice.newcomer(json!({})).await;
+        let path = path.replace("{patient}", &patient.to_string());
         // That they will come next week is no history.
         let next_week = "2026-08-19T14:00:00.000Z";
         practice.appointment(patient, next_week, json!({})).await;
         // A clinician does not see the bills, and this role may read everything.
         let mut visitor = practice.signed_in("read-only", &at(patient, "")).await;
         visitor.sees("No history yet");
-        practice.api.is_silent("GET", path);
+        practice.api.is_silent("GET", &path);
         visitor.reload().await;
         assert_eq!(visitor.status(), 200, "{path}");
         assert!(!visitor.text().contains("No history yet"), "{path}");

@@ -579,16 +579,24 @@ async fn results(caller: &mut Caller, theirs: &Filter) -> Result<Vec<ccda::Panel
             .iter()
             .filter(|one| one.diagnostic_report_id == report.id && SETTLED.contains(&one.status));
         let mut observations: Vec<_> = of_this.cloned().map(measurement).collect();
-        // What an imaging study or a biopsy has found is nowhere but in here.
-        observations.extend(report.narrative.map(|narrative| ccda::Observation {
-            id: None,
-            code: CodedValue::named("Report"),
-            value: Some(narrative),
-            unit: None,
-            effective_at: None,
-            interpretation: None,
-            reference_range: None,
-        }));
+        // What an imaging study or a biopsy has found is nowhere but in here. What the practice has written about it is
+        // not a part of the report, and says so.
+        let signed = report.reviewed_at.map(moment);
+        let texts = [
+            ("Report", report.narrative, None),
+            ("Note for the record", report.review_note, signed),
+        ];
+        for (name, text, effective_at) in texts {
+            observations.extend(text.map(|text| ccda::Observation {
+                id: None,
+                code: CodedValue::named(name),
+                value: Some(text),
+                unit: None,
+                effective_at,
+                interpretation: None,
+                reference_range: None,
+            }));
+        }
         let panel = coded(Some(report.code), Some(&report.code_system), report.display);
         // One with nothing in it is not read by anybody. That there is a report has to be seen all the same.
         if observations.is_empty() {

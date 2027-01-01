@@ -356,9 +356,10 @@ async fn a_patient_reads_only_the_values_of_a_report_that_are_settled() {
     let list = path::analytes(report.id);
 
     let testina = clinic.demo.signed_in_as("patient-portal");
-    for (person, expected, worst) in [
-        (&doctor, &states[..], "PRELIMINARY"),
-        (&testina, &settled[..], "FINAL"),
+    // How far from normal it is as a whole would tell a patient as well that there is more than they see.
+    for (person, expected, worst, flag) in [
+        (&doctor, &states[..], "PRELIMINARY", AbnormalFlag::Critical),
+        (&testina, &settled[..], "FINAL", AbnormalFlag::Abnormal),
     ] {
         let page: Page<AnalyteAnswer> = told(&person.get(&list).await, 200);
         let shown: Vec<_> = page.iter().map(|value| value.display.as_str()).collect();
@@ -370,6 +371,7 @@ async fn a_patient_reads_only_the_values_of_a_report_that_are_settled() {
         let read: ReportAnswer = told(&person.get(&path::result(report.id)).await, 200);
         for answer in [&listed.data[0], &read] {
             assert_eq!(answer.analyte_count, expected.len());
+            assert_eq!(answer.abnormal_flag, flag);
             let furthest = answer.most_abnormal.as_ref();
             assert_eq!(furthest.map(|value| value.display.as_str()), Some(worst));
         }
@@ -386,17 +388,24 @@ async fn a_patient_reads_only_the_values_of_a_report_that_are_settled() {
         let early = json!({ "results": [with(value, says)] });
         let early = with(clinic.testina.new_report(), early);
         let early: ReportAnswer = told(&doctor.post(path::RESULTS, &early).await, 201);
-        for (person, flagged, expected) in [
-            (&doctor, true, vec![report.id, early.id]),
-            (&doctor, false, vec![]),
-            (&testina, true, vec![report.id]),
-            (&testina, false, vec![early.id]),
+        let marked = early.abnormal_flag == AbnormalFlag::Critical;
+        let critical = [Some(report.id), marked.then_some(early.id)];
+        let critical = critical.into_iter().flatten();
+        for (person, question, expected) in [
+            (&doctor, "flagged=true", vec![report.id, early.id]),
+            (&doctor, "flagged=false", vec![]),
+            (&doctor, "abnormalFlag=CRITICAL", critical.collect()),
+            (&testina, "flagged=true", vec![report.id]),
+            (&testina, "flagged=false", vec![early.id]),
+            (&testina, "abnormalFlag=CRITICAL", vec![]),
+            (&testina, "abnormalFlag=ABNORMAL", vec![report.id]),
+            (&testina, "abnormalFlag=NORMAL", vec![early.id]),
         ] {
             let both = format!("{}?ids={},{}", path::RESULTS, report.id, early.id);
-            let list = format!("{both}&flagged={flagged}&sort=createdAt&order=asc");
+            let list = format!("{both}&{question}&sort=createdAt&order=asc");
             let found: Page<ReportAnswer> = told(&person.get(&list).await, 200);
             let found: Vec<_> = found.iter().map(|report| report.id).collect();
-            assert_eq!(found, expected, "{flagged}");
+            assert_eq!(found, expected, "{question}");
         }
     }
 }
@@ -465,9 +474,13 @@ async fn a_list_of_the_whole_practice_can_do_without_closed_charts_and_says_how_
     let all = Filter::default;
     let whole = format!("{}?pageSize=100", path::RESULTS);
     let whole: Page<ReportAnswer> = told(&clinic.doctor().get(&whole).await, 200);
-    let mut flagged = whole.data;
-    flagged.retain(|report| report.flag() != AbnormalFlag::Normal);
-    let flagged: Vec<_> = flagged.iter().map(|report| report.patient_id).collect();
+    let marked = |flags: &[AbnormalFlag]| -> Vec<Uuid> {
+        let theirs = whole.iter().filter(|it| flags.contains(&it.abnormal_flag));
+        theirs.map(|report| report.patient_id).collect()
+    };
+    let critical = marked(&[AbnormalFlag::Critical]);
+    assert_eq!(critical.len(), 3);
+    let flagged = marked(&[AbnormalFlag::Abnormal, AbnormalFlag::Critical]);
     for (list, narrower, whose) in [
         (path::ORDERS, "", orders(all()).await),
         (
@@ -476,12 +489,8 @@ async fn a_list_of_the_whole_practice_can_do_without_closed_charts_and_says_how_
             orders(all().is("status", "DRAFT")).await,
         ),
         (path::RESULTS, "", reports(all()).await),
-        (
-            path::RESULTS,
-            "&abnormalFlag=CRITICAL",
-            reports(all().is("abnormalFlag", "CRITICAL")).await,
-        ),
         // Whoever counts them learns nothing about the values that were looked at for it, and neither does the trail.
+        (path::RESULTS, "&abnormalFlag=CRITICAL", critical),
         (path::RESULTS, "&flagged=true", flagged),
     ] {
         let question = format!("{list}?pageSize=100&leaveOutClosed=true{narrower}");

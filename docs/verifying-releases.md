@@ -18,7 +18,7 @@ For every release, CI publishes:
 | Image SBOM attestation (SPDX)          | Alongside each image, in the registry | `.github/workflows/release-attest.yml` |
 | Source-tree SBOMs (SPDX and CycloneDX) | Attached to the GitHub release        | `.github/workflows/supply-chain.yml`   |
 
-The list of attestations of this repository also names files such as `api-v0.6.0.json`. That is the
+The list of attestations of this repository also names files such as `api-v0.7.0.json`. That is the
 configuration of the image, which the workflow signs for before it publishes the image, so that a run that
 broke off can go on with it. To verify an image you do not need it.
 
@@ -27,8 +27,8 @@ Two images, one per deployable component: `ghcr.io/yosemitecrew/openrunic-api` a
 
 **The image tag is the git tag, verbatim.** Components are released independently under
 component-scoped tags (`api-vX.Y.Z`, `web-vX.Y.Z`, see [RELEASING.md](../RELEASING.md)), and the
-publish job tags the image with whatever the release was tagged, so the 0.6.0 API image is
-`ghcr.io/yosemitecrew/openrunic-api:api-v0.6.0` and not `:0.6.0`. The prefix repeating inside the
+publish job tags the image with whatever the release was tagged, so the 0.7.0 API image is
+`ghcr.io/yosemitecrew/openrunic-api:api-v0.7.0` and not `:0.7.0`. The prefix repeating inside the
 tag looks like a mistake and is not one: the tag is the release's own name, which is what makes an
 image traceable back to a release page without a lookup table.
 
@@ -48,7 +48,7 @@ verification is against public transparency-log data.
 
 ```bash
 gh attestation verify \
-  oci://ghcr.io/yosemitecrew/openrunic-api:api-v0.6.0 \
+  oci://ghcr.io/yosemitecrew/openrunic-api:api-v0.7.0 \
   --repo YosemiteCrew/openrunic
 ```
 
@@ -61,7 +61,7 @@ everywhere:
 
 ```bash
 DIGEST=$(docker buildx imagetools inspect \
-  ghcr.io/yosemitecrew/openrunic-api:api-v0.6.0 --format '{{.Manifest.Digest}}')
+  ghcr.io/yosemitecrew/openrunic-api:api-v0.7.0 --format '{{.Manifest.Digest}}')
 
 gh attestation verify \
   "oci://ghcr.io/yosemitecrew/openrunic-api@${DIGEST}" \
@@ -129,7 +129,7 @@ ships in an image.
 To see what is in a release before installing it:
 
 ```bash
-gh release download api-v0.6.0 --repo YosemiteCrew/openrunic --pattern 'openrunic.spdx.json'
+gh release download api-v0.7.0 --repo YosemiteCrew/openrunic --pattern 'openrunic.spdx.json'
 grype sbom:openrunic.spdx.json
 ```
 

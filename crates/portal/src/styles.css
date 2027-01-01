@@ -115,6 +115,8 @@ html {
   line-height: 1.15;
   letter-spacing: var(--track-tight);
   text-align: center;
+
+  /* The text itself says where a long word is broken. Browsers leave one in a piece that begins with a capital letter. */
   hyphens: auto;
   transition: background var(--dur-fast) var(--ease-out);
 }

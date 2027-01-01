@@ -23,7 +23,7 @@ pretty_yaml = "0.6"
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 raffia = "0.13"
 regex = "1"
-saphyr-parser = "0.4"
+saphyr-parser = "0.5"
 serde.workspace = true
 serde_json.workspace = true
 

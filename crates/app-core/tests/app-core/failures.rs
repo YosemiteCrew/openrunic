@@ -239,10 +239,9 @@ async fn an_api_that_is_gone_and_one_that_says_something_else_are_two_things() {
 /// on the page.
 #[tokio::test]
 async fn the_log_says_why_the_api_could_not_be_reached() {
-    let nobody = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = format!("http://{}", nobody.local_addr().unwrap());
-    drop(nobody);
-    let server = Server::with(app(), &[("OPENRUNIC_API_INTERNAL_URL", &address)]);
+    // No test that runs beside this one is ever given this port.
+    let nobody = ("OPENRUNIC_API_INTERNAL_URL", "http://127.0.0.1:1");
+    let server = Server::with(app(), &[nobody]);
     server.signed_in("clinician").open("/people").await;
     let log = server.log();
     let refused = "the API did not answer /bff/v0/people: Connection refused";

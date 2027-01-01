@@ -566,7 +566,7 @@ async fn for_the_practice(caller: &mut Caller) -> Result<(), Problem> {
 /// a mistake in it later. It is read here in the same way as it is for FHIR, or something could be
 /// published that cannot be handed on.
 fn compiled(row: &FormDefinition) -> Result<Form, Problem> {
-    openrunic_fhir::form(row).map_err(|error| {
+    let form = openrunic_fhir::form(row).map_err(|error| {
         let issues = match error {
             FormError::Refused { errors, .. } => misplaced(&row.definition, &errors),
             FormError::Unreadable { error, .. } => {
@@ -582,7 +582,15 @@ fn compiled(row: &FormDefinition) -> Result<Form, Problem> {
             }
         };
         Problem::validation("The form does not compile.", issues)
-    })
+    })?;
+    if form.definition().has_question() {
+        return Ok(form);
+    }
+    let nothing = Issue {
+        path: FIELDS.to_owned(),
+        message: "A form needs at least one question that somebody can answer.".to_owned(),
+    };
+    Err(Problem::validation("The form asks nothing.", vec![nothing]))
 }
 
 /// Where the fields of a form are.

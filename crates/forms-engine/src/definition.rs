@@ -418,6 +418,20 @@ pub enum Scalar {
     Text(String),
 }
 
+impl Definition {
+    /// Whether it asks anything. Headings and texts alone leave nothing to fill in.
+    #[must_use]
+    pub fn has_question(&self) -> bool {
+        let mut fields = self.fields.iter();
+        fields.any(|field| {
+            let children = field.children().iter();
+            children
+                .chain([field])
+                .any(|field| field.kind.takes_answer())
+        })
+    }
+}
+
 impl Field {
     /// The fields of a group. No other kind has any.
     #[must_use]

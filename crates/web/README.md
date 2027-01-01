@@ -83,7 +83,7 @@ its name or its other words as it is.
 ## Sign in
 
 - **At the sign-in server of the practice,** when the settings name one. That is the way for everybody who
-  works in a practice.
+  works in a practice. When it does not let somebody in, or does not answer, the page for signing in says so.
 - **As somebody of the demo practice,** on a laptop and in a demonstration: with a button, or with the token
   of that person in the field. Everywhere else nobody is offered, and these tokens are refused like any other.
 

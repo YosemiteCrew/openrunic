@@ -571,6 +571,36 @@ async fn posting_a_payment_says_when_and_by_whom() {
     assert!(just_now(posted.posted_at.unwrap()));
     assert_eq!(posted.note.as_deref(), Some("Batch deposit."));
 
+    for (before, said, after) in [
+        (
+            Some("By post"),
+            json!({ "reason": "Late" }),
+            "By post. Late",
+        ),
+        (
+            Some("By post. "),
+            json!({ "reason": "Late" }),
+            "By post. Late",
+        ),
+        (
+            Some("By post?"),
+            json!({ "reason": "Late" }),
+            "By post? Late",
+        ),
+        (None, json!({ "reason": "Late" }), "Late"),
+        (
+            Some("By post"),
+            json!({ "note": "By hand", "reason": "Late" }),
+            "By hand. Late",
+        ),
+    ] {
+        let noted = payment(&demo, patient, json!({ "note": before })).await;
+        let posted = biller.post(&path::post_payment(noted.id), &said).await;
+        assert_eq!(posted.status, 200, "{posted}");
+        let posted: PaymentAnswer = posted.json().unwrap();
+        assert_eq!(posted.note.as_deref(), Some(after));
+    }
+
     let noted = payment(&demo, patient, json!({ "note": "By post" })).await;
     let posted = biller.post(&path::post_payment(noted.id), &json!({})).await;
     let posted: PaymentAnswer = posted.json().unwrap();
@@ -641,7 +671,7 @@ async fn whoever_gives_money_back_takes_back_everything_it_was_applied_to() {
     let charge = charge_about(&demo, relative).await;
     let another = demo.rows::<Payment>(&Filter::default()).await.unwrap()[0].id;
     let biller = demo.signed_in_as("biller");
-    let allocations = json!({ "status": "POSTED", "allocations": [
+    let allocations = json!({ "status": "POSTED", "note": "Cash", "allocations": [
         { "patientId": patient, "claimId": claim, "amountCents": 3_000 },
         { "patientId": relative, "chargeItemId": charge, "amountCents": 1_999 },
         {
@@ -649,11 +679,17 @@ async fn whoever_gives_money_back_takes_back_everything_it_was_applied_to() {
             "adjustmentGroupCode": "CO", "adjustmentReasonCode": "45",
         },
     ] });
-    let steps: [(Step, PaymentStatus); 2] = [
-        (path::refund_payment, PaymentStatus::Refunded),
-        (path::void_payment, PaymentStatus::Voided),
+    // A note takes the place of the one that the payment has, and a reason stands behind it.
+    let steps: [(Step, PaymentStatus, &str, &str); 2] = [
+        (path::refund_payment, PaymentStatus::Refunded, "note", ""),
+        (
+            path::void_payment,
+            PaymentStatus::Voided,
+            "reason",
+            "Cash. ",
+        ),
     ];
-    for (address, status) in steps {
+    for (address, status, said, still) in steps {
         let payment = biller
             .post(path::PAYMENTS, &fifty_dollars(patient, &allocations))
             .await;
@@ -676,12 +712,12 @@ async fn whoever_gives_money_back_takes_back_everything_it_was_applied_to() {
         }
 
         let answer = biller
-            .post(&address(payment.id), &json!({ "note": "Paid twice" }))
+            .post(&address(payment.id), &json!({ said: "Paid twice" }))
             .await;
         assert_eq!(answer.status, 200, "{answer}");
         let ended: PaymentAnswer = answer.json().unwrap();
         assert_eq!((ended.status, ended.amount_cents), (status, 5_000));
-        assert_eq!(ended.note.as_deref(), Some("Paid twice"));
+        assert_eq!(ended.note, Some(format!("{still}Paid twice")));
 
         let after = applied(&demo, payment.id).await;
         let (kept, back) = after.split_at(before.len());

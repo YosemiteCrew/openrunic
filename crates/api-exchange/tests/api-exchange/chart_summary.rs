@@ -816,6 +816,8 @@ async fn results_go_out_when_they_are_final_and_the_way_they_were_reported() {
     let changes = json!({
         "effectiveAt": null,
         "narrative": "Nothing out of the ordinary.",
+        "reviewedAt": "2026-08-15T09:30:00.000Z",
+        "reviewNote": "Tell them by phone.",
     });
     let report: DiagnosticReport = recorded(&demo, patient, report(), changes).await;
     for (sequence, changes) in [
@@ -858,8 +860,37 @@ async fn results_go_out_when_they_are_final_and_the_way_they_were_reported() {
         "up to: 142 [<= 99]",
         "neither: 142 []",
         "Report: Nothing out of the ordinary. []",
+        "Note for the record: Tell them by phone. []",
     ];
     assert_eq!(measured, expected);
+    let note = panel.observations.last().unwrap();
+    assert_eq!(note.effective_at, moment("2026-08-15T09:30:00.000Z"));
+}
+
+/// The note was in the text of the report before, and so it was in the document of a patient as well.
+#[tokio::test]
+async fn patients_read_in_their_own_document_what_was_written_when_a_report_was_signed() {
+    let demo = demo().await;
+    let own = demo.principal("patient-portal").own_chart.unwrap();
+    for (status, display) in [("FINAL", "Signed"), ("PRELIMINARY", "To come")] {
+        let signed = json!({
+            "display": display,
+            "status": status,
+            "reviewedAt": "2026-08-15T09:30:00.000Z",
+            "reviewNote": "Tell them by phone.",
+        });
+        recorded::<DiagnosticReport>(&demo, own, report(), signed).await;
+    }
+    for reader in ["patient-portal", "clinician"] {
+        let (document, _) = received(&demo.signed_in_as(reader), own).await;
+        let panels = document.results.iter();
+        let noted = panels.filter(|panel| {
+            let mut said = panel.observations.iter();
+            said.any(|one| one.value.as_deref() == Some("Tell them by phone."))
+        });
+        let noted: Vec<_> = noted.map(|panel| &*panel.panel.display).collect();
+        assert_eq!(noted, ["Signed"], "{reader}");
+    }
 }
 
 /// A potassium that is far too high is known before its report is final. The next clinician must not read that nothing was

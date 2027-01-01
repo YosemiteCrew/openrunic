@@ -1,7 +1,8 @@
-//! One browser for all tests, and a server that says what a test wants it to say.
+//! Browsers for the tests, and a server that says what a test wants it to say.
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread;
 use std::time::Duration;
@@ -11,8 +12,9 @@ use serde_json::{Value, json};
 
 use crate::measured::{self, FILES};
 
-/// There is one, because starting it takes longer than most tests. It goes when the tests are over.
-static BROWSER: Mutex<Option<Browser>> = Mutex::new(None);
+/// Each test has one of these to itself. Starting one takes longer than most tests, so it stays for the tests after that, and
+/// goes when they are over.
+static BROWSERS: [Mutex<Option<Browser>>; 4] = [const { Mutex::new(None) }; 4];
 
 /// What the servers allow a page, word for word.
 const POLICY: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; \
@@ -345,7 +347,11 @@ pub fn on_with(
         limit: Duration::from_secs(120),
         ..Situation::default()
     };
-    let mut browser = BROWSER.lock().unwrap_or_else(PoisonError::into_inner);
+    static TESTS: AtomicUsize = AtomicUsize::new(0);
+    let turn = TESTS.fetch_add(1, Ordering::Relaxed) % BROWSERS.len();
+    let mut browser = BROWSERS[turn]
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     let browser =
         browser.get_or_insert_with(|| Browser::start(&Browser::installed().unwrap(), &[]).unwrap());
     let mut page = browser.open(&situation).unwrap();

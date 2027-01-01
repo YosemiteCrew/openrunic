@@ -317,10 +317,16 @@ async fn take_in(form: &HtmlFormElement, visit: &Visit, answer: Answer) {
     if let Some(next) = next {
         start(form, next, true);
     } else if !is_wanted {
-        if is_change && status.is_none_or(|status| status >= 400) {
-            connection::lost(true).await;
+        match answer {
+            Answer::Page(late) if saves && saving::is_kept_anew(&late.page) => {
+                visit::show(visit, &late);
+            }
+            _ if is_change && status.is_none_or(|status| status >= 400) => {
+                connection::lost(true).await;
+            }
+            _ => {}
         }
-    } else if has_typed && saves {
+    } else if has_typed && (saves || status == Some(401)) {
         // The page that has come may have no place for what was typed since.
         send(form, true);
     } else if status.is_none() && saves {

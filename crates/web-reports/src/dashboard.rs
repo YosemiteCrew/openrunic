@@ -516,15 +516,21 @@ fn with(claims: &[ClaimAnswer], status: ClaimStatus) -> usize {
 struct Debts<'a> {
     /// What payers owe altogether. A claim has no currency of its own, and counts in dollars.
     payers: [i64; AGES.len()],
+    /// Whether some of it was worked out from what other payers have left.
+    worked_out: bool,
     /// What patients owe: each balance with its currency.
     patients: [Vec<(&'a str, i64)>; AGES.len()],
+    /// Whether that is something else than what their statements say.
+    counted_once: bool,
 }
 
 impl<'a> Debts<'a> {
     fn of(claims: &[ClaimAnswer], statements: &'a [WorklistEntry], today: Day) -> Self {
         let mut debts = Self {
             payers: [0; AGES.len()],
+            worked_out: claims.iter().any(|claim| claim.totals.open_is_worked_out),
             patients: Default::default(),
+            counted_once: statements.iter().any(WorklistEntry::is_worked_out),
         };
         for claim in claims {
             let since = claim.service_date.unwrap_or_else(|| claim.created_at.day());
@@ -532,20 +538,14 @@ impl<'a> Debts<'a> {
                 .since(*since)
                 .map_or(0, |days| i64::from(days.get_days()));
             let age = AGES.iter().filter(|(_, older)| days >= *older).count();
-            let totals = &claim.totals;
-            // The part of the patient is in their statement, and it would count twice here.
-            let settled = [
-                totals.paid_cents,
-                totals.adjusted_cents,
-                totals.patient_responsibility_cents,
-            ];
-            let settled: i64 = settled.into_iter().map(i64::from).sum();
+            // The part of the patient is not in it, because that is in their statement.
             if let Some(sum) = debts.payers.get_mut(age) {
-                *sum += i64::from(totals.charged_cents) - settled;
+                *sum += claim.totals.open();
             }
         }
-        // One that is paid is on the list as well, and nobody owes anything in its currency.
-        let open = |statement: &&WorklistEntry| statement.balance_cents != 0;
+        // One that is paid is on the list as well, and nobody owes anything in its currency. What two of them ask for is owed
+        // once, for as long as the older one says.
+        let open = |statement: &&WorklistEntry| statement.adds() != 0;
         for statement in statements.iter().filter(open) {
             let [to_30, to_60, to_90, over_90] = &mut debts.patients;
             let balances = match statement.bucket {
@@ -554,7 +554,7 @@ impl<'a> Debts<'a> {
                 AgeingBucket::To90 => to_90,
                 AgeingBucket::Over90 => over_90,
             };
-            balances.push((&statement.currency, statement.balance_cents.into()));
+            balances.push((&statement.currency, statement.adds()));
         }
         debts
     }
@@ -684,6 +684,8 @@ fn ageing(t: Language, debts: &Debts, closed: u64) -> Html {
             body: html! {
                 p class="or-small" { (say!(t, "reports.aging.lead")) }
                 (drawn::bars(title, &ages))
+                @if debts.worked_out { p class="or-caption" { (say!(t, "billing.claims.workedOut")) } }
+                @if debts.counted_once { p class="or-caption" { (say!(t, "billing.statements.counted")) } }
                 (not_counted(t, closed))
                 a class="or-link" href=(BILLING) { (say!(t, "reports.aging.link")) }
             },

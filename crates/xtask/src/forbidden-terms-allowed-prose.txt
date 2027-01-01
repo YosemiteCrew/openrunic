@@ -15,8 +15,8 @@
 
 # README.md
 and the open platform that grows around it.
-for animal health, and applies the same philosophy to human healthcare: open standards, a fast and
-- A FHIR R4 API at the service boundary, so integrations speak an open standard from day one
+openrunic is free software for running a medical practice. It books appointments, keeps patient records, follows
+openrunic speaks the open standards that other health software already knows: an API in
 openssl rand -hex 32
 
 # CONTRIBUTING.md

@@ -3,7 +3,7 @@
 
 # Roadmap
 
-Everything below is counted from this repository at version **0.6.0**, not maintained alongside it. If a capability ships, the table changes on the next commit, because the table is generated from the same file the capability map lives in.
+Everything below is counted from this repository at version **0.7.0**, not maintained alongside it. If a capability ships, the table changes on the next commit, because the table is generated from the same file the capability map lives in.
 
 **44 available now. 6 next. 3 later.** 31 FHIR R4 resource types served at the boundary. 2 languages. The [feature map](feature-map.md) shows them by the pillars of the product, with what is planned.
 
@@ -104,14 +104,14 @@ These cannot be started inside this repository. Each needs an external body, and
 
 ## Languages
 
-**es**: 2190 of 3363 messages (65%).
+**es**: 2203 of 3376 messages (65%).
 
 | Area      |  en |  es |                      |
 | --------- | --: | --: | -------------------- |
-| admin     | 468 | 468 | `██████████████████` |
+| admin     | 469 | 469 | `██████████████████` |
 | assistant |  81 |   0 | `░░░░░░░░░░░░░░░░░░` |
-| auth      |  26 |  26 | `██████████████████` |
-| billing   | 614 | 614 | `██████████████████` |
+| auth      |  33 |  33 | `██████████████████` |
+| billing   | 617 | 617 | `██████████████████` |
 | chart     | 459 |   0 | `░░░░░░░░░░░░░░░░░░` |
 | clinical  |  14 |   0 | `░░░░░░░░░░░░░░░░░░` |
 | common    |  47 |  47 | `██████████████████` |
@@ -123,7 +123,7 @@ These cannot be started inside this repository. Each needs an external body, and
 | nav       |  44 |  44 | `██████████████████` |
 | orders    | 215 |   0 | `░░░░░░░░░░░░░░░░░░` |
 | patients  | 137 |   0 | `░░░░░░░░░░░░░░░░░░` |
-| portal    | 364 | 364 | `██████████████████` |
+| portal    | 366 | 366 | `██████████████████` |
 | reports   | 113 | 113 | `██████████████████` |
 | results   | 115 |   0 | `░░░░░░░░░░░░░░░░░░` |
 | schedule  | 204 | 204 | `██████████████████` |
@@ -131,7 +131,7 @@ These cannot be started inside this repository. Each needs an external body, and
 
 ## Workspace
 
-59 crates, all at 0.6.0: `openrunic-adapters`, `openrunic-agent`, `openrunic-agent-tools`, `openrunic-api`, `openrunic-api-assistant`, `openrunic-api-claims`, `openrunic-api-clinical`, `openrunic-api-core`, `openrunic-api-exchange`, `openrunic-api-fhir`, `openrunic-api-forms`, `openrunic-api-inbox`, `openrunic-api-medications`, `openrunic-api-orders`, `openrunic-api-patients`, `openrunic-api-payments`, `openrunic-api-platform`, `openrunic-api-portal`, `openrunic-api-stock`, `openrunic-app-core`, `openrunic-assistant-panel`, `openrunic-browser-tests`, `openrunic-ccda`, `openrunic-cds-hooks`, `openrunic-ci`, `openrunic-client`, `openrunic-client-files`, `openrunic-clinical-safety`, `openrunic-collections`, `openrunic-database`, `openrunic-fhir`, `openrunic-forms-engine`, `openrunic-growth`, `openrunic-hl7v2`, `openrunic-i18n`, `openrunic-inventory`, `openrunic-mips`, `openrunic-ops`, `openrunic-portal`, `openrunic-portal-assistant`, `openrunic-portal-record`, `openrunic-pricing`, `openrunic-quality`, `openrunic-schema`, `openrunic-terminology`, `openrunic-ui`, `openrunic-web`, `openrunic-web-admin`, `openrunic-web-assistant`, `openrunic-web-chart`, `openrunic-web-claims`, `openrunic-web-encounter`, `openrunic-web-front-desk`, `openrunic-web-payments`, `openrunic-web-public`, `openrunic-web-reports`, `openrunic-web-worklists`, `openrunic-x12`, `openrunic-xtask`.
+59 crates, all at 0.7.0: `openrunic-adapters`, `openrunic-agent`, `openrunic-agent-tools`, `openrunic-api`, `openrunic-api-assistant`, `openrunic-api-claims`, `openrunic-api-clinical`, `openrunic-api-core`, `openrunic-api-exchange`, `openrunic-api-fhir`, `openrunic-api-forms`, `openrunic-api-inbox`, `openrunic-api-medications`, `openrunic-api-orders`, `openrunic-api-patients`, `openrunic-api-payments`, `openrunic-api-platform`, `openrunic-api-portal`, `openrunic-api-stock`, `openrunic-app-core`, `openrunic-assistant-panel`, `openrunic-browser-tests`, `openrunic-ccda`, `openrunic-cds-hooks`, `openrunic-ci`, `openrunic-client`, `openrunic-client-files`, `openrunic-clinical-safety`, `openrunic-collections`, `openrunic-database`, `openrunic-fhir`, `openrunic-forms-engine`, `openrunic-growth`, `openrunic-hl7v2`, `openrunic-i18n`, `openrunic-inventory`, `openrunic-mips`, `openrunic-ops`, `openrunic-portal`, `openrunic-portal-assistant`, `openrunic-portal-record`, `openrunic-pricing`, `openrunic-quality`, `openrunic-schema`, `openrunic-terminology`, `openrunic-ui`, `openrunic-web`, `openrunic-web-admin`, `openrunic-web-assistant`, `openrunic-web-chart`, `openrunic-web-claims`, `openrunic-web-encounter`, `openrunic-web-front-desk`, `openrunic-web-payments`, `openrunic-web-public`, `openrunic-web-reports`, `openrunic-web-worklists`, `openrunic-x12`, `openrunic-xtask`.
 
 ---
 

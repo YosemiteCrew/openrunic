@@ -6,6 +6,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use maud::{Html, html};
 use openrunic_api_core::{Direction, Flag, Page as Rows, Paging, PaymentAnswer};
+use openrunic_api_payments::lines::OpenVisit;
 use openrunic_api_payments::lines::StillOpen;
 use openrunic_api_payments::path;
 use openrunic_api_payments::payments::{NewPayment, PaymentDetails, PaymentQuery};
@@ -25,7 +26,7 @@ use openrunic_web_claims::shared::{action, cents};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::accounts::{Account, OpenVisit, People, accounts, open_visits, worklist};
+use crate::accounts::{Account, People, accounts, divided, open_visits, worklist};
 use crate::money::typed;
 use crate::receipt::{self, Undo, amount, is_undone, method, number};
 
@@ -288,7 +289,7 @@ impl Tender {
                 // More than fits into a payment is more than this one, which is said below.
                 Some(part) => {
                     let part = i32::try_from(part).unwrap_or(i32::MAX);
-                    allocations.extend(visit.apply(account.patient, part));
+                    allocations.extend(divided(visit, account.patient, part));
                 }
             }
             mistakes.within(name!(self.lines), row, wrong);
@@ -849,7 +850,7 @@ fn description(t: Language, visit: &OpenVisit, currency: &str) -> Html {
     let new = visit.outstanding - visit.asked_for();
     let new = (new > 0).then(|| Money::new(t, new, currency).text());
     html! {
-        (visit.services)
+        (visit.services.join(", "))
         @if let Some(new) = new {
             p class="or-caption" { (say!(t, "billing.allocation.notOnStatement", amount = new)) }
         }

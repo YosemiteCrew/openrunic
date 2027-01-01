@@ -1,6 +1,8 @@
 //! What payments, statements and the worklist promise to whoever uses them.
 
 #[cfg(test)]
+mod altogether;
+#[cfg(test)]
 mod balance;
 #[cfg(test)]
 mod bills;
@@ -20,6 +22,8 @@ mod payments;
 mod published;
 #[cfg(test)]
 mod restored;
+#[cfg(test)]
+mod several;
 #[cfg(test)]
 mod since;
 #[cfg(test)]

@@ -73,6 +73,7 @@ fn a_report() -> Value {
         "issuedAt": "2026-08-18T15:00:00.000Z",
         "reviewedById": CLINICIAN,
         "reviewedAt": "2026-08-18T16:00:00.000Z",
+        "reviewNote": "Repeat in a month.",
     }))
 }
 
@@ -249,6 +250,29 @@ fn a_sample_is_a_specimen() {
     );
 }
 
+/// A laboratory can mark a value and say nothing about the report.
+#[test]
+fn a_report_is_as_far_from_normal_as_the_furthest_of_its_values() {
+    for (whole, flag, status, expected) in [
+        ("NORMAL", "NORMAL", "FINAL", "NORMAL"),
+        ("NORMAL", "CRITICAL", "FINAL", "CRITICAL"),
+        ("CRITICAL", "ABNORMAL", "FINAL", "CRITICAL"),
+        ("NORMAL", "CRITICAL", "CANCELLED", "NORMAL"),
+    ] {
+        let report = with(&a_report(), json!({ "abnormalFlag": whole }));
+        let value = json!({
+            "valueNumber": 14,
+            "interpretationCode": null,
+            "abnormalFlag": flag,
+            "status": status,
+        });
+        let value = with(&a_result(), value);
+        let report = sent(diagnostic_report(&read(&report), &[read(&value)], &[]));
+        let said = &report["extension"][0]["valueCode"];
+        assert_eq!(said, expected, "{whole} {flag} {status}");
+    }
+}
+
 #[test]
 fn a_report_is_a_diagnostic_report_with_its_results_and_studies() {
     let row = a_report();
@@ -264,10 +288,16 @@ fn a_report_is_a_diagnostic_report_with_its_results_and_studies() {
             "resourceType": "DiagnosticReport",
             "id": ROW,
             "meta": { "lastUpdated": CHANGED },
-            "extension": [{
-                "url": "https://openrunic.org/fhir/StructureDefinition/abnormal-flag",
-                "valueCode": "ABNORMAL",
-            }],
+            "extension": [
+                {
+                    "url": "https://openrunic.org/fhir/StructureDefinition/abnormal-flag",
+                    "valueCode": "ABNORMAL",
+                },
+                {
+                    "url": "https://openrunic.org/fhir/StructureDefinition/review-note",
+                    "valueString": "Repeat in a month.",
+                },
+            ],
             "status": "final",
             "category": [{
                 "coding": [{

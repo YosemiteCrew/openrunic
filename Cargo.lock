@@ -1332,7 +1332,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "openrunic-adapters"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "hmac",
  "jiff",
@@ -1347,7 +1347,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-agent"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "aws-lc-rs",
  "futures-util",
@@ -1366,7 +1366,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-agent-tools"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "jiff",
  "openrunic-agent-tools",
@@ -1382,7 +1382,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-api"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "jiff",
  "openrunic-adapters",
@@ -1415,7 +1415,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-api-assistant"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "futures-util",
  "jiff",
@@ -1436,7 +1436,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-api-claims"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "openrunic-api-core",
  "openrunic-api-payments",
@@ -1451,7 +1451,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-api-clinical"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "jiff",
  "openrunic-api-core",
@@ -1467,7 +1467,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-api-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -1492,7 +1492,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-api-exchange"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "jiff",
  "openrunic-adapters",
@@ -1513,7 +1513,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-api-fhir"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "jiff",
  "openrunic-api-core",
@@ -1530,7 +1530,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-api-forms"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "openrunic-api-core",
  "openrunic-database",
@@ -1546,7 +1546,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-api-inbox"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "futures-util",
  "openrunic-api-core",
@@ -1561,7 +1561,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-api-medications"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "openrunic-adapters",
  "openrunic-api-core",
@@ -1578,7 +1578,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-api-orders"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "openrunic-api-core",
  "openrunic-database",
@@ -1594,7 +1594,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-api-patients"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "jiff",
  "openrunic-api-core",
@@ -1609,7 +1609,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-api-payments"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "jiff",
  "openrunic-api-claims",
@@ -1627,7 +1627,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-api-platform"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "jiff",
  "openrunic-api-core",
@@ -1645,10 +1645,11 @@ dependencies = [
 
 [[package]]
 name = "openrunic-api-portal"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "jiff",
  "openrunic-api-core",
+ "openrunic-api-payments",
  "openrunic-database",
  "openrunic-forms-engine",
  "openrunic-schema",
@@ -1661,7 +1662,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-api-stock"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "jiff",
  "openrunic-api-core",
@@ -1677,7 +1678,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-app-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -1701,13 +1702,13 @@ dependencies = [
  "serde_json",
  "tokio",
  "tower",
- "tower-http",
+ "tower-http 0.7.1",
  "uuid",
 ]
 
 [[package]]
 name = "openrunic-assistant-panel"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "axum",
  "futures-util",
@@ -1726,7 +1727,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-browser-tests"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "base64 0.23.1",
  "command-fds",
@@ -1748,7 +1749,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-ccda"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "jiff",
  "openrunic-hl7v2",
@@ -1759,7 +1760,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-cds-hooks"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1768,7 +1769,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-ci"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "saphyr-parser",
  "serde_json",
@@ -1776,7 +1777,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-client"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "js-sys",
  "wasm-bindgen",
@@ -1786,7 +1787,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-client-files"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "openrunic-browser-tests",
  "serde_json",
@@ -1795,7 +1796,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-clinical-safety"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1803,7 +1804,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-collections"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "jiff",
  "serde",
@@ -1812,7 +1813,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-database"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -1837,7 +1838,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-fhir"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "openrunic-database",
  "openrunic-forms-engine",
@@ -1850,7 +1851,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-forms-engine"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "jiff",
  "openrunic-schema",
@@ -1860,7 +1861,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-growth"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1868,21 +1869,21 @@ dependencies = [
 
 [[package]]
 name = "openrunic-hl7v2"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "jiff",
 ]
 
 [[package]]
 name = "openrunic-i18n"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "jiff",
 ]
 
 [[package]]
 name = "openrunic-inventory"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "jiff",
  "serde",
@@ -1892,7 +1893,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-mips"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "jiff",
  "openrunic-quality",
@@ -1900,7 +1901,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-ops"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "getrandom 0.4.4",
  "jiff",
@@ -1917,7 +1918,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-portal"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "axum",
  "jiff",
@@ -1941,7 +1942,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-portal-assistant"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "axum",
  "maud",
@@ -1961,7 +1962,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-portal-record"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "axum",
  "maud",
@@ -1982,18 +1983,18 @@ dependencies = [
 
 [[package]]
 name = "openrunic-pricing"
-version = "0.6.0"
+version = "0.7.0"
 
 [[package]]
 name = "openrunic-quality"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "jiff",
 ]
 
 [[package]]
 name = "openrunic-schema"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "jiff",
  "openrunic-schema",
@@ -2008,7 +2009,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-terminology"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "openrunic-schema",
  "schemars",
@@ -2019,7 +2020,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-ui"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "maud",
  "scraper",
@@ -2027,7 +2028,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-web"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "axum",
  "maud",
@@ -2057,7 +2058,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-web-admin"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "axum",
  "jiff",
@@ -2079,7 +2080,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-web-assistant"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "axum",
  "maud",
@@ -2097,7 +2098,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-web-chart"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "axum",
  "futures-util",
@@ -2125,7 +2126,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-web-claims"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "axum",
  "jiff",
@@ -2149,7 +2150,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-web-encounter"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "axum",
  "jiff",
@@ -2178,7 +2179,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-web-front-desk"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "axum",
  "jiff",
@@ -2200,7 +2201,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-web-payments"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "axum",
  "jiff",
@@ -2223,7 +2224,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-web-public"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "axum",
  "maud",
@@ -2235,7 +2236,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-web-reports"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "axum",
  "jiff",
@@ -2263,7 +2264,7 @@ dependencies = [
 
 [[package]]
 name = "openrunic-web-worklists"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "axum",
  "jiff",
@@ -2289,14 +2290,14 @@ dependencies = [
 
 [[package]]
 name = "openrunic-x12"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "jiff",
 ]
 
 [[package]]
 name = "openrunic-xtask"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "base64 0.23.1",
  "dprint-plugin-json",
@@ -2506,9 +2507,9 @@ dependencies = [
 
 [[package]]
 name = "proc-macro2"
-version = "1.0.109"
+version = "1.0.112"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "34611df00ec4384840ce3db3961b9140195898b223594a99760834a95c39a2b0"
+checksum = "98498feb02bb59e43915480cf71e8e2f2fa2e787c29705f563aab7b4a7916263"
 dependencies = [
  "unicode-ident",
 ]
@@ -2767,7 +2768,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tower",
- "tower-http",
+ "tower-http 0.6.11",
  "tower-service",
  "url",
  "wasm-bindgen",
@@ -2927,9 +2928,9 @@ checksum = "1f232fd0249f55adbe7f15bee58bbbd3d40708000b84e6482066d2ba599e08a9"
 
 [[package]]
 name = "saphyr-parser"
-version = "0.4.1"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8af5472a0fd13242ab1e30a2ae6290d5b875a095dd17b21c26d01d556cf766bd"
+checksum = "27fbff2b37a9ac0b496eff9046f702203a77d64c5364f7ada7191ed0d02d9b07"
 dependencies = [
  "arraydeque",
  "thiserror",
@@ -3445,20 +3446,36 @@ version = "0.6.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4cfcf7e2740e6fc6d4d688b4ef00650406bb94adf4731e43c096c3a19fe40840"
 dependencies = [
- "async-compression",
  "bitflags",
  "bytes",
- "futures-core",
  "futures-util",
  "http",
  "http-body",
  "pin-project-lite",
- "tokio",
- "tokio-util",
  "tower",
  "tower-layer",
  "tower-service",
  "url",
+]
+
+[[package]]
+name = "tower-http"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "08a05a66a4fdd61cbbe0a1d755ffe0ca6aba159dd4820936a0ff8a8278245b9c"
+dependencies = [
+ "async-compression",
+ "bitflags",
+ "bytes",
+ "futures-core",
+ "http",
+ "http-body",
+ "percent-encoding",
+ "pin-project-lite",
+ "tokio",
+ "tokio-util",
+ "tower-layer",
+ "tower-service",
 ]
 
 [[package]]

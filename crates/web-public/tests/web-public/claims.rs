@@ -81,7 +81,7 @@ async fn the_pages_for_hospitals_and_for_patients_say_so_themselves() {
 }
 
 #[tokio::test]
-async fn there_are_three_audiences_and_each_page_leads_to_the_others() {
+async fn there_are_four_audiences_and_each_page_leads_to_the_others() {
     let hospitals = (
         "Hospitals and clinics",
         "openrunic for hospitals and clinics",
@@ -93,8 +93,14 @@ async fn there_are_three_audiences_and_each_page_leads_to_the_others() {
         "openrunic for developers",
         "/en/for/developers",
     );
+    // There is no page for what is only planned, so only the first page has a card for it.
+    let pharma = (
+        "Pharma",
+        "What is planned for pharma",
+        "https://github.com/YosemiteCrew/openrunic/blob/dev/README.md#for-pharma-planned",
+    );
     for (address, audiences) in [
-        ("/en", [hospitals, patients, developers].as_slice()),
+        ("/en", [hospitals, patients, developers, pharma].as_slice()),
         ("/en/for/hospitals", &[patients, developers]),
         ("/en/for/patients", &[hospitals, developers]),
         ("/en/for/developers", &[hospitals, patients]),
@@ -136,16 +142,52 @@ async fn a_card_is_in_the_language_of_its_page() {
             ),
             ("Pacientes", "openrunic para pacientes"),
             ("Desarrolladores", "openrunic para desarrolladores"),
+            (
+                "Industria farmacéutica",
+                "Qué está planificado para la industria farmacéutica"
+            ),
         ]
         .map(|(title, link)| (title.to_owned(), link.to_owned()))
     );
     cards[1].says("Un portal para citas, resultados, mensajes, formularios y cuentas");
 }
 
+/// Whoever reads of something that is not there yet learns it beside its name, and not after a click.
+#[tokio::test]
+async fn the_card_for_what_is_planned_says_so_and_no_other_does() {
+    for (address, name, planned, band, sentence) in [
+        (
+            "/en",
+            "Pharma",
+            "Planned",
+            "Four audiences",
+            "the workspace for pharma is planned",
+        ),
+        (
+            "/es",
+            "Industria farmacéutica",
+            "Planificado",
+            "Cuatro públicos",
+            "el espacio de trabajo para la industria farmacéutica está planificado",
+        ),
+    ] {
+        let visitor = at(address).await;
+        visitor.find(Role::Region.named(band)).says(sentence);
+        let cards = visitor.all(Role::Article);
+        let (pharma, others) = cards.split_last().unwrap();
+        let text = pharma.text();
+        assert!(text.starts_with(&format!("{name} {planned}")), "{text}");
+        for card in others {
+            assert!(!card.text().contains(planned), "{}", card.text());
+        }
+    }
+}
+
 /// A sentence that counts goes wrong when somebody adds to what it counts.
 #[tokio::test]
 async fn a_band_has_as_many_points_as_it_says() {
     for (address, band, says, points) in [
+        ("/en", "Four audiences", "four groups of people", 4),
         ("/en", "How it is built", "Four decisions", 4),
         (
             "/en/for/hospitals",
@@ -159,6 +201,7 @@ async fn a_band_has_as_many_points_as_it_says() {
             "Three things",
             3,
         ),
+        ("/es", "Cuatro públicos", "cuatro grupos de personas", 4),
         ("/es", "Cómo está construido", "Cuatro decisiones", 4),
         (
             "/es/for/hospitals",

@@ -104,7 +104,7 @@ These cannot be started inside this repository. Each needs an external body, and
 
 ## Languages
 
-**es**: 2203 of 3376 messages (65%).
+**es**: 2210 of 3383 messages (65%).
 
 | Area      |  en |  es |                      |
 | --------- | --: | --: | -------------------- |
@@ -119,7 +119,7 @@ These cannot be started inside this repository. Each needs an external body, and
 | encounter |  98 |   0 | `░░░░░░░░░░░░░░░░░░` |
 | inbox     | 104 | 104 | `██████████████████` |
 | insurance |  54 |   0 | `░░░░░░░░░░░░░░░░░░` |
-| marketing | 162 | 162 | `██████████████████` |
+| marketing | 169 | 169 | `██████████████████` |
 | nav       |  44 |  44 | `██████████████████` |
 | orders    | 215 |   0 | `░░░░░░░░░░░░░░░░░░` |
 | patients  | 137 |   0 | `░░░░░░░░░░░░░░░░░░` |

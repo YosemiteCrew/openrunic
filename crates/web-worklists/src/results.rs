@@ -6,7 +6,7 @@ use maud::{Html, html};
 use openrunic_api_inbox::path::complete_task;
 use openrunic_api_inbox::tasks::{Completion, TaskAnswer};
 use openrunic_api_orders::path;
-use openrunic_api_orders::results::{LONGEST_WITH_A_NOTE, ReportAnswer, Review, Seen};
+use openrunic_api_orders::results::{LONGEST_NOTE, ReportAnswer, Review, Seen};
 use openrunic_app_core::{
     Answer, Asked, Change, Command, Failure, FailureKind, Form, Message, Mistakes, Page, PostForm,
     Reply, Tone, Visit, address, field, name,
@@ -35,9 +35,6 @@ const SEEN: &str = "looked-at";
 
 /// The id of the form that says whose results are shown.
 const WHOSE: &str = "whose";
-
-/// As long as a note can be. The API has room for one below the longest text that a new report can have.
-const LONGEST_NOTE: usize = 5000;
 
 /// Whose results are shown.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -164,16 +161,11 @@ async fn sign_one(shown: Shown, id: Uuid, change: Change<Signature>) -> Answer<R
     }
     let typed = change.values.note.trim();
     let review = Review {
-        note: note(&report, typed),
+        note: (!typed.is_empty()).then(|| typed.to_owned()),
     };
-    // A text that was corrected can be longer than that of a new report, and leaves less room.
-    let length = typed.chars().count();
-    let whole = review.note.as_deref().unwrap_or_default().chars().count();
-    let room = (LONGEST_WITH_A_NOTE + length).saturating_sub(whole);
-    let room = room.min(LONGEST_NOTE);
-    if length > room {
+    if typed.chars().count() > LONGEST_NOTE {
         let mut mistakes = Mistakes::default();
-        let room = t.number(room as u64);
+        let room = t.number(LONGEST_NOTE as u64);
         let text = say!(t, "results.note.tooLong", count = room);
         mistakes.at(name!(change.values.note), text);
         return again(shown, &change, &mistakes).await;
@@ -182,8 +174,7 @@ async fn sign_one(shown: Shown, id: Uuid, change: Change<Signature>) -> Answer<R
         Ok(signed) => {
             let signed: ReportAnswer = signed;
             let title = say!(t, "results.signed.title", panel = signed.display);
-            let has_note = review.note.is_some() && signed.narrative == review.note;
-            let text = if has_note {
+            let text = if signed.review_note.is_some() {
                 say!(t, "results.signed.messageWithNote")
             } else {
                 say!(t, "results.signed.message")
@@ -276,21 +267,6 @@ fn signature_under(report: &ReportAnswer) -> String {
         unchanged_since: Some(report.updated_at),
     };
     address(&path::review_result(report.id), &seen)
-}
-
-/// What is recorded as the note.
-///
-/// The API keeps the note where the report has its text, and in its place. What the laboratory wrote is part of the
-/// record, so it is sent back with the note below it. The note says that it is one: whoever reads the chart later would
-/// take it for the words of the laboratory.
-fn note(report: &ReportAnswer, typed: &str) -> Option<String> {
-    if typed.is_empty() {
-        return None;
-    }
-    let wrote = report.narrative.as_deref();
-    let before = wrote.map(|text| format!("{text}\n\n")).unwrap_or_default();
-    let label = say!(Language::En, "results.note.label");
-    Some(format!("{before}{label}: {typed}"))
 }
 
 /// The report is not any more the one that was read. Whoever signs it now signs what is on the page then.

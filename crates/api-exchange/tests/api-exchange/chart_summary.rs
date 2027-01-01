@@ -816,6 +816,8 @@ async fn results_go_out_when_they_are_final_and_the_way_they_were_reported() {
     let changes = json!({
         "effectiveAt": null,
         "narrative": "Nothing out of the ordinary.",
+        "reviewedAt": "2026-08-15T09:30:00.000Z",
+        "reviewNote": "Tell them by phone.",
     });
     let report: DiagnosticReport = recorded(&demo, patient, report(), changes).await;
     for (sequence, changes) in [
@@ -858,8 +860,11 @@ async fn results_go_out_when_they_are_final_and_the_way_they_were_reported() {
         "up to: 142 [<= 99]",
         "neither: 142 []",
         "Report: Nothing out of the ordinary. []",
+        "Note for the record: Tell them by phone. []",
     ];
     assert_eq!(measured, expected);
+    let note = panel.observations.last().unwrap();
+    assert_eq!(note.effective_at, moment("2026-08-15T09:30:00.000Z"));
 }
 
 /// A potassium that is far too high is known before its report is final. The next clinician must not read that nothing was

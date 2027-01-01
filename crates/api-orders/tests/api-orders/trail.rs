@@ -248,7 +248,7 @@ async fn signing_a_report_off_is_written_down_with_every_task_that_ended() {
     let note = json!({ "note": "Called the patient." });
     let step = path::review_result(report.id);
     assert_eq!(clinic.doctor().post(&step, &note).await.status, 200);
-    let fields = ["narrative", "reviewedAt", "reviewedById"];
+    let fields = ["reviewNote", "reviewedAt", "reviewedById"];
     let noted = json!({ "fields": fields, "abnormalFlag": "CRITICAL" });
     let signed = about(
         testina,

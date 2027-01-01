@@ -68,6 +68,40 @@ async fn a_report_names_all_of_its_results_in_their_order() {
     }
 }
 
+/// A patient reads only the values that somebody stands by. A report that is critical with nothing critical in it would tell
+/// them that there is one more.
+#[tokio::test]
+async fn a_report_is_as_far_from_normal_as_what_its_reader_sees_in_it() {
+    let demo = demo().await;
+    let (report, result) = known(&demo).await;
+    let me = demo.principal("patient-portal").own_chart.unwrap();
+    let normal = json!({ "patientId": me, "encounterId": null, "status": "FINAL", "abnormalFlag": "NORMAL" });
+    let report = copy(&demo, &report, normal).await;
+    for (sequence, status, flag) in [
+        (1, "FINAL", "ABNORMAL"),
+        (2, "PRELIMINARY", "CRITICAL"),
+        (3, "ENTERED_IN_ERROR", "CRITICAL"),
+    ] {
+        let value = json!({
+            "diagnosticReportId": report.id,
+            "patientId": me,
+            "sequence": sequence,
+            "status": status,
+            "abnormalFlag": flag,
+        });
+        copy(&demo, &result, value).await;
+    }
+    let address = format!("/fhir/DiagnosticReport/{}", report.id);
+    for (reader, results, flag) in [
+        ("clinician", 3, "CRITICAL"),
+        ("patient-portal", 1, "ABNORMAL"),
+    ] {
+        let read = get(&demo.signed_in_as(reader), &address).await;
+        assert_eq!(named(&read, "result").len(), results, "{reader}");
+        assert_eq!(read["extension"][0]["valueCode"], flag, "{reader}");
+    }
+}
+
 /// A study says itself which report it is about, and an old one can name the report of another patient.
 #[tokio::test]
 async fn a_report_names_the_studies_it_is_about_and_none_of_somebody_else() {

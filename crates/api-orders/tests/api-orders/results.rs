@@ -65,6 +65,7 @@ async fn a_report_gets_the_usual_where_nothing_is_said() {
         "issuedAt": report.issued_at,
         "reviewedById": null,
         "reviewedAt": null,
+        "reviewNote": null,
         "analyteCount": 0,
         "unsettledCount": 0,
         "unjudgedCount": 0,
@@ -387,6 +388,7 @@ async fn who_has_looked_at_a_report_cannot_be_corrected() {
     for change in [
         json!({ "reviewedAt": "2026-08-13T10:00:00.000Z" }),
         json!({ "reviewedById": clinic.testina.doctor }),
+        json!({ "reviewNote": "Mine." }),
         json!({ "patientId": clinic.dummonde.patient }),
         json!({ "results": [] }),
     ] {
@@ -723,21 +725,38 @@ async fn a_report_is_as_far_from_normal_as_the_worst_that_is_said_of_it() {
     use AbnormalFlag::{Abnormal, Critical, Normal};
     let clinic = Clinic::open().await;
     let doctor = clinic.doctor();
-    for (whole, value, flag) in [
-        (Normal, Normal, Normal),
-        (Normal, Abnormal, Abnormal),
-        (Normal, Critical, Critical),
-        (Abnormal, Normal, Abnormal),
-        (Abnormal, Critical, Critical),
-        (Critical, Normal, Critical),
-        (Critical, Abnormal, Critical),
+    let marked = |flag| json!({ "abnormalFlag": flag });
+    for (values, worst) in [
+        (vec![], Normal),
+        (vec![json!({})], Normal),
+        (vec![marked(Normal), marked(Abnormal)], Abnormal),
+        (
+            vec![marked(Abnormal), marked(Critical), marked(Normal)],
+            Critical,
+        ),
+        (vec![json!({ "valueNumber": 5.2 })], Abnormal),
+        (vec![json!({ "interpretationCode": "HH" })], Critical),
+        (
+            vec![with(marked(Critical), json!({ "status": "CANCELLED" }))],
+            Normal,
+        ),
     ] {
-        let value = potassium(0, 4.2, json!({ "abnormalFlag": value }));
-        let said = json!({ "abnormalFlag": whole, "results": [value] });
-        let new = with(clinic.testina.new_report(), said.clone());
-        let report: ReportAnswer = told(&doctor.post(path::RESULTS, &new).await, 201);
-        assert_eq!(report.abnormal_flag, whole);
-        assert_eq!(report.flag(), flag, "{said}");
+        let places = (0..).zip(values);
+        let results: Vec<_> = places.map(|(at, more)| potassium(at, 4.2, more)).collect();
+        let new = with(clinic.testina.new_report(), json!({ "results": results }));
+        let silent: ReportAnswer = told(&doctor.post(path::RESULTS, &new).await, 201);
+        assert_eq!(silent.abnormal_flag, worst, "{new}");
+        for whole in [Normal, Abnormal, Critical] {
+            let said = json!({ "abnormalFlag": whole });
+            let flag = whole.max(worst);
+            let new = with(new.clone(), said.clone());
+            let report: ReportAnswer = told(&doctor.post(path::RESULTS, &new).await, 201);
+            assert_eq!(report.abnormal_flag, flag, "{new}");
+            // It is the same when the laboratory says it later.
+            let correction = doctor.patch(&path::result(silent.id), &said).await;
+            let corrected: ReportAnswer = told(&correction, 200);
+            assert_eq!(corrected.abnormal_flag, flag, "{new}");
+        }
     }
 }
 
@@ -756,10 +775,11 @@ async fn every(doctor: &Person<'_>, question: &str) -> Vec<ReportAnswer> {
     }
 }
 
-/// The dashboard counts them and the queue puts them first. So the list and [`ReportAnswer::flag`] say the same of every
-/// report, whatever stands beside a number.
+/// The dashboard counts them and the queue puts them first. So the list and the answer say the same of every report, whatever
+/// stands beside a number.
 #[tokio::test]
 async fn the_reports_that_are_not_normal_can_be_listed_by_themselves() {
+    use AbnormalFlag::{Abnormal, Critical, Normal};
     let clinic = Clinic::open().await;
     let doctor = clinic.doctor();
     let critical = json!({ "abnormalFlag": "CRITICAL" });
@@ -800,19 +820,32 @@ async fn the_reports_that_are_not_normal_can_be_listed_by_themselves() {
     }
     for (number, results) in results.into_iter().enumerate() {
         // Now and then the laboratory says something about the whole report as well.
-        let whole = ["ABNORMAL", "NORMAL"][usize::from(number % 50 > 0)];
+        let whole = match number % 50 {
+            0 => Abnormal,
+            1 => Critical,
+            _ => Normal,
+        };
         let said = json!({ "abnormalFlag": whole, "results": results });
         let new = with(clinic.testina.new_report(), said);
         told::<ReportAnswer>(&doctor.post(path::RESULTS, &new).await, 201);
     }
 
     let all = every(&doctor, "").await;
-    for flagged in [true, false] {
-        let is_it = |report: &&ReportAnswer| (report.flag() != AbnormalFlag::Normal) == flagged;
+    for (question, flags) in [
+        ("&flagged=true", &[Abnormal, Critical][..]),
+        ("&flagged=false", &[Normal]),
+        ("&abnormalFlag=NORMAL", &[Normal]),
+        ("&abnormalFlag=ABNORMAL", &[Abnormal]),
+        ("&abnormalFlag=CRITICAL", &[Critical]),
+        ("&abnormalFlag=CRITICAL&flagged=true", &[Critical]),
+        ("&abnormalFlag=CRITICAL&flagged=false", &[]),
+    ] {
+        let is_it = |report: &&ReportAnswer| flags.contains(&report.abnormal_flag);
         let expected: Vec<_> = all.iter().filter(is_it).collect();
-        assert!(expected.len() > 50, "{}", expected.len());
-        let listed = every(&doctor, &format!("&flagged={flagged}")).await;
-        assert_eq!(listed.iter().collect::<Vec<_>>(), expected);
+        let enough = if flags.is_empty() { 0 } else { 50 };
+        assert!(expected.len() >= enough, "{question}: {}", expected.len());
+        let listed = every(&doctor, question).await;
+        assert_eq!(listed.iter().collect::<Vec<_>>(), expected, "{question}");
     }
 }
 
@@ -872,12 +905,11 @@ async fn again(reports: &[ReportAnswer], times: usize) {
 /// A practice has years of results. What a server reads to say how many of them are not normal must not grow with them.
 #[tokio::test]
 async fn however_many_reports_there_are_their_values_are_judged_in_the_database() {
+    use AbnormalFlag::{Abnormal, Critical};
     let clinic = Clinic::open().await;
     let before = every(&clinic.doctor(), "").await;
-    let is_flagged = |report: &&ReportAnswer| report.flag() != AbnormalFlag::Normal;
-    let before = before.iter().filter(is_flagged).count() as u64;
     let coded = |code: &str| json!({ "interpretationCode": code });
-    let mut reports = Vec::new();
+    let mut reports: Vec<ReportAnswer> = Vec::new();
     for (value, more) in [
         (4.2, json!({})),
         // Neither is out of its limits, and many results are like the second.
@@ -895,25 +927,41 @@ async fn however_many_reports_there_are_their_values_are_judged_in_the_database(
         let new = with(clinic.testina.new_report(), results);
         reports.push(told(&clinic.doctor().post(path::RESULTS, &new).await, 201));
     }
-    let flagged = reports.iter().filter(is_flagged).count() as u64;
-    assert_eq!(flagged, 6);
+    let questions = [
+        ("flagged=true", &[Abnormal, Critical][..], 6),
+        ("abnormalFlag=ABNORMAL", &[Abnormal], 4),
+        ("abnormalFlag=CRITICAL", &[Critical], 2),
+    ];
+    let of_before = |flags: &[AbnormalFlag]| {
+        let theirs = before.iter().filter(|it| flags.contains(&it.abnormal_flag));
+        theirs.count() as u64
+    };
 
     let (far, came) = over_a_wire(&clinic).await;
     let doctor = far.signed_in_as("clinician");
-    let counted = async || {
+    let counted = async |question: &str| {
         let before = came.load(Relaxed);
-        let address = format!("{}?pageSize=1&flagged=true", path::RESULTS);
+        let address = format!("{}?pageSize=1&{question}", path::RESULTS);
         let found: Page<ReportAnswer> = told(&doctor.get(&address).await, 200);
         (found.page.total, came.load(Relaxed) - before)
     };
     // The first question also opens the connections.
-    counted().await;
-    let (total, few) = counted().await;
-    assert_eq!(total, before + flagged);
+    counted("flagged=true").await;
+    let mut few = Vec::new();
+    for (question, flags, new) in questions {
+        let (total, came) = counted(question).await;
+        assert_eq!(total, of_before(flags) + new, "{question}");
+        few.push(came);
+    }
     again(&reports, 500).await;
-    let (total, many) = counted().await;
-    assert_eq!(total, before + 501 * flagged);
-    assert!(many < few + 1_000, "{few} bytes, and then {many}");
+    for ((question, flags, new), few) in questions.into_iter().zip(few) {
+        let (total, many) = counted(question).await;
+        assert_eq!(total, of_before(flags) + 501 * new, "{question}");
+        assert!(
+            many < few + 1_000,
+            "{question}: {few} bytes, and then {many}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -1219,28 +1267,39 @@ async fn whoever_signs_a_report_off_is_on_record_with_the_time() {
     let at = reviewed.reviewed_at;
     assert!(at >= Some(before) && at <= Some(Instant::now()), "{at:?}");
     assert_eq!(
-        reviewed.narrative.as_deref(),
-        Some("Discussed with the patient.")
+        (
+            reviewed.narrative.as_deref(),
+            reviewed.review_note.as_deref()
+        ),
+        (
+            Some("Haemoglobin is low."),
+            Some("Discussed with the patient.")
+        )
     );
+    // The laboratory can correct its text, and the note is not a part of that.
+    let correction = json!({ "status": "CORRECTED", "narrative": "Haemoglobin is normal." });
+    changes_only(&doctor, &path::result(first), &correction).await;
 
-    // Whoever has nothing to add leaves what the laboratory wrote.
+    // Whoever has nothing to add leaves no note.
     for nothing in [json!({}), json!({ "note": "" })] {
         let step = path::review_result(report(&clinic, new.clone()).await.id);
         let answer = doctor.post(&step, &nothing).await;
         says(
             &answer,
             200,
-            &with(new.clone(), json!({ "reviewedById": doctor.user })),
+            &with(
+                new.clone(),
+                json!({ "reviewedById": doctor.user, "reviewNote": null }),
+            ),
         );
     }
     let step = path::review_result(report(&clinic, new.clone()).await.id);
     says(&just(&doctor, &step).await, 200, &new);
 }
 
-/// The app sends the text of the laboratory along with the note, because the note takes its place. What was signed can
-/// be corrected as a whole.
+/// Earlier releases put the note below the text. Such a report can still be corrected as a whole.
 #[tokio::test]
-async fn a_note_has_room_below_the_longest_text_of_a_laboratory() {
+async fn a_text_and_the_note_about_it_can_be_so_long_and_no_longer() {
     let clinic = Clinic::open().await;
     let doctor = clinic.doctor();
     // Characters count, and not the bytes that they take.
@@ -1251,16 +1310,20 @@ async fn a_note_has_room_below_the_longest_text_of_a_laboratory() {
     let mistake = (&*problem.errors[0].path, &*problem.errors[0].message);
     let limit = "Too big: expected string to have <=20000 characters";
     assert_eq!(mistake, ("narrative", limit));
-    let longest = with(clinic.testina.new_report(), json!({ "narrative": longest }));
-    let answer = doctor.post(path::RESULTS, &longest).await;
-    let written: ReportAnswer = told(&answer, 201);
-    let whole = format!("{}\n\n{}", "a".repeat(20_000), "b".repeat(5_098));
-    assert_eq!(whole.len(), 25_100);
+    let new = with(clinic.testina.new_report(), json!({ "narrative": longest }));
+    let written: ReportAnswer = told(&doctor.post(path::RESULTS, &new).await, 201);
+
     let step = path::review_result(written.id);
-    let answer = doctor.post(&step, &json!({ "note": whole })).await;
-    says(&answer, 200, &json!({ "narrative": whole }));
+    let note = "\u{e4}".repeat(5_000);
+    let too_long = json!({ "note": format!("{note}a") });
+    assert_eq!(wrong(&doctor.post(&step, &too_long).await).len(), 1);
+    let answer = doctor.post(&step, &json!({ "note": note })).await;
+    let signed = json!({ "narrative": longest, "reviewNote": note });
+    says(&answer, 200, &signed);
+
     let address = path::result(written.id);
-    for (narrative, status) in [(whole.clone(), 200), (format!("{whole}c"), 422)] {
+    let both = "a".repeat(25_100);
+    for (narrative, status) in [(both.clone(), 200), (format!("{both}c"), 422)] {
         let sent = json!({ "narrative": narrative });
         assert_eq!(doctor.patch(&address, &sent).await.status, status);
     }

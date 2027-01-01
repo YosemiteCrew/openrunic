@@ -118,8 +118,10 @@ pub fn diagnostic_report(
                 .chain(studies.iter().map(|study| study.updated_at)),
         ),
         json!({
-            "extension":
-                [extension(system::extension::ABNORMAL_FLAG, "valueCode", row.abnormal_flag)],
+            "extension": [
+                extension(system::extension::ABNORMAL_FLAG, "valueCode", row.flag(results)),
+                extension(system::extension::REVIEW_NOTE, "valueString", &row.review_note),
+            ],
             "status": row.status.code(),
             "category": [{ "coding": [category] }],
             "code": { "coding": [coding(&row.code_system, &row.code)], "text": row.display },

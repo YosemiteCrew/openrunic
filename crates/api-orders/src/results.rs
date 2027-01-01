@@ -49,7 +49,7 @@ pub struct ReportQuery {
     pub status: Option<DiagnosticReportStatus>,
     /// About this kind of work, such as a laboratory test.
     pub category: Option<ServiceRequestCategory>,
-    /// This far from normal as a whole, as far as the laboratory says it of the report.
+    /// This far from normal, as a whole or in the furthest of its values.
     pub abnormal_flag: Option<AbnormalFlag>,
     /// Whether it is abnormal or critical, as a whole or in any of its values.
     pub flagged: Option<Flag>,
@@ -76,9 +76,8 @@ pub enum ReportSort {
     CreatedAt,
 }
 
-/// As many characters as the text of a report can have with the note of whoever has signed it. That is 5,000 for the note
-/// and a few for what says that it is one, below the longest text of a new report.
-pub const LONGEST_WITH_A_NOTE: usize = 25_100;
+/// As many characters as the note of whoever signs a report can have.
+pub const LONGEST_NOTE: usize = 5_000;
 
 /// A result report to record. What is not given gets the value the table has for it.
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
@@ -224,9 +223,10 @@ pub struct ReportChange {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1, max = 512))]
     pub display: Option<String>,
-    /// What the report says in words, with the note of whoever has signed it.
+    /// What the report says in words. There is room for the longest text of a new report, and for the note that earlier
+    /// releases put below it.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = LONGEST_WITH_A_NOTE))]
+    #[schemars(length(min = 1, max = 25_100))]
     pub narrative: Option<String>,
     /// Everything else.
     #[serde(flatten)]
@@ -250,7 +250,8 @@ pub struct ReportDetails {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1, max = 256))]
     pub performing_lab_name: Option<String>,
-    /// How far from normal it is as a whole. It is normal unless something else is said.
+    /// How far from normal it is as a whole. It is normal unless something else is said, and when it is read it is never
+    /// less far from that than the furthest of its values.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub abnormal_flag: Option<AbnormalFlag>,
     /// Where the report is in the object storage, exactly as it came.
@@ -266,11 +267,9 @@ pub struct ReportDetails {
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Review {
-    /// What the reviewer has to say about it. It takes the place of the text of the report, so whoever wants to keep
-    /// that text sends it along. There is room for the longest that a new report can have, and for 5,000 characters below
-    /// it.
+    /// What the reviewer has to say about it. It is kept beside the text of the report.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(max = LONGEST_WITH_A_NOTE))]
+    #[schemars(length(max = LONGEST_NOTE))]
     pub note: Option<String>,
 }
 
@@ -344,6 +343,8 @@ pub struct ReportAnswer {
     pub reviewed_by_id: Option<Uuid>,
     /// When it was signed off.
     pub reviewed_at: Option<Instant>,
+    /// What they wrote about it then.
+    pub review_note: Option<String>,
     /// How many things were measured one by one.
     pub analyte_count: usize,
     /// How many of them have no final value: it is still to come, is preliminary, was taken back or is not there.
@@ -371,12 +372,13 @@ impl ReportAnswer {
     fn of(row: DiagnosticReport, analytes: &[&ResultObservation]) -> Self {
         let worst = [AbnormalFlag::Critical, AbnormalFlag::Abnormal];
         let worst = worst.into_iter().find_map(|flag| {
-            let is_it = |analyte: &&&ResultObservation| distance(analyte) == Some(flag);
+            let is_it = |analyte: &&&ResultObservation| analyte.distance() == Some(flag);
             let theirs = analytes.iter().filter(is_it);
             Some(Finding::of(theirs.min_by_key(|one| !is_out(one))?, flag))
         });
         let settled = analytes.iter().filter(|analyte| is_settled(analyte));
         let settled: Vec<_> = settled.collect();
+        let abnormal_flag = row.flag(analytes.iter().copied());
         Self {
             id: row.id,
             patient_id: row.patient_id,
@@ -389,46 +391,23 @@ impl ReportAnswer {
             code_system: row.code_system,
             display: row.display,
             performing_lab_name: orders::said(row.performing_lab_name),
-            abnormal_flag: row.abnormal_flag,
+            abnormal_flag,
             narrative: row.narrative,
             raw_storage_key: row.raw_storage_key,
             effective_at: row.effective_at,
             issued_at: row.issued_at,
             reviewed_by_id: row.reviewed_by_id,
             reviewed_at: row.reviewed_at,
+            review_note: row.review_note,
             analyte_count: analytes.len(),
             unsettled_count: analytes.len() - settled.len(),
-            unjudged_count: settled.iter().filter(|it| distance(it).is_none()).count(),
+            unjudged_count: settled.iter().filter(|it| it.distance().is_none()).count(),
             most_abnormal: worst,
             created_at: row.created_at,
             updated_at: row.updated_at,
         }
     }
-
-    /// How far from normal it is: what the laboratory says about all of it, or about its worst value when that is further
-    /// away.
-    ///
-    /// The two can differ. A report that came without a flag of its own is normal as far as its own field says, and nobody
-    /// would look for the critical value in it.
-    #[must_use]
-    pub fn flag(&self) -> AbnormalFlag {
-        let worst = self.most_abnormal.as_ref();
-        let flags = [
-            Some(self.abnormal_flag),
-            worst.map(|worst| worst.abnormal_flag),
-        ];
-        [AbnormalFlag::Critical, AbnormalFlag::Abnormal]
-            .into_iter()
-            .find(|flag| flags.contains(&Some(*flag)))
-            .unwrap_or(AbnormalFlag::Normal)
-    }
 }
-
-/// The states of a value that says nothing about the patient: nothing was measured, or it was a mistake.
-const TAKEN_BACK: [ObservationStatus; 2] = [
-    ObservationStatus::Cancelled,
-    ObservationStatus::EnteredInError,
-];
 
 /// Whether something came out, and the laboratory stands by it.
 fn is_settled(analyte: &ResultObservation) -> bool {
@@ -440,49 +419,9 @@ fn is_settled(analyte: &ResultObservation) -> bool {
     is_final && (analyte.value_number.is_some() || words.is_some())
 }
 
-/// How far from normal a value is, when anything says that. What was taken back is not far from anything.
-fn distance(analyte: &ResultObservation) -> Option<AbnormalFlag> {
-    if TAKEN_BACK.contains(&analyte.status) {
-        return None;
-    }
-    judged(
-        analyte.abnormal_flag,
-        analyte.interpretation_code.as_deref(),
-        place(analyte),
-    )
-}
-
 /// Whether a value is above or below its limits, whatever the laboratory says about it.
 fn is_out(analyte: &ResultObservation) -> bool {
-    matches!(place(analyte), Some(Ordering::Less | Ordering::Greater))
-}
-
-/// Where a value is, compared with its limits, when that can be told.
-fn place(analyte: &ResultObservation) -> Option<Ordering> {
-    let limits = (analyte.reference_low, analyte.reference_high);
-    analyte.measured()?.place(limits)
-}
-
-/// How far from normal a value is by its flag, by the code of the laboratory and by where it is, compared with its limits.
-/// The furthest of them counts, and there is no answer when none of them says anything.
-///
-/// A flag of normal says nothing. It is also what stands there when the laboratory has sent none.
-#[must_use]
-pub fn judged(
-    flag: AbnormalFlag,
-    code: Option<&str>,
-    place: Option<Ordering>,
-) -> Option<AbnormalFlag> {
-    use AbnormalFlag::{Abnormal, Critical, Normal};
-    let by_code = code.and_then(AbnormalFlag::by_code);
-    let by_limits = place.map(|place| if place.is_eq() { Normal } else { Abnormal });
-    let said = [
-        Some(flag).filter(|flag| *flag != Normal),
-        by_code,
-        by_limits,
-    ];
-    let mut furthest_first = [Critical, Abnormal, Normal].into_iter();
-    furthest_first.find(|flag| said.contains(&Some(*flag)))
+    matches!(analyte.place(), Some(Ordering::Less | Ordering::Greater))
 }
 
 /// The value in a report that is furthest from normal.
@@ -592,11 +531,8 @@ impl AnalyteAnswer {
             };
             measured.place((self.reference_low, self.reference_high))
         });
-        judged(
-            self.abnormal_flag,
-            self.interpretation_code.as_deref(),
-            place,
-        )
+        self.abnormal_flag
+            .judged(self.interpretation_code.as_deref(), place)
     }
 
     fn of(row: ResultObservation, previous: Vec<EarlierValue>) -> Self {
@@ -697,13 +633,13 @@ pub(crate) fn routes() -> Vec<Route> {
     let id = "The result report's id (UUIDv7).";
     vec![
         RESULTS.list(list).describe(
-            "The sign-off queue is `reviewed=false`, usually with `abnormalFlag=CRITICAL` first. That is \
-             what the laboratory says about the whole report, and one that says nothing can have a \
-             critical value all the same: `flagged=true` finds it, and `mostAbnormal` is that value. A \
-             create may carry its discrete analytes in `results`; they are written in the same \
-             transaction and read back from `/results/{id}/observations`. A report that names an order \
-             in `serviceRequestId` moves it to `RESULTED` when it is final and to `IN_PROGRESS` before \
-             that, and an order whose only report is taken back waits for its result again.",
+            "The sign-off queue is `reviewed=false`, usually with `abnormalFlag=CRITICAL` first. A report \
+             is never less far from normal than the furthest value in it that the reader may see, and \
+             `mostAbnormal` is that value. `flagged=true` finds all that are not normal. A create may \
+             carry its discrete analytes in `results`; they are written in the same transaction and read \
+             back from `/results/{id}/observations`. A report that names an order in `serviceRequestId` \
+             moves it to `RESULTED` when it is final and to `IN_PROGRESS` before that, and an order \
+             whose only report is taken back waits for its result again.",
         ),
         RESULTS.create(record),
         RESULTS.read(read),
@@ -756,11 +692,14 @@ async fn list(
         .maybe_is("serviceRequestId", query.service_request_id)
         .maybe_is("status", query.status)
         .maybe_is("category", query.category)
-        .maybe_is("abnormalFlag", query.abnormal_flag)
         .given(query.reviewed, |filter, reviewed| {
             filter.is_set("reviewedAt", reviewed.into())
         })
         .within("issuedAt", query.from, query.to);
+    let filter = match query.abnormal_flag {
+        Some(flag) => this_far(caller, filter, flag).await?,
+        None => filter,
+    };
     let filter = match query.flagged {
         Some(flagged) => as_flagged(caller, filter, flagged.into()).await?,
         None => filter,
@@ -785,7 +724,36 @@ async fn list(
     }))
 }
 
-/// Of these reports those that [`ReportAnswer::flag`] calls normal, or with `true` the others.
+/// Of these reports those that are this far from normal, as [`DiagnosticReport::flag`] says it of them.
+async fn this_far(
+    caller: &mut Caller,
+    reports: Filter,
+    flag: AbnormalFlag,
+) -> Result<Filter, Problem> {
+    let critical = Filter::default().either([
+        Filter::default().is("abnormalFlag", AbnormalFlag::Critical),
+        caller.with_a_part::<DiagnosticReport, ResultObservation>(critical()),
+    ]);
+    match flag {
+        AbnormalFlag::Normal => as_flagged(caller, reports, false).await,
+        AbnormalFlag::Abnormal => as_flagged(caller, reports.except(critical), true).await,
+        AbnormalFlag::Critical => Ok(reports.either([critical])),
+    }
+}
+
+/// The values that are critical. Only a laboratory says so, and the limits of a value do not.
+fn critical() -> Filter {
+    let critical = AbnormalFlag::Critical;
+    let codes = critical.codes().iter().copied();
+    Filter::default()
+        .either([
+            Filter::default().is("abnormalFlag", critical),
+            Filter::default().is_one_of_trimmed("interpretationCode", codes),
+        ])
+        .is_none_of("status", ResultObservation::TAKEN_BACK)
+}
+
+/// Of these reports those that [`DiagnosticReport::flag`] calls normal, or with `true` the others.
 async fn as_flagged(
     caller: &mut Caller,
     reports: Filter,
@@ -798,7 +766,8 @@ async fn as_flagged(
         caller.with_a_part::<DiagnosticReport, ResultObservation>(known),
     ]);
     let others = reports.clone().except(known.clone());
-    let is_flagged = |value: &ResultObservation| distance(value).is_some_and(|flag| flag != normal);
+    let is_flagged =
+        |value: &ResultObservation| value.distance().is_some_and(|flag| flag != normal);
     let read = caller
         .with_a_part_that::<DiagnosticReport, _>(others, unknown, is_flagged)
         .await?;
@@ -813,9 +782,10 @@ async fn as_flagged(
 /// The values of which the database can tell by itself that they are not normal, and those of which it cannot tell and that
 /// have to be read.
 ///
-/// Together with [`distance`] for the second ones this is what `distance` says of all of them. A practice has years of
-/// results, and what is read has to stay little. So the second ones are only those with a sign in their words, as in ">500",
-/// that have reached a limit. What a laboratory has marked, or what is out of its limits without such words, is known.
+/// Together with [`ResultObservation::distance`] for the second ones this is what `distance` says of all of them. A
+/// practice has years of results, and what is read has to stay little. So the second ones are only those with a sign in
+/// their words, as in ">500", that have reached a limit. What a laboratory has marked, or what is out of its limits without
+/// such words, is known.
 fn not_normal() -> [Filter; 2] {
     let any = Filter::default;
     let coded = |codes: &[&'static str]| {
@@ -845,7 +815,7 @@ fn not_normal() -> [Filter; 2] {
         is_above(">"),
         is_above("=").either(written(">").into_iter().chain([coded(&[">"])])),
     ]);
-    [known, unknown].map(|values| values.is_none_of("status", TAKEN_BACK))
+    [known, unknown].map(|values| values.is_none_of("status", ResultObservation::TAKEN_BACK))
 }
 
 /// Reports with what their analytes say, so that whoever has a list of them can tell which one cannot wait.
@@ -946,7 +916,7 @@ async fn previous(
         .is("codeSystem", &analyte.code_system)
         .is("code", &analyte.code)
         .within("effectiveAt", None::<Instant>, Some(analyte.effective_at))
-        .is_none_of("status", TAKEN_BACK)
+        .is_none_of("status", ResultObservation::TAKEN_BACK)
         .whose::<DiagnosticReport>("diagnosticReportId", standing);
     let newest = [Order::Falling("effectiveAt")];
     let paging = Paging {
@@ -973,7 +943,7 @@ async fn review(
     let signed = json!({
         "reviewedAt": caller.now(),
         "reviewedById": user,
-        "narrative": review.note.filter(|note| !note.is_empty()),
+        "reviewNote": review.note.filter(|note| !note.is_empty()),
     });
     let report = caller.update(report, &signed).await?;
     finish_tasks(caller, &report, user).await?;

@@ -148,7 +148,12 @@ pub(crate) fn panel(t: Language, found: &[Found]) -> Html {
                     @match line.analyte {
                         Some(analyte) => (Measured::from(analyte).text(t)),
                         // An image has no value but a text, and that may be all there is.
-                        None => span class="or-chart-cell__text" { (line.report.narrative.as_deref().unwrap_or(say!(t, "chart.results.noValue"))) },
+                        None => {
+                            span class="or-chart-cell__text" { (line.report.narrative.as_deref().unwrap_or(say!(t, "chart.results.noValue"))) }
+                            @if let Some(note) = &line.report.review_note {
+                                span class="or-chart-cell__text" { strong { (say!(t, "results.note.label")) ": " } (note) }
+                            }
+                        }
                     }
                 }
             },

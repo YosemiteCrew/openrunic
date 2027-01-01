@@ -484,15 +484,13 @@ async fn a_container_can_ask_whether_it_is_well() {
     assert_eq!(is_well(port), (Some(0), String::new()));
 
     // It runs, and has nobody to ask about anything.
-    let nowhere = format!(
-        "postgres://{APPLICATION}@127.0.0.1:{}/openrunic",
-        free_port()
-    );
+    let nowhere = format!("postgres://{APPLICATION}@127.0.0.1:1/openrunic");
     let (_running, port) = server(&[("DATABASE_URL", &nowhere), ("OPENRUNIC_ENV", "development")]);
     let complaint = "openrunic-api: the server answers with HTTP/1.1 503\n".to_owned();
     assert_eq!(is_well(port), (Some(1), complaint));
 
-    assert_eq!(is_well(free_port()).0, Some(1));
+    // No test that runs beside this one is ever given this port.
+    assert_eq!(is_well(1).0, Some(1));
 
     let mute = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let port = mute.local_addr().unwrap().port();

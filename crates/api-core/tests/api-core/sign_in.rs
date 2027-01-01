@@ -701,11 +701,10 @@ async fn a_provider_that_does_not_answer_is_not_the_fault_of_whoever_signs_in() 
     assert!(sign_in.who(&other, now()).await.is_err());
     assert!(who(&sign_in, &token).await.is_some());
 
-    let gone = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-    let nobody = format!("http://{}/keys", gone.local_addr().unwrap());
-    drop(gone);
+    // No test that runs beside this one is ever given this port.
+    let nobody = "http://127.0.0.1:1/keys";
     let sign_in = Provider {
-        address: nobody.clone(),
+        address: nobody.to_owned(),
         ..provider
     }
     .sign_in();

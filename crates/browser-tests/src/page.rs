@@ -97,7 +97,7 @@ impl<'browser> Page<'browser> {
         // A page that has crashed answers nothing any more, however long anybody waits.
         while !self.hearing.has_crashed {
             let Some(message) = self.browser.connection.next(until)? else {
-                return Err(silent(method).into());
+                return Err(silent(method, ANSWERS_WITHIN).into());
             };
             if *at(&message, "/id") == number {
                 return answer(method, &message).map_err(Trouble::NotYet);

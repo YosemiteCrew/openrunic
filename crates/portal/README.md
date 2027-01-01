@@ -83,7 +83,9 @@ has to fail costs somebody who is unwell more than its absence.
 **Below zero, the practice owes the patient.** An amount says so with the word credit, and never with a minus, which is
 easily overlooked. The first page calls nothing due that is not: a balance of zero or below says that there is
 nothing to pay, and statements in several currencies are not added up. The API leaves the amount on a statement that
-was paid, so it is `left_to_pay` in `src/bills.rs` that says that nobody owes it any more.
+was paid, so it is `left_to_pay` in `src/bills.rs` that says that nobody owes it any more. Whoever adds up what is left on
+two statements about the same visit comes to more than the first page says, so the earlier of them says what is on a later
+one as well.
 
 **Nothing on the first page is red.** A balance and a form that is not filled in yet are ordinary. Red is for a value
 outside of its range, in the health record.

@@ -39,6 +39,14 @@ case "$name $*" in
     printf '%s' "$COMPLAINT" >&2
     exit "$UPGRADE_ENDS_WITH"
     ;;
+  'docker compose port api 4000')
+    printf '%s' "$API_IS_AT"
+    exit
+    ;;
+  'docker compose port web 3000')
+    printf '%s' "$WEB_IS_AT"
+    exit
+    ;;
   'cargo ops restore --yes')
     if [ -n "$TAKES_IT_OUT" ]; then rm -r 99990101000000_later; fi
     if [ "$RESTORE_ENDS_WITH" = 'signal: 9 (SIGKILL)' ]; then kill -9 $$; fi
@@ -70,12 +78,13 @@ docker compose up --detach --build --wait
 "#;
 
 const EARLIER_RELEASE: &str = r#"docker compose exec -T postgres psql -U openrunic -d openrunic -v ON_ERROR_STOP=1
+ALTER TABLE "DiagnosticReport" DROP COLUMN "reviewNote";
 ALTER TABLE "Statement" DROP COLUMN "asked";
 ALTER TABLE "PaymentAllocation" DROP COLUMN "reversesAllocationId";
 DROP INDEX "PaymentAllocation_tenantId_paymentId_patientId_id_key";
 DELETE FROM "_prisma_migrations"
  WHERE "migration_name" IN ('20261227120000_fill_in_old_rows', '20261229220000_statement_asked',
-                            '20261230140000_allocation_reversals');
+                            '20261230140000_allocation_reversals', '20270101100000_review_note');
 cargo ops backup
 cargo ops verify-backup
 docker compose exec -T postgres psql -U openrunic -d postgres -v ON_ERROR_STOP=1 -c 'DROP DATABASE openrunic WITH (FORCE);'
@@ -211,12 +220,13 @@ fn the_log_names_each_command_before_what_it_says() {
     let ends_with = ("RESTORE_ENDS_WITH", "exit status: 3");
     let ran = installation.drill(&["earlier-release"], &[ends_with]);
     let log = r#"$ docker compose exec -T postgres psql -U openrunic -d openrunic -v ON_ERROR_STOP=1
+ALTER TABLE "DiagnosticReport" DROP COLUMN "reviewNote";
 ALTER TABLE "Statement" DROP COLUMN "asked";
 ALTER TABLE "PaymentAllocation" DROP COLUMN "reversesAllocationId";
 DROP INDEX "PaymentAllocation_tenantId_paymentId_patientId_id_key";
 DELETE FROM "_prisma_migrations"
  WHERE "migration_name" IN ('20261227120000_fill_in_old_rows', '20261229220000_statement_asked',
-                            '20261230140000_allocation_reversals');
+                            '20261230140000_allocation_reversals', '20270101100000_review_note');
 done by docker
 $ cargo ops backup
 done by cargo
@@ -380,6 +390,28 @@ fn an_upgrade_is_cleared_with_a_backup_and_not_without_one() {
         &upgrade(with, &CLEARED.replace(next, ""), "", "0"),
         &format!("cargo ops upgrade did not say: {next}"),
     );
+}
+
+#[test]
+fn a_new_installation_that_others_can_reach_is_noticed() {
+    let installation = Installation::new();
+    let published = |api: &str, web: &str| {
+        let places = [("API_IS_AT", api), ("WEB_IS_AT", web)];
+        installation.drill(&["only-this-computer"], &places)
+    };
+    let (api, web) = ("127.0.0.1:4000", "127.0.0.1:3000");
+    let ran = published(api, web);
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+    let both = "docker compose port api 4000\ndocker compose port web 3000\n";
+    assert_eq!(installation.commands(), both);
+
+    for place in ["0.0.0.0:4000", "192.168.1.20:4000", ""] {
+        let why = format!("The api of a new installation is open to others: {place}");
+        assert_wrong(&published(place, web), &why);
+    }
+    let everywhere = "0.0.0.0:3000";
+    let why = format!("The web of a new installation is open to others: {everywhere}");
+    assert_wrong(&published(api, everywhere), &why);
 }
 
 /// What the API and the staff app answer with the demo practice in them.
@@ -579,6 +611,7 @@ fn a_program_that_is_not_there_ends_a_drill() {
         ("sign-in", "curl", ""),
         ("later-release", "docker", ""),
         ("earlier-release", "docker", ""),
+        ("only-this-computer", "docker", ""),
     ] {
         let installation = Installation::new();
         fs::remove_file(installation.0.path().join(missing)).unwrap();
@@ -603,6 +636,7 @@ fn only_a_runner_does_a_drill() {
         "sign-in",
         "later-release",
         "earlier-release",
+        "only-this-computer",
     ] {
         for is_one in ["", "false"] {
             let ran = installation.drill(&[name], &[("GITHUB_ACTIONS", is_one)]);
@@ -626,7 +660,7 @@ fn a_drill_has_to_be_named() {
         assert_eq!((ran.code, ran.out.as_str()), (Some(2), ""));
         let usage = "drill could not run: usage: cargo xtask drill first-patients | \
                      upgrade-without-backup | upgrade-with-backup | lost-database | sign-in | \
-                     later-release | earlier-release\n";
+                     later-release | earlier-release | only-this-computer\n";
         assert_eq!(ran.err, usage);
         assert_eq!(installation.commands(), "");
     }

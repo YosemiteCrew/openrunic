@@ -109,10 +109,12 @@ fn run(words: &[String]) -> Result<(), Failure> {
         of_staff.push(suite("layout", device, staff_layout::tests(&stage)));
         of_staff.push(suite("staff", device, staff::tests(&stage)));
     }
+    of_staff.push(in_spanish(suite(
+        "layout",
+        SMALL,
+        staff_layout::tests_in_spanish(&stage),
+    )));
     let at_home = ("portal", (1280, 720));
-    // Spanish has the longer words.
-    let mut in_spanish = suite("portal-screens", SMALL, portal_layout::screens(&api));
-    in_spanish.situation.language = "es".to_owned();
     let mut of_patients = vec![
         suite("portal", at_home, portal::tests(&api)),
         suite("portal-answer", PHONE, portal::answers(&api)),
@@ -120,7 +122,7 @@ fn run(words: &[String]) -> Result<(), Failure> {
         suite("portal-layout", DESK, portal_layout::tests(&api)),
         suite("portal-screens", DESK, portal_layout::screens(&api)),
         suite("portal-screens", PHONE, portal_layout::screens(&api)),
-        in_spanish,
+        in_spanish(suite("portal-screens", SMALL, portal_layout::screens(&api))),
     ];
     let look_at = |device| suite("components", device, components::tests(&rules, &examples));
     let mut of_components: Vec<_> = [DESK, PHONE].map(look_at).into();
@@ -165,6 +167,12 @@ fn suite<'a>(name: &str, (device, size): Device, tests: Vec<Test<'a>>) -> Suite<
         },
         tests,
     }
+}
+
+/// The same for somebody who reads Spanish, which has the longer words.
+fn in_spanish(mut suite: Suite<'_>) -> Suite<'_> {
+    suite.situation.language = "es".to_owned();
+    suite
 }
 
 /// Leaves the tests that have one of these words in their name, or all of them if there are none.

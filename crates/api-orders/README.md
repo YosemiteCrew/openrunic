@@ -81,6 +81,9 @@ report are listed in `openrunic-api-inbox`.
 - **Whoever signs a report off can say which version they have read.** With `unchangedSince`, the `updatedAt` of
   the report, it is refused when the laboratory has corrected it since then. Without it a name can stand under
   values that its owner has never seen.
+- **A signature names its note also when there is none.** `reviewNote` is what somebody wrote when they signed, and null or
+  left out when they wrote nothing. The pages always name it. So an API of release 0.6.0 or before, which does not know it,
+  refuses all of their signatures and records nothing, whether there is a note or not.
 - **Signing a report off ends every task that asks for it,** also those of a colleague or of a team, in the same
   transaction. Otherwise it stays in an inbox after somebody has acted on it, and is acted on again. A task
   about it in the chart of somebody else is a mistake that those who look after that patient have to see, and

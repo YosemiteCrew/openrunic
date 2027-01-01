@@ -1,5 +1,7 @@
 //! What was asked for elsewhere, and what came back.
 
+use std::cmp::Ordering;
+
 use openrunic_schema::{Instant, Measured};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -128,7 +130,9 @@ pub struct Specimen {
 /// Report-level and result-level triage flag. This is a product concept with
 /// three closed values, not the HL7 ObservationInterpretation value set, which
 /// stays a coded string in `interpretationCode`.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, JsonSchema, PartialEq, Serialize)]
+#[derive(
+    Clone, Copy, Debug, Deserialize, Eq, Hash, JsonSchema, Ord, PartialEq, PartialOrd, Serialize,
+)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum AbnormalFlag {
     Normal,
@@ -154,6 +158,23 @@ impl AbnormalFlag {
     pub fn by_code(code: &str) -> Option<Self> {
         let mut flags = [Self::Normal, Self::Abnormal, Self::Critical].into_iter();
         flags.find(|flag| flag.codes().contains(&code.trim()))
+    }
+
+    /// How far from normal a value is by this flag of it, by the code of the laboratory and by where it is, compared with its
+    /// limits. The furthest of them counts, and there is no answer when none of them says anything.
+    ///
+    /// A flag of normal says nothing. It is also what stands there when the laboratory has sent none.
+    #[must_use]
+    pub fn judged(self, code: Option<&str>, place: Option<Ordering>) -> Option<Self> {
+        let by_flag = Some(self).filter(|flag| *flag != Self::Normal);
+        let by_limits = place.map(|place| {
+            if place.is_eq() {
+                Self::Normal
+            } else {
+                Self::Abnormal
+            }
+        });
+        by_flag.max(code.and_then(Self::by_code)).max(by_limits)
     }
 }
 
@@ -201,9 +222,26 @@ pub struct DiagnosticReport {
     pub display: String,
     pub performing_lab_name: Option<String>,
     pub abnormal_flag: AbnormalFlag,
+    /// What the laboratory wrote.
     pub narrative: Option<String>,
+    /// What whoever signed it off wrote about it. What was signed before there was this column has it at the end of
+    /// `narrative`.
+    pub review_note: Option<String>,
     /// Object-storage key for the original HL7 or PDF payload.
     pub raw_storage_key: Option<String>,
+}
+
+impl DiagnosticReport {
+    /// How far from normal it is: what the laboratory says about all of it, or about one of these values of it when that is
+    /// further away. A laboratory can mark a value and say nothing about the report.
+    #[must_use]
+    pub fn flag<'a>(
+        &self,
+        values: impl IntoIterator<Item = &'a ResultObservation>,
+    ) -> AbnormalFlag {
+        let distances = values.into_iter().filter_map(ResultObservation::distance);
+        distances.fold(self.abnormal_flag, Ord::max)
+    }
 }
 
 /// One discrete analyte within a DiagnosticReport.
@@ -235,6 +273,12 @@ pub struct ResultObservation {
 }
 
 impl ResultObservation {
+    /// The states of one that says nothing about the patient: nothing was measured, or it was a mistake.
+    pub const TAKEN_BACK: [ObservationStatus; 2] = [
+        ObservationStatus::Cancelled,
+        ObservationStatus::EnteredInError,
+    ];
+
     /// The number with everything that can say something else than it: the words, or else what came out as a code, the unit,
     /// and how the laboratory reads it. `None` when there is no number.
     #[must_use]
@@ -245,6 +289,23 @@ impl ResultObservation {
             unit: self.unit.as_deref(),
             code: self.interpretation_code.as_deref(),
         })
+    }
+
+    /// Where it is, compared with its limits, when that can be told.
+    #[must_use]
+    pub fn place(&self) -> Option<Ordering> {
+        let limits = (self.reference_low, self.reference_high);
+        self.measured()?.place(limits)
+    }
+
+    /// How far from normal it is, when anything says that. What was taken back is not far from anything.
+    #[must_use]
+    pub fn distance(&self) -> Option<AbnormalFlag> {
+        if Self::TAKEN_BACK.contains(&self.status) {
+            return None;
+        }
+        self.abnormal_flag
+            .judged(self.interpretation_code.as_deref(), self.place())
     }
 }
 

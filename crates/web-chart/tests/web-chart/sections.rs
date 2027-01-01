@@ -425,13 +425,18 @@ async fn a_report_without_values_has_a_row_and_one_that_does_not_count_says_so()
         json!({ "category": "IMAGING", "narrative": "No acute finding.", "status": "PRELIMINARY" });
     report(&practice, patient, "Chest X-ray", image).await;
     let reviewed = json!({ "status": "ENTERED_IN_ERROR", "effectiveAt": null, "reviewedAt": "2026-08-03T09:00:00.000Z" });
-    report(&practice, patient, "Urine culture", reviewed).await;
+    report(&practice, patient, "Urine culture", reviewed.clone()).await;
+    let noted = json!({ "narrative": "Healed.", "reviewNote": "Seen again in May." });
+    report(&practice, patient, "Wrist X-ray", with(reviewed, noted)).await;
     let visitor = practice.clinician(&at(patient, "?tab=results")).await;
-    visitor.find(Role::Tab.named("Results2"));
+    visitor.find(Role::Tab.named("Results3"));
     let rows = visitor
         .find(Role::Table.named("Results, most recent first"))
         .rows();
     let of = |name: &str| rows.iter().find(|row| row[0].starts_with(name)).unwrap();
+    // What somebody here has written is not read as the words of the laboratory.
+    let noted = "Healed.Note for the record: Seen again in May.";
+    assert_eq!(of("Wrist X-ray")[2], noted);
     assert!(of("Chest X-ray")[0].contains("Preliminary"), "{rows:?}");
     assert_eq!(
         (of("Chest X-ray")[2].as_str(), of("Chest X-ray")[5].as_str()),

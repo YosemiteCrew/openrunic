@@ -52,7 +52,7 @@ medications" stands there only when both lists came and neither has one.
 
 **Money is only asked for on behalf of somebody who may see it.** The API writes down every refusal, and one with each
 chart that is opened would hide the few that matter. What a patient owes is what was sent to them and nobody has paid,
-which is also what the portal tells them.
+and a visit on two statements counts once. The API works it out, and the portal tells them the same.
 
 **The check of a medicine is a question that somebody answers.** What it found and a check that could not be made both
 stand in a dialog, and "Record it all the same" sends back every sentence that was in it. If something new has come up

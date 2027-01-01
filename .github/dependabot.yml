@@ -12,8 +12,7 @@
 # GitHub refuses the whole file for a single key it does not know, or for a folder in which there is no
 # file of the kind it updates. Then there are no updates at all, and nothing else shows that.
 #
-# Nothing is held back at the moment. An `ignore` that is added says why, and what has to happen before
-# it can go.
+# An `ignore` holds something back. Each says why, and what has to happen before it can go.
 #
 # What nothing here updates is changed by hand: the programs on the list in crates/ci/src/install.rs, the
 # compiler, which rust-toolchain.toml names, the images of the databases that the jobs in ci.yaml start,
@@ -29,6 +28,13 @@ updates:
       timezone: UTC
     target-branch: dev
     open-pull-requests-limit: 10
+    # What lays the stylesheets out reads them with raffia 0.13, and what checks them has to read them in the
+    # same way. This can go when malva needs a newer one, so whoever takes on a release of malva looks at it again.
+    # An alert about raffia does not wait for that. Nothing below can answer it while this stands, so the two are
+    # raised together by hand, or something else lays the stylesheets out.
+    ignore:
+      - dependency-name: raffia
+        versions: ['>=0.14']
     # A release that somebody published with a stolen account is usually found and taken back within
     # hours. So nothing is taken on that has not been out for a few days. An update for something that is
     # known to be wrong does not wait.

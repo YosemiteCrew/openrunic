@@ -8,7 +8,7 @@ fn day(text: &str) -> Day {
     text.parse().unwrap()
 }
 
-/// A claim over $100.00 whose service was on this day, of which nothing is settled unless `totals` says so.
+/// A claim over $100.00 whose service was on this day, and all of it is open unless `totals` says something else.
 fn claim(service: &str, totals: Value) -> ClaimAnswer {
     let mut claim = json!({
         "id": NOBODY,
@@ -24,6 +24,7 @@ fn claim(service: &str, totals: Value) -> ClaimAnswer {
             "paidCents": 0,
             "adjustedCents": 0,
             "patientResponsibilityCents": 0,
+            "openCents": 10_000,
         },
         "secondaryOfId": null,
         "priorClaimId": null,
@@ -68,15 +69,8 @@ fn statement_in(currency: &str, bucket: &str, cents: i32) -> WorklistEntry {
 }
 
 #[test]
-fn a_payer_owes_what_nobody_has_paid_taken_off_or_left_to_the_patient() {
-    let settled = json!({
-        "paidCents": 6000,
-        "adjustedCents": 1500,
-        "patientResponsibilityCents": 2000,
-    });
-    // A payer can also add to what is owed, and that is an adjustment below nothing.
-    let more = json!({ "adjustedCents": -250 });
-    let claims = [claim("2026-08-10", settled), claim("2026-08-11", more)];
+fn a_payer_owes_what_is_open_on_its_claims() {
+    let claims = [500, 10_250].map(|cents| claim("2026-08-10", json!({ "openCents": cents })));
     let debts = Debts::of(&claims, &[], day("2026-08-12"));
     assert_eq!(debts.payers, [500 + 10_250, 0, 0, 0]);
     assert!(debts.patients.iter().all(Vec::is_empty));
@@ -126,6 +120,38 @@ fn what_patients_owe_stands_where_the_collections_have_it() {
     let expected: [Vec<_>; 4] = [&[1, 20][..], &[300], &[4000], &[50_000, 5]].map(dollars);
     assert_eq!(debts.patients, expected);
     assert_eq!(debts.payers, [0; 4]);
+}
+
+/// Two statements ask for the same visit. It is owed for as long as the older one says, and the newer one adds only the rest.
+#[test]
+fn what_two_statements_ask_for_is_owed_once() {
+    let also = |bucket: &str, currency: &str, cents: i32, adds: i64| WorklistEntry {
+        adds_cents: Some(adds),
+        ..statement_in(currency, bucket, cents)
+    };
+    let statements = [
+        statement("90+", 10_000),
+        statement_in("EUR", "61-90", 2_000),
+        also("31-60", "USD", 12_500, 2_500),
+        also("1-30", "EUR", 2_000, 0),
+    ];
+    let debts = Debts::of(&[], &statements, day("2026-08-12"));
+    let expected = [
+        vec![],
+        vec![("USD", 2_500)],
+        vec![("EUR", 2_000)],
+        vec![("USD", 10_000)],
+    ];
+    assert_eq!(debts.patients, expected);
+    let tile = receivable(Language::En, &debts, 0);
+    assert_eq!(tile.value, "€20.00 + $125.00");
+    // Whoever adds up what the statements say comes to more, and reads why.
+    let why = "When two statements of a patient ask for the same visit, it counts once";
+    for (statements, is_said) in [(&statements[..], true), (&statements[..2], false)] {
+        let debts = Debts::of(&[], statements, day("2026-08-12"));
+        let card = ageing(Language::En, &debts, 0).into_string();
+        assert_eq!(card.contains(why), is_said);
+    }
 }
 
 /// What somebody has paid is on the list as well. It is nothing, and nothing is in no currency.

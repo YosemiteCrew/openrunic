@@ -34,6 +34,8 @@ async fn show(guest: Guest, Asked(coming): Asked<Coming>) -> Answer {
     let reason = coming.reason.map(|reason| match reason {
         Reason::Idle => say!(t, "portal.auth.idle"),
         Reason::Expired => say!(t, "portal.auth.expired"),
+        // The portal has no way in over a sign-in server. Whoever adds one has something to say already.
+        Reason::Failed | Reason::Unreachable => say!(t, "portal.auth.unavailable"),
     });
     Ok(page(&guest, &form, reason, false))
 }

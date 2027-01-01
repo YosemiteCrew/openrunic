@@ -539,6 +539,19 @@ async fn what_gets_smaller_travels_compressed_to_a_browser_that_can_unpack_it() 
         assert_eq!(&unpacked, plain.body(), "{address}");
     }
 
+    // Whoever cannot unpack it gets it as it is, and whoever takes neither is told so.
+    for (takes, status, is_packed) in [
+        ("gzip;q=0", 200, false),
+        ("identity;q=0, gzip", 200, true),
+        ("identity;q=0", 406, false),
+    ] {
+        let request = made_up(Method::GET, "/about", &[("accept-encoding", takes)]);
+        let answer = visitor.send(request).await;
+        assert_eq!(answer.status(), status, "{takes}");
+        let packed = answer.headers().contains_key("content-encoding");
+        assert_eq!(packed, is_packed, "{takes}");
+    }
+
     // A font is compressed already.
     let font = openrunic_ui::files()
         .find(|file| file.content_type == "font/woff2")

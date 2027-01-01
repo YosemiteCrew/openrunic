@@ -322,6 +322,10 @@ INSERT INTO "DiagnosticReport"
         -- There is nothing new for these, and nothing at all for the last order.
         ('{p}03', '{p}75', 'REGISTERED'), ('{p}03', '{p}76', 'PRELIMINARY'), ('{p}03', NULL, 'FINAL')
     ) AS reports (patient, id, status);
+-- Whoever signed this one wrote something below what the laboratory had written.
+INSERT INTO "DiagnosticReport"
+    ("id", "tenantId", "patientId", "status", "code", "display", "narrative", "reviewedAt", "updatedAt")
+    VALUES ('{p}90', '{p}00', '{p}03', 'FINAL', '24323-8', 'Panel', 'Normal. Note for the record: Call them.', now(), now());
 -- A form as the demo practice had it, and one that a practice has made out of it.
 INSERT INTO "FormDefinition" ("id", "tenantId", "key", "version", "title", "updatedAt", "definition") VALUES
     ('{p}80', '{p}00', 'intake-vitals', 1, 'Visit intake', '2026-08-02 10:00', '{"fields": [
@@ -378,6 +382,8 @@ SELECT line FROM (
         CASE WHEN "updatedAt" > '2026-08-03' THEN 'just now' END) FROM "ServiceRequest"
     UNION ALL SELECT concat_ws(' ', 'form', right("id"::text, 2), "definition" #>> '{fields,1,type}',
         CASE WHEN "updatedAt" > '2026-08-03' THEN 'just now' END) FROM "FormDefinition"
+    UNION ALL SELECT concat_ws(' ', 'report', right("id"::text, 2), "narrative", coalesce("reviewNote", '(no other)'))
+        FROM "DiagnosticReport" WHERE "reviewedAt" IS NOT NULL
 ) AS lines ORDER BY line COLLATE "C""#;
 
 #[tokio::test]
@@ -449,6 +455,7 @@ async fn old_rows_are_brought_to_where_the_ones_of_today_are() {
             "order 75 IN_PROGRESS",
             "order 76 RESULTED",
             "order 77 SIGNED",
+            "report 90 Normal. Note for the record: Call them. (no other)",
             "statement 50 1 never",
             "statement 51 1 never",
             "statement 52 1 never",
@@ -494,6 +501,7 @@ async fn old_rows_are_brought_to_where_the_ones_of_today_are() {
         "order 75 IN_PROGRESS",
         "order 76 RESULTED",
         "order 77 SIGNED",
+        "report 90 Normal. Note for the record: Call them. (no other)",
         "statement 50 0 never",
         "statement 51 1 2026-08-05 10:00:00",
         "statement 52 0 never",

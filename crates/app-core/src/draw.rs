@@ -337,26 +337,48 @@ fn again(t: Language, failure: &Failure, how: Option<&Again>) -> Html {
     }
 }
 
+/// Why a page keeps what somebody has typed.
+pub(crate) enum Keeps<'a> {
+    /// Their session is over.
+    SignedOut,
+    /// Somebody else has signed in since.
+    ForSomebodyElse,
+    /// It was not saved, and sending it again may help.
+    Unsaved(&'a Failure),
+    /// Nobody knows whether it was saved. Sending it again brings the form back and saves nothing a second time.
+    Unsure(&'a Failure),
+}
+
 /// The page that has everything somebody has typed, and shows none of it: whoever comes to this screen next may not be
-/// allowed to read it. Either the session is over, or somebody else has one now.
+/// allowed to read it.
 ///
 /// Signing in happens beside it, because this page is the only place where the text is.
-pub(crate) fn kept(t: Language, action: &str, closed: &str, is_over: bool) -> Page {
-    let (title, text) = if is_over {
-        (
+pub(crate) fn kept(t: Language, action: &str, closed: &str, why: &Keeps<'_>) -> Page {
+    let failed = |failure: &Failure| {
+        failure
+            .explained(t, say!(t, "downtime.failed.thisScreen"))
+            .0
+    };
+    let (title, text) = match why {
+        Keeps::SignedOut => (
             say!(t, "auth.signedOut.expired.title"),
             say!(t, "auth.signedOut.kept.body"),
-        )
-    } else {
-        (
+        ),
+        Keeps::ForSomebodyElse => (
             say!(t, "auth.signedOut.kept.other.title"),
             say!(t, "auth.signedOut.kept.other.body"),
-        )
+        ),
+        Keeps::Unsaved(failure) => (failed(failure), say!(t, "auth.signedOut.kept.unsaved.body")),
+        Keeps::Unsure(failure) => (failed(failure), say!(t, "auth.signedOut.kept.unsure.body")),
+    };
+    let label = match why {
+        Keeps::Unsure(_) => say!(t, "auth.signedOut.kept.open"),
+        _ => say!(t, "auth.signedOut.kept.send"),
     };
     let fields = html! {
         input type="hidden" name=(KEPT) value=(closed) data-keeps;
         (Button {
-            label: say!(t, "auth.signedOut.kept.send"),
+            label,
             variant: ButtonVariant::Secondary,
             ..Button::default()
         })
@@ -365,8 +387,9 @@ pub(crate) fn kept(t: Language, action: &str, closed: &str, is_over: bool) -> Pa
     let body = html! {
         div class="or-failed" role="alert" {
             p class="or-body" { (text) }
+            @if let Keeps::Unsaved(failure) | Keeps::Unsure(failure) = why { (request(t, failure)) }
         }
-        @if is_over {
+        @if let Keeps::SignedOut = why {
             p class="or-body" {
                 a href=(sign_in(None, Some(Reason::Expired))) target="_blank" {
                     (say!(t, "auth.signedOut.kept.signIn"))

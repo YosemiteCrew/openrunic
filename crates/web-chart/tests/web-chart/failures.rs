@@ -3,6 +3,7 @@
 use openrunic_api_clinical::path as clinical;
 use openrunic_api_medications::path as medications;
 use openrunic_app_core::testing::{Element, Role, Visitor};
+use openrunic_database::Filter;
 use openrunic_database::tables::clinical::{AllergyIntolerance, Condition, MedicationStatement};
 use serde_json::json;
 use uuid::Uuid;
@@ -261,6 +262,64 @@ async fn without_an_answer_nobody_knows_whether_it_was_recorded_and_the_page_say
         visitor.find(Role::Combobox.named("Category")).chosen(),
         "Environment"
     );
+}
+
+#[tokio::test]
+async fn nothing_typed_is_lost_while_the_chart_cannot_be_read() {
+    let practice = practice().await;
+    let patient = openrunic_api_patients::path::patient(practice.tess);
+    let penicillin = practice
+        .hers::<AllergyIntolerance>("substanceDisplay", "Penicillin")
+        .await;
+    let entry = format!("/allergies/{penicillin}");
+    let mut visitor = practice.clinician(&at(practice.tess, "")).await;
+    for (page, button) in [
+        ("/problems/new", "Record"),
+        ("/medications/new", "Record"),
+        ("/immunisations/new", "Record"),
+        ("/vitals/new", "Record"),
+        (&*entry, "Save"),
+        ("/allergies/new", "Record"),
+    ] {
+        visitor.open(&at(practice.tess, page)).await;
+        if page == "/allergies/new" {
+            latex(&mut visitor);
+        }
+        practice.api.says_once("GET", &patient, 503, &json!({}));
+        visitor.press(Role::Button.named(button)).await;
+        assert_eq!(visitor.status(), 500, "{page}");
+        visitor.sees("What you typed is still here and is not shown.");
+        visitor.find(Role::Button.named("Send it again"));
+    }
+    visitor.press("Send it again").await;
+    visitor.sees("Allergy recorded");
+    visitor.sees("Latex");
+}
+
+/// It is on the chart and nobody hears of it. The page does not say that it was recorded, and whoever looks finds it there
+/// once.
+#[tokio::test]
+async fn an_entry_whose_answer_got_lost_is_on_the_chart_once() {
+    let practice = practice().await;
+    let patient = practice.newcomer(json!({})).await;
+    let mut visitor = practice.clinician(&at(patient, "/problems/new")).await;
+    visitor.fill(Role::TextBox.named("Problem"), "Asthma");
+    visitor.fill(Role::TextBox.named("ICD-10 code"), "J45.909");
+    practice.api.loses_the_answer("POST", clinical::PROBLEMS);
+    visitor.press(Role::Button.named("Record")).await;
+    assert_eq!(visitor.status(), 422);
+    visitor.sees("It is not certain whether this was saved.");
+    visitor.sees("Check the record before you send it again.");
+    visitor.does_not_see("Problem recorded");
+    assert_eq!(
+        visitor.find(Role::TextBox.named("Problem")).value(),
+        "Asthma"
+    );
+    visitor.open(&at(patient, "?tab=problems")).await;
+    visitor.sees("J45.909");
+    let filter = Filter::default().is("patientId", patient);
+    let recorded = practice.demo.rows::<Condition>(&filter).await.unwrap();
+    assert_eq!(recorded.len(), 1);
 }
 
 #[tokio::test]

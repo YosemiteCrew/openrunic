@@ -26,6 +26,8 @@ env:
   # Nothing is compiled twice here, and nobody opens a debugger.
   CARGO_INCREMENTAL: 0
   CARGO_PROFILE_DEV_DEBUG: 0
+  # Twice as many as there are processors. Most tests wait for the database, and others can go on meanwhile.
+  RUST_TEST_THREADS: 8
 
 defaults:
   run:
@@ -196,6 +198,8 @@ jobs:
           # Not a secret: this server is made for the job and gone when it ends, and only the runner can
           # reach it.
           POSTGRES_PASSWORD: ${{ github.run_id }}
+          # Eight tests at a time come close to the 100 that it has otherwise.
+          POSTGRES_INITDB_ARGS: --set max_connections=300
         ports:
           - 5432:5432
         options: >-
@@ -234,7 +238,7 @@ jobs:
       # For the jobs that hand it to Sonar. GitHub lets somebody run a failed job again for 30 days, and
       # that job needs this from the first run.
       - name: Hand over the coverage
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage
           path: target/coverage/*.lcov
@@ -258,6 +262,7 @@ jobs:
         image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
         env:
           POSTGRES_PASSWORD: ${{ github.run_id }}
+          POSTGRES_INITDB_ARGS: --set max_connections=300
         ports:
           - 5432:5432
         options: >-
@@ -390,7 +395,7 @@ jobs:
       # What was run, and for each failure a picture, the page and what the browser said.
       - name: Keep the report
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: browser-tests
           path: target/browser-tests
@@ -427,6 +432,9 @@ jobs:
       # Three healthy containers around an empty database would look the same up to here.
       - name: Read a patient of the demo practice
         run: xtask drill first-patients
+
+      - name: No other computer can reach it
+        run: xtask drill only-this-computer
 
       - name: An upgrade is not cleared without a backup, and is only looked at
         run: xtask drill upgrade-without-backup
@@ -541,7 +549,7 @@ jobs:
           persist-credentials: false
 
       - name: Take over the coverage
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: coverage
           path: target/coverage
@@ -558,7 +566,7 @@ jobs:
       # server gets the token, that Clippy stays off, and that the scanner does not set itself up from
       # the build files it finds. Clippy has a job of its own, and there every warning is an error.
       - name: Scan
-        uses: SonarSource/sonarqube-scan-action@d209202bc7d53ff1cc128f7f907dac145c9d6ae9 # v8.3.0
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
         with:
           args: >-
             -Dproject.settings=crates/${{ matrix.project }}/sonar-project.properties

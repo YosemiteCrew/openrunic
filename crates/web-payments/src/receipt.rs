@@ -167,11 +167,8 @@ pub(crate) async fn refund(Id(id): Id<Uuid>, change: Change<Why>) -> Answer<Repl
     undo(change, id, Undo::Refund).await
 }
 
-/// How long the API lets the note of a payment be.
-const NOTE: usize = 256;
-
-/// The least room there is for a reason in it.
-const REASON: usize = 100;
+/// How long the API lets a reason be.
+const REASON: usize = 256;
 
 /// What is wrong with a reason: there is none, or it is longer than the room for it.
 pub(crate) fn wrong_with(t: Language, reason: &str, room: usize, missing: &str) -> Option<String> {
@@ -203,15 +200,13 @@ async fn undo(change: Change<Why>, id: Uuid, undo: Undo) -> Answer<Reply> {
         receipt => receipt?,
     };
     let why = change.values.note.trim();
-    let note = receipt.noted(why);
-    // What the note said before takes some of the room.
-    let room = (NOTE + why.chars().count()).saturating_sub(note.chars().count());
     let mut mistakes = Mistakes::default();
-    if let Some(wrong) = wrong_with(t, why, room, say!(t, "billing.receipt.reasonMissing")) {
+    if let Some(wrong) = wrong_with(t, why, REASON, say!(t, "billing.receipt.reasonMissing")) {
         mistakes.at(name!(change.values.note), wrong);
     } else {
         let said = PaymentMove {
-            note: Some(note),
+            note: None,
+            reason: Some(why.to_owned()),
             settles: Some(true),
         };
         let undone = match change.post(&undo.path(id), &said).await {
@@ -302,23 +297,6 @@ impl Receipt {
     fn name(&self, t: Language) -> String {
         let payer = self.payment.patient_id.unwrap_or_default();
         self.people.full(t, payer)
-    }
-
-    /// The reason beside whatever was noted before, because the API has room for one note. A long note from before is cut.
-    /// It would leave no room for a reason, and nobody could take the payment back.
-    fn noted(&self, why: &str) -> String {
-        let before = self.payment.note.as_deref().unwrap_or_default();
-        let before = before.trim_end_matches(['.', ' ']);
-        // The end of it and the space behind it need two.
-        let room = NOTE - REASON - 2;
-        if before.is_empty() {
-            why.to_owned()
-        } else if before.chars().count() > room {
-            let cut: String = before.chars().take(room).collect();
-            format!("{cut}… {why}")
-        } else {
-            format!("{before}. {why}")
-        }
     }
 
     /// What each visit got, from the oldest to the newest. A payment for one thing can take something back for another, and

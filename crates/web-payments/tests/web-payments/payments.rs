@@ -1015,7 +1015,7 @@ async fn what_somebody_was_let_off_is_not_taken_from_another_statement() {
 }
 
 /// Sends another statement about the same visits as this one. The first of them can begin a day earlier.
-async fn another(office: &Office, statement: &Statement, balance: i32) -> Statement {
+pub async fn another(office: &Office, statement: &Statement, balance: i32) -> Statement {
     let begins = statement.period_start.unwrap().yesterday().unwrap();
     let another = json!({
         "patientId": statement.patient_id, "balanceCents": balance, "status": "SENT",
@@ -1039,7 +1039,7 @@ async fn whoever_pays_the_newer_of_two_statements_has_settled_both() {
     let newer = another(&office, &first, 4_800).await;
     office.charges_more_since(&newer).await;
     let mut visitor = office.at(PAYMENTS).await;
-    choose(&mut visitor, "Fakeley, Syntheta $81.00").await;
+    choose(&mut visitor, "Fakeley, Syntheta $48.00").await;
     visitor.sees("$15.00 is not on the statement");
     visitor.fill("Amount", "48");
     visitor.press(OLDEST).await;
@@ -1244,7 +1244,7 @@ async fn a_copay_is_open_when_one_of_two_statements_asks_for_it() {
     let newer = another(&office, &first, 4_200).await;
 
     let mut visitor = office.at(PAYMENTS).await;
-    choose(&mut visitor, "Fakeley, Syntheta $75.00").await;
+    choose(&mut visitor, "Fakeley, Syntheta $42.00").await;
     visitor.does_not_see("is not on the statement");
     visitor.fill("Amount", "42");
     visitor.press(OLDEST).await;

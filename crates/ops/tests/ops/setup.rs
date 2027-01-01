@@ -621,3 +621,24 @@ fn an_installation_without_its_template_is_not_set_up() {
         "~/.env.example: No such file or directory (os error 2)\n"
     );
 }
+
+/// Whoever can open the pages of a new one can be any of the people of the demo practice.
+#[test]
+fn a_new_installation_can_be_reached_from_its_own_computer_only() {
+    let read = |name: &str| {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+        fs::read_to_string(format!("{root}/{name}")).unwrap()
+    };
+    let example = read(".env.example");
+    assert!(example.lines().any(|line| line == "BIND_ADDRESS=127.0.0.1"));
+
+    let compose = read("docker-compose.yml");
+    let published: Vec<_> = compose
+        .split("\n    ports:\n")
+        .skip(1)
+        .flat_map(|rest| rest.lines().take_while(|line| line.starts_with("      - ")))
+        .collect();
+    assert_eq!(published.len(), 2, "{published:?}");
+    let is_tied = |entry: &&str| entry.starts_with("      - '${BIND_ADDRESS:+${BIND_ADDRESS}:}${");
+    assert!(published.iter().all(is_tied), "{published:?}");
+}

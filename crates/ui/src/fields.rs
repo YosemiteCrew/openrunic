@@ -92,8 +92,8 @@ pub struct Input<'a> {
     /// The id of the list of options below it, from which somebody chooses with the arrow keys. The
     /// field is a combobox then, and the browser program moves through the options.
     pub options: &'a str,
-    /// Whether the browser program shows only the options that say what is typed. Leave it out where
-    /// the server does that.
+    /// Whether the browser program shows only the options with a word that begins with what is typed.
+    /// Leave it out where the server does that.
     pub filters: bool,
     /// Whether the letters may also stand apart in an option that leads to a page, so that `fesh` finds
     /// `Fee sheet`. Leave it out where Enter chooses something and does not only open a page.

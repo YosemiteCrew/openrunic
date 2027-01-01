@@ -5,7 +5,7 @@ use std::cell::RefCell;
 
 use js_sys::Reflect;
 use wasm_bindgen::prelude::*;
-use web_sys::{Event, HtmlElement, HtmlFormElement};
+use web_sys::{Document, Event, HtmlElement, HtmlFormElement};
 
 use super::{Live, forms, is_kept, look, question, save, send, with};
 use crate::browser::fields::reset;
@@ -16,6 +16,9 @@ use crate::browser::{dialogs, presence};
 
 /// The words for a text that the server may not have.
 const UNSAVED: &str = "[data-unsaved]";
+
+/// What a page has in it that keeps a text.
+const KEEPS: &str = "[data-keeps]";
 
 thread_local! {
     /// Where somebody goes as soon as everything is saved.
@@ -123,11 +126,36 @@ pub fn settle() {
     }
 }
 
-/// Whether the page has a text in it that nobody else has, because whoever typed it was not signed in any more when it
-/// was sent. The form that is being sent may be the one with the text.
+/// Whether the page has a text in it that nobody else has, because it could not be saved when it was sent. The form that
+/// is being sent may be the one with the text.
 fn keeps_a_text(sent: Option<&HtmlFormElement>) -> bool {
-    let text = first(&document(), "[data-keeps]");
-    text.is_some_and(|text| sent.is_none_or(|form| !form.contains(Some(&text))))
+    first(&document(), KEEPS).is_some() && !sent.is_some_and(has_kept)
+}
+
+/// Whether this is the form of a page that keeps a text.
+pub fn has_kept(form: &HtmlFormElement) -> bool {
+    first(form, KEEPS).is_some()
+}
+
+/// Whether this page and the one on the screen both keep a text. The one that comes later has all of it.
+pub fn is_kept_anew(page: &Document) -> bool {
+    keeps_a_text(None) && first(page, KEEPS).is_some()
+}
+
+/// A text that a page has kept was refused, and stands in its own form again. Nobody else has it.
+pub fn hold() {
+    for form in all(&document(), "form[data-saves]") {
+        let form = form.unchecked_into();
+        with(&form, |live| live.is_in_trouble = true);
+        watch(&form);
+    }
+}
+
+/// Whether a form is on its way whose text comes back when nobody is signed in any more.
+pub fn is_coming_back() -> bool {
+    let kept = all(&document(), "form [name=kept]").into_iter();
+    let mut forms = kept.filter_map(|field| around(&field, "form"));
+    forms.any(|form| is_busy(form.unchecked_ref()))
 }
 
 /// Has the browser ask from now on when there is something to lose. It hears the same listener once, however often it is

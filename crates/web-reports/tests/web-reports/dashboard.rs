@@ -8,8 +8,11 @@ use openrunic_api_core::Principal;
 use openrunic_api_orders::path::RESULTS;
 use openrunic_api_payments::path::WORKLIST;
 use openrunic_app_core::testing::{Element, Role, Visitor};
+use openrunic_database::Filter;
 use openrunic_database::tables::clinical::{ClinicalNote, NoteState};
-use openrunic_database::tables::financial::{Claim, ClaimStatus, Statement, StatementStatus};
+use openrunic_database::tables::financial::{
+    Claim, ClaimLine, ClaimStatus, Statement, StatementStatus,
+};
 use openrunic_database::tables::orders::{AbnormalFlag, DiagnosticReport};
 use openrunic_database::tables::practice::{Facility, User};
 use openrunic_database::tables::scheduling::{Appointment, AppointmentStatus};
@@ -300,9 +303,12 @@ async fn what_is_owed_is_the_open_part_of_the_claims_and_the_open_statements() {
     let claims = practice.rows::<Claim>().await;
     let claims = claims.iter().filter(|claim| sent.contains(&claim.status));
     let payers = claims.map(|claim| {
+        // What a payer has denied is still to be paid, although it has taken all of it off.
+        let is_settled = claim.status != ClaimStatus::Denied;
+        let adjusted = is_settled.then_some(claim.total_adjusted_cents);
         i64::from(claim.total_charged_cents)
             - i64::from(claim.total_paid_cents)
-            - i64::from(claim.total_adjusted_cents)
+            - i64::from(adjusted.unwrap_or_default())
             - i64::from(claim.patient_responsibility_cents)
     });
     let payers: i64 = payers.sum();
@@ -328,7 +334,7 @@ async fn what_is_owed_is_the_open_part_of_the_claims_and_the_open_statements() {
     // Counted by hand in the rows of the demo practice. How old a statement is, the API says by its own clock.
     let payers = [
         ("0 to 30 days", "Payer $1,057.00,"),
-        ("31 to 60 days", "Payer $41.00,"),
+        ("31 to 60 days", "Payer $277.00,"),
         ("61 to 90 days", "Payer $0.00,"),
         ("Over 90 days", "Payer $145.00,"),
     ];
@@ -336,6 +342,188 @@ async fn what_is_owed_is_the_open_part_of_the_claims_and_the_open_statements() {
     for (age, (label, payer)) in ages.iter().zip(payers) {
         assert!(age.starts_with(label) && age.contains(payer), "{age}");
     }
+}
+
+/// The cents of the amount behind this word.
+fn cents_after(text: &str, word: &str) -> i64 {
+    let (_, amount) = text.split_once(&format!("{word} $")).unwrap();
+    let amount = amount.split_whitespace().next().unwrap();
+    let digits: String = amount.chars().filter(char::is_ascii_digit).collect();
+    digits.parse().unwrap()
+}
+
+/// What patients and payers owe together, and what payers do of every age.
+async fn owed(practice: &Practice) -> [i64; 2] {
+    let visitor = practice.at("biller", "/reports").await;
+    let ages = visitor.find(Role::List.named("Accounts receivable by age"));
+    let ages = entries(&ages);
+    let by_age = ages.iter().map(|age| cents_after(age, "Payer")).sum();
+    let all = readout(&visitor, "Accounts receivable");
+    [cents_after(&all, "receivable"), by_age]
+}
+
+/// The second payer is asked for what the first one has left, for what nobody else is asked for, and for all of it once the
+/// first claim is void.
+#[tokio::test]
+async fn a_charge_that_two_payers_are_asked_for_is_owed_once() {
+    let practice = practice().await;
+    let owed = async || owed(&practice).await;
+    let before = owed().await;
+    let confirmed = "The second payer has not confirmed it.";
+    let report = async || practice.at("biller", "/reports").await;
+    report().await.does_not_see(confirmed);
+    let claims = practice.rows::<Claim>().await;
+    let one = |status| claims.iter().find(|claim| claim.status == status).unwrap();
+    let (first, second) = (one(ClaimStatus::Paid), one(ClaimStatus::Submitted));
+    let charged = second.total_charged_cents;
+    let lines = practice.rows::<ClaimLine>().await;
+    let of_first = lines.iter().find(|line| line.claim_id == first.id).unwrap();
+    let leaves_15 = json!({
+        "totalChargedCents": charged,
+        "totalPaidCents": charged - 1_500,
+        "totalAdjustedCents": 0,
+        "patientResponsibilityCents": 1_500,
+    });
+    let goes_on = json!({
+        "patientId": first.patient_id,
+        "encounterId": first.encounter_id,
+        "secondaryOfId": first.id,
+    });
+    let same = json!({ "chargeItemId": of_first.charge_item_id });
+    let is = |column, id| Filter::default().is(column, id);
+    let demo = practice.demo.open().await.unwrap();
+    demo.update::<Claim>(&is("id", first.id), &leaves_15)
+        .await
+        .unwrap();
+    demo.update::<Claim>(&is("id", second.id), &goes_on)
+        .await
+        .unwrap();
+    demo.update::<ClaimLine>(&is("claimId", second.id), &same)
+        .await
+        .unwrap();
+    demo.commit().await.unwrap();
+    let less = i64::from(charged) - 1_500;
+    assert_eq!(owed().await, before.map(|cents| cents - less));
+    report().await.sees(confirmed);
+
+    // Another charge over 50 dollars that the first one was not asked for.
+    let mut another = lines
+        .iter()
+        .find(|line| line.claim_id == second.id)
+        .unwrap()
+        .clone();
+    another.id = Uuid::now_v7();
+    another.sequence += 1;
+    another.charged_cents = 5_000;
+    let more = json!({ "totalChargedCents": charged + 5_000 });
+    let demo = practice.demo.open().await.unwrap();
+    demo.insert::<ClaimLine>(&another).await.unwrap();
+    demo.update::<Claim>(&is("id", second.id), &more)
+        .await
+        .unwrap();
+    demo.commit().await.unwrap();
+    assert_eq!(owed().await, before.map(|cents| cents - less + 5_000));
+
+    let void = json!({ "status": ClaimStatus::Void });
+    let demo = practice.demo.open().await.unwrap();
+    demo.update::<Claim>(&is("id", first.id), &void)
+        .await
+        .unwrap();
+    demo.commit().await.unwrap();
+    assert_eq!(owed().await, before.map(|cents| cents + 5_000));
+}
+
+/// The fee sheet writes a corrected claim like that: it says which one it replaces, and only that one names the first payer's.
+#[tokio::test]
+async fn a_corrected_claim_to_a_second_payer_is_said_to_be_worked_out_as_well() {
+    let practice = practice().await;
+    let claims = practice.rows::<Claim>().await;
+    let one = |status| claims.iter().find(|claim| claim.status == status).unwrap();
+    let first = one(ClaimStatus::Paid);
+    let (denied, submitted) = (one(ClaimStatus::Denied), one(ClaimStatus::Submitted));
+    let lines = practice.rows::<ClaimLine>().await;
+    let charge = lines.iter().find(|line| line.claim_id == first.id);
+    let charge = charge.unwrap().charge_item_id;
+    // The one that replaces another was recorded after it.
+    let [second, corrected] = [denied.id.min(submitted.id), denied.id.max(submitted.id)];
+    let is = |column, id| Filter::default().is(column, id);
+    let demo = practice.demo.open().await.unwrap();
+    for (id, status, paid, names) in [
+        (first.id, ClaimStatus::Paid, 8_500, [None, None]),
+        (second, ClaimStatus::Rebilled, 0, [Some(first.id), None]),
+        (corrected, ClaimStatus::Submitted, 0, [None, Some(second)]),
+    ] {
+        let [after, instead_of] = names;
+        let says = json!({
+            "patientId": first.patient_id,
+            "encounterId": first.encounter_id,
+            "secondaryOfId": after,
+            "priorClaimId": instead_of,
+            "status": status,
+            "totalChargedCents": 10_000,
+            "totalPaidCents": paid,
+            "totalAdjustedCents": 0,
+            "patientResponsibilityCents": 0,
+        });
+        demo.update::<Claim>(&is("id", id), &says).await.unwrap();
+        let line = json!({ "chargeItemId": charge, "chargedCents": 10_000 });
+        demo.update::<ClaimLine>(&is("claimId", id), &line)
+            .await
+            .unwrap();
+    }
+    demo.commit().await.unwrap();
+    let report = practice.at("biller", "/reports").await;
+    report.sees("The second payer has not confirmed it.");
+}
+
+/// The first payer leaves 20 dollars. The second one has paid 5 and goes by the whole charge, so it says that the patient has to
+/// pay the rest of all of it. The third one is asked for 15, which is all that is left to ask for.
+#[tokio::test]
+async fn what_a_second_payer_says_about_the_whole_charge_is_not_owed_by_the_third() {
+    let practice = practice().await;
+    let before = owed(&practice).await;
+    let claims = practice.rows::<Claim>().await;
+    let one = |status| claims.iter().find(|claim| claim.status == status).unwrap();
+    let first = one(ClaimStatus::Paid);
+    let (denied, submitted) = (one(ClaimStatus::Denied), one(ClaimStatus::Submitted));
+    let lines = practice.rows::<ClaimLine>().await;
+    let charge = lines.iter().find(|line| line.claim_id == first.id);
+    let charge = charge.unwrap().charge_item_id;
+    // They come one after the other as they were recorded.
+    let [second, third] = [denied.id.min(submitted.id), denied.id.max(submitted.id)];
+    let is = |column, id| Filter::default().is(column, id);
+    let demo = practice.demo.open().await.unwrap();
+    for (id, status, [paid, adjusted, for_patient], after) in [
+        (first.id, ClaimStatus::Paid, [6_000, 2_000, 2_000], None),
+        (second, ClaimStatus::Denied, [500, 0, 9_500], Some(first.id)),
+        (third, ClaimStatus::Submitted, [0, 0, 0], Some(second)),
+    ] {
+        let says = json!({
+            "patientId": first.patient_id,
+            "encounterId": first.encounter_id,
+            "secondaryOfId": after,
+            "status": status,
+            "totalChargedCents": 10_000,
+            "totalPaidCents": paid,
+            "totalAdjustedCents": adjusted,
+            "patientResponsibilityCents": for_patient,
+        });
+        demo.update::<Claim>(&is("id", id), &says).await.unwrap();
+        let line = json!({ "chargeItemId": charge, "chargedCents": 10_000 });
+        demo.update::<ClaimLine>(&is("claimId", id), &line)
+            .await
+            .unwrap();
+    }
+    demo.commit().await.unwrap();
+    // Before, each of the two was asked for a charge of its own. What a payer has denied is open until somebody pays it.
+    let denied =
+        denied.total_charged_cents - denied.total_paid_cents - denied.patient_responsibility_cents;
+    let submitted = submitted.total_charged_cents
+        - submitted.total_paid_cents
+        - submitted.total_adjusted_cents
+        - submitted.patient_responsibility_cents;
+    let less = i64::from(denied) + i64::from(submitted) - 1_500;
+    assert_eq!(owed(&practice).await, before.map(|cents| cents - less));
 }
 
 /// A statement of $1,000.00 and one of 500.00 euros are not $1,500.00.

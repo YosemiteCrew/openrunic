@@ -242,7 +242,8 @@ question is open nothing on the page goes on, so a screen that would go dark by 
 `data-unsaved` is what the page says meanwhile. `data-discard` on a link, or on what it stands in, gives up what is
 not saved as soon as somebody presses the link. **`data-keeps`** is for a page that has such a text in it and is the
 only one that has it. Nobody gets away from that page inside the app, except with the form that has the text, and the
-browser asks before it closes the tab.
+browser asks before it closes the tab. Only another page of the app takes its place. When the text is refused and
+stands in a form with `data-saves` again, that form holds it like any other that is not saved.
 
 ```html
 <form id="note" method="post" action="/notes/1042" data-live data-saves>
@@ -371,7 +372,7 @@ was typed before, Enter does nothing until the new ones are there, unless somebo
 
 **`data-filter`** on the field has the program itself look through the options that are there. It compares what
 is typed with `data-label` or, without one, with the words of the option, and with more words in
-`data-words`. What is typed has to stand there as it is, because Enter chooses the first option. With
+`data-words`. A word there has to begin with what is typed, because Enter chooses the first option. With
 `data-filter="apart"` its letters may also stand apart, so that "fesh" finds "Fee sheet". That is only for options
 that lead to a page: the wrong one is soon left again, whereas what a button does is done, and a link with `download`
 leaves a file on the device.
@@ -498,7 +499,9 @@ minute, unless something else was asked for in that minute. The time counts from
 heard of somebody, so the two never disagree. When somebody comes back to the page, because its tab comes into view
 or its window gets the focus, it is asked as well, with `X-Openrunic-Unasked`: they may have signed out in another tab.
 If it was asked less than three seconds before, that happens three seconds later. After 401, 409 or a way to another
-address the page is loaded again. Any other answer, or none, costs nobody what they have typed.
+address the page is loaded again. Any other answer, or none, costs nobody what they have typed. While a form is on its
+way whose text the server sends back, the page waits for that answer. When it brings no text back, the server is asked
+about the session once more, and the page goes unless it says that somebody is there.
 
 **`data-who="..."`** on it says who is signed in, in any words that are the same on every page of theirs. They go with
 the POST as `who`, so that the server can answer 409 when somebody else has signed in since. The tabs of one

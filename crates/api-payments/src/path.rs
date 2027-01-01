@@ -15,6 +15,12 @@ pub const STATEMENTS: &str = "/bff/v0/statements";
 /// for the identifier of one.
 pub const WORKLIST: &str = "/bff/v0/collections/worklist";
 
+/// What a patient owes altogether.
+#[must_use]
+pub fn balance(patient: impl Display) -> String {
+    format!("/bff/v0/patients/{patient}/balance")
+}
+
 /// One payment.
 #[must_use]
 pub fn payment(id: impl Display) -> String {

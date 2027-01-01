@@ -142,11 +142,13 @@ fn question(t: Language, open: &Open, form: &Form<'_, Sure>, is_refused: bool) -
         @if !wrong.is_empty() {
             ul class="or-publish__wrong" {
                 @for (key, mistake) in &wrong {
-                    @let field = Shown { field: around(all, key).to_owned(), ..there.clone() };
                     li {
-                        // Without the class of the links that stand alone: inside a sentence a link needs its line.
-                        a href=(address(FORMS, &field)) { (called(all, key)) }
-                        ": " (in_words(t, all, mistake))
+                        @if let Some(key) = key {
+                            @let field = Shown { field: around(all, key).to_owned(), ..there.clone() };
+                            // Without the class of the links that stand alone: inside a sentence a link needs its line.
+                            a href=(address(FORMS, &field)) { (called(all, key)) } ": "
+                        }
+                        (in_words(t, all, mistake))
                     }
                 }
             }
@@ -184,12 +186,12 @@ fn question(t: Language, open: &Open, form: &Form<'_, Sure>, is_refused: bool) -
     html! { (PostForm::new(t, form, &here, modal)) }
 }
 
-/// Why a version cannot be published: a field, and what is wrong with it. The API has the last word and asks the same
-/// engine. Asking it here first lets the page say it in the language of whoever reads it.
+/// Why a version cannot be published: a field, or none when it is about the whole, and what is wrong with it. The API has
+/// the last word and asks the same engine. Asking it here first lets the page say it in the language of whoever reads it.
 ///
 /// The engine takes a rule that waits for a choice the list does not have. The field would never be shown, and nobody could
 /// change that once it is published, so that is looked for here.
-fn wrong(version: &DefinitionAnswer) -> Vec<(String, Reason)> {
+fn wrong(version: &DefinitionAnswer) -> Vec<(Option<String>, Reason)> {
     let mut whole = version.definition.clone();
     whole.extend(
         [
@@ -206,15 +208,24 @@ fn wrong(version: &DefinitionAnswer) -> Vec<(String, Reason)> {
             serde_json::from_value::<openrunic_forms_engine::Field>((*field).clone()).is_err()
         });
         return odd
-            .map(|field| (Field(field).key().to_owned(), Reason::Unreadable))
+            .map(|field| (Some(Field(field).key().to_owned()), Reason::Unreadable))
             .collect();
     };
+    let has_question = definition.has_question();
     let errors = openrunic_forms_engine::Form::compile(definition)
         .err()
         .unwrap_or_default();
     let reason = |error: CompileError| (error.field_key, Reason::Mistake(error.mistake));
     let errors = errors.into_iter().map(reason);
-    errors.chain(without_choice(&version.definition)).collect()
+    let errors = errors.chain(without_choice(&version.definition));
+    let mut wrong: Vec<_> = errors
+        .map(|(field, reason)| (Some(field), reason))
+        .collect();
+    // The API says this last as well. A group without a field is a mistake that says more.
+    if wrong.is_empty() && !has_question {
+        wrong.push((None, Reason::NoQuestion));
+    }
+    wrong
 }
 
 /// The fields that wait for a choice nobody can make, because it was taken out of its list or has other words now.
@@ -250,8 +261,10 @@ fn awaited(when: &Condition) -> Vec<(&str, &Scalar)> {
     }
 }
 
-/// What is wrong with a field.
+/// What is wrong with a field, or with all of it.
 enum Reason {
+    /// Nobody would have anything to fill in.
+    NoQuestion,
     /// The engine cannot read it at all.
     Unreadable,
     /// It waits for a choice that this question does not have.
@@ -285,6 +298,7 @@ fn around<'a>(all: &'a [Value], key: &'a str) -> &'a str {
 fn in_words(t: Language, all: &[Value], reason: &Reason) -> String {
     let mistake = match reason {
         Reason::Mistake(mistake) => mistake,
+        Reason::NoQuestion => return say!(t, "admin.forms.mistake.noQuestion").to_owned(),
         Reason::Unreadable => return say!(t, "admin.forms.mistake.unreadable").to_owned(),
         Reason::GoneChoice(asked) => {
             let asked = called(all, asked);

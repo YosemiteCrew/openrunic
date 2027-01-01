@@ -55,9 +55,9 @@
 
 https://github.com/user-attachments/assets/cffe6bef-a7e6-465f-b339-c8fc9bd6743e
 
-The launch film of version 0.7.0, with sound. Its screens show three things that are new for practices: what you type
-stays when it could not be saved, a critical result is marked as critical, and every visit counts once in what a patient
-owes.
+The launch film of version 0.7.0. It has sound, which GitHub leaves off until you press the loudspeaker. Its screens show
+three things that are new for practices: what you type stays when it could not be saved, a critical result is marked as
+critical, and every visit counts once in what a patient owes.
 
 ## What is openrunic?
 

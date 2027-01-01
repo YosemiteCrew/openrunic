@@ -83,12 +83,18 @@ const fn is_over(claim: &Claim) -> bool {
     )
 }
 
+/// A charge of a visit.
+type Charge = (Uuid, Uuid);
+
+/// How much is asked for each charge.
+type Charges = BTreeMap<Charge, i64>;
+
 /// What each of these claims asks its payer for.
 ///
-/// A charge that no claim before asks for is asked for in full. For the other charges there is what the last claim before has
-/// left. The claims after that one get it, each up to what it asks for of those charges, until nothing is left. A payer
-/// decides about a whole claim, so nobody can say which of its charges something is left of. A claim can ask for less than its
-/// lines come to, and it takes no more than that.
+/// A charge that no claim before asks for is asked for in full. For the other charges there is what the claims before have
+/// left. The claims after them get it, each up to what it asks for of those charges, until nothing is left. A payer decides
+/// about a whole claim, so nobody can say which of its charges something is left of. It is never more than the charge. A claim
+/// can ask for less than its lines come to. It takes no more than that, and the rest is there for the next one.
 ///
 /// The charges say which claim comes before another, and not `secondaryOfId`. That can name a claim that is void by now, or
 /// one about another visit.
@@ -108,29 +114,34 @@ fn asked(claims: &[Claim], lines: &[ClaimLine]) -> BTreeMap<Uuid, Asked> {
     in_order.sort_unstable_by_key(|(place, _)| *place);
 
     let mut asked = BTreeMap::new();
-    // Which claim has asked for a charge last, and what each has left.
-    let mut last = BTreeMap::new();
-    let mut left = BTreeMap::new();
+    // What each claim has left, and how much of that can be about a charge.
+    let mut left: BTreeMap<Uuid, i64> = BTreeMap::new();
+    let mut about: BTreeMap<(Uuid, Charge), i64> = BTreeMap::new();
+    let mut known: BTreeSet<Charge> = BTreeSet::new();
     for ((is_second, ..), claim) in in_order {
-        let own = || {
-            let own = lines.iter().filter(|line| line.claim_id == claim.id);
-            own.map(|line| ((claim.encounter_id, line.charge_item_id), line))
-        };
-        let mut shared: BTreeMap<Uuid, i64> = BTreeMap::new();
-        for (charge, line) in own().filter(|_| is_second) {
-            if let Some(before) = last.get(&charge) {
-                *shared.entry(*before).or_default() += i64::from(line.charged_cents);
-            }
+        let mut own = Charges::new();
+        for line in lines.iter().filter(|line| line.claim_id == claim.id) {
+            let charge = (claim.encounter_id, line.charge_item_id);
+            *own.entry(charge).or_default() += i64::from(line.charged_cents);
         }
-        let total = i64::from(claim.total_charged_cents);
-        let alone = total - shared.values().sum::<i64>();
+        // Another claim to a first payer begins anew. What the one before it has left is not asked for as well.
+        about.retain(|(_, charge), _| is_second || !own.contains_key(charge));
+        let (mut shared, new): (Charges, Charges) = own
+            .iter()
+            .partition(|(charge, _)| is_second && known.contains(charge));
         let is_worked_out = !shared.is_empty();
-        let mut cents = alone.max(0);
-        for (before, most) in shared {
-            let left: &mut i64 = left.entry(before).or_default();
-            let gets = most.min(*left).min(total - cents);
-            *left -= gets;
-            cents += gets;
+        let total = i64::from(claim.total_charged_cents);
+        let of_new = new.values().sum::<i64>().min(total);
+        let mut cents = of_new.max(total - shared.values().sum::<i64>());
+        for ((before, charge), most) in &mut about {
+            if let Some(wants) = shared.get_mut(charge) {
+                let left = left.entry(*before).or_default();
+                let gets = (*wants).min(*most).min(*left).min(total - cents);
+                cents += gets;
+                for amount in [wants, most, left] {
+                    *amount -= gets;
+                }
+            }
         }
         left.insert(claim.id, leaves(claim, cents));
         let asks = Asked {
@@ -138,7 +149,11 @@ fn asked(claims: &[Claim], lines: &[ClaimLine]) -> BTreeMap<Uuid, Asked> {
             is_worked_out,
         };
         asked.insert(claim.id, asks);
-        last.extend(own().map(|(charge, _)| (charge, claim.id)));
+        known.extend(own.keys());
+        about.extend(
+            own.into_iter()
+                .map(|(charge, cents)| ((claim.id, charge), cents)),
+        );
     }
     asked
 }
@@ -165,8 +180,10 @@ fn leaves(claim: &Claim, asked: i64) -> i64 {
 /// What is left of what a payer is asked for, once this much of the claim is settled.
 fn rest(claim: &Claim, asked: i64, settled: i64) -> i64 {
     let whole = i64::from(claim.total_charged_cents) - settled;
-    // A second payer can say once more what the first one has paid and taken off, and then it is settled here as well.
-    if whole <= asked {
+    // A second payer can say once more what the first one has paid and taken off, and then it is settled here as well. Its
+    // amounts come to more than it was asked for then.
+    let says = self::settled(claim) + i64::from(claim.patient_responsibility_cents);
+    if says > asked && whole <= asked {
         whole
     } else {
         (asked - settled).max(0)

@@ -1347,6 +1347,175 @@ async fn a_claim_takes_no_more_of_what_is_left_than_it_asks_for() {
     assert_eq!(open, [5_000, 5_000]);
 }
 
+/// All of them are about the same charge, and the first one has left 40 dollars of it. Whatever the second one asks for and its
+/// payer says, those 40 dollars are somewhere, and nowhere twice.
+#[tokio::test]
+async fn what_a_claim_does_not_ask_for_is_left_for_the_ones_after_it() {
+    use ClaimStatus::{Denied, Paid, Partial, Submitted};
+    let office = unbilled().await;
+    let charge = [(office.charge, 10_000)];
+    let first = (Paid, [4_000, 2_000, 4_000]);
+    let first = about(&office, first, &charge, json!({})).await;
+    let waits = (Submitted, [0, 0, 0]);
+    let less = |cents| json!({ "secondaryOfId": first, "totalChargedCents": cents });
+    let second = about(&office, waits, &charge, less(3_000)).await;
+    let third = about(&office, waits, &charge, less(500)).await;
+    let last = about(&office, waits, &charge, less(10_000)).await;
+    let open = async || {
+        [
+            open_on(&office, second).await,
+            open_on(&office, third).await,
+            open_on(&office, last).await,
+        ]
+    };
+    assert_eq!(open().await, [3_000, 500, 500]);
+    for (asks, status, [paid, adjusted, for_patient], expected) in [
+        (3_000, Paid, [1_500, 500, 1_000], [0, 500, 1_500]),
+        (3_000, Partial, [1_000, 0, 500], [1_500, 500, 1_000]),
+        (3_000, Denied, [0, 0, 3_000], [0, 500, 3_500]),
+        (0, Submitted, [0, 0, 0], [0, 500, 3_500]),
+        (4_000, Submitted, [0, 0, 0], [4_000, 0, 0]),
+        (4_000, Paid, [0, 0, 4_000], [0, 500, 3_500]),
+    ] {
+        let decided = json!({
+            "status": status,
+            "totalChargedCents": asks,
+            "totalPaidCents": paid,
+            "totalAdjustedCents": adjusted,
+            "patientResponsibilityCents": for_patient,
+        });
+        office.becomes(second, decided.clone()).await;
+        let open = open().await;
+        assert_eq!(open, expected, "{decided}");
+        let settled = i64::from(paid + adjusted);
+        assert_eq!(open.iter().sum::<i64>() + settled, 4_000, "{decided}");
+    }
+}
+
+/// The first one has paid 10 of 100 dollars, and the second one says what it has done with the other 90. Only when that comes to
+/// more does it have in it what the first one has paid.
+#[tokio::test]
+async fn what_a_second_payer_has_paid_is_not_taken_for_what_the_first_one_has() {
+    use ClaimStatus::{Paid, Partial, Submitted};
+    let office = unbilled().await;
+    let charge = [(office.charge, 10_000)];
+    let first = about(&office, (Paid, [1_000, 0, 9_000]), &charge, json!({})).await;
+    let after = || json!({ "secondaryOfId": first });
+    let waits = (Submitted, [0, 0, 0]);
+    let second = about(&office, waits, &charge, after()).await;
+    let third = about(&office, waits, &charge, after()).await;
+    for (status, [paid, adjusted, for_patient], expected) in [
+        (Partial, [8_000, 0, 0], [1_000, 0]),
+        (Partial, [8_000, 0, 500], [500, 500]),
+        (Partial, [6_000, 1_500, 500], [1_000, 500]),
+        (Paid, [7_000, 1_500, 500], [0, 500]),
+        // The 10 dollars of the first one are in what it has taken off.
+        (Partial, [7_000, 1_000, 1_500], [500, 1_500]),
+        (Paid, [8_000, 1_000, 1_000], [0, 1_000]),
+    ] {
+        let decided = json!({
+            "status": status,
+            "totalPaidCents": paid,
+            "totalAdjustedCents": adjusted,
+            "patientResponsibilityCents": for_patient,
+        });
+        office.becomes(second, decided.clone()).await;
+        let open = [
+            open_on(&office, second).await,
+            open_on(&office, third).await,
+        ];
+        assert_eq!(open, expected, "{decided}");
+    }
+}
+
+/// The one and the other before have left 120 dollars of a charge, and this claim asks for 20 of it. It gets no more of that
+/// when there is less than it asks for of another charge.
+#[tokio::test]
+async fn a_claim_gets_no_more_of_a_charge_than_it_asks_for() {
+    use ClaimStatus::{Paid, Submitted};
+    let (office, [large, small]) = two_charges().await;
+    let first = (Paid, [0, 0, 10_000]);
+    let first = about(&office, first, &[large], json!({})).await;
+    about(&office, (Paid, [4_000, 0, 1_000]), &[small], json!({})).await;
+    let after = json!({ "secondaryOfId": first, "totalChargedCents": 3_000 });
+    about(&office, (Paid, [0, 0, 3_000]), &[large], after).await;
+    let some = [(large.0, 2_000), small];
+    let after = json!({ "secondaryOfId": first });
+    let last = about(&office, (Submitted, [0, 0, 0]), &some, after).await;
+    assert_eq!(open_on(&office, last).await, 2_000 + 1_000);
+}
+
+/// The first claim was denied, and somebody wrote another one without a word about the first. What the payer of that one has left
+/// is open for the next, and not what the first one had left as well.
+#[tokio::test]
+async fn a_second_payer_has_open_what_the_newest_claim_to_a_first_one_has_left() {
+    use ClaimStatus::{Denied, Paid, Submitted};
+    let office = unbilled().await;
+    let charge = [(office.charge, 10_000)];
+    about(&office, (Denied, [0, 0, 10_000]), &charge, json!({})).await;
+    let newer = (Paid, [6_000, 2_000, 2_000]);
+    let newer = about(&office, newer, &charge, json!({})).await;
+    let after = json!({ "secondaryOfId": newer });
+    let second = about(&office, (Submitted, [0, 0, 0]), &charge, after).await;
+    assert_eq!(open_on(&office, second).await, 2_000);
+}
+
+/// The second one takes 50 of the 130 dollars that the first one has left. Of the other 80 no more than 50 can be about its own
+/// charge, and the rest waits for somebody who asks for the other one.
+#[tokio::test]
+async fn what_is_left_of_one_charge_is_not_asked_for_with_another() {
+    use ClaimStatus::{Paid, Submitted};
+    let (office, both) = two_charges().await;
+    let first = (Paid, [1_000, 1_000, 13_000]);
+    let first = about(&office, first, &both, json!({})).await;
+    let waits = (Submitted, [0, 0, 0]);
+    let after = |cents| json!({ "secondaryOfId": first, "totalChargedCents": cents });
+    let second = about(&office, waits, &both[..1], after(5_000)).await;
+    let third = about(&office, waits, &both[..1], after(10_000)).await;
+    let other = about(&office, waits, &both[1..], after(5_000)).await;
+    let open = async || {
+        [
+            open_on(&office, second).await,
+            open_on(&office, third).await,
+            open_on(&office, other).await,
+        ]
+    };
+    assert_eq!(open().await, [5_000, 5_000, 3_000]);
+    office
+        .becomes(second, json!({ "totalChargedCents": 10_000 }))
+        .await;
+    assert_eq!(open().await, [10_000, 0, 3_000]);
+}
+
+/// Its lines come to more than it asks for. What nobody else was asked for comes first, and then what the first one has left. The
+/// rest of that is there for the one after it.
+#[tokio::test]
+async fn a_charge_that_is_new_counts_in_full_also_when_a_claim_asks_for_less() {
+    use ClaimStatus::{Paid, Submitted};
+    let (office, both) = two_charges().await;
+    let first = (Paid, [4_000, 2_000, 4_000]);
+    let first = about(&office, first, &both[..1], json!({})).await;
+    let waits = (Submitted, [0, 0, 0]);
+    let after = json!({ "secondaryOfId": first });
+    let second = about(&office, waits, &both, after.clone()).await;
+    let third = about(&office, waits, &both[..1], after).await;
+    for (asks, expected) in [
+        (15_000, [9_000, 0]),
+        (10_000, [9_000, 0]),
+        (8_000, [8_000, 1_000]),
+        (3_000, [3_000, 4_000]),
+        (16_000, [10_000, 0]),
+    ] {
+        let asks = json!({ "totalChargedCents": asks });
+        office.becomes(second, asks.clone()).await;
+        let open = [
+            open_on(&office, second).await,
+            open_on(&office, third).await,
+        ];
+        assert_eq!(open, expected, "{asks}");
+    }
+}
+
 /// It comes after two claims that have each left something, and another one comes after the second of those as well.
 #[tokio::test]
 async fn a_claim_takes_from_each_one_before_what_it_asks_for_of_those_charges() {

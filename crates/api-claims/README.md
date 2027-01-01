@@ -65,8 +65,8 @@ Payments that patients make, statements and collections are in
 - **A rejected claim was not decided on.** The payer could not read it. That is why it has no `adjudicatedAt`.
 - **What one payer after the other is asked for is open once.** `openCents` is what the payer of a claim has still to pay or
   to decide about, and every page that adds up claims takes that. It goes charge by charge. A charge that no claim before
-  asks for is open in full. Of one that a claim before asks for as well, a second payer has open what that claim has left,
-  and nothing until it is decided on.
+  asks for is open in full. Of one that claims before ask for as well, a second payer has open what those have left, and
+  nothing until they are decided on.
 - **The charges say which claim comes before, and not `secondaryOfId`.** That only says that a claim goes to a second payer.
   The one it names can be void by now, be about another visit, or be one of several. Claims to a first payer come first, the
   others follow as they were recorded, and one that replaces another has the place of that one. What is void or was replaced
@@ -80,7 +80,10 @@ Payments that patients make, statements and collections are in
   without what that has paid and what is still open there. So what one payer after the other has paid and what is open on
   their claims never comes to more than the charge.
 - **A claim takes no more of what is left than it asks for.** Its total can be less than its lines come to, and the rest is
-  there for the next one.
+  there for the next one, also when that is about the same charge. What a claim does ask for and nobody was asked for
+  before comes first.
+- **The amounts of a second payer are its own** as long as they come to no more than it was asked for. When they come to
+  more, they have in them once more what the payers before have settled.
 - **What is open on a claim to a second payer is worked out** from what the ones before have left. Its own payer has not said
   so, and a page that adds up claims says that beside the sum. It goes by `openIsWorkedOut`, which comes from the same
   calculation as the amount. A corrected claim has it as well, although only the one it replaces names the first payer's.

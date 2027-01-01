@@ -518,6 +518,8 @@ struct Debts<'a> {
     payers: [i64; AGES.len()],
     /// What patients owe: each balance with its currency.
     patients: [Vec<(&'a str, i64)>; AGES.len()],
+    /// Whether that is something else than what their statements say.
+    counted_once: bool,
 }
 
 impl<'a> Debts<'a> {
@@ -525,6 +527,7 @@ impl<'a> Debts<'a> {
         let mut debts = Self {
             payers: [0; AGES.len()],
             patients: Default::default(),
+            counted_once: statements.iter().any(WorklistEntry::is_worked_out),
         };
         for claim in claims {
             let since = claim.service_date.unwrap_or_else(|| claim.created_at.day());
@@ -544,8 +547,9 @@ impl<'a> Debts<'a> {
                 *sum += i64::from(totals.charged_cents) - settled;
             }
         }
-        // One that is paid is on the list as well, and nobody owes anything in its currency.
-        let open = |statement: &&WorklistEntry| statement.balance_cents != 0;
+        // One that is paid is on the list as well, and nobody owes anything in its currency. What two of them ask for is owed
+        // once, for as long as the older one says.
+        let open = |statement: &&WorklistEntry| statement.adds() != 0;
         for statement in statements.iter().filter(open) {
             let [to_30, to_60, to_90, over_90] = &mut debts.patients;
             let balances = match statement.bucket {
@@ -554,7 +558,7 @@ impl<'a> Debts<'a> {
                 AgeingBucket::To90 => to_90,
                 AgeingBucket::Over90 => over_90,
             };
-            balances.push((&statement.currency, statement.balance_cents.into()));
+            balances.push((&statement.currency, statement.adds()));
         }
         debts
     }
@@ -684,6 +688,7 @@ fn ageing(t: Language, debts: &Debts, closed: u64) -> Html {
             body: html! {
                 p class="or-small" { (say!(t, "reports.aging.lead")) }
                 (drawn::bars(title, &ages))
+                @if debts.counted_once { p class="or-caption" { (say!(t, "billing.statements.counted")) } }
                 (not_counted(t, closed))
                 a class="or-link" href=(BILLING) { (say!(t, "reports.aging.link")) }
             },

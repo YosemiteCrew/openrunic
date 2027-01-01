@@ -19,6 +19,11 @@ all of them share, are in `crates/web-claims`. How a page is made is in the READ
 whoever stands at the desk pays what they owe and not one sheet of paper. The list of statements has a row for
 each, because each is sent, put on hold and given up by itself.
 
+**What two statements ask for is owed once.** A newer statement can ask again for a visit that is not paid yet. Each row
+says what its statement asks for. The balance of somebody and the sums by age have the visit once, with the older
+statement, and without what was paid since. So they can come to less than the rows, and the page says why. A run of
+reminders adds up what its letters say, because it can have the newer one alone.
+
 **A payment brings its statement along.** The API keeps the balance of a statement as the patient was told. Asked with
 `settles`, it brings that balance up to date in the same step as the payment, so there is never one without the other. This
 app does not work the balance out itself: a visit at a site that the reader has no access to is not on its lines, and a

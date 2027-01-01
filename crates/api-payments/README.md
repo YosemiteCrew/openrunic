@@ -165,6 +165,16 @@ let found: Page<StatementAnswer> = /* what the server answers to GET address */;
   `leaveOutClosed=true` it goes on without the closed ones, and `leftOut` says on how many of them something is owed,
   whatever is to be done about them. The parts of a payment can be read in the same way, because a payer pays for patients of every site
   at once.
+- **Several balances on the worklist come to what `addsCents` says.** Two statements can ask for the same visit, and the
+  patient pays for it once. When two balances of one patient do, each of their balances on the list says what it adds to
+  those further up. What a balance asks for besides its visits is in no other. What was paid too much for a visit is there
+  once as well.
+- **`addsCents` goes by how things are now,** like the lines, and comes to what the next payment would bring the balances to.
+  So it leaves out what was paid since without `settles`, and what has come off. A patient whose statements share no visit
+  has no `addsCents`. Their balances count as they stand, also when no payment has brought them up to date.
+- **`addsCents` belongs to the list and not to the statement.** With another `action`, or without the closed accounts, other
+  balances are on the list, and it is worked out for those. It counts the visits at every site, like the balance. Nobody
+  reads there which claims, charges and payments it comes from, and the audit trail does not say that they were shown.
 
 ## Tests
 

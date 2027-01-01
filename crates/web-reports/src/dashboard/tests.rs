@@ -128,6 +128,38 @@ fn what_patients_owe_stands_where_the_collections_have_it() {
     assert_eq!(debts.payers, [0; 4]);
 }
 
+/// Two statements ask for the same visit. It is owed for as long as the older one says, and the newer one adds only the rest.
+#[test]
+fn what_two_statements_ask_for_is_owed_once() {
+    let also = |bucket: &str, currency: &str, cents: i32, adds: i64| WorklistEntry {
+        adds_cents: Some(adds),
+        ..statement_in(currency, bucket, cents)
+    };
+    let statements = [
+        statement("90+", 10_000),
+        statement_in("EUR", "61-90", 2_000),
+        also("31-60", "USD", 12_500, 2_500),
+        also("1-30", "EUR", 2_000, 0),
+    ];
+    let debts = Debts::of(&[], &statements, day("2026-08-12"));
+    let expected = [
+        vec![],
+        vec![("USD", 2_500)],
+        vec![("EUR", 2_000)],
+        vec![("USD", 10_000)],
+    ];
+    assert_eq!(debts.patients, expected);
+    let tile = receivable(Language::En, &debts, 0);
+    assert_eq!(tile.value, "€20.00 + $125.00");
+    // Whoever adds up what the statements say comes to more, and reads why.
+    let why = "When two statements of a patient ask for the same visit, it counts once";
+    for (statements, is_said) in [(&statements[..], true), (&statements[..2], false)] {
+        let debts = Debts::of(&[], statements, day("2026-08-12"));
+        let card = ageing(Language::En, &debts, 0).into_string();
+        assert_eq!(card.contains(why), is_said);
+    }
+}
+
 /// What somebody has paid is on the list as well. It is nothing, and nothing is in no currency.
 #[test]
 fn a_statement_that_is_settled_brings_no_currency_along() {

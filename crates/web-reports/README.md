@@ -35,9 +35,10 @@ found, says "Not shown" while there are any, and not that nothing was charged.
 other.
 
 **A payer owes what nobody has paid, taken off or left to the patient.** What patients owe comes from the open statements
-and not from the claims, because a balance is owed once it was sent to somebody. Both together are what is owed to the
-practice, and no amount is in both. A claim is as old as its service, and a statement stands where the collections have
-it.
+and not from the claims, because a balance is owed once it was sent to somebody. What two statements ask for is owed
+once, for as long as the older one says, and without what was paid since. Then the sums are not what the statements say,
+and the card says why. Both together are what is owed to the practice, and no amount is in both.
+A claim is as old as its service, and a statement stands where the collections have it.
 
 **Money is added in whole cents,** and becomes an amount only when it is written.
 

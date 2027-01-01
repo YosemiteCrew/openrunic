@@ -55,7 +55,9 @@ pub struct AppointmentAnswer {
     pub join_url: Option<String>,
     /// How to get there.
     pub directions_url: Option<String>,
-    /// Why it was cancelled.
+    /// Whether it was cancelled.
+    pub cancelled: bool,
+    /// Why it was cancelled, when somebody said so.
     pub cancelled_reason: Option<String>,
     /// Whether the patient can cancel it here.
     pub cancellation_supported: bool,
@@ -154,6 +156,7 @@ fn answer(
         location: place(row.room.as_deref(), site),
         join_url: visit.map(|visit| visit.join_url.clone()),
         directions_url: None,
+        cancelled: row.status == AppointmentStatus::Cancelled,
         cancelled_reason: row.cancel_reason,
         cancellation_supported: false,
         reschedule_supported: false,

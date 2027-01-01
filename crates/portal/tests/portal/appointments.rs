@@ -18,6 +18,7 @@ fn cancelled() -> AppointmentAnswer {
     AppointmentAnswer {
         id: id(3),
         reason: "Skin check".to_owned(),
+        cancelled: true,
         cancelled_reason: Some("The clinician is away.".to_owned()),
         ..visit()
     }
@@ -243,6 +244,21 @@ async fn a_cancelled_appointment_says_why_and_is_not_joined() {
     visitor
         .find(Role::Region.named("Upcoming appointments"))
         .says("You have nothing booked.");
+}
+
+#[tokio::test]
+async fn an_appointment_that_was_cancelled_without_a_reason_says_so_and_no_other_does() {
+    let gone = AppointmentAnswer {
+        cancelled_reason: None,
+        ..cancelled()
+    };
+    let visitor = opened(&appointments(vec![], vec![visit(), gone])).await;
+    let card = |reason: &str| {
+        let name = format!("{reason}, Thursday, September 3, 2026 at 09:30");
+        visitor.find(Role::Region.named(&name)).text()
+    };
+    assert!(card("Skin check").ends_with("Cancelled"));
+    assert!(!card("Annual review").contains("Cancelled"));
 }
 
 #[tokio::test]

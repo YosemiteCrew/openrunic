@@ -433,6 +433,49 @@ async fn a_charge_that_two_payers_are_asked_for_is_owed_once() {
     assert_eq!(owed().await, before.map(|cents| cents + 5_000));
 }
 
+/// The fee sheet writes a corrected claim like that: it says which one it replaces, and only that one names the first payer's.
+#[tokio::test]
+async fn a_corrected_claim_to_a_second_payer_is_said_to_be_worked_out_as_well() {
+    let practice = practice().await;
+    let claims = practice.rows::<Claim>().await;
+    let one = |status| claims.iter().find(|claim| claim.status == status).unwrap();
+    let first = one(ClaimStatus::Paid);
+    let (denied, submitted) = (one(ClaimStatus::Denied), one(ClaimStatus::Submitted));
+    let lines = practice.rows::<ClaimLine>().await;
+    let charge = lines.iter().find(|line| line.claim_id == first.id);
+    let charge = charge.unwrap().charge_item_id;
+    // The one that replaces another was recorded after it.
+    let [second, corrected] = [denied.id.min(submitted.id), denied.id.max(submitted.id)];
+    let is = |column, id| Filter::default().is(column, id);
+    let demo = practice.demo.open().await.unwrap();
+    for (id, status, paid, names) in [
+        (first.id, ClaimStatus::Paid, 8_500, [None, None]),
+        (second, ClaimStatus::Rebilled, 0, [Some(first.id), None]),
+        (corrected, ClaimStatus::Submitted, 0, [None, Some(second)]),
+    ] {
+        let [after, instead_of] = names;
+        let says = json!({
+            "patientId": first.patient_id,
+            "encounterId": first.encounter_id,
+            "secondaryOfId": after,
+            "priorClaimId": instead_of,
+            "status": status,
+            "totalChargedCents": 10_000,
+            "totalPaidCents": paid,
+            "totalAdjustedCents": 0,
+            "patientResponsibilityCents": 0,
+        });
+        demo.update::<Claim>(&is("id", id), &says).await.unwrap();
+        let line = json!({ "chargeItemId": charge, "chargedCents": 10_000 });
+        demo.update::<ClaimLine>(&is("claimId", id), &line)
+            .await
+            .unwrap();
+    }
+    demo.commit().await.unwrap();
+    let report = practice.at("biller", "/reports").await;
+    report.sees("The second payer has not confirmed it.");
+}
+
 /// The first payer leaves 20 dollars. The second one has paid 5 and goes by the whole charge, so it says that the patient has to
 /// pay the rest of all of it. The third one is asked for 15, which is all that is left to ask for.
 #[tokio::test]

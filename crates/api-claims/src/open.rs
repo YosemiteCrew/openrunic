@@ -15,7 +15,14 @@ use uuid::Uuid;
 /// What the payer of each claim is asked for. That depends on the other claims about the same visit.
 ///
 /// A claim that is not in here asks for nothing any more: it is void, or another one has its place.
-pub(crate) struct Others(BTreeMap<Uuid, i64>);
+pub(crate) struct Others(BTreeMap<Uuid, Asked>);
+
+/// What a payer is asked for.
+struct Asked {
+    cents: i64,
+    /// Whether another payer was asked for some of it before, so that it depends on what that one leaves.
+    is_worked_out: bool,
+}
 
 impl Others {
     /// What the claims about the same visits say about these.
@@ -36,9 +43,13 @@ impl Others {
         Ok(Self(asked(&claims, &lines)))
     }
 
-    /// How much the payer of this claim has still to pay or to decide about.
-    pub(crate) fn open(&self, claim: &Claim) -> i64 {
-        self.0.get(&claim.id).map_or(0, |asked| open(claim, *asked))
+    /// How much the payer of this claim has still to pay or to decide about, and whether that was worked out from what the
+    /// payers before have left. Nothing is nothing, however it came about.
+    pub(crate) fn open(&self, claim: &Claim) -> (i64, bool) {
+        self.0.get(&claim.id).map_or((0, false), |asked| {
+            let cents = open(claim, asked.cents);
+            (cents, asked.is_worked_out && cents != 0)
+        })
     }
 }
 
@@ -76,11 +87,12 @@ const fn is_over(claim: &Claim) -> bool {
 ///
 /// A charge that no claim before asks for is asked for in full. For the other charges there is what the last claim before has
 /// left. The claims after that one get it, each up to what it asks for of those charges, until nothing is left. A payer
-/// decides about a whole claim, so nobody can say which of its charges something is left of.
+/// decides about a whole claim, so nobody can say which of its charges something is left of. A claim can ask for less than its
+/// lines come to, and it takes no more than that.
 ///
 /// The charges say which claim comes before another, and not `secondaryOfId`. That can name a claim that is void by now, or
 /// one about another visit.
-fn asked(claims: &[Claim], lines: &[ClaimLine]) -> BTreeMap<Uuid, i64> {
+fn asked(claims: &[Claim], lines: &[ClaimLine]) -> BTreeMap<Uuid, Asked> {
     let valid = || {
         let claims = claims.iter();
         claims.filter(|claim| claim.status != ClaimStatus::Void)
@@ -110,16 +122,22 @@ fn asked(claims: &[Claim], lines: &[ClaimLine]) -> BTreeMap<Uuid, i64> {
                 *shared.entry(*before).or_default() += i64::from(line.charged_cents);
             }
         }
-        let alone = i64::from(claim.total_charged_cents) - shared.values().sum::<i64>();
-        let mut asks = alone.max(0);
+        let total = i64::from(claim.total_charged_cents);
+        let alone = total - shared.values().sum::<i64>();
+        let is_worked_out = !shared.is_empty();
+        let mut cents = alone.max(0);
         for (before, most) in shared {
             let left: &mut i64 = left.entry(before).or_default();
-            let gets = most.min(*left);
+            let gets = most.min(*left).min(total - cents);
             *left -= gets;
-            asks += gets;
+            cents += gets;
         }
+        left.insert(claim.id, leaves(claim, cents));
+        let asks = Asked {
+            cents,
+            is_worked_out,
+        };
         asked.insert(claim.id, asks);
-        left.insert(claim.id, leaves(claim, asks));
         last.extend(own().map(|(charge, _)| (charge, claim.id)));
     }
     asked

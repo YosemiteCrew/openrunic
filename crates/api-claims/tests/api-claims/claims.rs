@@ -67,6 +67,7 @@ async fn a_claim_is_a_draft_that_asks_for_what_its_lines_add_up_to() {
             adjusted_cents: 0,
             patient_responsibility_cents: 0,
             open_cents: Some(15_700),
+            open_is_worked_out: false,
         },
         secondary_of_id: None,
         prior_claim_id: None,
@@ -1328,6 +1329,77 @@ async fn what_a_claim_has_left_is_open_once_when_two_come_after_it() {
     let other = about(&office, waits, &both[1..], after()).await;
     let open = [open_on(&office, one).await, open_on(&office, other).await];
     assert_eq!(open, [10_000, 3_000]);
+}
+
+/// What the one does not ask for is left for the other, also when its lines come to more.
+#[tokio::test]
+async fn a_claim_takes_no_more_of_what_is_left_than_it_asks_for() {
+    use ClaimStatus::{Paid, Submitted};
+    let (office, both) = two_charges().await;
+    let first = (Paid, [1_000, 1_000, 13_000]);
+    let first = about(&office, first, &both, json!({})).await;
+    let waits = (Submitted, [0, 0, 0]);
+    let less = json!({ "secondaryOfId": first, "totalChargedCents": 5_000 });
+    let one = about(&office, waits, &both[..1], less).await;
+    let after = json!({ "secondaryOfId": first });
+    let other = about(&office, waits, &both[1..], after).await;
+    let open = [open_on(&office, one).await, open_on(&office, other).await];
+    assert_eq!(open, [5_000, 5_000]);
+}
+
+/// It comes after two claims that have each left something, and another one comes after the second of those as well.
+#[tokio::test]
+async fn a_claim_takes_from_each_one_before_what_it_asks_for_of_those_charges() {
+    use ClaimStatus::{Paid, Submitted};
+    let (office, [large, small]) = two_charges().await;
+    let another: ChargeItem = office.demo.insert(&office.new_charge()).await.unwrap();
+    let another = (another.id, 4_000);
+    let leaves_20 = (Paid, [1_000, 1_000, 2_000]);
+    about(&office, leaves_20, &[another], json!({})).await;
+    let leaves_130 = (Paid, [1_000, 1_000, 13_000]);
+    let before = about(&office, leaves_130, &[large, small], json!({})).await;
+    let waits = (Submitted, [0, 0, 0]);
+    let after = || json!({ "secondaryOfId": before });
+    let one = about(&office, waits, &[large, another], after()).await;
+    let other = about(&office, waits, &[small], after()).await;
+    let open = async || [open_on(&office, one).await, open_on(&office, other).await];
+    assert_eq!(open().await, [10_000 + 2_000, 3_000]);
+    // It asks for 105 dollars now, and 20 of those are from the first one.
+    let less = json!({ "totalChargedCents": 10_500 });
+    office.becomes(one, less).await;
+    assert_eq!(open().await, [10_500, 13_000 - 8_500]);
+}
+
+/// It depends on the charges, and not on which claim names another one. The fee sheet writes a corrected claim without that.
+#[tokio::test]
+async fn a_claim_says_whether_what_is_open_on_it_was_worked_out() {
+    use ClaimStatus::{Draft, Paid, Rebilled, Submitted};
+    const NOTHING: Settled = [0, 0, 0];
+    let (office, both) = two_charges().await;
+    let first = (Paid, [6_000, 2_000, 2_000]);
+    let first = about(&office, first, &both[..1], json!({})).await;
+    let after = |claim: Uuid| json!({ "secondaryOfId": claim });
+    let alone = about(&office, (Submitted, NOTHING), &both[1..], after(first)).await;
+    let second = about(&office, (Rebilled, NOTHING), &both[..1], after(first)).await;
+    let corrected = json!({ "priorClaimId": second });
+    let corrected = about(&office, (Draft, NOTHING), &both[..1], corrected).await;
+    let third = about(&office, (Submitted, NOTHING), &both[..1], after(corrected)).await;
+    let biller = office.biller();
+    for (claim, open, is_worked_out) in [
+        (first, 0, false),
+        // No other payer was asked for this charge.
+        (alone, 5_000, false),
+        (second, 0, false),
+        (corrected, 2_000, true),
+        // Nothing is left for it yet.
+        (third, 0, false),
+    ] {
+        let says = biller.get(&path::claim(claim)).await;
+        let totals = says.json::<Value>().unwrap()["totals"].clone();
+        let said = is_worked_out.then_some(json!(true));
+        assert_eq!(totals["openCents"], open);
+        assert_eq!(totals.get("openIsWorkedOut"), said.as_ref());
+    }
 }
 
 /// The pages mark a claim before they write another one in its place. A program may not have done so.

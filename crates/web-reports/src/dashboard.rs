@@ -526,7 +526,7 @@ impl<'a> Debts<'a> {
     fn of(claims: &[ClaimAnswer], statements: &'a [WorklistEntry], today: Day) -> Self {
         let mut debts = Self {
             payers: [0; AGES.len()],
-            worked_out: claims.iter().any(ClaimAnswer::is_worked_out),
+            worked_out: claims.iter().any(|claim| claim.totals.open_is_worked_out),
             patients: Default::default(),
         };
         for claim in claims {

@@ -124,6 +124,63 @@ async fn a_claim_to_a_second_payer_counts_with_what_the_first_one_has_left() {
     office.biller(CLAIMS).await.does_not_see(confirmed);
 }
 
+/// The fee sheet writes it: it says which claim it replaces, and only that one says that it goes to a second payer.
+#[tokio::test]
+async fn a_corrected_claim_to_a_second_payer_is_said_to_be_worked_out_as_well() {
+    let office = office().await;
+    let confirmed = "The second payer has not confirmed it.";
+    office.biller(CLAIMS).await.does_not_see(confirmed);
+    let claims = office.every::<Claim>().await;
+    let one = |status| claims.iter().find(|claim| claim.status == status).unwrap();
+    let first = one(ClaimStatus::Paid);
+    let (submitted, denied) = (one(ClaimStatus::Submitted), one(ClaimStatus::Denied));
+    // The one that replaces another was recorded after it.
+    let (second, corrected) = if submitted.id < denied.id {
+        (submitted, denied)
+    } else {
+        (denied, submitted)
+    };
+    let lines = office.every::<ClaimLine>().await;
+    let charge = lines.iter().find(|line| line.claim_id == first.id);
+    let charge = charge.unwrap().charge_item_id;
+    for (claim, status, settled, names) in [
+        (first, ClaimStatus::Paid, 8_500, json!({})),
+        (
+            second,
+            ClaimStatus::Rebilled,
+            0,
+            json!({ "secondaryOfId": first.id }),
+        ),
+        (
+            corrected,
+            ClaimStatus::Submitted,
+            0,
+            json!({ "priorClaimId": second.id }),
+        ),
+    ] {
+        let mut says = json!({
+            "patientId": first.patient_id,
+            "encounterId": first.encounter_id,
+            "secondaryOfId": null,
+            "priorClaimId": null,
+            "status": status,
+            "totalChargedCents": 10_000,
+            "totalPaidCents": settled,
+            "totalAdjustedCents": 0,
+            "patientResponsibilityCents": 0,
+        });
+        let names = names.as_object().unwrap().clone();
+        says.as_object_mut().unwrap().extend(names);
+        office.changes(claim, says).await;
+        let practice = office.demo.open().await.unwrap();
+        let of_it = Filter::default().is("claimId", claim.id);
+        let same = json!({ "chargeItemId": charge, "chargedCents": 10_000 });
+        practice.update::<ClaimLine>(&of_it, &same).await.unwrap();
+        practice.commit().await.unwrap();
+    }
+    office.biller(CLAIMS).await.sees(confirmed);
+}
+
 #[tokio::test]
 async fn what_still_waits_comes_before_what_is_over() {
     let office = office().await;

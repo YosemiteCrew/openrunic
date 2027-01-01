@@ -418,13 +418,17 @@ pub struct ClaimTotals {
     /// billed again.
     ///
     /// What one payer after the other is asked for is open once. Of a charge that an earlier claim asks for as well, a claim to
-    /// a second payer has no more open than that one has left, and nothing until that one is decided on. This is worked out, and
-    /// the second payer has not confirmed it. A charge that no earlier claim asks for is open in full, whichever claim
-    /// `secondaryOfId` names. A claim that another one has replaced has nothing open.
+    /// a second payer has no more open than that one has left, and nothing until that one is decided on. A charge that no earlier
+    /// claim asks for is open in full, whichever claim `secondaryOfId` names. A claim that another one has replaced has nothing
+    /// open.
     ///
     /// Whoever records a claim for somebody whose account they may not open does not get to know this.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub open_cents: Option<i64>,
+    /// Whether that was worked out from what the payers before have left. The payer of this claim has not confirmed it. It is
+    /// there when something is open and depends on them, also on a corrected claim that does not name the first one itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub open_is_worked_out: bool,
 }
 
 impl ClaimTotals {
@@ -443,12 +447,6 @@ impl ClaimTotals {
 }
 
 impl ClaimAnswer {
-    /// Whether what is open on it was worked out from what the payers before have left. Its own payer has not said that much.
-    #[must_use]
-    pub fn is_worked_out(&self) -> bool {
-        self.secondary_of_id.is_some() && self.totals.open() != 0
-    }
-
     /// The claim with what is in its lines and in its history, and with what the others say about it. There may be some of
     /// other claims among all of them, because a list asks for them at once.
     fn new(
@@ -464,7 +462,7 @@ impl ClaimAnswer {
             .iter()
             .filter(|entry| entry.claim_id == row.id && entry.status == row.status)
             .max_by_key(|entry| entry.created_at);
-        let open_cents = others.map(|others| others.open(&row));
+        let open = others.map(|others| others.open(&row));
         Self {
             status_since: entered.map_or(row.created_at, |entry| entry.occurred_at),
             service_date: days.map(|line| line.service_date_from).min(),
@@ -481,7 +479,8 @@ impl ClaimAnswer {
                 paid_cents: row.total_paid_cents,
                 adjusted_cents: row.total_adjusted_cents,
                 patient_responsibility_cents: row.patient_responsibility_cents,
-                open_cents,
+                open_cents: open.map(|(cents, _)| cents),
+                open_is_worked_out: open.is_some_and(|(_, is_worked_out)| is_worked_out),
             },
             secondary_of_id: row.secondary_of_id,
             prior_claim_id: row.prior_claim_id,

@@ -318,7 +318,7 @@ pub(crate) async fn page(visit: &Visit, queue: &Queue, mistakes: &Mistakes) -> A
     let above = list.as_ref().ok().map(|list| {
         html! {
             (bands(visit, &list.claims))
-            @if list.claims.iter().any(ClaimAnswer::is_worked_out) {
+            @if list.claims.iter().any(|claim| claim.totals.open_is_worked_out) {
                 p class="or-caption" { (say!(t, "billing.claims.workedOut")) }
             }
             // The sums and the counts are without them as well.

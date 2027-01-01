@@ -79,8 +79,11 @@ Payments that patients make, statements and collections are in
   patient has to pay has in it what the first one has settled. A third payer is asked for what the second one was asked for,
   without what that has paid and what is still open there. So what one payer after the other has paid and what is open on
   their claims never comes to more than the charge.
+- **A claim takes no more of what is left than it asks for.** Its total can be less than its lines come to, and the rest is
+  there for the next one.
 - **What is open on a claim to a second payer is worked out** from what the ones before have left. Its own payer has not said
-  so, and a page that adds up claims says that beside the sum.
+  so, and a page that adds up claims says that beside the sum. It goes by `openIsWorkedOut`, which comes from the same
+  calculation as the amount. A corrected claim has it as well, although only the one it replaces names the first payer's.
 - **Whoever records a claim and may not open the account is not told what is open on it.** That would say what another payer
   has left. The answer has no `openCents` then.
 - **A denial belongs to the time of the decision.** With `window=adjudicatedAt` a period is about when the payer decided,

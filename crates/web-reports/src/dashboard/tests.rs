@@ -8,7 +8,7 @@ fn day(text: &str) -> Day {
     text.parse().unwrap()
 }
 
-/// A claim over $100.00 whose service was on this day, of which nothing is settled unless `totals` says so.
+/// A claim over $100.00 whose service was on this day, and all of it is open unless `totals` says something else.
 fn claim(service: &str, totals: Value) -> ClaimAnswer {
     let mut claim = json!({
         "id": NOBODY,
@@ -24,6 +24,7 @@ fn claim(service: &str, totals: Value) -> ClaimAnswer {
             "paidCents": 0,
             "adjustedCents": 0,
             "patientResponsibilityCents": 0,
+            "openCents": 10_000,
         },
         "secondaryOfId": null,
         "priorClaimId": null,
@@ -68,15 +69,8 @@ fn statement_in(currency: &str, bucket: &str, cents: i32) -> WorklistEntry {
 }
 
 #[test]
-fn a_payer_owes_what_nobody_has_paid_taken_off_or_left_to_the_patient() {
-    let settled = json!({
-        "paidCents": 6000,
-        "adjustedCents": 1500,
-        "patientResponsibilityCents": 2000,
-    });
-    // A payer can also add to what is owed, and that is an adjustment below nothing.
-    let more = json!({ "adjustedCents": -250 });
-    let claims = [claim("2026-08-10", settled), claim("2026-08-11", more)];
+fn a_payer_owes_what_is_open_on_its_claims() {
+    let claims = [500, 10_250].map(|cents| claim("2026-08-10", json!({ "openCents": cents })));
     let debts = Debts::of(&claims, &[], day("2026-08-12"));
     assert_eq!(debts.payers, [500 + 10_250, 0, 0, 0]);
     assert!(debts.patients.iter().all(Vec::is_empty));

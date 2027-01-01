@@ -17,9 +17,11 @@ name to the identifier of a patient or a payer.
 ## What somebody would otherwise undo
 
 **A total is added up from the rows that are on the page.** It is in whole cents until it is written down, and a
-line whose units make no sense counts with what is stored. The amounts above the queue are what is still open, which is what
-was billed less what was paid. Claims that are over (paid, replaced or void) are in none of them, because nobody waits for
-those any more.
+line whose units make no sense counts with what is stored. The amounts above the queue are what is still open. The API says
+that about each claim (`openCents`), and the report counts with the same: what was paid, taken off or left to the patient
+is not open any more, and a claim to a second payer has open what the first one has left. That is worked out and not
+confirmed by the second payer, so the page says it under the amounts when one of them has some of it. Claims that are over
+(paid, replaced or void) are in none of these amounts, because nobody waits for those any more.
 
 **An account is overdue while something is still owed there.** A payment can be recorded without bringing the statement up to
 date, and the statement keeps its balance and its age then. So the first page counts a patient when something is left

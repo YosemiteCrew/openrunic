@@ -168,7 +168,9 @@ fn an_app_and_the_server_mean_the_same_by_everything_they_send() {
     });
     there_and_back::<ReportChange>(&correction).unwrap();
     there_and_back::<NewReport>(&with(new, correction)).unwrap();
-    there_and_back::<Review>(&json!({ "reviewNote": "N" })).unwrap();
+    for note in [json!("N"), Value::Null] {
+        there_and_back::<Review>(&json!({ "reviewNote": note })).unwrap();
+    }
 
     let correction = json!({
         "encounterId": id,

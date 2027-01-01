@@ -272,8 +272,10 @@ pub struct Review {
     ///
     /// Up to 0.6 this was `note`. That took the place of the text, so it came with all of the text in it. Under two names
     /// neither side takes the one for the other: an API of then would throw the text away, and this one would have it twice.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(max = LONGEST_NOTE))]
+    ///
+    /// The pages name it also when there is nothing to say, and then it is null. So an API of then refuses every signature of
+    /// theirs, and not only those with a note.
+    #[schemars(length(max = LONGEST_NOTE), extend("x-null" = true))]
     pub review_note: Option<String>,
 }
 

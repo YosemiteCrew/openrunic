@@ -386,8 +386,10 @@ async fn a_signature_that_arrived_although_the_answer_did_not_is_not_asked_for_a
     api.answers_once("GET", &result(id(10)), &lipids);
     lists(&api, RESULTS, &[signed]);
     visitor.press("Sign result").await;
-    let sent = api.took("POST", &review_result(id(10))).address;
-    assert!(sent.contains("unchangedSince="), "{sent}");
+    let sent = api.took("POST", &review_result(id(10)));
+    let address = &sent.address;
+    assert!(address.contains("unchangedSince="), "{address}");
+    assert_eq!(sent.json(), json!({ "reviewNote": null }));
 
     visitor
         .find(Role::Alert)
@@ -564,9 +566,10 @@ async fn a_batch_of_which_nothing_arrives_says_so() {
     said.says(
         "2 results were not confirmed as signed. The queue has been read again to show where they stand.",
     );
-    // One that fails does not keep the next one back, and each is signed as it was read a moment before.
+    // One that fails does not keep the next one back, and each is signed as it was read a moment before. The note is named
+    // although there is none, so that an API that is older than the page refuses this signature as well.
     let signed = api.took("POST", &review_result(id(11)));
-    assert_eq!(signed.json(), json!({}));
+    assert_eq!(signed.json(), json!({ "reviewNote": null }));
     let seen = "?unchangedSince=2026-08-12T09%3A40%3A00.000Z";
     assert!(signed.address.ends_with(seen), "{}", signed.address);
 }

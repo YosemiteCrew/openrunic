@@ -1281,7 +1281,8 @@ async fn whoever_signs_a_report_off_is_on_record_with_the_time() {
     changes_only(&doctor, &path::result(first), &correction).await;
 
     // Whoever has nothing to add leaves no note.
-    for nothing in [json!({}), json!({ "reviewNote": "" })] {
+    for nothing in [None, Some(Value::Null), Some(json!(""))] {
+        let nothing = nothing.map_or(json!({}), |note| json!({ "reviewNote": note }));
         let step = path::review_result(report(&clinic, new.clone()).await.id);
         let answer = doctor.post(&step, &nothing).await;
         says(

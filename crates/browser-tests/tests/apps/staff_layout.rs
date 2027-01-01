@@ -1,8 +1,10 @@
 //! What a page of the staff app can only get wrong where it is really laid out.
 
 use crate::Stage;
+use crate::practice::IN_A_LIST;
 use crate::support::{open, tests};
 use openrunic_browser_tests::{Failure, Page, Test, any, role, selector};
+use serde_json::json;
 
 /// Each at every size, because the first two went wrong on wide screens and not on narrow ones.
 pub fn tests<'a>(stage: &'a Stage<'a>) -> Vec<Test<'a>> {
@@ -12,8 +14,17 @@ pub fn tests<'a>(stage: &'a Stage<'a>) -> Vec<Test<'a>> {
         a_screen_without_a_context_rail_gets_its_width,
         the_longer_of_two_bars_is_the_larger_number,
         a_field_keeps_together_beside_a_higher_one,
+        a_long_name_leaves_room_for_the_rest_of_its_row,
     ]
 }
+
+/// The cells in the first column of a narrow table that take more than half of it, or that something runs out of.
+const CROWDING: &str = "[...document.querySelectorAll('.or-table__scroll')]\
+     .filter(table=>table.clientWidth<480)\
+     .flatMap(table=>[...table.querySelectorAll('tr>:first-child')]\
+       .filter(cell=>cell.offsetWidth>table.clientWidth/2+1\
+         ||[...cell.querySelectorAll('.or-table__name')].some(name=>name.scrollWidth>name.clientWidth+1))\
+       .map(cell=>`${cell.textContent.trim()}: ${cell.offsetWidth} of ${table.clientWidth}`))";
 
 /// What a sentence needs, in pixels. It is the least the layout of a row asks for, and is written here
 /// again so that this fails when the layout no longer keeps to it.
@@ -145,6 +156,33 @@ fn a_field_keeps_together_beside_a_higher_one(
         }
         if page.count(&hints)? == 0 {
             let why = format!("no {kind} here has a hint now, so this says nothing any more");
+            return Err(Failure::Found(why));
+        }
+    }
+    Ok(())
+}
+
+/// The first column of a table stays in view while somebody moves the others. On a phone it was as wide as the longest name
+/// in it, an order took the whole table, and nothing beside it could be read.
+fn a_long_name_leaves_room_for_the_rest_of_its_row(
+    page: &mut Page<'_>,
+    stage: &Stage<'_>,
+) -> Result<(), Failure> {
+    stage.practice(page, "clinician")?;
+    open(page, "/patients")?;
+    let patient = role("link", IN_A_LIST).first();
+    let chart = page.attribute_of(&patient, "href")?.unwrap_or_default();
+    for path in [
+        "/patients".to_owned(),
+        "/orders".to_owned(),
+        format!("{chart}?tab=results"),
+        format!("{chart}?tab=medications"),
+    ] {
+        open(page, &path)?;
+        page.sees(&selector(".or-table__name").first())?;
+        let crowding = page.evaluate(CROWDING)?;
+        if crowding != json!([]) {
+            let why = format!("on {path} these take too much of their table: {crowding}");
             return Err(Failure::Found(why));
         }
     }

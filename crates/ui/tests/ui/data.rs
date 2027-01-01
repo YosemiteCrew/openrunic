@@ -192,6 +192,17 @@ fn numbers_stand_on_the_right_and_codes_in_mono() {
     assert_eq!(cells[2], ["or-table__td", "or-table__cell--center"]);
 }
 
+/// What a row is about stays in view while the rest of it is moved, so it has a box that says how much room it may take.
+#[test]
+fn the_first_cell_of_a_row_has_a_box_for_the_name() {
+    let table = shown(readings(""));
+    let rows = table.all("tbody tr").len();
+    let names = table.all("tbody td:first-child > .or-table__name");
+    let names: Vec<String> = names.iter().map(|name| name.text().collect()).collect();
+    assert_eq!(names, ["8867-4", "8480-6"]);
+    assert_eq!(table.all(".or-table__name").len(), rows);
+}
+
 #[test]
 fn a_choice_of_side_wins_over_that_of_the_numbers() {
     for (align, class) in [

@@ -239,13 +239,17 @@ impl<T> ToHtml for Table<'_, T> {
                         tbody {
                             @for row in self.rows {
                                 tr class="or-table__row" id=[given(&(self.row_id)(row))] {
-                                    @for column in self.columns {
+                                    @for (number, column) in self.columns.iter().enumerate() {
                                         td class={
                                             "or-table__td" (column.side())
                                             @if column.mono { " or-table__cell--mono" }
                                             @if column.numeric { " or-table__cell--numeric" }
                                         } {
-                                            ((column.cell)(row))
+                                            @if number == 0 {
+                                                div class="or-table__name" { ((column.cell)(row)) }
+                                            } @else {
+                                                ((column.cell)(row))
+                                            }
                                         }
                                     }
                                 }

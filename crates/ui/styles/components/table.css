@@ -153,6 +153,22 @@
   background: var(--surface-data);
 }
 
+/* On a phone it takes half of the table at most, and a longer name goes on in the next line, so that there is room beside
+   it for what the row says. The box is as wide as its words up to there. If only the cell were allowed to wrap, a table that
+   scrolls would make it as narrow as its longest word. */
+@container (width < 480px) {
+  .or-table__th:first-child {
+    white-space: normal;
+  }
+
+  .or-table__name {
+    width: max-content;
+    max-width: calc(50cqw - 2 * var(--space-4));
+    overflow-wrap: break-word;
+    white-space: normal;
+  }
+}
+
 /* On paper --------------------------------------------------------------- */
 
 /* Nobody can scroll a sheet of paper. The words of a row wrap there, because otherwise the last column is cut off, and

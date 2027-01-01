@@ -102,6 +102,17 @@ fn a_row_keeps_its_first_cell_in_view_on_every_screen() {
 }
 
 #[test]
+fn a_name_takes_half_of_a_narrow_table_at_most_and_wraps_there() {
+    let only_there = |value: &str| [(value.to_owned(), "@container (width < 480px)".to_owned())];
+    let name = ".or-table__name";
+    assert_eq!(values(name, "white-space"), only_there("normal"));
+    let half = "calc(50cqw - 2 * var(--space-4))";
+    assert_eq!(values(name, "max-width"), only_there(half));
+    // Without a width of its own the box would be as narrow as its longest word, because the table scrolls.
+    assert_eq!(values(name, "width"), only_there("max-content"));
+}
+
+#[test]
 fn a_box_without_words_beside_it_stands_in_the_middle_of_its_row() {
     // What aligns it with the first line of its label would push it down there, by half its height on a
     // phone.

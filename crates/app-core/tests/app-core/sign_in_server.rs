@@ -21,6 +21,10 @@ const TOKEN: &str = "/token";
 
 /// Where the browser comes back to.
 const BACK: &str = "https://openrunic.example.org/auth/callback";
+/// Where somebody is who did not get in.
+const FAILED: &str = "/sign-in?reason=failed";
+/// Where they are when the sign-in server did not answer.
+const UNREACHABLE: &str = "/sign-in?reason=unreachable";
 
 /// What the stand-in gives, and what must not be in any log.
 const CODE: &str = "code-of-this-test";
@@ -312,6 +316,39 @@ async fn nobody_is_sent_to_another_server_afterwards() {
 }
 
 #[tokio::test]
+async fn whoever_did_not_get_in_is_told_so_and_goes_where_they_wanted_to_the_next_time() {
+    let mut practice = Practice::new().await;
+    practice.visitor.open("/people?view=all").await;
+    practice.visitor.press("Sign in elsewhere").await;
+    practice.is_sent_there();
+    let query = format!("error=access_denied&state={}", practice.asked["state"]);
+    let back = practice.follows(&query).await;
+    let page = "/sign-in?next=%2Fpeople%3Fview%3Dall&reason=";
+    assert_eq!(back, format!("{page}failed"));
+    // The next time it does not answer, and the time after that it does.
+    practice.visitor.open(&back).await;
+    practice.there.is_silent("GET", DESCRIPTION);
+    practice.visitor.press("Sign in elsewhere").await;
+    assert_eq!(practice.visitor.address(), format!("{page}unreachable"));
+    practice
+        .there
+        .answers("GET", DESCRIPTION, &description(&practice.there));
+    practice.visitor.press("Sign in elsewhere").await;
+    practice.is_sent_there();
+    let claims = practice.claims();
+    assert_eq!(practice.comes_back_as(&claims).await, "/people?view=all");
+}
+
+#[tokio::test]
+async fn an_address_too_long_to_be_kept_keeps_nobody_out() {
+    let mut practice = Practice::new().await;
+    let next = format!("/people?q={}", "x".repeat(20_000));
+    practice.begins(&format!("/auth/start?next={next}")).await;
+    let claims = practice.claims();
+    assert_eq!(practice.comes_back_as(&claims).await, "/people");
+}
+
+#[tokio::test]
 async fn only_the_browser_that_has_begun_a_sign_in_can_end_it() {
     let mut practice = Practice::new().await;
     practice.begins("/auth/start").await;
@@ -322,7 +359,7 @@ async fn only_the_browser_that_has_begun_a_sign_in_can_end_it() {
         practice
             .follows(&format!("code={CODE}&state={state}"))
             .await,
-        "/sign-in"
+        FAILED
     );
     assert_eq!(
         practice.why(),
@@ -335,7 +372,7 @@ async fn only_the_browser_that_has_begun_a_sign_in_can_end_it() {
         practice
             .follows(&format!("code={CODE}&state={state}"))
             .await,
-        "/sign-in"
+        FAILED
     );
     assert_eq!(
         practice.why(),
@@ -349,7 +386,7 @@ async fn only_the_browser_that_has_begun_a_sign_in_can_end_it() {
     ] {
         practice.begins("/auth/start").await;
         let query = query.replace(&state, &practice.asked["state"]);
-        assert_eq!(practice.follows(&query).await, "/sign-in", "{query}");
+        assert_eq!(practice.follows(&query).await, FAILED, "{query}");
         assert_eq!(
             practice.why(),
             "the answer belongs to another sign-in",
@@ -357,7 +394,7 @@ async fn only_the_browser_that_has_begun_a_sign_in_can_end_it() {
         );
         // The cookie is gone, so the right number does not help any more.
         let right = format!("code={CODE}&state={}", practice.asked["state"]);
-        assert_eq!(practice.follows(&right).await, "/sign-in");
+        assert_eq!(practice.follows(&right).await, FAILED);
     }
     assert!(!practice.has_spent_the_code());
     practice.visitor.open("/people").await;
@@ -387,7 +424,7 @@ async fn whoever_takes_longer_than_ten_minutes_begins_anew() {
         practice.visitor.plant(name, value);
     }
     let claims = practice.claims();
-    assert_eq!(practice.comes_back_as(&claims).await, "/sign-in");
+    assert_eq!(practice.comes_back_as(&claims).await, FAILED);
     assert_eq!(practice.why(), "it took longer than ten minutes");
     assert!(!practice.has_spent_the_code());
 }
@@ -406,7 +443,7 @@ async fn the_log_says_what_the_sign_in_server_refused_and_repeats_nothing_else()
             "error={error}&code={CODE}&state={}",
             practice.asked["state"]
         );
-        assert_eq!(practice.follows(&query).await, "/sign-in");
+        assert_eq!(practice.follows(&query).await, FAILED);
         assert_eq!(practice.why(), why);
         assert!(!practice.has_spent_the_code());
     }
@@ -481,7 +518,7 @@ async fn an_id_token_has_to_be_made_for_this_sign_in() {
         claims[name] = value.clone();
         assert_eq!(
             practice.comes_back_as(&claims).await,
-            "/sign-in",
+            FAILED,
             "{name}: {value}"
         );
         assert_eq!(practice.why(), why, "{name}: {value}");
@@ -547,20 +584,20 @@ async fn an_answer_that_cannot_be_read_lets_nobody_in() {
     for (place, (answer, why)) in answers.into_iter().enumerate() {
         practice.begins("/auth/start").await;
         let address = practice.comes_back(&answer).await;
-        assert_eq!(address, "/sign-in", "answer {place}");
+        assert_eq!(address, FAILED, "answer {place}");
         assert_eq!(practice.why(), why, "answer {place}");
     }
     practice.begins("/auth/start").await;
     let claims = practice.claims();
     let tokens = json!({ "access_token": "", "id_token": id_token(&claims.to_string()) });
-    assert_eq!(practice.comes_back(&tokens).await, "/sign-in");
+    assert_eq!(practice.comes_back(&tokens).await, FAILED);
     assert_eq!(practice.why(), "there is no access token");
     // More than a browser keeps. Without a word it would throw the session away and ask to sign in again.
     practice.begins("/auth/start").await;
     let claims = practice.claims();
     let long = "x".repeat(20_000);
     let tokens = json!({ "access_token": long, "id_token": id_token(&claims.to_string()) });
-    assert_eq!(practice.comes_back(&tokens).await, "/sign-in");
+    assert_eq!(practice.comes_back(&tokens).await, FAILED);
     assert_eq!(
         practice.why(),
         "the access token is longer than a browser keeps"
@@ -575,7 +612,7 @@ async fn a_code_that_is_not_taken_lets_nobody_in() {
     practice
         .there
         .says("POST", TOKEN, 400, &json!({ "error": "invalid_grant" }));
-    assert_eq!(practice.follows(&query).await, "/sign-in");
+    assert_eq!(practice.follows(&query).await, FAILED);
     assert_eq!(
         practice.why(),
         "it sent the status 400 instead of its answer to the code"
@@ -583,7 +620,7 @@ async fn a_code_that_is_not_taken_lets_nobody_in() {
     practice.begins("/auth/start").await;
     let query = format!("code={CODE}&state={}", practice.asked["state"]);
     practice.there.is_silent("POST", TOKEN);
-    assert_eq!(practice.follows(&query).await, "/sign-in");
+    assert_eq!(practice.follows(&query).await, UNREACHABLE);
     let why = practice.why();
     assert!(
         why.starts_with("it did not send its answer to the code: "),
@@ -603,7 +640,10 @@ async fn an_answer_of_the_sign_in_server_that_breaks_off_is_none() {
     let server = Server::with(app(), &settings);
     let mut visitor = server.visitor();
     visitor.open("/auth/start").await;
-    assert_eq!((visitor.address(), visitor.elsewhere()), ("/sign-in", None));
+    assert_eq!(
+        (visitor.address(), visitor.elsewhere()),
+        (UNREACHABLE, None)
+    );
     let log = server.log();
     assert!(
         log[0].contains("it did not send its description: "),
@@ -674,11 +714,15 @@ async fn a_sign_in_server_that_does_not_describe_itself_is_not_used() {
                 there.answers("GET", DESCRIPTION, &said);
             }
         }
+        let arrives_at = match &change {
+            None | Some(("status", _)) => UNREACHABLE,
+            Some(_) => FAILED,
+        };
         // On the way back it is asked once more, and gets no code when it is not what it was.
         let query = format!("code={CODE}&state={}", practice.asked["state"]);
         assert_eq!(
             practice.follows(&query).await,
-            "/sign-in",
+            arrives_at,
             "description {place}"
         );
         assert!(practice.why().starts_with(why), "description {place}");
@@ -686,7 +730,8 @@ async fn a_sign_in_server_that_does_not_describe_itself_is_not_used() {
         practice.visitor.open("/auth/start").await;
         assert_eq!(
             (practice.visitor.address(), practice.visitor.elsewhere()),
-            ("/sign-in", None)
+            (arrives_at, None),
+            "description {place}"
         );
         assert!(practice.why().starts_with(why), "description {place}");
     }
@@ -756,7 +801,7 @@ async fn where_there_is_no_sign_in_server_nobody_is_sent_to_one() {
         practice.visitor.open("/auth/start").await;
         assert_eq!(
             (practice.visitor.address(), practice.visitor.elsewhere()),
-            ("/sign-in", None)
+            (FAILED, None)
         );
         assert_eq!(practice.why(), why);
         let request = Request::get(format!("/auth/callback?code={CODE}&state=made-up"));
@@ -766,7 +811,7 @@ async fn where_there_is_no_sign_in_server_nobody_is_sent_to_one() {
             .await;
         assert_eq!(
             (answer.status().as_u16(), &answer.headers()["location"]),
-            (303, &"/sign-in".parse().unwrap())
+            (303, &FAILED.parse().unwrap())
         );
         assert_eq!(practice.why(), why);
         assert!(practice.there.asked().is_empty());

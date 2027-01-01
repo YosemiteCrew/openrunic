@@ -95,7 +95,8 @@ async fn enter(entry: Entry<WithToken>) -> Answer<Reply> {
     entry.again(page(&entry, &form, notice))
 }
 
-/// Why somebody is here who was at work a moment ago. A form without a reason looks like a fault.
+/// Why somebody is here who was at work a moment ago, or has just tried to sign in. A form without a reason looks like a
+/// fault.
 fn notice(guest: &Guest, reason: Option<Reason>) -> Html {
     let t = guest.t;
     html! {
@@ -109,6 +110,16 @@ fn notice(guest: &Guest, reason: Option<Reason>) -> Html {
                 title: say!(t, "auth.signedOut.expired.title"),
                 message: say!(t, "auth.signedOut.expired.body"),
                 ..Alert::new(AlertTone::Info, say!(t, "common.tone.info"))
+            }),
+            Some(Reason::Failed) => (Alert {
+                title: say!(t, "auth.signIn.failed.title"),
+                message: say!(t, "auth.signIn.failed.body"),
+                ..Alert::new(AlertTone::Caution, say!(t, "common.tone.caution"))
+            }),
+            Some(Reason::Unreachable) => (Alert {
+                title: say!(t, "auth.signIn.unreachable.title"),
+                message: say!(t, "auth.signIn.unreachable.body"),
+                ..Alert::new(AlertTone::Danger, say!(t, "common.tone.danger"))
             }),
             None => {}
         }

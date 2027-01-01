@@ -516,6 +516,8 @@ A test that has never failed proves nothing. Break the page once and look whethe
 This crate does it for every page, and there is no switch for it:
 
 - Who has not signed in, or not for a quarter of an hour, is sent to sign in, and comes back to the page.
+- Who did not get in at the sign-in server is told whether it did not work or did not answer, and the next attempt
+  still leads to the page they wanted.
 - A form that did not come from a page of this server changes nothing.
 - A change goes out under the name on the page. When somebody else has signed in since, nothing is changed and the
   answer says so, and a form with `kept` or `saves` waits for whoever has typed it.

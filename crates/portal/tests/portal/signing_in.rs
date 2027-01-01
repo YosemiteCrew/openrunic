@@ -266,6 +266,11 @@ async fn somebody_who_was_reading_a_moment_ago_learns_why_they_are_here() {
     // An address that says it twice means the first.
     visitor.open("/sign-in?reason=idle&reason=expired").await;
     visitor.sees(IDLE);
+    // The staff app has these two. Here they say no more than that it did not work.
+    for reason in ["failed", "unreachable"] {
+        visitor.open(&format!("/sign-in?reason={reason}")).await;
+        visitor.sees("The portal could not sign you in. Try again in a moment.");
+    }
     for address in ["/sign-in", "/sign-in?reason=made-up"] {
         visitor.open(address).await;
         visitor.does_not_see("Sign in again");

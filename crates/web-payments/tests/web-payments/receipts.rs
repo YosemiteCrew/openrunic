@@ -560,20 +560,22 @@ async fn the_receipts_that_did_not_come_leave_the_desk_as_it_is() {
 }
 
 #[tokio::test]
-async fn a_reason_has_the_room_that_the_note_leaves() {
+async fn a_reason_has_room_whatever_the_note_says() {
     let office = office().await;
     let mut visitor = reading(&office, "RCP-70399").await;
     visitor.press("Void payment").await;
-    visitor.fill("Why it is void", &"x".repeat(245));
+    visitor.fill("Why it is void", &"x".repeat(257));
     visitor.press("Void payment").await;
     assert_eq!(visitor.status(), 422);
-    // The note says “Check 2041” already, and the reason stands after that.
-    let said = "This reason is too long. There is room for 244 characters.";
+    let said = "This reason is too long. There is room for 256 characters.";
     let mistake = visitor.find("Why it is void").mistake();
     assert_eq!(mistake.as_deref(), Some(said));
-    visitor.fill("Why it is void", &"x".repeat(244));
+    let why = "x".repeat(256);
+    visitor.fill("Why it is void", &why);
     visitor.press("Void payment").await;
     visitor.sees("$45.00 voided");
+    let note = office.receipt("RCP-70399").await.note;
+    assert_eq!(note, Some(format!("Check 2041. {why}")));
 }
 
 /// What is paid for a claim names what is on that claim. What is paid beside it for a charge is named as well, and all of it in the
@@ -744,33 +746,29 @@ async fn what_it_paid(office: &Office, payment: Uuid) -> Vec<String> {
     rows.iter().map(|row| row.join("|")).collect()
 }
 
-/// Otherwise nobody could take the payment back, because the API has room for one note.
 #[tokio::test]
-async fn a_long_note_from_before_makes_room_for_the_reason() {
-    let office = office().await;
-    let payment = office.receipt("RCP-70399").await;
-    let told = "Paid by cheque. ".repeat(16);
-    let changed = office
-        .demo
-        .signed_in_as("biller")
-        .patch(
-            &path::payment(payment.id),
-            &json!({ "note": told.trim_end() }),
-        )
-        .await;
-    assert_eq!(changed.status, 200, "{}", changed.text());
-    let mut visitor = reading(&office, "RCP-70399").await;
-    visitor.press("Void payment").await;
-    visitor.fill("Why it is void", &"x".repeat(101));
-    visitor.press("Void payment").await;
-    let said = "This reason is too long. There is room for 100 characters.";
-    let mistake = visitor.find("Why it is void").mistake();
-    assert_eq!(mistake.as_deref(), Some(said));
-    visitor.fill("Why it is void", &"x".repeat(100));
-    visitor.press("Void payment").await;
-    visitor.sees("$45.00 voided");
-    let note = office.receipt("RCP-70399").await.note.unwrap();
-    let (before, reason) = note.split_once("… ").unwrap();
-    assert!(told.starts_with(before), "{note}");
-    assert_eq!((before.chars().count(), reason.len()), (154, 100));
+async fn nothing_of_a_long_note_is_lost() {
+    for undo in ["Void payment", "Refund payment"] {
+        let office = office().await;
+        let payment = office.receipt("RCP-70399").await;
+        // As long as the API lets a note be.
+        let told = "Paid by cheque. ".repeat(16);
+        let told = format!("{}!", told.trim_end());
+        assert_eq!(told.chars().count(), 256);
+        let note = json!({ "note": told });
+        let biller = office.demo.signed_in_as("biller");
+        let changed = biller.patch(&path::payment(payment.id), &note).await;
+        assert_eq!(changed.status, 200, "{}", changed.text());
+        let mut visitor = reading(&office, "RCP-70399").await;
+        visitor.press(undo).await;
+        let (why, done) = match undo {
+            "Void payment" => ("Why it is void", "$45.00 voided"),
+            _ => ("Why it is refunded", "$45.00 refunded"),
+        };
+        visitor.fill(why, "Returned by the bank");
+        visitor.press(undo).await;
+        visitor.sees(done);
+        let note = office.receipt("RCP-70399").await.note;
+        assert_eq!(note, Some(format!("{told} Returned by the bank")));
+    }
 }

@@ -270,6 +270,10 @@ pub struct PaymentMove {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1, max = 256))]
     pub note: Option<String>,
+    /// Why. It is put behind the note the payment has, and nothing of that is lost.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = 256))]
+    pub reason: Option<String>,
     /// Whether the balances of the statements that asked for a visit it is for are brought up to date. They stay as they
     /// are unless this is said. Nobody is asked again for something that is gone, such as a visit that was cancelled or a
     /// charge that was voided. A statement from before 0.6.0 does not say what it asked for. What had got another price before
@@ -279,6 +283,22 @@ pub struct PaymentMove {
 }
 
 impl Rules for PaymentMove {}
+
+impl PaymentMove {
+    /// What the payment says from now on, or nothing when it goes on saying what it says.
+    fn noted(&self, payment: &Payment) -> Option<String> {
+        let Some(reason) = &self.reason else {
+            return self.note.clone();
+        };
+        let before = self.note.as_ref().or(payment.note.as_ref());
+        let before = before.map_or("", |note| note.trim_end());
+        Some(match before.chars().next_back() {
+            None => reason.clone(),
+            Some('.' | '!' | '?' | '…') => format!("{before} {reason}"),
+            Some(_) => format!("{before}. {reason}"),
+        })
+    }
+}
 
 /// A part of a payment, and what it was applied to.
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
@@ -560,7 +580,7 @@ async fn post(
     let (parts, owed) = paid(caller, &payment, said.settles, Filter::default()).await?;
     let posted = json!({
         "status": PaymentStatus::Posted,
-        "note": said.note,
+        "note": said.noted(&payment),
         "postedAt": caller.now(),
         "postedById": caller.user().await?,
     });
@@ -603,7 +623,7 @@ async fn undo(
     // A statement in another currency never counted it, so that is no reason to keep the money.
     let alike = Filter::default().starts_with("currency", &payment.currency);
     let (parts, owed) = paid(caller, &payment, said.settles, alike).await?;
-    let undone = json!({ "status": to, "note": said.note });
+    let undone = json!({ "status": to, "note": said.noted(&payment) });
     let payment = caller.update(payment, &undone).await?;
     for part in &parts {
         let counterpart = json!({
@@ -618,7 +638,7 @@ async fn undo(
             "adjustmentGroupCode": part.adjustment_group_code,
             "adjustmentReasonCode": part.adjustment_reason_code,
             "appliedAt": caller.now(),
-            "note": said.note,
+            "note": said.reason.as_ref().or(said.note.as_ref()),
             "reversesAllocationId": part.id,
         });
         caller.insert::<PaymentAllocation>(&counterpart).await?;

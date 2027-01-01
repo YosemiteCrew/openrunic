@@ -70,8 +70,8 @@ numbers out. A payment that came along with a number keeps it, because the patie
 took back has a line of its own. When the payment is voided or refunded, the API writes an opposite of each part. Those are not
 what it paid, so the receipt leaves them out.
 
-**A reason is added to the note.** The API has one note for a payment, and replaces it when the payment is voided
-or refunded.
+**A reason is added to the note.** The page sends only why a payment is voided or refunded. The API puts that behind what
+the payment says already, and nothing of it is lost.
 
 **What was recorded closes what lies open.** Nobody can reach the page behind a dialog, and the message about what was just
 done is there. Only a payment that was just taken opens its receipt, because that says all of it.

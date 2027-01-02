@@ -7,8 +7,8 @@ when the job first ran rather than at the first commit.
 
 | | Total | Daily-unique | First recorded | Last recorded | Days |
 | --- | --- | --- | --- | --- | --- |
-| Clones | 47290 | 6333 | 2026-09-10 | 2026-12-30 | 43 |
-| Views | 204 | 164 | 2026-09-10 | 2026-12-30 | 43 |
+| Clones | 48963 | 6452 | 2026-09-10 | 2026-12-31 | 44 |
+| Views | 295 | 221 | 2026-09-10 | 2026-12-31 | 44 |
 
 Daily-unique is the sum of GitHub’s per-day unique counts. It is not the number of distinct
 people over the whole period: somebody who clones on two days is unique on each of them.
